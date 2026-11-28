@@ -8,7 +8,7 @@
 
 4. Never touch secrets, environment variables, billing, or the database unless the task says so.
 
-5. Never use raw color, size, or spacing values in components. Design tokens will be added later and must be the only source of styling.
+5. Never use raw color, size, spacing, radius, duration, shadow, or z-index values in components. Use semantic utilities and tokens from `src/styles/tokens.css`.
 
 6. Every screen must handle empty, loading, error, and offline states, and work on phone and desktop.
 
@@ -16,4 +16,4 @@
 
 8. Before finishing any task, run npm run check and fix all failures.
 
-9. Brand sheet and design tokens: to be added in a later task.
+9. `src/styles/tokens.css` is the only source of design-token values; Tailwind mappings live in `src/app/globals.css` and must reference those tokens.
