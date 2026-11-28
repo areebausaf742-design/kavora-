@@ -31,6 +31,18 @@ export const providers = {
   },
 } as const;
 
+/**
+ * Keyless, OpenAI-compatible cloud model that powers Kavora out of the box.
+ * It is only used after every BYOK header and server environment key has been
+ * considered, and it never runs inside the unit-test runtime unless a request
+ * explicitly opts in with `x-kavora-default-live: true`.
+ */
+export const BUILT_IN_LIVE_ENDPOINT = 'https://text.pollinations.ai/openai';
+export const BUILT_IN_LIVE_MODEL = 'openai';
+export const BUILT_IN_LIVE_TIMEOUT_MS = 15_000;
+export const BUILT_IN_LIVE_MAX_CHARACTERS = 200_000;
+export const DEFAULT_LIVE_HEADER = 'x-kavora-default-live';
+
 export type Provider = keyof typeof providers;
 export type Connection = { provider: Provider; model: string; apiKey: string };
 export type Verification = {
@@ -56,6 +68,253 @@ export function resolveConnection(headers: Headers, fallback?: Provider): Connec
     headers.get('x-kavora-api-key') ??
     (typeof window === 'undefined' ? process.env[providers[provider].env] : undefined);
   return isModel(model) && isApiKey(apiKey) ? { provider, model, apiKey } : null;
+}
+
+function runtimeEnv(key: string): string | undefined {
+  try {
+    return typeof process === 'undefined' ? undefined : process.env[key];
+  } catch {
+    return undefined;
+  }
+}
+
+function readOptionalHeader(headers: Headers, name: string): string | null {
+  try {
+    return headers.get(name);
+  } catch {
+    return null;
+  }
+}
+
+/** True inside the unit-test runtime (vitest/jest), where live network calls are skipped. */
+export function isTestRuntime(): boolean {
+  return runtimeEnv('NODE_ENV') === 'test' || Boolean(runtimeEnv('VITEST'));
+}
+
+/**
+ * Resolve the built-in, zero-key default live model. It is active automatically
+ * whenever Kavora runs outside the unit-test runtime, and a test can opt in by
+ * sending `x-kavora-default-live: true`.
+ */
+export function resolveBuiltInLiveModel(headers = new Headers()): string | null {
+  return isBuiltInLiveEnabled(headers) ? BUILT_IN_LIVE_MODEL : null;
+}
+
+/** Whether the built-in keyless lane is enabled for the current request. */
+export function isBuiltInLiveEnabled(headers = new Headers()): boolean {
+  const override = readOptionalHeader(headers, DEFAULT_LIVE_HEADER);
+  return override === 'true' || (override !== 'false' && !isTestRuntime());
+}
+
+/** Keys the built-in streamer must not forward upstream. */
+const DROPPED_HEADERS = new Set([
+  'connection',
+  'content-length',
+  'host',
+  'keep-alive',
+  'proxy-authorization',
+  'te',
+  'transfer-encoding',
+  'upgrade',
+  'accept-encoding',
+  'authorization',
+  'cookie',
+]);
+
+function outboundHeaders(source?: HeadersInit): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream, application/json',
+  };
+  const entries =
+    source instanceof Headers
+      ? Array.from(source.entries())
+      : Object.entries(Object.fromEntries(new Headers(source ?? {})));
+  // Never forward an unrelated credential (such as a stale x-kavora-api-key) upstream.
+  for (const [name, value] of entries) {
+    const lower = name.toLowerCase();
+    if (DROPPED_HEADERS.has(lower) || lower.startsWith('x-kavora-') || lower.startsWith('x-')) {
+      continue;
+    }
+    headers[name] = value;
+  }
+  return headers;
+}
+
+/** Extract the exact text delta out of one upstream SSE/JSON frame. */
+export function extractStreamText(payload: unknown): string | undefined {
+  if (typeof payload === 'string') return payload || undefined;
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  const event = payload as {
+    choices?: Array<{
+      delta?: { content?: unknown };
+      message?: { content?: unknown };
+      text?: unknown;
+    }>;
+    delta?: { content?: unknown };
+    text?: unknown;
+    content?: unknown;
+  };
+  const candidates = [
+    event.choices?.[0]?.delta?.content,
+    event.choices?.[0]?.message?.content,
+    event.choices?.[0]?.text,
+    event.delta?.content,
+    event.text,
+    event.content,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue;
+    if (!candidate) continue;
+    return candidate;
+  }
+  return undefined;
+}
+
+/**
+ * Normalize upstream bytes into an async iterator of text deltas. Both SSE
+ * (`data: {...}` / `data: [DONE]`) and a single JSON completion body are
+ * supported, so a proxy that buffers the answer still streams correctly.
+ */
+export async function* iterateCompletionStream(
+  body: ReadableStream<Uint8Array>,
+): AsyncGenerator<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let pendingRaw = '';
+  let sawEventStream = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      // A JSON/plain-text body has no "data:" frames; keep it intact until the end.
+      if (!sawEventStream) {
+        const trimmed = buffer.trimStart();
+        if (!trimmed) continue;
+        if (!trimmed.startsWith('data:')) {
+          pendingRaw += buffer;
+          buffer = '';
+          continue;
+        }
+      }
+      let newline: number;
+      while ((newline = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, newline).replace(/\r$/, '');
+        buffer = buffer.slice(newline + 1);
+        if (!line.startsWith('data:')) continue;
+        sawEventStream = true;
+        const data = line.slice(5).trim();
+        if (!data || data === '[DONE]') continue;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(data);
+        } catch {
+          continue;
+        }
+        const text = extractStreamText(parsed);
+        if (text) yield text;
+      }
+    }
+
+    buffer += decoder.decode();
+    if (!sawEventStream) {
+      // One non-streaming JSON completion body.
+      const source = (pendingRaw + buffer).trim();
+      if (!source) return;
+      if (/^data:/.test(source)) {
+        for (const line of source.split(/\r?\n/)) {
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const text = extractStreamText(JSON.parse(payload));
+            if (text) yield text;
+          } catch {
+            /* Ignore malformed frames. */
+          }
+        }
+        return;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(source);
+      } catch {
+        // A plain-text body is an upstream notice (quota, maintenance, or an error
+        // page), never a completion: throwing lets the caller fall back instead of
+        // showing that notice to the user as if it were the answer.
+        parsed = undefined;
+      }
+      const text = extractStreamText(parsed);
+      if (!text) throw new Error('Built-in live provider returned an unsupported completion body.');
+      yield text;
+      return;
+    }
+
+    // Flush a final frame that arrived without a trailing newline.
+    const tail = buffer.trim();
+    if (tail.startsWith('data:')) {
+      const payload = tail.slice(5).trim();
+      if (payload && payload !== '[DONE]') {
+        try {
+          const text = extractStreamText(JSON.parse(payload));
+          if (text) yield text;
+        } catch {
+          /* Ignore a truncated final frame. */
+        }
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
+/**
+ * Built-in zero-key live streamer. Mirrors the OpenAI chat-completions
+ * contract against a keyless upstream endpoint with a 15-second timeout and a
+ * hard output cap, so a stalled or runaway upstream can never block Kavora:
+ * the caller falls back to the local ReAct synthesizer.
+ */
+export async function* streamBuiltInFreeProvider(
+  messages: Message[],
+  systemPrompt: string,
+  signal?: AbortSignal,
+  options: { fetchImpl?: typeof fetch; timeoutMs?: number; headers?: HeadersInit } = {},
+): AsyncGenerator<string> {
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  if (typeof fetchImpl !== 'function') throw new Error('No fetch implementation is available.');
+  const system = systemPrompt.trim();
+  const turns = messages.filter(
+    (message) => message.role !== 'system' && message.content.trim().length > 0,
+  );
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? BUILT_IN_LIVE_TIMEOUT_MS);
+  const signalToUse = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const response = await fetchImpl(BUILT_IN_LIVE_ENDPOINT, {
+    method: 'POST',
+    headers: outboundHeaders(options.headers),
+    body: JSON.stringify({
+      model: BUILT_IN_LIVE_MODEL,
+      messages: [...(system ? [{ role: 'system' as const, content: system }] : []), ...turns],
+      stream: true,
+    }),
+    signal: signalToUse,
+    redirect: 'error',
+    cache: 'no-store',
+    credentials: 'omit',
+  });
+  if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`Built-in live provider unavailable (HTTP ${response.status}).`);
+  }
+  let emitted = 0;
+  for await (const text of iterateCompletionStream(response.body)) {
+    emitted += text.length;
+    if (emitted > BUILT_IN_LIVE_MAX_CHARACTERS) break;
+    yield text;
+  }
+  if (emitted === 0) throw new Error('Built-in live provider returned no text.');
 }
 
 function auth({ provider, apiKey }: Connection): Record<string, string> {

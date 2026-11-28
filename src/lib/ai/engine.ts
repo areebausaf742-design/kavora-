@@ -1,7 +1,9 @@
 import { KAVORA_SYSTEM_PROMPT } from '@/config/persona';
 import {
   isApiKey,
+  isBuiltInLiveEnabled,
   providers,
+  streamBuiltInFreeProvider,
   streamProvider,
   type Connection,
   type Provider,
@@ -29,6 +31,11 @@ export interface ChatEngineOptions {
   signal?: AbortSignal;
   now?: () => number;
   fetchImpl?: typeof fetch;
+  /**
+   * Inbound request headers. Used only to read the `x-kavora-default-live`
+   * opt-in so tests can exercise the built-in live lane explicitly.
+   */
+  headers?: Headers;
 }
 
 export interface PlannedToolCall {
@@ -74,8 +81,22 @@ function connectionFor(
   }
 }
 
+/**
+ * True when the built-in, keyless default live provider should be attempted
+ * for this turn. It runs automatically outside the unit-test runtime, and a
+ * test must opt in through the `x-kavora-default-live: true` header.
+ */
+export function isDefaultLiveEnabled(headers?: Headers): boolean {
+  return isBuiltInLiveEnabled(headers ?? new Headers());
+}
+
+/**
+ * Engine mode advertised by `/api/health` and the workspace badge.
+ * `live` means a real model will answer: a BYOK/server key or the built-in
+ * keyless default lane.
+ */
 export function getEngineMode(): EngineMode {
-  return connectionFor('kavora') ? 'live' : 'synthesizer';
+  return connectionFor('kavora') || isDefaultLiveEnabled() ? 'live' : 'synthesizer';
 }
 
 function systemPromptFor(request: ValidatedChatRequest, toolGrounding?: string): string {
@@ -585,7 +606,8 @@ export function planReActToolCalls(
 
   // In live BYOK/env provider mode, keep upstream LLM turns clean unless explicit computation/code tools matched,
   // and never invoke outbound public intelligence fetches that would compete with upstream fetch streams.
-  if (options.isLiveProvider) {
+  // The built-in default live lane opts into tool grounding, so it still plans knowledge and research lookups.
+  if (options.isLiveProvider && !options.allowLiveIntelligence) {
     return planned;
   }
 
@@ -1084,17 +1106,27 @@ export function createChatStream(
         ].join('\n');
         let finalText = '';
         let mode: EngineMode = 'synthesizer';
+        let liveReAct: ReActLoopResult | undefined;
 
         try {
           const credentials = connectionFor(request.modelId, request.providerConfig);
-          if (credentials) {
-            mode = 'live';
-            emit({ type: 'reasoning', step: 'Preparing the request for the selected live model.' });
+          const builtInLive = !credentials && isDefaultLiveEnabled(options.headers);
 
-            const liveReAct = await runReActLoop(request, {
+          if (credentials || builtInLive) {
+            mode = 'live';
+            emit({
+              type: 'reasoning',
+              step: credentials
+                ? 'Preparing the request for the selected live model.'
+                : 'Connecting to Kavora’s built-in live model.',
+            });
+
+            // Kavora's ReAct tool loop always runs before the model answers, so live
+            // replies are grounded in verified math, code, and research observations.
+            liveReAct = await runReActLoop(request, {
               signal: abortController.signal,
               isLiveProvider: true,
-              allowLiveIntelligence: false,
+              allowLiveIntelligence: builtInLive,
               fetchImpl: options.fetchImpl,
               onReasoningStep: (step) => emit({ type: 'reasoning', step }),
             });
@@ -1103,16 +1135,21 @@ export function createChatStream(
               request,
               liveReAct.groundingBlock || undefined,
             );
+            const providerMessages = [
+              { role: 'system' as const, content: groundedSystemPrompt },
+              ...toProviderMessages(request.messages),
+            ];
 
             try {
-              for await (const content of streamProvider(
-                credentials,
-                [
-                  { role: 'system', content: groundedSystemPrompt },
-                  ...toProviderMessages(request.messages),
-                ],
-                abortController.signal,
-              )) {
+              const chunks = credentials
+                ? streamProvider(credentials, providerMessages, abortController.signal)
+                : streamBuiltInFreeProvider(
+                    providerMessages,
+                    groundedSystemPrompt,
+                    abortController.signal,
+                    { fetchImpl: options.fetchImpl },
+                  );
+              for await (const content of chunks) {
                 finalText += content;
                 emit({ type: 'delta', content });
               }
@@ -1131,7 +1168,9 @@ export function createChatStream(
                 mode = 'synthesizer';
                 emit({
                   type: 'reasoning',
-                  step: 'The live provider could not complete the request; switching to the local synthesizer.',
+                  step: builtInLive
+                    ? 'The built-in live model is unreachable; switching to the local ReAct engine.'
+                    : 'The live provider could not complete the request; switching to the local synthesizer.',
                 });
               } else {
                 const interruptionNote =
@@ -1143,13 +1182,21 @@ export function createChatStream(
           }
 
           if (mode === 'synthesizer' && !finalText) {
-            const reactResult = await runReActLoop(request, {
-              signal: abortController.signal,
-              isLiveProvider: false,
-              allowLiveIntelligence: !credentials,
-              fetchImpl: options.fetchImpl,
-              onReasoningStep: (step) => emit({ type: 'reasoning', step }),
-            });
+            // The built-in lane already ran the ReAct pass: synthesize straight from those
+            // verified observations instead of repeating tool work after a network failure.
+            const reactResult =
+              builtInLive && liveReAct && liveReAct.traces.length > 0
+                ? {
+                    ...liveReAct,
+                    synthesizedResponse: synthesizeFromToolTraces(request, liveReAct.traces),
+                  }
+                : await runReActLoop(request, {
+                    signal: abortController.signal,
+                    isLiveProvider: false,
+                    allowLiveIntelligence: !credentials,
+                    fetchImpl: options.fetchImpl,
+                    onReasoningStep: (step) => emit({ type: 'reasoning', step }),
+                  });
 
             if (abortController.signal.aborted) return;
 

@@ -1,4 +1,5 @@
-import { createChatStream } from '@/lib/ai/engine';
+import { createChatStream, isDefaultLiveEnabled } from '@/lib/ai/engine';
+import { resolveBuiltInLiveModel } from '@/lib/ai/provider-client';
 import { checkRateLimit } from '@/lib/ai/rate-limit';
 import { validateChatRequest } from '@/lib/ai/validation';
 import type { ValidationIssue } from '@/lib/ai/types';
@@ -74,9 +75,21 @@ export async function POST(request: Request): Promise<Response> {
   headers.set('Content-Type', 'text/event-stream; charset=utf-8');
   headers.set('Cache-Control', 'no-store, no-transform');
   headers.set('X-Accel-Buffering', 'no');
+  // Advertise the keyless default lane so clients can show it without a probe.
+  headers.set(
+    'X-Kavora-Default-Live',
+    isDefaultLiveEnabled(request.headers)
+      ? (resolveBuiltInLiveModel(request.headers) ?? '1')
+      : 'off',
+  );
 
-  return new Response(createChatStream(validation.data, { signal: request.signal }), {
-    status: 200,
-    headers,
-  });
+  // Resolution order per turn: BYOK headers/body -> server env keys ->
+  // built-in keyless live model -> local ReAct synthesizer fallback.
+  return new Response(
+    createChatStream(validation.data, { signal: request.signal, headers: request.headers }),
+    {
+      status: 200,
+      headers,
+    },
+  );
 }
