@@ -7,25 +7,24 @@ import {
   resetLiveToolRateLimiter,
 } from '@/server/live/rate-limits';
 
-const BRAVE_ENDPOINT = 'https://api.search.brave.com/res/v1/web/search';
-const BRAVE_KEY = 'brave-agent5-key';
+const TAVILY_ENDPOINT = 'https://api.tavily.com/search';
+const TAVILY_KEY = 'tvly-agent5-key';
 const TOKEN = 'auth_tokens/agent5-round-trip';
 
-const BRAVE_RESULTS = {
-  web: {
-    results: [
-      {
-        title: 'Solar cycle 25 peaks',
-        url: 'https://www.nasa.gov/solar-cycle-25',
-        description: 'Sunspot activity reached its predicted maximum in 2025.',
-      },
-      {
-        title: 'NOAA space weather outlook',
-        url: 'https://www.swpc.noaa.gov/outlook',
-        description: 'Monthly outlook for geomagnetic activity.',
-      },
-    ],
-  },
+const TAVILY_RESULTS = {
+  query: 'solar cycle 25',
+  results: [
+    {
+      title: 'Solar cycle 25 peaks',
+      url: 'https://www.nasa.gov/solar-cycle-25',
+      content: 'Sunspot activity reached its predicted maximum in 2025.',
+    },
+    {
+      title: 'NOAA space weather outlook',
+      url: 'https://www.swpc.noaa.gov/outlook',
+      content: 'Monthly outlook for geomagnetic activity.',
+    },
+  ],
 };
 
 class FakeSocket implements LiveSocketLike {
@@ -75,7 +74,7 @@ function toolRequest(
 }
 
 /** Route `fetch` by URL so tests can assert exactly what each upstream saw. */
-function stubFetch(handlers: { brave?: () => Response } = {}): {
+function stubFetch(handlers: { tavily?: () => Response } = {}): {
   fetchMock: ReturnType<typeof vi.fn>;
   toolCalls: RequestInit[];
 } {
@@ -86,8 +85,8 @@ function stubFetch(handlers: { brave?: () => Response } = {}): {
       toolCalls.push(init ?? {});
       return liveToolPost(new Request('http://localhost/api/live-tool', init));
     }
-    if (url.startsWith(BRAVE_ENDPOINT)) {
-      return handlers.brave ? handlers.brave() : Response.json(BRAVE_RESULTS, { status: 200 });
+    if (url.startsWith(TAVILY_ENDPOINT)) {
+      return handlers.tavily ? handlers.tavily() : Response.json(TAVILY_RESULTS, { status: 200 });
     }
     throw new Error(`Unexpected fetch: ${url}`);
   });
@@ -111,7 +110,7 @@ async function settle(): Promise<void> {
 
 beforeEach(() => {
   resetLiveToolRateLimiter();
-  vi.stubEnv('BRAVE_SEARCH_API_KEY', BRAVE_KEY);
+  vi.stubEnv('TAVILY_SEARCH_API_KEY', TAVILY_KEY);
   silentAudio.start.mockClear();
   silentAudio.stop.mockClear();
 });
@@ -144,13 +143,13 @@ describe('POST /api/live-tool', () => {
     expect(payload.sources.length).toBeGreaterThan(0);
     expect(payload.summary).toContain(payload.sources[0]!.title);
 
-    const braveCall = fetchMock.mock.calls.find(([url]) => String(url).startsWith(BRAVE_ENDPOINT));
-    expect(braveCall).toBeTruthy();
-    expect(JSON.stringify((braveCall![1] as RequestInit).headers)).toContain(BRAVE_KEY);
+    const tavilyCall = fetchMock.mock.calls.find(([url]) => String(url).startsWith(TAVILY_ENDPOINT));
+    expect(tavilyCall).toBeTruthy();
+    expect(JSON.stringify((tavilyCall![1] as RequestInit).headers)).toContain(TAVILY_KEY);
   });
 
   it('returns a clean empty result when the search provider fails', async () => {
-    stubFetch({ brave: () => new Response('{"error":"provider exploded"}', { status: 500 }) });
+    stubFetch({ tavily: () => new Response('{"error":"provider exploded"}', { status: 500 }) });
 
     const response = await liveToolPost(
       toolRequest({ name: 'web_search', args: { query: 'anything' } }, { clientKey: 'fail' }),
@@ -271,7 +270,7 @@ describe('voice tool-call round trip', () => {
   });
 
   it('still answers the model with an empty result when the tool fails, and reports the failure', async () => {
-    stubFetch({ brave: () => new Response('{}', { status: 500 }) });
+    stubFetch({ tavily: () => new Response('{}', { status: 500 }) });
     const socket = new FakeSocket('wss://example.test/live');
     const failures: string[] = [];
 

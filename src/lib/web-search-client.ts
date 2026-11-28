@@ -51,7 +51,7 @@ const isWebSearchErrorCode = (value: unknown): value is WebSearchErrorCode =>
 
 /** Whether the user can retry a failed search. Invalid queries must be edited instead. */
 export function isRetryableSearchError(code: WebSearchErrorCode): boolean {
-  return code !== 'invalid_query';
+  return code !== 'invalid_query' && code !== 'quota_exhausted';
 }
 
 /** Sanitized copy for a failure code, used when the server message is missing. */
