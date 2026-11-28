@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AnalyticsDashboard } from '@/features/analytics/AnalyticsDashboard';
 import { buildTelemetryReport, workspaceSamples } from '@/lib/telemetry-analytics';
-import { STORAGE_KEY } from '@/lib/workspace-storage';
+import { DEFAULT_SETTINGS, STORAGE_KEY } from '@/lib/workspace-storage';
 import type { Message, Thread, WorkspaceSnapshot } from '@/types/workspace';
 
 const NOW = Date.UTC(2026, 10, 28, 12);
@@ -175,6 +175,7 @@ function savedWorkspace(): WorkspaceSnapshot {
     version: 1,
     activeId: 'small',
     modelId: 'pro',
+    settings: { ...DEFAULT_SETTINGS },
     threads: [
       thread('small', 'light', now - 1000, 'Copy edit'),
       thread('large', 'pro', now - 2 * DAY, 'Architecture review'),
