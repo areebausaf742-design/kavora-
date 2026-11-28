@@ -1,0 +1,60 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isSupabaseConfigured, supabaseSelect, supabaseUpsert } from '@/server/supabase/client';
+import { HybridRetriever } from '@/server/rag/hybrid-retriever';
+import { DEFAULT_MEMORIES, MEMORY_STORAGE_KEY, searchServerHybridRag, syncVaultToServerRag } from '@/features/memory/memory-store';
+
+const original = { ...process.env };
+afterEach(() => { process.env = { ...original }; vi.unstubAllGlobals(); localStorage.clear(); });
+
+describe('RAG memory integration', () => {
+  it('gracefully handles missing configuration and network failures', async () => {
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    expect(isSupabaseConfigured()).toBe(false);
+    expect(await supabaseUpsert('kavora_rag_documents', [{ id: 'a' }])).toBe(false);
+    expect(await supabaseSelect('kavora_threads')).toEqual([]);
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.test/';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
+    expect(isSupabaseConfigured()).toBe(true);
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    expect(await supabaseUpsert('kavora_threads', [{ id: 'a' }])).toBe(false);
+    expect(await supabaseSelect('kavora_threads')).toEqual([]);
+  });
+
+  it('uses authenticated PostgREST requests and sends indexed documents', async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.test/';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [{ id: 'a' }] });
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await supabaseUpsert('kavora_rag_documents', [{ id: 'a' }])).toBe(true);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://example.test/rest/v1/kavora_rag_documents');
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer service-key');
+    expect(await supabaseSelect('kavora_threads', 'select=id')).toEqual([{ id: 'a' }]);
+    const store = new HybridRetriever();
+    store.index([{ title: 'Note', content: 'knowledge', category: 'Architecture' }]);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    const rows = JSON.parse(fetchMock.mock.calls[2][1].body);
+    expect(rows[0]).toMatchObject({ title: 'Note', content: 'knowledge', tags: ['Architecture'] });
+    expect(rows[0].id).toBeTruthy();
+  });
+
+  it('syncs the vault and maps server hybrid scores', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ documentsIndexed: 1, chunksIndexed: 2 }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ chunks: [{ id: 'doc:0', title: 'Document', content: 'hello', rrfScore: 0.03, vectorScore: 0.7, bm25Score: 1.2 }] }) });
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await syncVaultToServerRag([DEFAULT_MEMORIES[0]])).toEqual({ indexedCount: 1, chunkCount: 2 });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).documents[0]).toMatchObject({ id: DEFAULT_MEMORIES[0].id, content: DEFAULT_MEMORIES[0].content });
+    expect(await searchServerHybridRag('hello', 3)).toEqual([{ chunkId: 'doc:0', title: 'Document', text: 'hello', fusedScore: 0.03, vectorScore: 0.7, bm25Score: 1.2, source: 'server' }]);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ query: 'hello', topK: 3, useMMR: true });
+  });
+
+  it('falls back to local keyword search when offline and surfaces sync failures', async () => {
+    localStorage.setItem(MEMORY_STORAGE_KEY, JSON.stringify([DEFAULT_MEMORIES[0]]));
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    const results = await searchServerHybridRag('design tokens');
+    expect(results[0]).toMatchObject({ chunkId: DEFAULT_MEMORIES[0].id, source: 'local', fusedScore: 0 });
+    await expect(syncVaultToServerRag([DEFAULT_MEMORIES[0]])).rejects.toThrow();
+    expect(await syncVaultToServerRag([])).toEqual({ indexedCount: 0, chunkCount: 0 });
+  });
+});
