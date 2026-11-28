@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isSupabaseConfigured, supabaseUpsert } from '../supabase/client';
 import { cosineSimilarity, embed, maximalMarginalRelevance, tokenize, VECTOR_DIMENSIONS } from './vector-math';
 
 export interface Document { id?: string; title: string; category?: string; content: string }
@@ -41,6 +42,8 @@ export function chunkText(text: string, maxTokens = 256, overlap = 32): string[]
   return chunks;
 }
 
+let persistenceQueue: Promise<boolean> = Promise.resolve(true);
+
 export class HybridRetriever {
   private entries = new Map<string, IndexedChunk>();
   private postings = new Map<string, Map<string, number>>();
@@ -66,6 +69,11 @@ export class HybridRetriever {
         }
         chunksAdded++;
       });
+    }
+    if (isSupabaseConfigured()) {
+      const rows = prepared.map(({ doc, id }) => ({ id, title: doc.title, content: doc.content, tags: doc.category ? [doc.category] : [], updated_at: new Date().toISOString() }));
+      // Serialize writes so a later re-index cannot be overwritten by an earlier request.
+      persistenceQueue = persistenceQueue.then(() => supabaseUpsert('kavora_rag_documents', rows)).catch(() => false);
     }
     return { documentsIndexed: documents.length, chunksIndexed: chunksAdded, vectorIndex: this.stats() };
   }

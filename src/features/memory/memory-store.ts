@@ -395,3 +395,37 @@ export function findMemory(
   if (!Array.isArray(items)) return undefined;
   return items.find((item) => item.id === id);
 }
+
+export type MemoryEntry = MemoryItem;
+export interface HybridSearchResult {
+  chunkId: string;
+  title?: string;
+  text: string;
+  fusedScore: number;
+  vectorScore: number;
+  bm25Score: number;
+  source?: "server" | "local";
+}
+
+/** Sends a snapshot, not a replacement: the API does not support server-side deletion. */
+export async function syncVaultToServerRag(entries: MemoryEntry[] = loadMemories()): Promise<{ indexedCount: number; chunkCount: number }> {
+  const documents = entries.filter((entry) => entry.title.trim() && entry.content.trim()).map(({ id, title, category, content }) => ({ id, title, category, content }));
+  if (!documents.length) return { indexedCount: 0, chunkCount: 0 };
+  const response = await fetch("/api/rag/index", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ documents }) });
+  if (!response.ok) throw new Error("Vault indexing failed");
+  const data = await response.json() as { documentsIndexed: number; chunksIndexed: number };
+  return { indexedCount: data.documentsIndexed, chunkCount: data.chunksIndexed };
+}
+
+export async function searchServerHybridRag(query: string, topK = 5): Promise<HybridSearchResult[]> {
+  if (!query.trim()) return [];
+  try {
+    const response = await fetch("/api/rag/query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, topK, useMMR: true }) });
+    if (!response.ok) throw new Error("Hybrid search unavailable");
+    const data = await response.json() as { chunks: { id: string; title?: string; content: string; rrfScore: number; vectorScore: number; bm25Score: number }[] };
+    if (!Array.isArray(data.chunks)) throw new Error("Invalid search response");
+    return data.chunks.map((chunk) => ({ chunkId: chunk.id, title: chunk.title, text: chunk.content, fusedScore: chunk.rrfScore, vectorScore: chunk.vectorScore, bm25Score: chunk.bm25Score, source: "server" }));
+  } catch {
+    return filterMemories(loadMemories(), { query }).slice(0, topK).map((entry) => ({ chunkId: entry.id, title: entry.title, text: entry.content, fusedScore: 0, vectorScore: 0, bm25Score: 0, source: "local" }));
+  }
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Pin, Plus, RotateCcw, Trash2 } from "lucide-react";
 
@@ -28,6 +28,9 @@ import {
   removeMemory,
   resetMemories,
   saveMemories,
+  syncVaultToServerRag,
+  searchServerHybridRag,
+  type HybridSearchResult,
   togglePinned,
   type MemoryCategory,
   type MemoryItem,
@@ -41,6 +44,9 @@ export function MemoryVault() {
   const [memories, setMemories] = useState<MemoryItem[]>(() => loadMemories());
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("All");
   const [searchQuery, setSearchQuery] = useState("");
+  const [hybridMode, setHybridMode] = useState(false);
+  const [hybridResults, setHybridResults] = useState<HybridSearchResult[]>([]);
+  const syncQueue = useRef<Promise<unknown>>(Promise.resolve());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [retrievalQuery, setRetrievalQuery] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -50,7 +56,18 @@ export function MemoryVault() {
 
   useEffect(() => {
     saveMemories(memories);
+    syncQueue.current = syncQueue.current.catch(() => {}).then(() => syncVaultToServerRag(memories));
+    void syncQueue.current.catch(() => {});
   }, [memories]);
+
+  useEffect(() => {
+    if (!hybridMode || !searchQuery.trim()) return;
+    let active = true;
+    void syncQueue.current.catch(() => {}).then(() => searchServerHybridRag(searchQuery, 100)).then((results) => {
+      if (active) setHybridResults(results);
+    });
+    return () => { active = false; };
+  }, [hybridMode, searchQuery, memories]);
 
   const pinnedTotal = getPinnedTokenTotal(memories);
   const pinnedCount = memories.filter((item) => item.pinned).length;
@@ -227,6 +244,26 @@ export function MemoryVault() {
             />
           </div>
 
+          <Button variant={hybridMode ? "primary" : "outline"} size="sm" aria-pressed={hybridMode} onClick={() => setHybridMode((value) => !value)}>
+            Hybrid RAG Search (BM25 + Vector)
+          </Button>
+          {hybridMode && searchQuery.trim() ? (
+            <div aria-label="Hybrid search results" className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-border bg-elevated p-4">
+              {hybridResults.filter((result) => memories.some((entry) =>
+                (result.chunkId === entry.id || result.chunkId.startsWith(`${entry.id}:`)) && entry.content.includes(result.text) &&
+                (categoryFilter === "All" || entry.category === categoryFilter)
+              )).slice(0, 5).map((result) => (
+                <article key={result.chunkId} className="rounded-[var(--radius-sm)] border border-border bg-surface p-3">
+                  <h3 className="text-sm font-medium">{result.title}</h3>
+                  {result.source === "local" ? <p className="text-xs text-muted-foreground">Local keyword fallback; relevance scores unavailable</p> : (
+                    <p className="tabular-nums text-xs text-muted-foreground">BM25 {result.bm25Score.toFixed(3)} · Vector {result.vectorScore.toFixed(3)} · RRF {result.fusedScore.toFixed(3)}</p>
+                  )}
+                  <p className="whitespace-pre-wrap text-sm text-muted-foreground">{result.text}</p>
+                </article>
+              ))}
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap items-center gap-2">
             <Button onClick={() => setDialogOpen(true)}>
               <Plus aria-hidden="true" />
@@ -256,21 +293,15 @@ export function MemoryVault() {
                   />
                 </div>
                 <div className="flex flex-col gap-2">
-                  <Label htmlFor="new-memory-category">Category</Label>
-                  <select
-                    id="new-memory-category"
-                    value={newCategory}
-                    onChange={(event) =>
-                      setNewCategory(event.target.value as MemoryCategory)
-                    }
-                    className="h-9 w-full rounded-[var(--radius-lg)] border border-border bg-background px-2 text-sm"
-                  >
+                  <span id="new-memory-category-label" className="text-sm font-medium">Category</span>
+                  <div role="radiogroup" aria-labelledby="new-memory-category-label" className="flex flex-wrap gap-2">
                     {MEMORY_CATEGORIES.map((category) => (
-                      <option key={category} value={category}>
+                      <Button key={category} type="button" role="radio" aria-checked={newCategory === category}
+                        variant={newCategory === category ? "primary" : "outline"} size="sm" onClick={() => setNewCategory(category)}>
                         {category}
-                      </option>
+                      </Button>
                     ))}
-                  </select>
+                  </div>
                 </div>
                 <div className="flex flex-col gap-2">
                   <Label htmlFor="new-memory-content">Content (Markdown)</Label>
