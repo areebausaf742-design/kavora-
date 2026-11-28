@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { embed, normalize, cosineSimilarity, maximalMarginalRelevance } from '@/server/rag/vector-math';
 import { chunkText, countTokens, HybridRetriever } from '@/server/rag/hybrid-retriever';
 import { POST as index } from '@/app/api/rag/index/route';
 import { POST as query } from '@/app/api/rag/query/route';
 
 const post = (body: unknown) => new Request('http://localhost/api/rag', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+
+beforeAll(() => vi.stubEnv('KAVORA_MEMORY_SERVER_SYNC', 'on'));
+afterAll(() => vi.unstubAllEnvs());
 
 describe('hybrid RAG engine', () => {
   it('normalizes deterministic 128-dimensional vectors and handles zero vectors', () => {
