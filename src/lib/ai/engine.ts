@@ -514,6 +514,11 @@ function extractAnalyzeCodeInput(prompt: string): AnalyzeCodeStructureInput | un
   return undefined;
 }
 
+const GREETING_PATTERN =
+  /^(hi+|hello+|hey+|yo+|sup|good\s+(morning|afternoon|evening)|thanks|thank\s+you|how\s+are\s+you|what\s+can\s+you\s+do|who\s+are\s+you|help)[\s!?.]*$/i;
+const KAVORA_GREETING =
+  "Hey! I'm Kavora. How can I help you today? We can research a topic, write or audit code, model system performance, or design an architecture together.";
+
 export function planReActToolCalls(
   request: ValidatedChatRequest,
   options: { isLiveProvider: boolean; allowLiveIntelligence: boolean },
@@ -521,8 +526,9 @@ export function planReActToolCalls(
   const prompt = getLatestUserPrompt(request.messages);
   const trimmed = prompt.trim();
 
-  // Fast exit for greetings and pure conversation recaps.
+  // Fast exit for greetings and pure conversation recaps (no live lookups for pleasantries).
   if (
+    GREETING_PATTERN.test(trimmed) ||
     /^(?:hi|hello|hey)(?: kavora)?[.!?]*$/i.test(trimmed) ||
     /^\s*(?:please\s+)?(?:summarize|summarise|recap)\b/i.test(trimmed)
   ) {
@@ -1019,8 +1025,7 @@ function synthesizeLocally(request: ValidatedChatRequest): {
       `## ${subject}\n\n${explanation}`,
       'Connecting the topic to its mechanism and trade-offs.',
     );
-  if (/^(?:hi|hello|hey)(?: kavora)?[.!?]*$/i.test(prompt.trim()))
-    return result('Hi! What are you working on?');
+  if (GREETING_PATTERN.test(prompt.trim())) return result(KAVORA_GREETING);
   if (wantsCode)
     return result(
       `I don’t have a reliable offline implementation for ${focus}. What is one example input and the expected output? A connected model can generate code for requests outside the offline engine’s supported algorithms.`,

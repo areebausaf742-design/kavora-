@@ -113,19 +113,33 @@ export function Sidebar({
     }
   };
 
-  const studios = [
-    { label: 'Research', href: '/research', icon: Globe, badge: 'LIVE' },
-    { label: 'Compare', href: '/compare', icon: Columns2, badge: 'ARENA' },
-    { label: 'Workflows', href: '/workflows', icon: Layers, badge: 'DAG' },
-    { label: 'Memory RAG', href: '/memory', icon: Brain, badge: 'RAG' },
-    { label: 'Artifacts', href: '/artifacts', icon: FileCode2, badge: 'BUILD' },
-    { label: 'Prompts', href: '/prompts', icon: Sparkles, badge: 'LAB' },
-    { label: 'Evals', href: '/evals', icon: ShieldCheck, badge: 'QA' },
-    { label: 'Analytics', href: '/analytics', icon: Activity, badge: 'LIVE' },
-    { label: 'Providers', href: '/providers', icon: Plug, badge: 'BYOK' },
-    { label: 'Workspace', href: '/', icon: MessageSquare, badge: 'HOME' },
-    { label: 'Design System', href: '/design', icon: Palette, badge: 'UI' },
+  const primaryStudios = [
+    { label: 'Deep Research', href: '/research', icon: Globe },
+    { label: 'Model Arena', href: '/compare', icon: Columns2 },
+    { label: 'Workflows', href: '/workflows', icon: Layers },
+    { label: 'Knowledge Vault', href: '/memory', icon: Brain },
+    { label: 'AI Providers', href: '/providers', icon: Plug },
   ];
+  const moreStudios = [
+    { label: 'Workspace', href: '/', icon: MessageSquare },
+    { label: 'Artifacts', href: '/artifacts', icon: FileCode2 },
+    { label: 'Prompt Lab', href: '/prompts', icon: Sparkles },
+    { label: 'Evaluations', href: '/evals', icon: ShieldCheck },
+    { label: 'Analytics', href: '/analytics', icon: Activity },
+    { label: 'Design System', href: '/design', icon: Palette },
+  ];
+  const studioLink = ({ label, href, icon: Icon }: (typeof primaryStudios)[number]) => (
+    <li key={href}>
+      <Link
+        href={href}
+        aria-label={KAVORA_STUDIOS.find((studio) => studio.href === href)?.label ?? label}
+        className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-xs text-text-muted no-underline transition-colors hover:bg-elevated hover:text-text"
+      >
+        <Icon aria-hidden="true" className="size-4 shrink-0 text-accent" />
+        <span className="min-w-0 truncate">{label}</span>
+      </Link>
+    </li>
+  );
 
   return (
     <nav className="sidebar" aria-label="Threads">
@@ -152,21 +166,13 @@ export function Sidebar({
       </Button>
       <section aria-label="Studios" className="px-3 py-3">
         <h2 className="group-label">Studios</h2>
-        <ul className="mt-2 grid grid-cols-2 gap-1">
-          {studios.map(({ label, href, icon: Icon, badge }) => (
-            <li key={href}>
-              <Link
-                href={href}
-                aria-label={KAVORA_STUDIOS.find((studio) => studio.href === href)?.label ?? label}
-                className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-surface px-2 py-2 text-xs text-text-muted no-underline transition-colors hover:bg-elevated hover:text-text"
-              >
-                <Icon aria-hidden="true" className="size-4 shrink-0 text-accent" />
-                <span className="min-w-0 flex-1 truncate">{label}</span>
-                <span className="rounded bg-elevated px-1 py-0.5 text-xs text-text-muted">{badge}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <ul className="mt-2 flex flex-col gap-0.5">{primaryStudios.map(studioLink)}</ul>
+        <details className="mt-1">
+          <summary className="cursor-pointer rounded-md px-2 py-1.5 text-xs text-text-muted hover:bg-elevated hover:text-text">
+            More studios
+          </summary>
+          <ul className="mt-1 flex flex-col gap-0.5">{moreStudios.map(studioLink)}</ul>
+        </details>
       </section>
       <ScrollArea>
         {threads.length === 0 && <p className="empty">No conversations yet</p>}
@@ -213,14 +219,14 @@ export function Sidebar({
         <ThemeToggle setTheme={setTheme} />
         <div className="grid grid-cols-2 gap-2">
           <Button
-            className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:bg-elevated hover:text-text"
+            className="flex items-center justify-between gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:bg-elevated hover:text-text"
             onClick={openSettings}
           >
             Settings
             <kbd className="ml-auto rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-xs text-text-muted">⌘,</kbd>
           </Button>
           <Button
-            className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:bg-elevated hover:text-text"
+            className="flex items-center justify-between gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:bg-elevated hover:text-text"
             onClick={openShortcuts}
           >
             Shortcuts
@@ -228,11 +234,14 @@ export function Sidebar({
           </Button>
         </div>
         <div className="flex items-center gap-2">
-          <Button className="quiet flex items-center gap-1.5" onClick={handleClearDemoThreads}>
+          <Button
+            className="quiet flex items-center gap-1.5 whitespace-nowrap"
+            onClick={handleClearDemoThreads}
+          >
             <Trash2 aria-hidden="true" className="size-3.5" />
             Clear demo threads
           </Button>
-          <Button className="quiet" onClick={reset}>
+          <Button className="quiet whitespace-nowrap" onClick={reset}>
             Reset demo threads
           </Button>
         </div>

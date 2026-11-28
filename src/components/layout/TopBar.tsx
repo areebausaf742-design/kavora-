@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { Check, ChevronDown, Download, PanelLeftOpen, Plus } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, Tooltip } from '@/components/ui';
 import type { ExportFormat } from '@/lib/session-io';
@@ -66,26 +65,6 @@ export function TopBar({
           ))}
         </DropdownMenu>
       </div>
-      <nav aria-label="Studio shortcuts" className="hidden md:flex items-center gap-1.5">
-        <span className="inline-flex items-center gap-2 rounded-full border border-border bg-surface px-2.5 py-1 text-xs text-text">
-          <span aria-hidden="true" className="size-2 rounded-full bg-accent" />
-          ReAct Tools + Hybrid RAG
-        </span>
-        {[
-          { label: 'BYOK Providers', href: '/providers' },
-          { label: 'Deep Research', href: '/research' },
-          { label: 'Model Arena', href: '/compare' },
-          { label: 'DAG Workflows', href: '/workflows' },
-        ].map((studio) => (
-          <Link
-            key={studio.href}
-            href={studio.href}
-            className="rounded-full border border-border bg-surface px-2.5 py-1 text-xs text-text-muted no-underline transition-colors hover:bg-elevated hover:text-text"
-          >
-            {studio.label}
-          </Link>
-        ))}
-      </nav>
       <div className="topbar-telemetry" aria-label="Context token telemetry">
         <span className="token-telemetry">{formatTelemetryLabel(contextTokens)}</span>
         {telemetry && (

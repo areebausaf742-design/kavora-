@@ -88,7 +88,6 @@ export function MessageTurn({
           K
         </span>
         <span>Kavora</span>
-        <span className="demo-label">LOCAL DEMO</span>
       </div>
       {message.thoughts && (
         <details className="thought-process">
