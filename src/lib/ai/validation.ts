@@ -1,11 +1,17 @@
+import { isApiKey, isModel, isProvider, type Provider } from '@/lib/ai/provider-client';
 import { DEFAULT_MODEL_ID, MODEL_ID_ALIASES, MODEL_PROFILES } from '@/config/persona';
 import { MODEL_IDS } from '@/lib/ai/types';
 import type { ChatMessage, ChatRequest, ModelId, ValidationIssue } from '@/lib/ai/types';
 
 export const MAX_MESSAGE_LENGTH = 32_000;
 
+export type ValidatedChatRequest = ChatRequest & {
+  systemInstructions?: string;
+  providerConfig?: { provider: Provider; apiKey?: string; upstreamModel?: string };
+};
+
 export type ChatValidationResult =
-  { success: true; data: ChatRequest } | { success: false; errors: ValidationIssue[] };
+  { success: true; data: ValidatedChatRequest } | { success: false; errors: ValidationIssue[] };
 
 const VALID_ROLES = ['system', 'user', 'assistant'] as const;
 
@@ -15,11 +21,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function normalizeModelId(value: string): ModelId | undefined {
   if (MODEL_IDS.includes(value as ModelId)) return value as ModelId;
-  return MODEL_ID_ALIASES[value];
+  return Object.hasOwn(MODEL_ID_ALIASES, value) ? MODEL_ID_ALIASES[value] : undefined;
 }
 
 /** Validate and normalize an untrusted POST /api/chat JSON payload. */
-export function validateChatRequest(payload: unknown): ChatValidationResult {
+export function validateChatRequest(
+  payload: unknown,
+  headers = new Headers(),
+): ChatValidationResult {
   const errors: ValidationIssue[] = [];
 
   if (!isRecord(payload)) {
@@ -144,6 +153,49 @@ export function validateChatRequest(payload: unknown): ChatValidationResult {
     }
   }
 
+  const instruction = payload.systemInstructions;
+  if (
+    instruction !== undefined &&
+    (typeof instruction !== 'string' || instruction.length > MAX_MESSAGE_LENGTH)
+  ) {
+    errors.push({
+      path: 'systemInstructions',
+      code: 'invalid_instructions',
+      message: `System instructions must be a string of at most ${MAX_MESSAGE_LENGTH} characters.`,
+    });
+  }
+
+  const config = payload.providerConfig;
+  const body = isRecord(config) ? config : undefined;
+  const headerProvider = headers.get('x-kavora-provider');
+  const headerKey = headers.get('x-kavora-api-key');
+  const headerModel = headers.get('x-kavora-model');
+  const invalid = (path: string, message: string) =>
+    errors.push({ path, code: 'invalid_provider_config', message });
+  if (config !== undefined && !body)
+    invalid('providerConfig', 'Provider configuration must be an object.');
+  if (body && !isProvider(body.provider))
+    invalid('providerConfig.provider', 'Select a supported provider.');
+  if (body?.apiKey !== undefined && !isApiKey(body.apiKey))
+    invalid('providerConfig.apiKey', 'Invalid API key format.');
+  if (body?.upstreamModel !== undefined && !isModel(body.upstreamModel))
+    invalid('providerConfig.upstreamModel', 'Invalid upstream model identifier.');
+  if (headerProvider !== null && !isProvider(headerProvider))
+    invalid('x-kavora-provider', 'Select a supported provider.');
+  if (headerKey !== null && !isApiKey(headerKey))
+    invalid('x-kavora-api-key', 'Invalid API key format.');
+  if (headerModel !== null && !isModel(headerModel))
+    invalid('x-kavora-model', 'Invalid upstream model identifier.');
+  if (headerProvider !== null && body && body.provider !== headerProvider) {
+    invalid('x-kavora-provider', 'Header and body providers must agree.');
+  }
+  const provider = headerProvider ?? body?.provider;
+  if ((headerKey !== null || headerModel !== null) && !isProvider(provider)) {
+    invalid('x-kavora-provider', 'A provider is required for a runtime key or model.');
+  }
+  const apiKey = headerKey ?? body?.apiKey;
+  const upstreamModel = headerModel ?? body?.upstreamModel;
+
   if (errors.length > 0) return { success: false, errors };
 
   return {
@@ -152,6 +204,14 @@ export function validateChatRequest(payload: unknown): ChatValidationResult {
       messages,
       modelId,
       extendedThinking,
+      systemInstructions: typeof instruction === 'string' ? instruction.trim() : undefined,
+      providerConfig: isProvider(provider)
+        ? {
+            provider,
+            apiKey: isApiKey(apiKey) ? apiKey : undefined,
+            upstreamModel: isModel(upstreamModel) ? upstreamModel : undefined,
+          }
+        : undefined,
     },
   };
 }

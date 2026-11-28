@@ -47,7 +47,7 @@ export async function POST(request: Request): Promise<Response> {
     ]);
   }
 
-  const validation = validateChatRequest(payload);
+  const validation = validateChatRequest(payload, request.headers);
   if (!validation.success) {
     return jsonError('Request validation failed.', validation.errors);
   }
@@ -72,7 +72,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   headers.set('Content-Type', 'text/event-stream; charset=utf-8');
-  headers.set('Cache-Control', 'no-cache, no-transform');
+  headers.set('Cache-Control', 'no-store, no-transform');
   headers.set('X-Accel-Buffering', 'no');
 
   return new Response(createChatStream(validation.data, { signal: request.signal }), {
