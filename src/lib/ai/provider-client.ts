@@ -39,7 +39,14 @@ export const providers = {
  */
 export const BUILT_IN_LIVE_ENDPOINT = 'https://text.pollinations.ai/openai';
 export const BUILT_IN_LIVE_MODEL = 'openai';
+/** Retained for compatibility; live streams now use a per-chunk idle watchdog instead. */
 export const BUILT_IN_LIVE_TIMEOUT_MS = 15_000;
+/** Per-chunk idle window: a live stream aborts only when no chunk arrives for this long. */
+export const STREAM_IDLE_TIMEOUT_MS = 15_000;
+/** Hard ceiling for one live stream attempt, measured from the moment fetch starts. */
+export const STREAM_TOTAL_CEILING_MS = 90_000;
+/** Upstream statuses that earn one automatic retry before the first token is emitted. */
+export const STREAM_RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503]);
 export const BUILT_IN_LIVE_MAX_CHARACTERS = 200_000;
 export const DEFAULT_LIVE_HEADER = 'x-kavora-default-live';
 
@@ -141,6 +148,107 @@ function outboundHeaders(source?: HeadersInit): Record<string, string> {
   return headers;
 }
 
+const STREAM_RETRY_DELAY_MS = 250;
+
+function setWatchdogTimer(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
+  const timer = setTimeout(fn, ms);
+  // Never keep a Node process alive just for the watchdog.
+  if (typeof timer === 'object' && timer !== null && 'unref' in timer) {
+    (timer as unknown as { unref: () => void }).unref();
+  }
+  return timer;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+type StreamWatchdog = {
+  /** AbortSignal wired into the upstream fetch and body reader. */
+  signal: AbortSignal;
+  /** Reset the idle countdown. Call every time an upstream chunk arrives. */
+  poke: () => void;
+  /** Clear both timers and detach the caller-signal listener. */
+  cancel: () => void;
+};
+
+/**
+ * Per-chunk idle watchdog for live streams. The upstream is aborted when no
+ * chunk arrives for `idleMs` (the countdown resets on every chunk) or when
+ * `totalMs` has elapsed since the stream was opened — never after a flat
+ * whole-stream timeout, so long live answers are no longer cut off mid-sentence.
+ */
+function createStreamWatchdog(
+  signal: AbortSignal | undefined,
+  idleMs: number,
+  totalMs: number,
+): StreamWatchdog {
+  const controller = new AbortController();
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let totalTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const clearTimers = () => {
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    if (totalTimer !== undefined) clearTimeout(totalTimer);
+    idleTimer = undefined;
+    totalTimer = undefined;
+  };
+  const abortWith = (message: string) => {
+    if (controller.signal.aborted) return;
+    controller.abort(new DOMException(message, 'TimeoutError'));
+    clearTimers();
+  };
+  const poke = () => {
+    if (controller.signal.aborted) return;
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    idleTimer = setWatchdogTimer(() => abortWith('Live stream went idle.'), idleMs);
+  };
+  const onCallerAbort = () => {
+    if (controller.signal.aborted) return;
+    controller.abort(signal?.reason);
+    clearTimers();
+  };
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort(signal.reason);
+    } else {
+      signal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+  }
+  totalTimer = setWatchdogTimer(
+    () => abortWith('Live stream reached its total time ceiling.'),
+    totalMs,
+  );
+  poke();
+  return {
+    signal: controller.signal,
+    poke,
+    cancel: () => {
+      clearTimers();
+      signal?.removeEventListener('abort', onCallerAbort);
+    },
+  };
+}
+
+/**
+ * Open an upstream response with one automatic retry on HTTP 429/502/503.
+ * The retry can only happen before the first token is emitted — once the
+ * response body starts streaming, mid-stream failures propagate to the caller.
+ */
+async function fetchUpstreamWithRetry(
+  fetchImpl: typeof fetch,
+  input: Parameters<typeof fetch>[0],
+  init: RequestInit,
+): Promise<Response> {
+  for (let attempt = 1; ; attempt++) {
+    const response = await fetchImpl(input, init);
+    if (response.ok || attempt >= 2 || !STREAM_RETRYABLE_STATUSES.has(response.status)) {
+      return response;
+    }
+    // The first attempt produced no tokens yet: give a transient upstream one more shot.
+    await response.body?.cancel().catch(() => undefined);
+    await sleep(STREAM_RETRY_DELAY_MS);
+  }
+}
+
 /** Extract the exact text delta out of one upstream SSE/JSON frame. */
 export function extractStreamText(payload: unknown): string | undefined {
   if (typeof payload === 'string') return payload || undefined;
@@ -175,9 +283,11 @@ export function extractStreamText(payload: unknown): string | undefined {
  * Normalize upstream bytes into an async iterator of text deltas. Both SSE
  * (`data: {...}` / `data: [DONE]`) and a single JSON completion body are
  * supported, so a proxy that buffers the answer still streams correctly.
+ * `onChunk` fires every time a raw upstream chunk arrives (used by the idle watchdog).
  */
 export async function* iterateCompletionStream(
   body: ReadableStream<Uint8Array>,
+  onChunk?: () => void,
 ): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -188,6 +298,7 @@ export async function* iterateCompletionStream(
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      onChunk?.();
       buffer += decoder.decode(value, { stream: true });
       // A JSON/plain-text body has no "data:" frames; keep it intact until the end.
       if (!sawEventStream) {
@@ -273,9 +384,11 @@ export async function* iterateCompletionStream(
 
 /**
  * Built-in zero-key live streamer. Mirrors the OpenAI chat-completions
- * contract against a keyless upstream endpoint with a 15-second timeout and a
+ * contract against a keyless upstream endpoint with a per-chunk idle watchdog
+ * (15s without a chunk aborts; a 90s ceiling caps the whole attempt) and a
  * hard output cap, so a stalled or runaway upstream can never block Kavora:
- * the caller falls back to the local ReAct synthesizer.
+ * the caller falls back to the local ReAct synthesizer. HTTP 429/502/503
+ * responses are retried once before the first token is emitted.
  */
 export async function* streamBuiltInFreeProvider(
   messages: Message[],
@@ -289,32 +402,40 @@ export async function* streamBuiltInFreeProvider(
   const turns = messages.filter(
     (message) => message.role !== 'system' && message.content.trim().length > 0,
   );
-  const timeout = AbortSignal.timeout(options.timeoutMs ?? BUILT_IN_LIVE_TIMEOUT_MS);
-  const signalToUse = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const response = await fetchImpl(BUILT_IN_LIVE_ENDPOINT, {
-    method: 'POST',
-    headers: outboundHeaders(options.headers),
-    body: JSON.stringify({
-      model: BUILT_IN_LIVE_MODEL,
-      messages: [...(system ? [{ role: 'system' as const, content: system }] : []), ...turns],
-      stream: true,
-    }),
-    signal: signalToUse,
-    redirect: 'error',
-    cache: 'no-store',
-    credentials: 'omit',
-  });
-  if (!response.ok || !response.body) {
-    await response.body?.cancel().catch(() => undefined);
-    throw new Error(`Built-in live provider unavailable (HTTP ${response.status}).`);
+  // `timeoutMs` overrides the per-chunk idle window (not the total ceiling).
+  const watchdog = createStreamWatchdog(
+    signal,
+    options.timeoutMs ?? STREAM_IDLE_TIMEOUT_MS,
+    STREAM_TOTAL_CEILING_MS,
+  );
+  try {
+    const response = await fetchUpstreamWithRetry(fetchImpl, BUILT_IN_LIVE_ENDPOINT, {
+      method: 'POST',
+      headers: outboundHeaders(options.headers),
+      body: JSON.stringify({
+        model: BUILT_IN_LIVE_MODEL,
+        messages: [...(system ? [{ role: 'system' as const, content: system }] : []), ...turns],
+        stream: true,
+      }),
+      signal: watchdog.signal,
+      redirect: 'error',
+      cache: 'no-store',
+      credentials: 'omit',
+    });
+    if (!response.ok || !response.body) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(`Built-in live provider unavailable (HTTP ${response.status}).`);
+    }
+    let emitted = 0;
+    for await (const text of iterateCompletionStream(response.body, watchdog.poke)) {
+      emitted += text.length;
+      if (emitted > BUILT_IN_LIVE_MAX_CHARACTERS) break;
+      yield text;
+    }
+    if (emitted === 0) throw new Error('Built-in live provider returned no text.');
+  } finally {
+    watchdog.cancel();
   }
-  let emitted = 0;
-  for await (const text of iterateCompletionStream(response.body)) {
-    emitted += text.length;
-    if (emitted > BUILT_IN_LIVE_MAX_CHARACTERS) break;
-    yield text;
-  }
-  if (emitted === 0) throw new Error('Built-in live provider returned no text.');
 }
 
 function auth({ provider, apiKey }: Connection): Record<string, string> {
@@ -406,55 +527,62 @@ export async function* streamProvider(
       ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
     };
   }
-  const timeout = AbortSignal.timeout(120000);
-  const response = await fetch(`${providers[provider].base}${path}`, {
-    method: 'POST',
-    headers: { ...auth(connection), 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    redirect: 'error',
-    cache: 'no-store',
-    credentials: 'omit',
-  });
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    throw new Error(`Provider stream unavailable (HTTP ${response.status}).`);
-  }
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = '';
-  let data: string[] = [];
+  // Per-chunk idle watchdog (15s without a chunk aborts; 90s ceiling overall),
+  // replacing the previous flat whole-stream timeout that cut long answers off.
+  const watchdog = createStreamWatchdog(signal, STREAM_IDLE_TIMEOUT_MS, STREAM_TOTAL_CEILING_MS);
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += value;
-      let newline: number;
-      while ((newline = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, newline).replace(/\r$/, '');
-        buffer = buffer.slice(newline + 1);
-        if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
-        if (line || !data.length) continue;
-        const payload = data.join('\n');
-        data = [];
-        if (payload === '[DONE]') return;
-        const event = JSON.parse(payload);
-        if (event.error || event.type === 'error')
-          throw new Error('Provider interrupted the stream.');
-        const text =
-          provider === 'gemini'
-            ? event.candidates?.[0]?.content?.parts
-                ?.map((part: { text?: string; thought?: boolean }) =>
-                  part.thought ? '' : (part.text ?? ''),
-                )
-                .join('')
-            : provider === 'anthropic'
-              ? event.delta?.text
-              : event.choices?.[0]?.delta?.content;
-        if (typeof text === 'string' && text) yield text;
+    const response = await fetchUpstreamWithRetry(fetch, `${providers[provider].base}${path}`, {
+      method: 'POST',
+      headers: { ...auth(connection), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: watchdog.signal,
+      redirect: 'error',
+      cache: 'no-store',
+      credentials: 'omit',
+    });
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      throw new Error(`Provider stream unavailable (HTTP ${response.status}).`);
+    }
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    let data: string[] = [];
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        watchdog.poke();
+        buffer += value;
+        let newline: number;
+        while ((newline = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, newline).replace(/\r$/, '');
+          buffer = buffer.slice(newline + 1);
+          if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+          if (line || !data.length) continue;
+          const payload = data.join('\n');
+          data = [];
+          if (payload === '[DONE]') return;
+          const event = JSON.parse(payload);
+          if (event.error || event.type === 'error')
+            throw new Error('Provider interrupted the stream.');
+          const text =
+            provider === 'gemini'
+              ? event.candidates?.[0]?.content?.parts
+                  ?.map((part: { text?: string; thought?: boolean }) =>
+                    part.thought ? '' : (part.text ?? ''),
+                  )
+                  .join('')
+              : provider === 'anthropic'
+                ? event.delta?.text
+                : event.choices?.[0]?.delta?.content;
+          if (typeof text === 'string' && text) yield text;
+        }
       }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
     }
   } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    watchdog.cancel();
   }
 }

@@ -446,6 +446,17 @@ input {
 .message-turn {
   margin-bottom: 0;
   min-width: 0;
+  animation: message-turn-in var(--chat-motion) var(--ease-standard);
+}
+@keyframes message-turn-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--s2));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 .user-turn {
   display: flex;
@@ -570,16 +581,72 @@ input {
 .editorial-prose strong {
   font-weight: 600;
 }
-.editorial-prose code {
+.editorial-prose :not(pre) > code {
   font-family: var(--font-code);
   font-size: var(--font-size-sm);
   background: var(--elevated);
   padding: var(--s1);
   border-radius: var(--radius-sm);
 }
+.editorial-prose pre {
+  background: var(--bg);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--s4);
+  margin: 0 0 var(--s4);
+  overflow-x: auto;
+  font-family: var(--font-code);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-body);
+}
+.editorial-prose pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+}
 .editorial-prose a {
   text-decoration: underline;
   text-underline-offset: var(--s1);
+}
+.editorial-prose blockquote {
+  margin: 0 0 var(--s4);
+  padding: var(--s1) 0 var(--s1) var(--s4);
+  border-left: calc(var(--hairline) * 2) solid var(--border);
+  color: var(--text-muted);
+}
+.editorial-prose blockquote p:last-child {
+  margin-bottom: 0;
+}
+.editorial-prose hr {
+  border: 0;
+  border-top: var(--hairline) solid var(--border);
+  margin: var(--s5) 0;
+}
+.kavora-table-wrap {
+  overflow-x: auto;
+  margin: 0 0 var(--s4);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-md);
+}
+.editorial-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+.editorial-prose th,
+.editorial-prose td {
+  padding: var(--s2) var(--s3);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: var(--hairline) solid var(--border);
+}
+.editorial-prose th {
+  background: var(--surface);
+  font-weight: 600;
+}
+.editorial-prose tr:last-child td {
+  border-bottom: 0;
 }
 .code-block {
   border: var(--hairline) solid var(--border);
@@ -1006,7 +1073,9 @@ button:disabled {
 @media (prefers-reduced-motion: reduce) {
   .workbench,
   .stream-cursor,
-  .response-actions {
+  .response-actions,
+  .message-turn,
+  .jump-to-latest {
     animation: none;
     transition: none;
   }
@@ -1437,4 +1506,79 @@ button:disabled {
     color: var(--text-muted);
     background: none;
   }
+}
+
+/* Artifact Workbench: Code/Preview tabs, live preview & download affordances */
+.workbench-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.workbench-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1);
+  background: var(--surface);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--pill-radius);
+}
+.workbench-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1) var(--s3);
+  border: 0;
+  border-radius: var(--pill-radius);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  transition: background var(--ease) var(--duration), color var(--ease) var(--duration);
+}
+.workbench-tab svg {
+  width: var(--s4);
+  height: var(--s4);
+}
+.workbench-tab:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--elevated);
+}
+.workbench-tab[aria-selected='true'] {
+  background: var(--elevated);
+  color: var(--text);
+}
+.workbench-tab:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.workbench-preview-prose {
+  height: 100%;
+  overflow: auto;
+  padding-top: var(--s2);
+}
+
+/* Conversation scroll: floating jump-to-latest pill */
+.jump-to-latest {
+  position: sticky;
+  bottom: var(--s4);
+  z-index: var(--z-sticky);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  width: max-content;
+  margin: 0 auto var(--s3);
+  padding: var(--s2) var(--s4);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--pill-radius);
+  background: var(--elevated);
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+  transition: opacity var(--ease) var(--duration);
+}
+.jump-to-latest svg {
+  width: var(--s4);
+  height: var(--s4);
 }

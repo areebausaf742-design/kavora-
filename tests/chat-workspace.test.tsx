@@ -40,12 +40,15 @@ describe('editorial conversation workspace', () => {
   });
   it('expands and collapses the illustrative Thought Process trace', () => {
     render(<WorkspaceShell />);
-    const summary = screen.getByText(/Thought for 1.2s/);
+    const summary = screen.getByText(/Thought process/);
     const details = summary.closest('details')!;
     expect(details.open).toBe(false);
+    expect(summary.textContent).toContain('3 steps');
     fireEvent.click(summary);
     expect(details.open).toBe(true);
-    expect(screen.getByText('Illustrative demo summary, not live model reasoning.')).toBeVisible();
+    expect(
+      screen.getByText('Separate discovery, delivery, and learning milestones.'),
+    ).toBeVisible();
     fireEvent.click(summary);
     expect(details.open).toBe(false);
   });

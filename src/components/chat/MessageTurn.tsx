@@ -1,11 +1,53 @@
 'use client';
-import { useState } from 'react';
-import Markdown from 'react-markdown';
-import { ChevronDown, Copy, GitBranch, Pencil, RotateCcw, PanelRightOpen } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import Markdown, { type Components } from 'react-markdown';
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  GitBranch,
+  Pencil,
+  RotateCcw,
+  PanelRightOpen,
+} from 'lucide-react';
 import { Button } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
 import type { Artifact, Message } from '@/types/workspace';
 import { CodeBlock, copyText } from './CodeBlock';
+
+const COPY_FEEDBACK_MS = 1600;
+
+/**
+ * Remove the fenced code block that duplicates the message artifact so the
+ * code is rendered exactly once — inside the CodeBlock card, not in the prose.
+ */
+function stripArtifactFence(content: string, artifact: Artifact): string {
+  const target = artifact.code.trim();
+  if (!target) return content;
+  return content.replace(/```[^\n]*\r?\n([\s\S]*?)```/g, (match, inner: string) =>
+    inner.trim() === target ? '' : match,
+  );
+}
+
+const markdownComponents: Components = {
+  table: (props) => {
+    const { node, ...rest } = props;
+    void node;
+    return (
+      <div className="kavora-table-wrap">
+        <table {...rest} />
+      </div>
+    );
+  },
+  a: (props) => {
+    const { node, ...rest } = props;
+    void node;
+    const href = typeof rest.href === 'string' ? rest.href : '';
+    const external = /^https?:\/\//i.test(href);
+    return external ? <a {...rest} target="_blank" rel="noopener noreferrer" /> : <a {...rest} />;
+  },
+};
+
 export function MessageTurn({
   message,
   busy,
@@ -21,6 +63,23 @@ export function MessageTurn({
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
+  const [copied, setCopied] = useState(false);
+  const copyResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyResetRef.current) clearTimeout(copyResetRef.current);
+    },
+    [],
+  );
+
+  const handleCopyResponse = async () => {
+    if (!(await copyText(message.content))) return;
+    setCopied(true);
+    if (copyResetRef.current) clearTimeout(copyResetRef.current);
+    copyResetRef.current = setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
+  };
+
   if (message.role === 'user')
     return (
       <article
@@ -77,6 +136,10 @@ export function MessageTurn({
         )}
       </article>
     );
+  const thinking = message.status === 'streaming' && message.content.trim().length === 0;
+  const markdown = message.artifact
+    ? stripArtifactFence(message.content, message.artifact)
+    : message.content;
   return (
     <article
       className="message-turn assistant-turn"
@@ -86,7 +149,7 @@ export function MessageTurn({
       <div className="response-byline">
         <span className="demo-label">Kavora AI</span>
       </div>
-      {message.status === 'streaming' && (
+      {thinking && (
         <div className="kavora-thinking-row">
           <span className="kavora-thinking-orb" aria-hidden="true" />
           <span className="kavora-thinking-shimmer font-medium tracking-tight">
@@ -94,13 +157,13 @@ export function MessageTurn({
           </span>
         </div>
       )}
-      {message.thoughts && (
+      {message.thoughts && message.thoughts.length > 0 && (
         <details className="thought-process">
           <summary>
-            Thought for 1.2s · {message.thoughts.length} steps <ChevronDown />
+            Thought process · {message.thoughts.length}{' '}
+            {message.thoughts.length === 1 ? 'step' : 'steps'} <ChevronDown />
           </summary>
           <div className="reasoning-trace">
-            <p className="trace-note">Illustrative demo summary, not live model reasoning.</p>
             <ol>
               {message.thoughts.map((step) => (
                 <li key={step}>{step}</li>
@@ -110,7 +173,7 @@ export function MessageTurn({
         </details>
       )}
       <div className="editorial-prose">
-        <Markdown>{message.content}</Markdown>
+        <Markdown components={markdownComponents}>{markdown}</Markdown>
         {message.status === 'streaming' && <span className="stream-cursor" aria-hidden="true" />}
       </div>
       {message.artifact && <CodeBlock artifact={message.artifact} onOpen={onOpen} />}
@@ -121,9 +184,9 @@ export function MessageTurn({
         <Button
           className="icon"
           aria-label="Copy response"
-          onClick={() => void copyText(message.content)}
+          onClick={() => void handleCopyResponse()}
         >
-          <Copy />
+          {copied ? <Check /> : <Copy />}
         </Button>
         <Button
           className="icon"
