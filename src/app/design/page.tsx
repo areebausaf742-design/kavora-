@@ -9,5 +9,9 @@ export const metadata: Metadata = {
 }
 
 export default function DesignPage() {
-  return <DesignReview />
+  return (
+    <div className="min-h-screen bg-background [&>main>header]:border-b [&>main>header]:border-border/70 [&>main>div]:gap-10 [&>main>div]:py-10 md:[&>main>div]:gap-12 md:[&>main>div]:py-14">
+      <DesignReview />
+    </div>
+  )
 }
