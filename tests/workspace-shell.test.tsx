@@ -1,0 +1,65 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
+
+beforeAll(() => {
+  window.matchMedia = vi
+    .fn()
+    .mockImplementation(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+  window.HTMLElement.prototype.scrollIntoView = vi.fn();
+  window.PointerEvent = MouseEvent as typeof PointerEvent;
+  window.HTMLElement.prototype.hasPointerCapture = () => false;
+  window.HTMLElement.prototype.setPointerCapture = vi.fn();
+  window.HTMLElement.prototype.releasePointerCapture = vi.fn();
+});
+function openMenu(label: string) {
+  fireEvent.pointerDown(screen.getByRole('button', { name: label }), { button: 0, ctrlKey: false });
+}
+describe('workspace shell', () => {
+  it('toggles the sidebar with its button and keyboard shortcut', () => {
+    render(<WorkspaceShell />);
+    fireEvent.click(screen.getByRole('button', { name: 'Close sidebar' }));
+    expect(
+      screen.getByRole('navigation', { name: 'Threads', hidden: true }).parentElement,
+    ).toHaveAttribute('aria-hidden', 'true');
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
+    expect(screen.getByRole('navigation', { name: 'Threads' }).parentElement).toHaveAttribute(
+      'aria-hidden',
+      'false',
+    );
+  });
+  it('switches models through the custom dropdown', async () => {
+    render(<WorkspaceShell />);
+    openMenu('Select model');
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Kavora Light/ }));
+    expect(screen.getByRole('button', { name: 'Select model' })).toHaveTextContent('Kavora Light');
+  });
+  it('searches threads and selects a result with the keyboard', async () => {
+    render(<WorkspaceShell />);
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    const search = await screen.findByRole('combobox');
+    fireEvent.change(search, { target: { value: 'mountains' } });
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Weekend in the mountains');
+  });
+  it('renames and deletes a thread', async () => {
+    render(<WorkspaceShell />);
+    openMenu('Options for Product launch roadmap');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const input = await screen.findByLabelText('Thread title');
+    fireEvent.change(input, { target: { value: 'A better roadmap' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('A better roadmap'),
+    );
+    openMenu('Options for A better roadmap');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    expect(screen.queryByRole('button', { name: 'A better roadmap' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Start a new thread');
+  });
+});
