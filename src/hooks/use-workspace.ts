@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SetStateAction } from 'react';
+import { createWorkspaceApiSync } from './workspace-api-sync';
 import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
 import {
   activeProviderConfig,
@@ -59,6 +60,8 @@ export interface WorkspaceError {
 
 export interface UseWorkspaceOptions {
   transport?: StreamTransport;
+  /** Enable database synchronization in unit tests (normally only enabled in the browser). */
+  sync?: boolean;
   /** Called when a live stream emits a generated artifact (opens the Workbench). */
   onArtifact?: (artifact: Artifact) => void;
   /** Called when a chat request is explicitly rejected (e.g. 429 rate limit or 400 validation). */
@@ -345,6 +348,26 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const job = useRef<{ threadId: string; messageId: string } | null>(null);
   const generationRef = useRef(0);
   const dirtyRef = useRef(false);
+  const syncEnabled = options.sync ?? !isUnitTestEnvironment();
+  const apiRef = useRef<ReturnType<typeof createWorkspaceApiSync> | null>(null);
+  const syncedRef = useRef(false);
+  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const syncPendingRef = useRef(false);
+  const queueSync = useCallback(() => {
+    if (!syncedRef.current || !apiRef.current || typeof fetch !== 'function') return;
+    if (syncPendingRef.current) return;
+    syncPendingRef.current = true;
+    syncQueueRef.current = syncQueueRef.current
+      .catch(() => {})
+      .then(async () => {
+        syncPendingRef.current = false;
+        try {
+          await apiRef.current?.sync(stateRef.current);
+        } catch {
+          /* keep local cache for retry */
+        }
+      });
+  }, []);
   const onArtifactRef = useRef(options.onArtifact);
   const onErrorRef = useRef(options.onError);
 
@@ -358,7 +381,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const cleanMode = providerState.cleanMode;
   const isLiveMode = Boolean(activeProvider) || telemetry?.mode === 'live';
   const modeLabel: 'LIVE AI' | 'Kavora AI' = isLiveMode ? 'LIVE AI' : 'Kavora AI';
-  const activeMessageCount = state.activeId ? (state.conversations[state.activeId]?.length ?? 0) : 0;
+  const activeMessageCount = state.activeId
+    ? (state.conversations[state.activeId]?.length ?? 0)
+    : 0;
 
   useEffect(() => {
     let disposed = false;
@@ -399,6 +424,22 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       if (disposed) return;
       hydrateFromStorage();
       setReady(true);
+      if (syncEnabled && typeof fetch === 'function') {
+        apiRef.current = createWorkspaceApiSync();
+        void apiRef.current
+          .hydrate(() => stateRef.current)
+          .then((merged) => {
+            if (disposed) return;
+            if (merged !== stateRef.current) setState(merged);
+            syncedRef.current = true;
+            queueSync();
+          })
+          .catch(() => {
+            // A 429/503 or network error never blocks the locally hydrated UI.
+            // Retry hydration on the next online event, rather than treating an
+            // unknown server state as empty and writing local rows over it.
+          });
+      }
     });
 
     const onStorage = (event: StorageEvent) => {
@@ -412,17 +453,32 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       hydrateFromStorage();
     };
 
+    const onOnline = () => {
+      if (!syncedRef.current && apiRef.current) {
+        void apiRef.current
+          .hydrate(() => stateRef.current)
+          .then((merged) => {
+            if (disposed) return;
+            if (merged !== stateRef.current) setState(merged);
+            syncedRef.current = true;
+            queueSync();
+          })
+          .catch(() => {});
+      } else queueSync();
+    };
+    window.addEventListener('online', onOnline);
     window.addEventListener('storage', onStorage);
     window.addEventListener(WORKSPACE_SYNC_EVENT, onWorkspaceSync);
     return () => {
       disposed = true;
+      window.removeEventListener('online', onOnline);
       window.removeEventListener('storage', onStorage);
       window.removeEventListener(WORKSPACE_SYNC_EVENT, onWorkspaceSync);
       generationRef.current += 1;
       if (timer.current) clearInterval(timer.current);
       abortRef.current?.abort();
     };
-  }, [setState]);
+  }, [setState, syncEnabled, queueSync]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -441,6 +497,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(stateRef.current));
         dirtyRef.current = false;
+        queueSync();
       } catch {
         setStorageError(true);
       }
@@ -454,7 +511,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       window.removeEventListener('pagehide', persistNow);
       document.removeEventListener('visibilitychange', onHidden);
     };
-  }, [ready]);
+  }, [ready, queueSync]);
 
   useEffect(() => {
     if (!ready) return;
@@ -463,12 +520,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(stateRef.current));
         dirtyRef.current = false;
+        queueSync();
       } catch {
         setStorageError(true);
       }
     }, 250);
     return () => clearTimeout(save);
-  }, [state, ready]);
+  }, [state, ready, queueSync]);
 
   const clearJob = useCallback(() => {
     job.current = null;
@@ -666,7 +724,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         clearIdleWatchdog();
         idleTimer = setTimeout(() => {
           if (!controller.signal.aborted) {
-            controller.abort(new DOMException('Stream timed out waiting for data.', 'TimeoutError'));
+            controller.abort(
+              new DOMException('Stream timed out waiting for data.', 'TimeoutError'),
+            );
           }
         }, CLIENT_STREAM_IDLE_TIMEOUT_MS);
       };
@@ -754,7 +814,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             modelId,
             extendedThinking: extended,
             ...(webSearch ? { webSearch: true } : {}),
-            ...(combinedSystemInstructions ? { systemInstructions: combinedSystemInstructions } : {}),
+            ...(combinedSystemInstructions
+              ? { systemInstructions: combinedSystemInstructions }
+              : {}),
             ...(providerConfig ? { providerConfig } : {}),
           }),
           signal: controller.signal,
