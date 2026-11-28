@@ -2,61 +2,96 @@
 
 import { memo } from 'react';
 import type { CSSProperties } from 'react';
+import {
+  Atom,
+  Compass,
+  Dna,
+  GitCompare,
+  Globe,
+  Image,
+  Orbit,
+  RotateCcw,
+  SlidersHorizontal,
+  Zap,
+} from 'lucide-react';
 
 /**
  * Kavora colorful composer toolbar.
  *
  * A vibrant, mobile-first strip of color-coded mode pills, a 1-click prompt
- * enhancer (with undo), and quick visual starter chips. The active mode also
+ * refiner (with undo), and quick visual starter chips. The active mode also
  * drives the chatbar glow via {@link getComposerGlow}.
+ *
+ * Craft notes: the interface uses crisp lucide-react vector icons only (no
+ * Unicode pictographs) and a restrained architectural palette — warm amber for
+ * Visual, emerald/teal for Web Search, cobalt blue for Deep Analysis,
+ * cyan/slate for Fast, and terracotta for Compare.
  */
 
 export type ComposerColorMode = 'chat' | 'visual' | 'web' | 'deep' | 'fast';
+
+/** Vector icon identifiers shared by the composer and the follow-up surfaces. */
+export type ComposerIconName =
+  | 'image'
+  | 'globe'
+  | 'compass'
+  | 'zap'
+  | 'refine'
+  | 'undo'
+  | 'orbit'
+  | 'atom'
+  | 'dna'
+  | 'compare';
 
 export interface QuickVisualStarter {
   id: string;
   label: string;
   prompt: string;
   mode: ComposerColorMode;
+  icon: ComposerIconName;
   chipClassName: string;
 }
 
 export const QUICK_VISUAL_STARTERS: readonly QuickVisualStarter[] = [
   {
     id: 'jupiter',
-    label: '🪐 What is Jupiter? (with photos)',
+    label: 'What is Jupiter? (with photos)',
     prompt:
       'What is Jupiter? Explain it with verified photos, key planetary facts in a table, atmosphere and moons breakdown, and easy-to-understand analogies.',
     mode: 'visual',
+    icon: 'orbit',
     chipClassName:
-      'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20',
+      'border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300',
   },
   {
     id: 'black-holes',
-    label: '🌌 How do Black Holes work?',
+    label: 'How do Black Holes work?',
     prompt:
       'How do Black Holes work? Explain with visuals, a step-by-step breakdown, and easy-to-understand analogies.',
     mode: 'visual',
+    icon: 'atom',
     chipClassName:
-      'border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20',
+      'border-blue-500/40 bg-blue-500/10 text-blue-700 hover:bg-blue-500/20 dark:text-blue-300',
   },
   {
     id: 'dna-crispr',
-    label: '🧬 Explain DNA & CRISPR visually',
+    label: 'Explain DNA & CRISPR visually',
     prompt:
       'Explain DNA and CRISPR visually with diagrams, a step-by-step breakdown, and easy-to-understand analogies.',
     mode: 'visual',
+    icon: 'dna',
     chipClassName:
-      'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20',
+      'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300',
   },
   {
     id: 'compare-models',
-    label: '⚡ Compare top AI models',
+    label: 'Compare top AI models',
     prompt:
       'Compare top AI models in detail with a side-by-side table, pros and cons, and a clear recommendation.',
     mode: 'deep',
+    icon: 'compare',
     chipClassName:
-      'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20',
+      'border-rose-500/40 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300',
   },
 ];
 
@@ -71,14 +106,14 @@ export const FAST_MODE_SUFFIX =
 /**
  * Upgrade a short draft into a rich, structured prompt.
  *
- * Pure and idempotent: enhancing an already-enhanced prompt returns it
- * unchanged, so the Enhance button can never double-enhance.
+ * Pure and idempotent: refining an already-refined prompt returns it unchanged,
+ * so the Refine button can never double-refine.
  */
 export function enhancePrompt(draft: string): string {
   const trimmed = typeof draft === 'string' ? draft.trim() : '';
   if (!trimmed) return draft;
 
-  // Already enhanced: leave it alone so Enhance is safe to click twice.
+  // Already refined: leave it alone so Refine is safe to click twice.
   if (trimmed.length > 120 && /in detail with/i.test(trimmed)) return trimmed;
 
   const withoutQuestion = trimmed.replace(/[?]+$/, '').trim();
@@ -119,7 +154,7 @@ export function enhancePrompt(draft: string): string {
 
 /**
  * Dynamic chatbar glow for the active mode.
- * Cyan = Chat, Emerald = Web Search, Amber = Visual, Violet = Deep/Verify, Sky = Fast.
+ * Cyan = Chat, Emerald = Web Search, Amber = Visual, Cobalt Blue = Deep, Sky = Fast.
  */
 export function getComposerGlow(mode: ComposerColorMode): CSSProperties {
   // Lengths use design tokens (var(--space-*)) so component sources stay free
@@ -140,8 +175,8 @@ export function getComposerGlow(mode: ComposerColorMode): CSSProperties {
       };
     case 'deep':
       return {
-        borderColor: 'rgba(167, 139, 250, 0.55)',
-        boxShadow: `${ring} rgba(167, 139, 250, 0.25), ${soft} rgba(167, 139, 250, 0.14)`,
+        borderColor: 'rgba(59, 130, 246, 0.55)',
+        boxShadow: `${ring} rgba(59, 130, 246, 0.25), ${soft} rgba(59, 130, 246, 0.14)`,
       };
     case 'fast':
       return {
@@ -157,9 +192,47 @@ export function getComposerGlow(mode: ComposerColorMode): CSSProperties {
   }
 }
 
+type LucideIcon = typeof Image;
+
+/** Vector-icon registry so icon names stay serialisable in the data layer. */
+export const COMPOSER_ICONS: Readonly<Record<ComposerIconName, LucideIcon>> = {
+  image: Image,
+  globe: Globe,
+  compass: Compass,
+  zap: Zap,
+  refine: SlidersHorizontal,
+  undo: RotateCcw,
+  orbit: Orbit,
+  atom: Atom,
+  dna: Dna,
+  compare: GitCompare,
+};
+
+/** 14-size icon glyph at a 1.75 stroke — crisp at every density. */
+const ICON_CLASSNAME = 'h-3.5 w-3.5';
+const STARTER_ICON_CLASSNAME = 'h-4 w-4';
+
+export function ComposerIcon({
+  name,
+  className,
+}: {
+  name: ComposerIconName;
+  className?: string;
+}) {
+  const Glyph = COMPOSER_ICONS[name];
+  return (
+    <Glyph
+      className={className ?? ICON_CLASSNAME}
+      strokeWidth={1.75}
+      aria-hidden="true"
+      focusable="false"
+    />
+  );
+}
+
 interface ModePillConfig {
   id: Exclude<ComposerColorMode, 'chat'>;
-  emoji: string;
+  icon: ComposerIconName;
   label: string;
   title: string;
   testId: string;
@@ -170,52 +243,59 @@ interface ModePillConfig {
 const MODE_PILLS: readonly ModePillConfig[] = [
   {
     id: 'visual',
-    emoji: '📸',
+    icon: 'image',
     label: 'Visual Explain',
     title: 'Visual Explain: rich illustrated answers with verified photos and diagrams',
     testId: 'mode-pill-visual',
     inactiveClassName:
-      'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20',
+      'border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300',
     activeClassName:
       'border-amber-500 bg-gradient-to-r from-amber-500 to-orange-500 text-white ring-2 ring-amber-400/70',
   },
   {
     id: 'web',
-    emoji: '🌐',
+    icon: 'globe',
     label: 'Live Web Search',
     title: 'Live Web Search: answer from current web sources with citations',
     testId: 'mode-pill-web',
     inactiveClassName:
-      'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20',
+      'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300',
     activeClassName:
       'border-emerald-500 bg-gradient-to-r from-emerald-500 to-teal-500 text-white ring-2 ring-emerald-400/70',
   },
   {
     id: 'deep',
-    emoji: '🧠',
-    label: 'Deep Reasoning',
-    title: 'Deep Reasoning: extended thinking with verification and step-by-step analysis',
+    icon: 'compass',
+    label: 'Deep Analysis',
+    title: 'Deep Analysis: extended thinking with verification and step-by-step reasoning',
     testId: 'mode-pill-deep',
     inactiveClassName:
-      'border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300 hover:bg-violet-500/20',
+      'border-blue-500/40 bg-blue-500/10 text-blue-700 hover:bg-blue-500/20 dark:text-blue-300',
     activeClassName:
-      'border-violet-500 bg-gradient-to-r from-violet-500 to-purple-500 text-white ring-2 ring-violet-400/70',
+      'border-blue-500 bg-gradient-to-r from-blue-500 to-sky-500 text-white ring-2 ring-blue-400/70',
   },
   {
     id: 'fast',
-    emoji: '⚡',
+    icon: 'zap',
     label: 'Fast',
     title: 'Fast: concise bullet-point answers in under 150 words',
     testId: 'mode-pill-fast',
     inactiveClassName:
-      'border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20',
+      'border-cyan-500/40 bg-cyan-500/10 text-cyan-700 hover:bg-cyan-500/20 dark:text-cyan-300',
     activeClassName:
-      'border-cyan-500 bg-gradient-to-r from-cyan-500 to-sky-500 text-white ring-2 ring-cyan-400/70',
+      'border-cyan-500 bg-gradient-to-r from-cyan-500 to-slate-500 text-white ring-2 ring-cyan-400/70',
   },
 ];
 
 const PILL_BASE_CLASSNAME =
   'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 min-h-10 sm:min-h-9 text-xs font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50';
+
+/** Neutral architectural badge with a warm amber accent for the power tool. */
+const REFINE_CLASSNAME =
+  'border-slate-300 bg-slate-100/70 text-slate-700 hover:border-amber-400 hover:text-amber-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:border-amber-500 dark:hover:text-amber-200';
+
+const UNDO_CLASSNAME =
+  'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800';
 
 const STRIP_CLASSNAME =
   'flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden py-0.5';
@@ -267,7 +347,7 @@ export const ComposerColorToolbar = memo(function ComposerColorToolbar({
               onClick={() => onModeChange(active ? 'chat' : pill.id)}
               className={`${PILL_BASE_CLASSNAME} ${active ? pill.activeClassName : pill.inactiveClassName}`}
             >
-              <span aria-hidden="true">{pill.emoji}</span>
+              <ComposerIcon name={pill.icon} />
               <span>{pill.label}</span>
             </button>
           );
@@ -280,10 +360,10 @@ export const ComposerColorToolbar = memo(function ComposerColorToolbar({
             disabled={disabled}
             title="Restore your original draft"
             onClick={onUndoEnhance}
-            className={`${PILL_BASE_CLASSNAME} border-slate-400/40 bg-slate-500/10 text-slate-700 dark:text-slate-300 hover:bg-slate-500/20`}
+            className={`${PILL_BASE_CLASSNAME} ${UNDO_CLASSNAME}`}
           >
-            <span aria-hidden="true">↩️</span>
-            <span>Undo Enhance</span>
+            <ComposerIcon name="undo" />
+            <span>Undo Refine</span>
           </button>
         ) : (
           <button
@@ -292,10 +372,12 @@ export const ComposerColorToolbar = memo(function ComposerColorToolbar({
             disabled={disabled || isDraftEmpty}
             title="Upgrade your draft into a rich, structured prompt"
             onClick={onEnhance}
-            className={`${PILL_BASE_CLASSNAME} border-fuchsia-500 bg-gradient-to-r from-fuchsia-500 to-pink-500 text-white ring-2 ring-fuchsia-400/50`}
+            className={`${PILL_BASE_CLASSNAME} ${REFINE_CLASSNAME}`}
           >
-            <span aria-hidden="true">✨</span>
-            <span>Enhance Prompt</span>
+            <span className="text-amber-500 dark:text-amber-400">
+              <ComposerIcon name="refine" />
+            </span>
+            <span>Refine Prompt</span>
           </button>
         )}
       </div>
@@ -316,6 +398,7 @@ export const ComposerColorToolbar = memo(function ComposerColorToolbar({
               onClick={() => onSelectStarter(starter)}
               className={`${PILL_BASE_CLASSNAME} ${starter.chipClassName}`}
             >
+              <ComposerIcon name={starter.icon} className={STARTER_ICON_CLASSNAME} />
               <span>{starter.label}</span>
             </button>
           ))}

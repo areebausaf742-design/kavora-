@@ -1,19 +1,43 @@
 export type FollowUpCategory = 'visual' | 'deep-dive' | 'compare' | 'practical';
 
-export type FollowUpColor = 'amber' | 'emerald' | 'violet' | 'sky';
+export type FollowUpColor = 'amber' | 'emerald' | 'blue' | 'sky';
+
+/**
+ * Vector icon identifiers for the follow-up and starter surfaces. The UI layer
+ * resolves these to lucide-react glyphs so this module stays React-free and
+ * free of Unicode pictographs.
+ */
+export type FollowUpIconName =
+  | 'image'
+  | 'globe'
+  | 'compass'
+  | 'layers'
+  | 'orbit'
+  | 'atom'
+  | 'dna'
+  | 'compare'
+  | 'scroll'
+  | 'binary';
 
 export const FOLLOW_UP_CATEGORY_COLORS: Readonly<Record<FollowUpCategory, FollowUpColor>> = {
   visual: 'amber',
   'deep-dive': 'emerald',
-  compare: 'violet',
+  compare: 'blue',
   practical: 'sky',
+};
+
+export const FOLLOW_UP_CATEGORY_ICONS: Readonly<Record<FollowUpCategory, FollowUpIconName>> = {
+  visual: 'image',
+  'deep-dive': 'compass',
+  compare: 'compare',
+  practical: 'layers',
 };
 
 export interface FollowUpSuggestion {
   prompt: string;
   category: FollowUpCategory;
-  /** A small emoji marker for display; callers may omit it for custom suggestions. */
-  icon?: string;
+  /** A vector icon marker for display; callers may omit it for custom suggestions. */
+  icon?: FollowUpIconName;
   /** The generated suggestions always include the category's color accent. */
   color?: FollowUpColor;
 }
@@ -24,7 +48,7 @@ export type VisualStarterColor = FollowUpColor | 'rose' | 'cyan';
 export interface VisualStarterPrompt {
   id: string;
   domain: VisualStarterDomain;
-  icon: string;
+  icon: FollowUpIconName;
   color: VisualStarterColor;
   label: string;
   prompt: string;
@@ -39,7 +63,7 @@ export const VISUAL_STARTER_PROMPTS: readonly VisualStarterPrompt[] = [
   {
     id: 'solar-system-field-guide',
     domain: 'space',
-    icon: '🪐',
+    icon: 'orbit',
     color: 'amber',
     label: 'Explore the Solar System',
     prompt:
@@ -48,7 +72,7 @@ export const VISUAL_STARTER_PROMPTS: readonly VisualStarterPrompt[] = [
   {
     id: 'crispr-visual-guide',
     domain: 'science',
-    icon: '🧬',
+    icon: 'dna',
     color: 'emerald',
     label: 'See CRISPR, step by step',
     prompt:
@@ -57,7 +81,7 @@ export const VISUAL_STARTER_PROMPTS: readonly VisualStarterPrompt[] = [
   {
     id: 'silk-road-timeline',
     domain: 'history',
-    icon: '🏛️',
+    icon: 'scroll',
     color: 'rose',
     label: 'Map the Silk Road',
     prompt:
@@ -66,7 +90,7 @@ export const VISUAL_STARTER_PROMPTS: readonly VisualStarterPrompt[] = [
   {
     id: 'web-request-journey',
     domain: 'technology',
-    icon: '🌐',
+    icon: 'globe',
     color: 'cyan',
     label: 'What happens after Enter?',
     prompt:
@@ -75,20 +99,13 @@ export const VISUAL_STARTER_PROMPTS: readonly VisualStarterPrompt[] = [
   {
     id: 'binary-search-walkthrough',
     domain: 'coding',
-    icon: '💻',
-    color: 'violet',
+    icon: 'binary',
+    color: 'blue',
     label: 'Visualize binary search',
     prompt:
       'Teach me binary search with an annotated step-by-step trace, a readable TypeScript implementation, its important edge cases, and an explanation of its O(log n) time complexity.',
   },
 ];
-
-const CATEGORY_ICONS: Readonly<Record<FollowUpCategory, string>> = {
-  visual: '🪐',
-  'deep-dive': '🚀',
-  compare: '📊',
-  practical: '🧭',
-};
 
 const CODE_QUERY_PATTERN =
   /\b(?:code|coding|programming|algorithm|algorithms|debug(?:ging)?|refactor|compile|compiler|typescript|javascript|python|rust|golang|java|kotlin|swift|ruby|php|sql|react|next\.js|node\.js|api|binary search|data structure|software development)\b/i;
@@ -166,7 +183,7 @@ function makeSuggestion(
   return {
     category,
     prompt,
-    icon: CATEGORY_ICONS[category],
+    icon: FOLLOW_UP_CATEGORY_ICONS[category],
     color: FOLLOW_UP_CATEGORY_COLORS[category],
   };
 }
