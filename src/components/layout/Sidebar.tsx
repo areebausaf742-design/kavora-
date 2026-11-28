@@ -43,22 +43,6 @@ export const KAVORA_STUDIOS = [
   { id: 'design', label: 'Design System', href: '/design' },
 ] as const;
 
-type StudioId = (typeof KAVORA_STUDIOS)[number]['id'];
-
-const STUDIO_ICONS: Record<StudioId, typeof MessageSquare> = {
-  workspace: MessageSquare,
-  providers: Plug,
-  research: Globe,
-  evals: ShieldCheck,
-  compare: Columns2,
-  prompts: Sparkles,
-  memory: Brain,
-  workflows: Layers,
-  analytics: Activity,
-  artifacts: FileCode2,
-  design: Palette,
-};
-
 export function ThemeToggle({ setTheme }: { setTheme: (theme: string) => void }) {
   return (
     <DropdownMenu
@@ -129,6 +113,20 @@ export function Sidebar({
     }
   };
 
+  const studios = [
+    { label: 'Research', href: '/research', icon: Globe, badge: 'LIVE' },
+    { label: 'Compare', href: '/compare', icon: Columns2, badge: 'ARENA' },
+    { label: 'Workflows', href: '/workflows', icon: Layers, badge: 'DAG' },
+    { label: 'Memory RAG', href: '/memory', icon: Brain, badge: 'RAG' },
+    { label: 'Artifacts', href: '/artifacts', icon: FileCode2, badge: 'BUILD' },
+    { label: 'Prompts', href: '/prompts', icon: Sparkles, badge: 'LAB' },
+    { label: 'Evals', href: '/evals', icon: ShieldCheck, badge: 'QA' },
+    { label: 'Analytics', href: '/analytics', icon: Activity, badge: 'LIVE' },
+    { label: 'Providers', href: '/providers', icon: Plug, badge: 'BYOK' },
+    { label: 'Workspace', href: '/', icon: MessageSquare, badge: 'HOME' },
+    { label: 'Design System', href: '/design', icon: Palette, badge: 'UI' },
+  ];
+
   return (
     <nav className="sidebar" aria-label="Threads">
       <div className="sidebar-header">
@@ -148,10 +146,28 @@ export function Sidebar({
         <Plus />
         New thread<kbd>⌘N</kbd>
       </Button>
-      <Button className="action quiet" onClick={search}>
+      <Button className="action quiet" aria-label="Search threads" onClick={search}>
         <Search />
         Search threads...<kbd>⌘K</kbd>
       </Button>
+      <section aria-label="Studios" className="px-3 py-3">
+        <h2 className="group-label">Studios</h2>
+        <ul className="mt-2 grid grid-cols-2 gap-1">
+          {studios.map(({ label, href, icon: Icon, badge }) => (
+            <li key={href}>
+              <Link
+                href={href}
+                aria-label={KAVORA_STUDIOS.find((studio) => studio.href === href)?.label ?? label}
+                className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-surface px-2 py-2 text-xs text-text-muted no-underline transition-colors hover:bg-elevated hover:text-text"
+              >
+                <Icon aria-hidden="true" className="size-4 shrink-0 text-accent" />
+                <span className="min-w-0 flex-1 truncate">{label}</span>
+                <span className="rounded bg-elevated px-1 py-0.5 text-xs text-text-muted">{badge}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
       <ScrollArea>
         {threads.length === 0 && <p className="empty">No conversations yet</p>}
         {(['Pinned', 'Today', 'Previous 7 Days'] as const).map((group) => {
@@ -192,41 +208,34 @@ export function Sidebar({
             </section>
           ) : null;
         })}
-        <section aria-label="Studios" className="mt-4">
-          <h2 className="group-label">Studios</h2>
-          <ul className="flex flex-col gap-0.5">
-            {KAVORA_STUDIOS.map((studio) => {
-              const Icon = STUDIO_ICONS[studio.id];
-              return (
-                <li key={studio.href}>
-                  <Link
-                    href={studio.href}
-                    className="row-button flex w-full items-center gap-2 rounded-full border-0 text-sm text-muted-foreground no-underline transition-colors hover:bg-elevated hover:text-foreground"
-                  >
-                    <Icon aria-hidden="true" className="size-4 shrink-0" />
-                    <span className="truncate">{studio.label}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
       </ScrollArea>
       <div className="footer">
         <ThemeToggle setTheme={setTheme} />
-        <Button className="quiet" onClick={openSettings}>
-          Settings<kbd>⌘,</kbd>
-        </Button>
-        <Button className="quiet" onClick={openShortcuts}>
-          Shortcuts<kbd>⌘/</kbd>
-        </Button>
-        <Button className="quiet flex items-center gap-1.5" onClick={handleClearDemoThreads}>
-          <Trash2 aria-hidden="true" className="size-3.5" />
-          Clear demo threads
-        </Button>
-        <Button className="quiet" onClick={reset}>
-          Reset demo threads
-        </Button>
+        <div className="grid grid-cols-2 gap-2">
+          <Button
+            className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:bg-elevated hover:text-text"
+            onClick={openSettings}
+          >
+            Settings
+            <kbd className="ml-auto rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-xs text-text-muted">⌘,</kbd>
+          </Button>
+          <Button
+            className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:bg-elevated hover:text-text"
+            onClick={openShortcuts}
+          >
+            Shortcuts
+            <kbd className="ml-auto rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-xs text-text-muted">⌘/</kbd>
+          </Button>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button className="quiet flex items-center gap-1.5" onClick={handleClearDemoThreads}>
+            <Trash2 aria-hidden="true" className="size-3.5" />
+            Clear demo threads
+          </Button>
+          <Button className="quiet" onClick={reset}>
+            Reset demo threads
+          </Button>
+        </div>
       </div>
     </nav>
   );
