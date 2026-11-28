@@ -27,7 +27,7 @@ export function MessageList({
         ))}
         <div ref={bottom} />
       </div>
-      <span role="status" className="sr-only">
+      <span role="status" aria-live="polite" className="sr-only">
         {actions.busy ? 'Kavora is responding' : 'Response complete'}
       </span>
     </div>
