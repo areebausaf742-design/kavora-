@@ -1,14 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/chat/route';
 import { GET } from '@/app/api/health/route';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
 
-function chatRequest(body: unknown, clientKey = 'test-client'): Request {
+function chatRequest(
+  body: unknown,
+  clientKey = 'test-client',
+  extras: Record<string, string> = {},
+): Request {
   return new Request('http://localhost/api/chat', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
       'x-forwarded-for': clientKey,
+      ...extras,
     },
     body: JSON.stringify(body),
   });
@@ -27,7 +32,26 @@ beforeEach(() => {
   vi.stubEnv('OPENAI_API_KEY', '');
   vi.stubEnv('ANTHROPIC_API_KEY', '');
   vi.stubEnv('GEMINI_API_KEY', '');
+  vi.stubEnv('GROQ_API_KEY', '');
+  vi.stubEnv('OPENROUTER_API_KEY', '');
 });
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+function mockOpenAIStream(text: string) {
+  const upstream = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      new Response(
+        `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\ndata: [DONE]\n\n`,
+      ),
+    );
+  vi.stubGlobal('fetch', upstream);
+  return upstream;
+}
 
 describe('POST /api/chat', () => {
   it('returns a streamed SSE response with reasoning, deltas, usage, and completion events', async () => {
@@ -53,6 +77,133 @@ describe('POST /api/chat', () => {
     const meta = events.find((event) => event.type === 'meta');
     expect(meta?.usage).toMatchObject({ mode: 'synthesizer' });
     expect((meta?.usage as Record<string, number>).totalTokens).toBeGreaterThan(0);
+  });
+
+  it('uses BYOK headers, forwards user preferences, and streams live artifacts', async () => {
+    const key = 'unit-test-runtime-key';
+    const answer = '## Example\n\n```ts\nexport const value = 42;\n```';
+    const upstream = mockOpenAIStream(answer);
+    vi.stubEnv('OPENAI_API_KEY', 'unused-server-key');
+    const events = await readEvents(
+      await POST(
+        chatRequest(
+          {
+            messages: [{ role: 'user', content: 'Return an example.' }],
+            systemInstructions: 'Use TypeScript.',
+          },
+          'headers-test',
+          {
+            'x-kavora-provider': 'groq',
+            'x-kavora-api-key': key,
+            'x-kavora-model': 'openai/gpt-oss-120b',
+          },
+        ),
+      ),
+    );
+    expect(upstream).toHaveBeenCalledOnce();
+    const [url, init] = upstream.mock.calls[0];
+    expect(url).toBe('https://api.groq.com/openai/v1/chat/completions');
+    expect(new Headers(init?.headers).get('Authorization')).toBe(`Bearer ${key}`);
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      model: 'openai/gpt-oss-120b',
+      messages: [
+        { role: 'system', content: expect.stringContaining('Use TypeScript.') },
+        { role: 'user', content: 'Return an example.' },
+      ],
+    });
+    expect(events.map(({ type }) => type)).toEqual([
+      'reasoning',
+      'delta',
+      'artifact',
+      'meta',
+      'done',
+    ]);
+    expect(events[1]).toMatchObject({ content: answer });
+    expect(events[3]).toMatchObject({ usage: { mode: 'live' } });
+    expect(JSON.stringify(events)).not.toContain(key);
+  });
+
+  it.each(['payload', 'environment'] as const)('streams using %s configuration', async (source) => {
+    const upstream = mockOpenAIStream('Live answer');
+    const key = 'unit-test-router-key';
+    if (source === 'environment') vi.stubEnv('OPENROUTER_API_KEY', key);
+    const response = await POST(
+      chatRequest({
+        messages: [{ role: 'user', content: 'Quick question.' }],
+        providerConfig: source === 'payload' ? { provider: 'openrouter', apiKey: key } : undefined,
+      }),
+    );
+    expect(upstream).toHaveBeenCalledWith(
+      'https://openrouter.ai/api/v1/chat/completions',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: `Bearer ${key}` }),
+      }),
+    );
+    expect(await readEvents(response)).toContainEqual(
+      expect.objectContaining({ type: 'meta', usage: expect.objectContaining({ mode: 'live' }) }),
+    );
+  });
+
+  it('rejects conflicting provider selections without disclosing or forwarding a key', async () => {
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    const key = 'unit-test-private-key';
+    const response = await POST(
+      chatRequest(
+        {
+          messages: [{ role: 'user', content: 'Hello' }],
+          providerConfig: { provider: 'openai', apiKey: key },
+        },
+        'conflicting',
+        { 'x-kavora-provider': 'gemini' },
+      ),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.text()).not.toContain(key);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('synthesizes a follow-up using prior subject, current constraints, and requested language', async () => {
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    const events = await readEvents(
+      await POST(
+        chatRequest({
+          messages: [
+            { role: 'user', content: 'Implement a TypeScript binary search function.' },
+            { role: 'assistant', content: 'This version assumes ascending order.' },
+            {
+              role: 'user',
+              content:
+                'Do that in Python instead, descending order, and return the last occurrence.',
+            },
+          ],
+          extendedThinking: true,
+        }),
+      ),
+    );
+    const text = events
+      .filter(({ type }) => type === 'delta')
+      .map(({ content }) => content)
+      .join('');
+    expect(text).toContain('Descending binary search');
+    expect(text).toContain('Target 7 in [9, 7, 7, 3] returns 2');
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'artifact',
+        artifact: expect.objectContaining({
+          language: 'python',
+          code: expect.stringContaining('value > target or value == target'),
+        }),
+      }),
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'meta',
+        usage: expect.objectContaining({ mode: 'synthesizer' }),
+      }),
+    );
+    expect(upstream).not.toHaveBeenCalled();
   });
 
   it('returns structured 400 validation errors for an invalid payload', async () => {
