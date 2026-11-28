@@ -19,14 +19,12 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Textarea } from '@/components/ui/textarea';
 import {
-  aggregateMetrics,
-  assembleDeliverable,
   buildStepPrompt,
   getWorkflowModelLabel,
   getWorkflowTemplate,
   MAX_INSTRUCTIONS_LENGTH,
   MAX_OBJECTIVE_LENGTH,
-  runWorkflowStep,
+  runServerDagWorkflow,
   validatePipelineInput,
   WORKFLOW_TEMPLATES,
   type StepStatus,
@@ -36,7 +34,6 @@ import {
   type WorkflowStepResult,
 } from './workflow-engine';
 
-const DELAY_BEFORE_STEP_MS = 220;
 const HANDOFF_STORAGE_KEY = 'kavora:pipelines:handoff';
 
 const NAV_LINKS: ReadonlyArray<{ href: string; label: string }> = [
@@ -98,14 +95,12 @@ export function WorkflowStudio() {
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const [handoff, setHandoff] = useState('');
-  const timerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     };
   }, []);
 
@@ -145,15 +140,6 @@ export function WorkflowStudio() {
     );
   }
 
-  function wait(duration: number): Promise<void> {
-    return new Promise((resolve) => {
-      timerRef.current = window.setTimeout(() => {
-        timerRef.current = null;
-        resolve();
-      }, duration);
-    });
-  }
-
   async function runPipeline() {
     if (running) return;
     const issues = validatePipelineInput({ objective, steps });
@@ -171,31 +157,25 @@ export function WorkflowStudio() {
     setStatuses(Object.fromEntries(steps.map((step) => [step.index, 'idle' as StepStatus])));
     setView('step');
 
-    const collected: WorkflowStepResult[] = [];
-    for (const step of steps) {
-      setActiveIndex(step.index);
-      setStatuses((current) => ({ ...current, [step.index]: 'running' }));
-      await wait(DELAY_BEFORE_STEP_MS);
+    setStatuses(Object.fromEntries(steps.map((step) => [step.index, 'running' as StepStatus])));
+    try {
+      const run = await runServerDagWorkflow({ ...template, steps }, objective);
       if (!mountedRef.current) return;
-      const result = runWorkflowStep(step, objective, collected);
-      collected.push(result);
-      setResults([...collected]);
-      setStatuses((current) => ({ ...current, [step.index]: 'completed' }));
+      setResults(run.steps);
+      setStatuses(
+        Object.fromEntries(run.steps.map((step) => [step.index, 'completed' as StepStatus])),
+      );
+      setMetrics(run.metrics);
+      setDeliverable(run.deliverable);
+      setView('deliverable');
+    } catch (error) {
+      if (mountedRef.current) {
+        setError(error instanceof Error ? error.message : 'Workflow failed');
+        setStatuses({});
+      }
+    } finally {
+      if (mountedRef.current) setRunning(false);
     }
-
-    if (!mountedRef.current) return;
-    const summary = aggregateMetrics(collected);
-    setMetrics(summary);
-    setDeliverable(
-      assembleDeliverable({
-        title: template.title,
-        objective: objective.trim(),
-        steps: collected,
-        metrics: summary,
-      }),
-    );
-    setView('deliverable');
-    setRunning(false);
   }
 
   async function copyMarkdown() {
@@ -260,6 +240,9 @@ export function WorkflowStudio() {
                 <h1 className="truncate text-lg font-semibold tracking-tight">
                   Kavora Pipelines · Multi-Step Agent Workflows
                 </h1>
+                <p role="status" className="text-xs text-muted-foreground">
+                  Server DAG Engine • Parallel Fan-Out &amp; Circuit Breaker
+                </p>
               </div>
             </div>
             <nav aria-label="Kavora surfaces" className="flex flex-wrap items-center gap-1">

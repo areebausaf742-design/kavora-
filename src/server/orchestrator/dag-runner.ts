@@ -1,9 +1,12 @@
+import { providers, isProvider, isModel, isApiKey, type Provider } from '@/lib/ai/provider-client';
 import { CircuitBreaker, retry, TokenBudgetGuard } from './resilience';
 
 export interface WorkflowStep {
   id: string;
   dependsOn: string[];
-  provider: 'local' | 'openai';
+  provider: 'local' | Provider;
+  model?: string;
+  apiKey?: string;
   prompt: string;
   maxTokens: number;
 }
@@ -31,16 +34,24 @@ export function validateWorkflow(value: unknown): Workflow {
     v.steps.length > 32
   )
     return fail();
+  if (
+    v.options !== undefined &&
+    (!v.options || typeof v.options !== 'object' || Array.isArray(v.options))
+  )
+    return fail();
+  const defaults = (v.options ?? {}) as Record<string, unknown>;
   const steps: WorkflowStep[] = v.steps.map((s: unknown) => {
     if (!s || typeof s !== 'object') return fail();
-    const x = s as Record<string, unknown>;
+    const x = { ...defaults, ...(s as Record<string, unknown>) };
     if (
       typeof x.id !== 'string' ||
       !/^[a-zA-Z0-9_-]{1,64}$/.test(x.id) ||
       !Array.isArray(x.dependsOn) ||
       !x.dependsOn.every((d) => typeof d === 'string') ||
       new Set(x.dependsOn).size !== x.dependsOn.length ||
-      !['local', 'openai'].includes(String(x.provider)) ||
+      (x.provider !== undefined && x.provider !== 'local' && !isProvider(x.provider)) ||
+      (x.model !== undefined && !isModel(x.model)) ||
+      (x.apiKey !== undefined && !isApiKey(x.apiKey)) ||
       typeof x.prompt !== 'string' ||
       !x.prompt.trim() ||
       x.prompt.length > 16000 ||
@@ -50,7 +61,13 @@ export function validateWorkflow(value: unknown): Workflow {
     return {
       id: x.id,
       dependsOn: [...x.dependsOn],
-      provider: x.provider as WorkflowStep['provider'],
+      provider: (x.provider ??
+        (isProvider(process.env.KAVORA_WORKFLOW_PROVIDER)
+          ? process.env.KAVORA_WORKFLOW_PROVIDER
+          : (Object.keys(providers).find((p) => process.env[providers[p as Provider].env]) ??
+            'local'))) as WorkflowStep['provider'],
+      ...(x.model ? { model: x.model as string } : {}),
+      ...(x.apiKey ? { apiKey: x.apiKey as string } : {}),
       prompt: x.prompt,
       maxTokens: x.maxTokens,
     };
@@ -139,35 +156,90 @@ class UpstreamError extends Error {
 /** Local is an explicit text pass-through operation, not a simulated model. Remote usage comes from the provider. */
 export const executeStep: StepExecutor = async (step, prompt, signal) => {
   if (step.provider === 'local') return { output: prompt, promptTokens: 0, completionTokens: 0 };
-  if (!process.env.OPENAI_API_KEY) throw new UpstreamError(false);
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
+  return generateLiveProviderCompletion(step, prompt, signal);
+};
+
+/** Non-streaming adapter: provider-client exposes streaming only; retain actual usage and output caps. */
+async function generateLiveProviderCompletion(
+  step: WorkflowStep,
+  prompt: string,
+  signal: AbortSignal,
+): Promise<StepResult> {
+  if (!isProvider(step.provider)) throw new UpstreamError(false);
+  const provider = step.provider;
+  const config = providers[provider];
+  const apiKey = step.apiKey ?? process.env[config.env];
+  if (!isApiKey(apiKey)) throw new UpstreamError(false);
+  const model =
+    step.model ??
+    process.env.KAVORA_WORKFLOW_MODEL ??
+    (provider === 'openai' ? 'gpt-4o-mini' : config.models[0]);
+  if (!isModel(model)) throw new UpstreamError(false);
+  let path = '/chat/completions';
+  let body: object = {
+    model,
+    messages: [{ role: 'user', content: prompt }],
+    max_tokens: step.maxTokens,
+  };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey}`,
+  };
+  if (provider === 'anthropic') {
+    path = '/messages';
+    delete headers.Authorization;
+    headers['x-api-key'] = apiKey;
+    headers['anthropic-version'] = '2023-06-01';
+  } else if (provider === 'gemini') {
+    path = `/models/${encodeURIComponent(model)}:generateContent`;
+    delete headers.Authorization;
+    headers['x-goog-api-key'] = apiKey;
+    body = {
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: { maxOutputTokens: step.maxTokens },
+    };
+  }
+  const response = await fetch(`${config.base}${path}`, {
     method: 'POST',
     signal,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-    },
-    body: JSON.stringify({
-      model: process.env.KAVORA_WORKFLOW_MODEL || 'gpt-4o-mini',
-      messages: [{ role: 'user', content: prompt }],
-      max_tokens: step.maxTokens,
-    }),
+    headers,
+    body: JSON.stringify(body),
+    redirect: 'error',
+    cache: 'no-store',
   });
   if (!response.ok) {
     await response.body?.cancel();
     throw new UpstreamError(response.status === 429 || response.status >= 500);
   }
   const data = await response.json();
-  const output = data.choices?.[0]?.message?.content;
-  const promptTokens = data.usage?.prompt_tokens;
-  const completionTokens = data.usage?.completion_tokens;
+  const output =
+    provider === 'anthropic'
+      ? data.content
+          ?.filter((p: { type: string }) => p.type === 'text')
+          .map((p: { text: string }) => p.text)
+          .join('')
+      : provider === 'gemini'
+        ? data.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('')
+        : data.choices?.[0]?.message?.content;
+  const promptTokens =
+    provider === 'gemini'
+      ? data.usageMetadata?.promptTokenCount
+      : provider === 'anthropic'
+        ? data.usage?.input_tokens
+        : data.usage?.prompt_tokens;
+  const completionTokens =
+    provider === 'gemini'
+      ? data.usageMetadata?.candidatesTokenCount
+      : provider === 'anthropic'
+        ? data.usage?.output_tokens
+        : data.usage?.completion_tokens;
   if (
     typeof output !== 'string' ||
     ![promptTokens, completionTokens].every((n) => Number.isSafeInteger(n) && n >= 0)
   )
     throw new UpstreamError(false);
   return { output, promptTokens, completionTokens };
-};
+}
 
 export async function runWorkflow(
   input: Workflow,
@@ -176,9 +248,20 @@ export async function runWorkflow(
     executor?: StepExecutor;
     breaker?: CircuitBreaker;
     recorder?: TelemetryRecorder;
+    provider?: Provider;
+    model?: string;
+    apiKey?: string;
   } = {},
 ) {
-  const workflow = validateWorkflow(input);
+  const workflow = validateWorkflow({
+    ...input,
+    steps: input.steps?.map((step) => ({
+      ...step,
+      provider: options.provider ?? step.provider,
+      model: step.model ?? options.model,
+      apiKey: step.apiKey ?? options.apiKey,
+    })),
+  });
   const signal = AbortSignal.any([
     ...(options.signal ? [options.signal] : []),
     AbortSignal.timeout(120000),
@@ -263,7 +346,12 @@ export async function runWorkflow(
       if (failed) throw failed.reason;
     }
     trace.status = 'ok';
-    return { traceId: trace.traceId, results: Object.fromEntries(results) };
+    return {
+      traceId: trace.traceId,
+      results: Object.fromEntries(results),
+      spans: trace.spans,
+      durationMs: performance.now() - start,
+    };
   } finally {
     trace.durationMs = performance.now() - start;
     trace.reservedTokens = budget.consumedOrReserved;

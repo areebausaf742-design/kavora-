@@ -666,3 +666,75 @@ export function withUpdatedInstructions(
 ): WorkflowStepBlueprint[] {
   return steps.map((step) => (step.index === index ? { ...step, instructions } : step));
 }
+
+/** Executes the edited blueprint on the server; only missing fetch/relative-URL test runtimes use offline synthesis. */
+export async function runServerDagWorkflow(
+  template: WorkflowTemplate,
+  inputText: string,
+): Promise<WorkflowRun> {
+  const issues = validatePipelineInput({ objective: inputText, steps: template.steps });
+  if (issues.length) throw new WorkflowValidationError(issues);
+  if (typeof fetch !== 'function') return executeWorkflow({ template, objective: inputText });
+  let response: Response;
+  try {
+    response = await fetch('/api/workflows/execute', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        perRequestTokens: 32768,
+        perPipelineTokens: 262144,
+        steps: template.steps.map((step, i) => ({
+          id: step.index,
+          dependsOn: template.steps.slice(0, i).map((s) => s.index),
+          prompt: `${inputText.trim()}\n${step.heading}\n${step.instructions}`,
+          maxTokens: 2048,
+        })),
+      }),
+    });
+  } catch (error) {
+    if (
+      error instanceof TypeError &&
+      (error.cause as { code?: string } | undefined)?.code === 'ERR_INVALID_URL'
+    )
+      return executeWorkflow({ template, objective: inputText });
+    throw new Error('Server DAG unavailable. Please retry.');
+  }
+  if (!response.ok) throw new Error(`Server DAG execution failed (${response.status}).`);
+  const data = await response.json();
+  const results: WorkflowStepResult[] = template.steps.map((step, i) => {
+    const result = data.results?.[step.index];
+    const span = data.spans?.find((s: { stepId: string }) => s.stepId === step.index);
+    if (
+      !result ||
+      typeof result.output !== 'string' ||
+      !span ||
+      ![result.promptTokens, result.completionTokens, span.durationMs].every(
+        (n) => Number.isFinite(n) && n >= 0,
+      )
+    )
+      throw new Error('Invalid server DAG response.');
+    return {
+      ...step,
+      ...result,
+      status: 'completed',
+      totalTokens: result.promptTokens + result.completionTokens,
+      durationMs: Math.round(span.durationMs * 10) / 10,
+      chainedFrom: i,
+    };
+  });
+  const metrics = aggregateMetrics(results, data.durationMs);
+  return {
+    id: data.traceId,
+    templateId: template.id,
+    objective: inputText.trim(),
+    steps: results,
+    metrics,
+    deliverable: assembleDeliverable({
+      title: template.title,
+      objective: inputText.trim(),
+      steps: results,
+      metrics,
+    }),
+    completedAt: new Date().toISOString(),
+  };
+}
