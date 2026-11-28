@@ -119,8 +119,7 @@ export function MessageTurn({
             </div>
           </form>
         ) : (
-          <>
-            <p className="user-prompt">{message.content}</p>
+          <div className="user-row">
             <Button
               className="icon edit-trigger"
               aria-label="Edit and resubmit message"
@@ -132,11 +131,13 @@ export function MessageTurn({
             >
               <Pencil />
             </Button>
-          </>
+            <p className="user-prompt">{message.content}</p>
+          </div>
         )}
       </article>
     );
-  const thinking = message.status === 'streaming' && message.content.trim().length === 0;
+  const streaming = message.status === 'streaming';
+  const thinking = streaming && message.content.trim().length === 0;
   const markdown = message.artifact
     ? stripArtifactFence(message.content, message.artifact)
     : message.content;
@@ -145,16 +146,21 @@ export function MessageTurn({
       className="message-turn assistant-turn"
       id={`turn-${message.id}`}
       aria-label="Kavora response"
+      data-status={message.status}
     >
-      <div className="response-byline">
-        <span className="demo-label">Kavora AI</span>
-      </div>
-      {thinking && (
-        <div className="kavora-thinking-row">
-          <span className="kavora-thinking-orb" aria-hidden="true" />
-          <span className="kavora-thinking-shimmer font-medium tracking-tight">
-            Kavora is thinking...
-          </span>
+      <span className="demo-label sr-only">Kavora AI</span>
+      {streaming && (
+        <div
+          className="kavora-thinking-wrap"
+          data-active={thinking ? 'true' : 'false'}
+          aria-hidden={!thinking}
+        >
+          <div className="kavora-thinking-row">
+            <span className="kavora-thinking-orb" aria-hidden="true" />
+            <span className="kavora-thinking-shimmer font-medium tracking-tight">
+              Kavora is thinking...
+            </span>
+          </div>
         </div>
       )}
       {message.thoughts && message.thoughts.length > 0 && (
@@ -172,9 +178,8 @@ export function MessageTurn({
           </div>
         </details>
       )}
-      <div className="editorial-prose">
+      <div className={streaming ? 'editorial-prose is-streaming' : 'editorial-prose'}>
         <Markdown components={markdownComponents}>{markdown}</Markdown>
-        {message.status === 'streaming' && <span className="stream-cursor" aria-hidden="true" />}
       </div>
       {message.artifact && <CodeBlock artifact={message.artifact} onOpen={onOpen} />}
       {message.status === 'stopped' && (

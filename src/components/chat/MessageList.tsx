@@ -42,35 +42,37 @@ export function MessageList({
         setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 120);
       }}
     >
-      <div className="message-list mx-auto max-w-3xl space-y-8" aria-label="Conversation">
+      <div className="message-list" aria-label="Conversation">
         {messages.map((message) => (
           <MessageTurn key={message.id} message={message} {...actions} />
         ))}
         {showPendingThinking && (
           <div className="message-turn assistant-turn" aria-label="Kavora response">
-            <div className="response-byline">
-              <span className="demo-label">Kavora AI</span>
-            </div>
-            <div className="kavora-thinking-row">
-              <span className="kavora-thinking-orb" aria-hidden="true" />
-              <span className="kavora-thinking-shimmer font-medium tracking-tight">
-                Kavora is thinking...
-              </span>
+            <span className="demo-label sr-only">Kavora AI</span>
+            <div className="kavora-thinking-wrap" data-active="true" aria-hidden={false}>
+              <div className="kavora-thinking-row">
+                <span className="kavora-thinking-orb" aria-hidden="true" />
+                <span className="kavora-thinking-shimmer font-medium tracking-tight">
+                  Kavora is thinking...
+                </span>
+              </div>
             </div>
           </div>
         )}
         <div ref={bottom} />
       </div>
       {!isFollowing && (
-        <button
-          type="button"
-          className="jump-to-latest"
-          onClick={jumpToLatest}
-          aria-label="Jump to latest"
-        >
-          <span>Jump to latest</span>
-          <ArrowDown aria-hidden="true" />
-        </button>
+        <div className="jump-to-latest-anchor">
+          <button
+            type="button"
+            className="jump-to-latest"
+            onClick={jumpToLatest}
+            aria-label="Jump to latest"
+          >
+            <span>Jump to latest</span>
+            <ArrowDown aria-hidden="true" />
+          </button>
+        </div>
       )}
       <span role="status" aria-live="polite" className="sr-only">
         {actions.busy ? 'Kavora is responding' : 'Response complete'}
