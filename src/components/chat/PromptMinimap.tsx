@@ -1,11 +1,35 @@
 'use client';
+import { memo } from 'react';
 import type { Message } from '@/types/workspace';
+
+function areUserPromptsEqual(
+  prev: { messages: Message[] },
+  next: { messages: Message[] },
+): boolean {
+  if (prev.messages === next.messages) return true;
+  const prevPrompts = prev.messages.filter((m) => m.role === 'user');
+  const nextPrompts = next.messages.filter((m) => m.role === 'user');
+  if (prevPrompts.length !== nextPrompts.length) return false;
+  for (let i = 0; i < prevPrompts.length; i += 1) {
+    if (
+      prevPrompts[i]!.id !== nextPrompts[i]!.id ||
+      prevPrompts[i]!.content !== nextPrompts[i]!.content
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * Right-edge minimap of the active thread: one tick per user prompt.
  * Selecting a tick scrolls the conversation straight to that turn.
  */
-export function PromptMinimap({ messages }: { messages: Message[] }) {
+export const PromptMinimap = memo(function PromptMinimap({
+  messages,
+}: {
+  messages: Message[];
+}) {
   const prompts = messages.filter((message) => message.role === 'user');
   if (prompts.length === 0) return null;
   return (
@@ -29,4 +53,4 @@ export function PromptMinimap({ messages }: { messages: Message[] }) {
       ))}
     </nav>
   );
-}
+}, areUserPromptsEqual);

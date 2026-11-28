@@ -1,6 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
-import Markdown, { type Components } from 'react-markdown';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -14,6 +13,7 @@ import { Button } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
 import type { Artifact, Message } from '@/types/workspace';
 import { CodeBlock, copyText } from './CodeBlock';
+import { MemoizedMarkdown } from './MemoizedMarkdown';
 
 const COPY_FEEDBACK_MS = 1600;
 
@@ -29,26 +29,7 @@ function stripArtifactFence(content: string, artifact: Artifact): string {
   );
 }
 
-const markdownComponents: Components = {
-  table: (props) => {
-    const { node, ...rest } = props;
-    void node;
-    return (
-      <div className="kavora-table-wrap">
-        <table {...rest} />
-      </div>
-    );
-  },
-  a: (props) => {
-    const { node, ...rest } = props;
-    void node;
-    const href = typeof rest.href === 'string' ? rest.href : '';
-    const external = /^https?:\/\//i.test(href);
-    return external ? <a {...rest} target="_blank" rel="noopener noreferrer" /> : <a {...rest} />;
-  },
-};
-
-export function MessageTurn({
+export const MessageTurn = memo(function MessageTurn({
   message,
   busy,
   onOpen,
@@ -79,6 +60,14 @@ export function MessageTurn({
     if (copyResetRef.current) clearTimeout(copyResetRef.current);
     copyResetRef.current = setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
   };
+
+  const markdown = useMemo(
+    () =>
+      message.role === 'assistant' && message.artifact
+        ? stripArtifactFence(message.content, message.artifact)
+        : message.content,
+    [message.role, message.content, message.artifact],
+  );
 
   if (message.role === 'user')
     return (
@@ -136,11 +125,10 @@ export function MessageTurn({
         )}
       </article>
     );
+
   const streaming = message.status === 'streaming';
   const thinking = streaming && message.content.trim().length === 0;
-  const markdown = message.artifact
-    ? stripArtifactFence(message.content, message.artifact)
-    : message.content;
+
   return (
     <article
       className="message-turn assistant-turn"
@@ -171,15 +159,15 @@ export function MessageTurn({
           </summary>
           <div className="reasoning-trace">
             <ol>
-              {message.thoughts.map((step) => (
-                <li key={step}>{step}</li>
+              {message.thoughts.map((step, index) => (
+                <li key={`${index}-${step}`}>{step}</li>
               ))}
             </ol>
           </div>
         </details>
       )}
       <div className={streaming ? 'editorial-prose is-streaming' : 'editorial-prose'}>
-        <Markdown components={markdownComponents}>{markdown}</Markdown>
+        <MemoizedMarkdown content={markdown} streaming={streaming} />
       </div>
       {message.artifact && <CodeBlock artifact={message.artifact} onOpen={onOpen} />}
       {message.status === 'stopped' && (
@@ -221,4 +209,4 @@ export function MessageTurn({
       </div>
     </article>
   );
-}
+});

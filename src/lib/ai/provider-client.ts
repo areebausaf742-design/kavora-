@@ -149,6 +149,7 @@ function outboundHeaders(source?: HeadersInit): Record<string, string> {
 }
 
 const STREAM_RETRY_DELAY_MS = 250;
+const MAX_RETRY_AFTER_MS = 5_000;
 
 function setWatchdogTimer(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
   const timer = setTimeout(fn, ms);
@@ -159,7 +160,38 @@ function setWatchdogTimer(fn: () => void, ms: number): ReturnType<typeof setTime
   return timer;
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  }
+  if (ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function parseRetryAfterMs(headerValue: string | null): number | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return null;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.round(seconds * 1000);
+  }
+  const timestamp = Date.parse(trimmed);
+  if (Number.isFinite(timestamp)) {
+    return Math.max(0, timestamp - Date.now());
+  }
+  return null;
+}
 
 type StreamWatchdog = {
   /** AbortSignal wired into the upstream fetch and body reader. */
@@ -238,14 +270,23 @@ async function fetchUpstreamWithRetry(
   input: Parameters<typeof fetch>[0],
   init: RequestInit,
 ): Promise<Response> {
+  const signal = init.signal ?? undefined;
   for (let attempt = 1; ; attempt++) {
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+    }
     const response = await fetchImpl(input, init);
     if (response.ok || attempt >= 2 || !STREAM_RETRYABLE_STATUSES.has(response.status)) {
       return response;
     }
+    const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after') ?? null);
+    if (retryAfterMs !== null && retryAfterMs > MAX_RETRY_AFTER_MS) {
+      return response;
+    }
+    const delayMs = retryAfterMs !== null ? Math.max(50, retryAfterMs) : STREAM_RETRY_DELAY_MS;
     // The first attempt produced no tokens yet: give a transient upstream one more shot.
     await response.body?.cancel().catch(() => undefined);
-    await sleep(STREAM_RETRY_DELAY_MS);
+    await abortableSleep(delayMs, signal);
   }
 }
 

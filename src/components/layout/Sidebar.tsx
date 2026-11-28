@@ -1,4 +1,5 @@
 'use client';
+import { memo } from 'react';
 import { MoreHorizontal, PanelLeftClose, Plus, Search, SunMoon } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, ScrollArea, Tooltip } from '@/components/ui';
 import type { ExportFormat } from '@/lib/session-io';
@@ -23,7 +24,7 @@ export function ThemeToggle({ setTheme }: { setTheme: (theme: string) => void })
   );
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   threads,
   activeId,
   toggle,
@@ -141,4 +142,4 @@ export function Sidebar({
       </div>
     </nav>
   );
-}
+});
