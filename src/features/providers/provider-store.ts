@@ -1,10 +1,19 @@
-import { isProvider, providers, type Provider } from '@/lib/ai/provider-client';
+import {
+  BUILT_IN_LIVE_MODEL,
+  isProvider,
+  providers,
+  type Provider,
+} from '@/lib/ai/provider-client';
 import { initialThreads } from '@/lib/mock-threads';
 import { DEFAULT_SETTINGS, parseWorkspace, STORAGE_KEY } from '@/lib/workspace-storage';
 import type { WorkspaceSnapshot } from '@/types/workspace';
 
 export const PROVIDER_STORAGE_KEY = 'kavora.providers.v1';
 export const WORKSPACE_SYNC_EVENT = 'kavora:workspace-sync';
+/** Label for the keyless lane that answers before any configuration exists. */
+export const BUILT_IN_LIVE_LABEL = 'Kavora Default Live';
+export const BUILT_IN_LIVE_DESCRIPTION =
+  'A built-in keyless cloud model streams real replies by default. Add a key to override it.';
 export const tiers = { kavora: 'Kavora', pro: 'Kavora Pro', light: 'Kavora Light' } as const;
 export type Tier = keyof typeof tiers;
 export const tierIds = Object.keys(tiers) as Tier[];
@@ -90,6 +99,48 @@ export function activeProviderHeaders(state: ProviderState, tier: Tier): Headers
     if (key) headers.set('x-kavora-api-key', key);
   }
   return headers;
+}
+
+/**
+ * True when no provider has been configured yet, so Kavora's built-in keyless
+ * live model is the one answering. Custom keys keep priority over it.
+ */
+export function isCleanWorkspaceMode(state: ProviderState): boolean {
+  return state.activeProvider === null;
+}
+
+/**
+ * The one-line status shown for the lane that will answer the next turn:
+ * "Kavora Default Live" until a BYOK/server provider is active.
+ */
+export function activeProviderLabel(state: ProviderState): string {
+  if (!state.activeProvider) return BUILT_IN_LIVE_LABEL;
+  const name = providers[state.activeProvider].name;
+  return state.keys[state.activeProvider]?.trim() ? name : `${name} (server key)`;
+}
+
+/** Describe the effective engine: configured provider first, built-in live second. */
+export function providerModeSummary(state: ProviderState): {
+  active: 'configured' | 'built-in-live';
+  label: string;
+  model: string;
+  description: string;
+} {
+  const provider = state.activeProvider;
+  if (provider) {
+    return {
+      active: 'configured',
+      label: activeProviderLabel(state),
+      model: modelFor(state, provider, 'kavora'),
+      description: 'Your configured provider and key take priority over the built-in model.',
+    };
+  }
+  return {
+    active: 'built-in-live',
+    label: BUILT_IN_LIVE_LABEL,
+    model: BUILT_IN_LIVE_MODEL,
+    description: BUILT_IN_LIVE_DESCRIPTION,
+  };
 }
 
 export function setCleanMode(
