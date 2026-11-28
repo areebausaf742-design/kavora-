@@ -1,4 +1,4 @@
-import { compareModels, validateComparisonInput } from '@/features/compare/compare-engine';
+import { compareModels, comparisonProviderConfig, validateComparisonInput } from '@/features/compare/compare-engine';
 
 export async function POST(request: Request): Promise<Response> {
   let payload: unknown;
@@ -19,8 +19,11 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
+  let config;
+  try { config = comparisonProviderConfig(payload, request.headers); }
+  catch { return Response.json({ error: 'Invalid provider configuration.' }, { status: 400 }); }
   try {
-    const comparison = await compareModels(input.prompt, input.models, request.signal);
+    const comparison = await compareModels(input.prompt, input.models, request.signal, config);
     return Response.json(comparison, {
       headers: { 'Cache-Control': 'no-store' },
     });
