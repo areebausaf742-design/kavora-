@@ -1112,6 +1112,76 @@ describe('repository engine', () => {
     expect(tokenizeText('')).toEqual([]);
   });
 
+  it('handles a 4,000-line artifact revision with an edit-proportional diff', async () => {
+    const original = Array.from(
+      { length: 4000 },
+      (_, index) => `export const value${index} = ${index};`,
+    ).join('\n');
+    const edited = original.replace('value2000 = 2000;', 'value2000 = 9999;');
+
+    const created = await addArtifact({ title: 'bulk.ts', code: original });
+    expect(created.status).toBe(201);
+    const v1 = (created.body.artifact as Record<string, unknown>).id as string;
+
+    const revised = await addArtifact({ artifactId: v1, code: edited });
+    expect(revised.status).toBe(200);
+    expect(revised.body.diff).toEqual({
+      addedLines: 1,
+      removedLines: 1,
+      unchangedLines: 3999,
+      previousLineCount: 4000,
+      currentLineCount: 4000,
+    });
+    expect((revised.body.artifact as Record<string, unknown>).previousCode).toBe(original);
+  });
+
+  it('lets three concurrent clients make progress without lost writes', () => {
+    const database = resetDatabase();
+    const threadId = database.createThread({
+      title: 'Contended',
+      group: null,
+      modelId: null,
+      messages: [],
+      branchFrom: null,
+    }).thread.id;
+    const clients = [1, 1, 1];
+    let wins = 0;
+    let conflicts = 0;
+    for (let round = 0; round < 20; round += 1) {
+      clients.forEach((known, client) => {
+        try {
+          const result = database.updateThread(threadId, {
+            title: `client ${client} round ${round}`,
+            group: null,
+            modelId: null,
+            messages: [],
+            expectedVersion: known,
+          });
+          clients[client] = result.thread.version;
+          wins += 1;
+        } catch (error) {
+          conflicts += 1;
+          expect((error as { status?: number }).status).toBe(409);
+          // Re-read the live version, exactly as a real client would.
+          clients[client] = database.getThreadDetail(threadId).thread.version;
+        }
+      });
+    }
+    expect(wins + conflicts).toBe(60);
+    expect(conflicts).toBeGreaterThan(0);
+    expect(database.getThreadDetail(threadId).thread.version).toBe(wins + 1);
+    // A permanently stale token can never overwrite the current row.
+    expect(() =>
+      database.updateThread(threadId, {
+        title: 'stale',
+        group: null,
+        modelId: null,
+        messages: [],
+        expectedVersion: 1,
+      }),
+    ).toThrowError(/is at version/);
+  });
+
   it('rejects invalid query parameters at the parser level', () => {
     expect(parseThreadQuery(new URLSearchParams('group=pinned&limit=5')).ok).toBe(true);
     const invalid = parseThreadQuery(new URLSearchParams('limit=-2&cursor='));

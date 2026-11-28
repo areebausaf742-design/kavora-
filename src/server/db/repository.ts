@@ -427,13 +427,63 @@ export function countCodeLines(code: string): number {
   return code.replace(/\r\n?/g, '\n').split('\n').length;
 }
 
-const MAX_DIFF_CELLS = 1_000_000;
-
 function splitCodeLines(code: string): string[] {
   if (code.length === 0) return [];
   const lines = code.replace(/\r\n?/g, '\n').split('\n');
   if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
   return lines;
+}
+
+/**
+ * Longest-common-subsequence length via Myers' greedy O((N+M)·D) algorithm.
+ *
+ * A row-level dynamic-programming table is O(N·M) memory, which explodes on
+ * large artifacts (4,000 lines x 4,000 lines is 16M cells). Myers only walks
+ * the edit frontier, so cost scales with the number of changed lines. A plain
+ * prefix/suffix trim keeps the common case — a small edit in a long file —
+ * effectively linear. Extreme rewrites fall back to "no common lines" rather
+ * than allocating unbounded memory.
+ */
+function longestCommonSubsequenceLength(a: readonly string[], b: readonly string[]): number {
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < a.length - prefix &&
+    suffix < b.length - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const left = a.slice(prefix, a.length - suffix);
+  const right = b.slice(prefix, b.length - suffix);
+  if (left.length === 0 || right.length === 0) return prefix + suffix;
+  const maximumEdits = left.length + right.length;
+  if (maximumEdits > 2_000_000) return prefix + suffix;
+  const offset = maximumEdits;
+  const frontier = new Int32Array(2 * maximumEdits + 1).fill(-1);
+  frontier[offset + 1] = 0;
+  for (let distance = 0; distance <= maximumEdits; distance += 1) {
+    for (let diagonal = -distance; diagonal <= distance; diagonal += 2) {
+      const position = offset + diagonal;
+      let x =
+        diagonal === -distance ||
+        (diagonal !== distance && frontier[position - 1] < frontier[position + 1])
+          ? frontier[position + 1]
+          : frontier[position - 1] + 1;
+      let y = x - diagonal;
+      while (x < left.length && y < right.length && left[x] === right[y]) {
+        x += 1;
+        y += 1;
+      }
+      frontier[position] = x;
+      if (x >= left.length && y >= right.length) {
+        // One matching diagonal step per edit distance: LCS = (N + M - D) / 2.
+        return prefix + (left.length + right.length - distance) / 2 + suffix;
+      }
+    }
+  }
+  return prefix + suffix;
 }
 
 /**
@@ -445,27 +495,7 @@ export function summarizeLineDiff(previousCode: string, currentCode: string): Li
   const current = splitCodeLines(currentCode);
   const previousLineCount = previous.length;
   const currentLineCount = current.length;
-  if (previousLineCount * currentLineCount > MAX_DIFF_CELLS) {
-    return {
-      addedLines: currentLineCount,
-      removedLines: previousLineCount,
-      unchangedLines: 0,
-      previousLineCount,
-      currentLineCount,
-    };
-  }
-  const table: number[][] = Array.from({ length: previousLineCount + 1 }, () =>
-    new Array<number>(currentLineCount + 1).fill(0),
-  );
-  for (let i = previousLineCount - 1; i >= 0; i -= 1) {
-    for (let j = currentLineCount - 1; j >= 0; j -= 1) {
-      table[i][j] =
-        previous[i] === current[j]
-          ? table[i + 1][j + 1] + 1
-          : Math.max(table[i + 1][j], table[i][j + 1]);
-    }
-  }
-  const unchangedLines = table[0][0];
+  const unchangedLines = longestCommonSubsequenceLength(previous, current);
   return {
     addedLines: currentLineCount - unchangedLines,
     removedLines: previousLineCount - unchangedLines,
@@ -1347,6 +1377,10 @@ function hasDuplicateIds(entries: readonly { id: string }[]): boolean {
 /* Repository                                                                 */
 /* -------------------------------------------------------------------------- */
 
+interface DraftMutations {
+  changed: boolean;
+}
+
 export interface RepositoryOptions {
   /** Absolute path for JSON persistence, or null to stay in memory only. */
   persistPath?: string | null;
@@ -1437,8 +1471,9 @@ export class ServerDatabase {
     if (Object.keys(this.state.threads).length >= MAX_THREADS) {
       throw new RepositoryError(400, 'CAPACITY_EXCEEDED', 'The thread limit has been reached.');
     }
-    return this.transaction(() => {
+    return this.transaction((draft) => {
       const timestamp = this.nowIso();
+      draft.changed = true;
       let thread: ServerThread;
       let messages: ServerMessage[] = [];
       let artifacts: ServerArtifact[] = [];
@@ -1546,7 +1581,7 @@ export class ServerDatabase {
   }
 
   updateThread(threadId: string, patch: UpdateThreadInput): ThreadWriteResult {
-    return this.transaction(() => {
+    return this.transaction((draft) => {
       const thread = this.requireThread(threadId);
       if (patch.expectedVersion !== null && patch.expectedVersion !== thread.version) {
         throw new RepositoryError(
@@ -1571,7 +1606,11 @@ export class ServerDatabase {
       }
       let messages: ServerMessage[] = [];
       let artifacts: ServerArtifact[] = [];
+      const appendedAt = this.nowIso();
       if (patch.messages.length > 0) {
+        // Pin the clock so the thread header and its new turns agree even if the
+        // transaction spans more than one millisecond.
+        this.clockOverride = appendedAt;
         const currentCount = this.messagesFor(threadId).length;
         if (currentCount + patch.messages.length > MAX_MESSAGES_PER_THREAD) {
           throw new RepositoryError(
@@ -1588,8 +1627,9 @@ export class ServerDatabase {
       if (changedFields.length === 0) {
         throw new RepositoryError(400, 'EMPTY_PATCH', 'No thread fields were provided to update.');
       }
+      draft.changed = true;
       thread.version += 1;
-      thread.updatedAt = this.nowIso();
+      thread.updatedAt = messages.length > 0 ? appendedAt : this.nowIso();
       this.appendAudit(
         'thread.update',
         'thread',
@@ -1611,8 +1651,9 @@ export class ServerDatabase {
   }
 
   deleteThread(threadId: string): DeleteThreadResult {
-    return this.transaction(() => {
+    return this.transaction((draft) => {
       const thread = this.requireThread(threadId);
+      draft.changed = true;
       const messages = this.messagesFor(threadId);
       for (const message of messages) {
         delete this.state.messages[message.id];
@@ -1679,7 +1720,8 @@ export class ServerDatabase {
   /* ------------------------------ artifacts ------------------------------- */
 
   createArtifact(input: CreateArtifactInput): ArtifactWriteResult {
-    return this.transaction(() => {
+    return this.transaction((draft) => {
+      draft.changed = true;
       const base = input.artifactId === null ? null : this.requireArtifact(input.artifactId);
       if (base && input.expectedRevision !== null && base.revision !== input.expectedRevision) {
         throw new RepositoryError(
@@ -1853,15 +1895,24 @@ export class ServerDatabase {
 
   /* ----------------------------- internals ------------------------------- */
 
-  private transaction<T>(run: () => T): T {
+  /**
+   * Run a mutation against a cloned snapshot and commit it only on success.
+   * The callback reports whether it actually changed rows; a read-only result
+   * leaves the committed state untouched.
+   */
+  private transaction<T>(run: (draft: DraftMutations) => T): T {
     const previous = this.state;
-    this.state = cloneState(previous);
+    const draft = cloneState(previous);
+    this.state = draft;
     const previousOverride = this.clockOverride;
+    const mutations: DraftMutations = { changed: false };
     try {
-      const result = run();
-      this.state.meta.transaction += 1;
-      this.state.meta.updatedAt = this.nowIso();
-      this.trimLogs();
+      const result = run(mutations);
+      if (mutations.changed) {
+        this.state.meta.transaction += 1;
+        this.state.meta.updatedAt = this.nowIso();
+        this.trimLogs();
+      }
       this.reindex();
       this.persist();
       return result;
