@@ -7,6 +7,7 @@ import {
   contentLengthExceeds,
   createRateLimiter,
   getClientKey,
+  isServerProvidersEnabled,
   payloadTooLargeResponse,
   rateLimitResponse,
   readJsonBody,
@@ -29,27 +30,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function GET(request?: Request): Response {
-  // Synchronous signature is kept for backward compatibility; the sync
-  // (in-memory) check is used here. POST uses the Upstash-aware async path.
-  if (request) {
-    const rateLimit = toolsRateLimiter.check(getClientKey(request));
-    if (!rateLimit.allowed) {
-      return rateLimitResponse(rateLimit, 'Too many tool requests. Please try again later.');
-    }
-  }
+function listToolsResponse(): Response {
   const tools = listServerTools();
   return Response.json(
-    {
-      status: 'ok',
-      count: tools.length,
-      tools,
-    },
-    {
-      status: 200,
-      headers: { 'Cache-Control': 'no-store' },
-    },
+    { status: 'ok', count: tools.length, tools },
+    { status: 200, headers: { 'Cache-Control': 'no-store' } },
   );
+}
+
+// Preserve the legacy no-argument synchronous call used by internal consumers;
+// real HTTP requests always take the distributed-aware async IP limiter path.
+export function GET(): Response;
+export function GET(request: Request): Promise<Response>;
+export function GET(request?: Request): Response | Promise<Response> {
+  if (!request) return listToolsResponse();
+
+  return toolsRateLimiter.checkAsync(getClientKey(request)).then((rateLimit) => {
+    if (!rateLimit.allowed) {
+      const response = rateLimitResponse(rateLimit, 'Too many tool requests. Please try again later.');
+      response.headers.set('Cache-Control', 'no-store');
+      return response;
+    }
+    return listToolsResponse();
+  });
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -59,7 +62,9 @@ export async function POST(request: Request): Promise<Response> {
 
   const rateLimit = await toolsRateLimiter.checkAsync(getClientKey(request));
   if (!rateLimit.allowed) {
-    return rateLimitResponse(rateLimit, 'Too many tool requests. Please try again later.');
+    const response = rateLimitResponse(rateLimit, 'Too many tool requests. Please try again later.');
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
   }
 
   const parsed = await readJsonBody(request, TOOLS_MAX_BODY_BYTES);
@@ -109,11 +114,17 @@ export async function POST(request: Request): Promise<Response> {
 
   const result = await executeServerTool(toolName, rawInput, {
     signal: request.signal,
+    // The server-provider switch also disables server-initiated live tool
+    // network access; deterministic tools remain available in either mode.
+    allowNetwork: isServerProvidersEnabled(),
   });
 
   if (!result.ok) {
     const status = result.error.code === 'EXECUTION_ERROR' ? 500 : 400;
-    return Response.json(result, {
+    const safeResult = result.error.code === 'EXECUTION_ERROR'
+      ? { ...result, error: { ...result.error, message: 'Tool execution failed.', details: undefined } }
+      : result;
+    return Response.json(safeResult, {
       status,
       headers: { 'Cache-Control': 'no-store' },
     });

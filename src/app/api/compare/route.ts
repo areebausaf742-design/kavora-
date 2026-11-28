@@ -28,6 +28,10 @@ export function resetCompareGuards(): void {
   compareConcurrencyGuard.reset();
 }
 
+function errorResponse(body: unknown, status: number): Response {
+  return Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -74,11 +78,15 @@ export async function POST(request: Request): Promise<Response> {
 
   const rateLimit = await compareRateLimiter.checkAsync(clientKey);
   if (!rateLimit.allowed) {
-    return rateLimitResponse(rateLimit, 'Too many comparison requests. Please try again later.');
+    const response = rateLimitResponse(rateLimit, 'Too many comparison requests. Please try again later.');
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
   }
 
   if (!compareConcurrencyGuard.tryAcquire(clientKey)) {
-    return concurrencyLimitResponse('Too many concurrent comparisons for this caller.');
+    const response = concurrencyLimitResponse('Too many concurrent comparisons for this caller.');
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
   }
 
   try {
@@ -86,32 +94,32 @@ export async function POST(request: Request): Promise<Response> {
     if (!parsed.ok) {
       return parsed.status === 413
         ? payloadTooLargeResponse()
-        : Response.json({ error: 'Request body must contain valid JSON.' }, { status: 400 });
+        : errorResponse({ error: 'Request body must contain valid JSON.' }, 400);
     }
     const payload = parsed.value;
 
     // Explicit model-count cap before delegating to the engine validator.
     if (isRecord(payload) && Array.isArray(payload.models) && payload.models.length > MAX_COMPARE_MODELS) {
-      return Response.json(
+      return errorResponse(
         { error: 'Invalid comparison request.', details: `At most ${MAX_COMPARE_MODELS} models can be compared per request.` },
-        { status: 400 },
+        400,
       );
     }
 
     const input = validateComparisonInput(payload);
     if (!input) {
-      return Response.json(
+      return errorResponse(
         {
           error: 'Invalid comparison request.',
           details: 'Provide a non-empty prompt and two or three distinct supported model IDs.',
         },
-        { status: 400 },
+        400,
       );
     }
 
     let config;
     try { config = comparisonProviderConfig(payload, request.headers); }
-    catch { return Response.json({ error: 'Invalid provider configuration.' }, { status: 400 }); }
+    catch { return errorResponse({ error: 'Invalid provider configuration.' }, 400); }
 
     const run = () => compareModels(input.prompt, input.models, request.signal, config);
     const comparison = !isServerProvidersEnabled() && !hasByokKey(request, payload)
@@ -121,7 +129,7 @@ export async function POST(request: Request): Promise<Response> {
       headers: { 'Cache-Control': 'no-store' },
     });
   } catch {
-    return Response.json({ error: 'Comparison could not be completed. Please try again.' }, { status: 500 });
+    return errorResponse({ error: 'Comparison could not be completed. Please try again.' }, 500);
   } finally {
     compareConcurrencyGuard.release(clientKey);
   }
