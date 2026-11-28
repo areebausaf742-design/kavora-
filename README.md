@@ -31,6 +31,112 @@ one credit). Copy `.env.example` to `.env.local` and set `TAVILY_SEARCH_API_KEY`
 it, Web Search reports that it is not configured and ordinary chat is unaffected. When the
 monthly quota runs out, Web Search reports that the quota is used up until it resets.
 
+## Production Environment & Deployment Security
+
+> **CRITICAL SECURITY WARNING**
+> Never expose `SUPABASE_SERVICE_ROLE_KEY`, `KAVORA_OWNER_SECRET`, `UPSTASH_REDIS_REST_TOKEN`, `TAVILY_SEARCH_API_KEY`, or any LLM `*_API_KEY` in `NEXT_PUBLIC_*` environment variables. Next.js inlines every `NEXT_PUBLIC_*` variable into client JavaScript bundles, which would leak full administrative database access (`service_role` bypasses non-forced RLS) or allow anyone to forge signed `kavora_owner` cookies for arbitrary workspace owners.
+
+### Environment Variable Reference
+
+| Variable Name                                                                                           | Scope                                    | Required in Production?             | Failure Mode if Missing / Unset                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `KAVORA_OWNER_SECRET`                                                                                   | `Server-Only`                            | **Yes**                             | `getOwner()` throws `'KAVORA_OWNER_SECRET is not configured'` in `NODE_ENV=production`; owner-scoped endpoints (`/api/threads`, `/api/artifacts`, `/api/rag/*`, `/api/live-token`) fail closed (`503`) rather than falling back to the development secret.                           |
+| `NEXT_PUBLIC_SUPABASE_URL` _(or `SUPABASE_URL`)_                                                        | `Browser/Public` _(URL)_ / `Server-Only` | **Yes** _(for durable persistence)_ | Server PostgREST adapters treat persistence as unconfigured: `/api/threads` and `/api/artifacts` fail closed with `503 PERSISTENCE_UNAVAILABLE` in production; RAG persistence fails closed.                                                                                         |
+| `SUPABASE_SERVICE_ROLE_KEY`                                                                             | `Server-Only`                            | **Yes** _(for durable persistence)_ | PostgREST calls lack `service_role` credentials (anon/authenticated roles have all grants revoked on Kavora tables and RPCs), causing `/api/threads`, `/api/artifacts`, and `/api/rag/*` persistence operations to fail closed (`503 PERSISTENCE_UNAVAILABLE` / `500` on RAG write). |
+| `UPSTASH_REDIS_REST_URL`                                                                                | `Server-Only`                            | Recommended _(Multi-instance)_      | Logs a one-time production warning and falls back to per-instance in-memory sliding-window rate limiting (limits are not shared across serverless instances).                                                                                                                        |
+| `UPSTASH_REDIS_REST_TOKEN`                                                                              | `Server-Only`                            | Recommended _(Multi-instance)_      | Same as `UPSTASH_REDIS_REST_URL`: disables distributed atomic Lua rate limiting and falls back to per-process memory rate limiting.                                                                                                                                                  |
+| `KAVORA_MEMORY_SERVER_SYNC`                                                                             | `Server-Only`                            | No _(Default: `false` / off)_       | When unset or not `'on'`, server-side RAG memory synchronization is disabled and `/api/rag/*` routes are blocked (`403`) by the server kill switch; local browser Memory Vault continues to work normally.                                                                           |
+| `NEXT_PUBLIC_KAVORA_MEMORY_SERVER_SYNC`                                                                 | `Browser/Public`                         | No _(Default: `false` / off)_       | When unset or not `'on'`, client-side Memory Vault server sync UI/auto-sync remains disabled and memories stay strictly in local browser storage.                                                                                                                                    |
+| `KAVORA_SERVER_PROVIDERS`                                                                               | `Server-Only`                            | No _(Default: `on`)_                | Defaults to enabled when unset. When set to `'off'`, blocks all server-side LLM provider keys and disables `/api/live-token` (`503 LIVE_DISABLED`), while BYOK headers and the keyless fallback lane remain available.                                                               |
+| `TAVILY_SEARCH_API_KEY` _(note: sometimes referenced as `TAVILY_API_KEY`; set `TAVILY_SEARCH_API_KEY`)_ | `Server-Only`                            | No _(Optional feature)_             | Web Search toggle reports `"not configured"` and refuses grounded search turns without affecting standard chat.                                                                                                                                                                      |
+| `OPENAI_API_KEY`                                                                                        | `Server-Only`                            | No _(Optional provider)_            | Server-side OpenAI models unavailable unless caller supplies a BYOK key; chat falls back to other configured providers or the keyless cloud lane.                                                                                                                                    |
+| `ANTHROPIC_API_KEY`                                                                                     | `Server-Only`                            | No _(Optional provider)_            | Server-side Anthropic models unavailable unless caller supplies a BYOK key.                                                                                                                                                                                                          |
+| `GEMINI_API_KEY`                                                                                        | `Server-Only`                            | No _(Required for Live Voice)_      | Server-side Gemini chat models unavailable without BYOK, and `/api/live-token` returns `503 LIVE_NOT_CONFIGURED` (ephemeral Gemini Live voice sessions cannot be minted).                                                                                                            |
+| `GROQ_API_KEY`                                                                                          | `Server-Only`                            | No _(Optional provider)_            | Server-side Groq models unavailable unless caller supplies a BYOK key.                                                                                                                                                                                                               |
+| `OPENROUTER_API_KEY`                                                                                    | `Server-Only`                            | No _(Optional provider)_            | Server-side OpenRouter models unavailable unless caller supplies a BYOK key.                                                                                                                                                                                                         |
+| `KAVORA_LIVE_MODEL`                                                                                     | `Server-Only`                            | No _(Default: `gemini-3.8-live`)_   | Uses default `gemini-3.8-live` model for ephemeral voice sessions.                                                                                                                                                                                                                   |
+| `KAVORA_INPUT_TOKEN_BUDGET`                                                                             | `Server-Only`                            | No _(Optional cap)_                 | Uses the model profile's computed context-window token budget.                                                                                                                                                                                                                       |
+| `KAVORA_WORKFLOW_PROVIDER` / `KAVORA_WORKFLOW_MODEL`                                                    | `Server-Only`                            | No _(Optional override)_            | Workflow orchestrator selects the first configured server provider and its default model.                                                                                                                                                                                            |
+| `KAVORA_DB_PATH` / `KAVORA_DB_DISABLE_PERSISTENCE`                                                      | `Server-Only` _(Dev only)_               | No _(Ignored in prod)_              | Ignored when `NODE_ENV=production`; in development, uses in-memory storage when unset.                                                                                                                                                                                               |
+
+### Database Migrations & Supabase Deployment
+
+Apply tracked SQL migrations in lexical order before routing production traffic (note: `20261128000200_rag_purge_legacy.sql` is an intentional **manual** destructive runbook script — review the legacy row section below before running it):
+
+1. `supabase/migrations/20261128000000_kavora_threads_storage.sql` — Creates `kavora_threads`, `kavora_messages`, `kavora_artifacts`, `kavora_repository_versions`, and `kavora_replace_thread_records` RPC; enables RLS and restricts access to `service_role`.
+2. `supabase/migrations/20261128000100_rag_owner_id.sql` — Adds `owner_id` and `kavora_rag_documents_owner_id_idx` to `public.kavora_rag_documents`.
+3. `supabase/migrations/20261129000100_rag_rls_and_grants.sql` — Enables and **forces** RLS on `public.kavora_rag_documents`, revokes all privileges from `PUBLIC`, `anon`, and `authenticated`, restricts policy/grants to `service_role`, and adds the `NOT VALID` non-empty `owner_id` check constraint (`kavora_rag_documents_owner_id_required_chk`).
+
+### Live Supabase RLS & Grants Verification SQL
+
+After applying migrations, run the following read-only verification query in the **Supabase SQL Editor** to confirm that Row Level Security is enabled and forced (`relrowsecurity = true` and `relforcerowsecurity = true`), that `anon` and `authenticated` hold **zero** table privileges on `public.kavora_rag_documents`, and that the `service_role` policy and `owner_id` check constraint are installed:
+
+```sql
+-- 1. Verify RLS is both ENABLED and FORCED on public.kavora_rag_documents
+SELECT
+  n.nspname AS schema_name,
+  c.relname AS table_name,
+  c.relrowsecurity AS rls_enabled,
+  c.relforcerowsecurity AS rls_forced
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public'
+  AND c.relname = 'kavora_rag_documents';
+-- Expected: rls_enabled = true, rls_forced = true
+
+-- 2. Verify anon and authenticated have ZERO privileges on kavora_rag_documents
+SELECT
+  grantee,
+  privilege_type
+FROM information_schema.role_table_grants
+WHERE table_schema = 'public'
+  AND table_name = 'kavora_rag_documents'
+  AND grantee IN ('PUBLIC', 'anon', 'authenticated');
+-- Expected: 0 rows returned
+
+-- 3. Verify active RLS policies and CHECK constraint status
+SELECT
+  pol.polname AS policy_name,
+  pol.polcmd AS command,
+  ARRAY(
+    SELECT rolname FROM pg_roles WHERE oid = ANY(pol.polroles)
+  ) AS allowed_roles
+FROM pg_policy pol
+JOIN pg_class c ON c.oid = pol.polrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public'
+  AND c.relname = 'kavora_rag_documents';
+-- Expected: kavora_rag_documents_service_role_only -> {service_role}
+```
+
+### Legacy Unowned RAG Rows (`owner_id IS NULL`) Runbook
+
+Rows written to `public.kavora_rag_documents` prior to per-owner RAG isolation have `owner_id IS NULL`. Application queries strictly scope reads and mutations by authenticated cookie `owner_id`, so `NULL`-owner rows are never returned or auto-claimed, and `20261129000100_rag_rls_and_grants.sql` blocks any new `NULL` or blank `owner_id` writes via `kavora_rag_documents_owner_id_required_chk` (`NOT VALID`).
+
+Follow these steps to inspect, purge, and finalize constraint validation once your deployment is live:
+
+1. **Inspect legacy unowned rows** in the Supabase SQL Editor (or `psql`) to see whether any historical rows exist and back up anything you need to retain:
+   ```sql
+   SELECT count(*) AS legacy_unowned_rows
+   FROM public.kavora_rag_documents
+   WHERE owner_id IS NULL OR length(btrim(owner_id)) = 0;
+   ```
+2. **When to run the manual purge**: Only execute the purge **after** the updated Kavora server enforcing `KAVORA_OWNER_SECRET` and per-owner RAG isolation is deployed across all production instances and any desired legacy documents have been exported or re-indexed by their owners. Run `supabase/migrations/20261128000200_rag_purge_legacy.sql` manually:
+   ```bash
+   psql "$DATABASE_URL" -f supabase/migrations/20261128000200_rag_purge_legacy.sql
+   ```
+   _(Or run `DELETE FROM public.kavora_rag_documents WHERE owner_id IS NULL OR length(btrim(owner_id)) = 0;` directly in the Supabase SQL Editor.)_
+3. **Validate the `CHECK` constraint**: Once `SELECT count(*) FROM public.kavora_rag_documents WHERE owner_id IS NULL;` returns `0`, promote `kavora_rag_documents_owner_id_required_chk` from `NOT VALID` to fully validated (`convalidated = true` without requiring a table rewrite):
+   ```sql
+   ALTER TABLE public.kavora_rag_documents
+     VALIDATE CONSTRAINT kavora_rag_documents_owner_id_required_chk;
+
+   -- Confirm convalidated = true:
+   SELECT conname, convalidated
+   FROM pg_constraint
+   WHERE conname = 'kavora_rag_documents_owner_id_required_chk';
+   ```
+
 ## Scripts
 
 - `npm run dev` — start the development server
