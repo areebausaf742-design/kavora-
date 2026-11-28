@@ -9,6 +9,7 @@ import { DEFAULT_SETTINGS, parseWorkspace, STORAGE_KEY } from '@/lib/workspace-s
 import type { WorkspaceSnapshot } from '@/types/workspace';
 
 export const PROVIDER_STORAGE_KEY = 'kavora.providers.v1';
+const SESSION_KEYS_STORAGE_KEY = 'kavora.provider-session-keys.v1';
 export const WORKSPACE_SYNC_EVENT = 'kavora:workspace-sync';
 /** Label for the keyless lane that answers before any configuration exists. */
 export const BUILT_IN_LIVE_LABEL = 'Kavora Default Live';
@@ -22,6 +23,7 @@ export type ProviderState = {
   activeProvider: Provider | null;
   cleanMode: boolean;
   keys: Partial<Record<Provider, string>>;
+  rememberKeys?: Partial<Record<Provider, boolean>>;
   models: Partial<Record<Provider, Partial<Record<Tier, string>>>>;
 };
 export const defaultState: ProviderState = {
@@ -35,6 +37,32 @@ export function toProviderTier(modelId: string): Tier {
   if (modelId === 'pro' || modelId === 'kavora-pro') return 'pro';
   if (modelId === 'light' || modelId === 'kavora-light') return 'light';
   return 'kavora';
+}
+
+type ProviderKeys = ProviderState['keys'];
+const memoryKeys = new WeakMap<Storage, ProviderKeys>();
+
+function readSessionKeys(storage: Storage): ProviderKeys {
+  const inMemory = memoryKeys.get(storage);
+  if (inMemory) return inMemory;
+  try {
+    return JSON.parse(window.sessionStorage.getItem(SESSION_KEYS_STORAGE_KEY) ?? 'null') ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSessionKeys(storage: Storage, keys: ProviderKeys) {
+  try {
+    if (Object.keys(keys).length > 0) {
+      window.sessionStorage.setItem(SESSION_KEYS_STORAGE_KEY, JSON.stringify(keys));
+    } else {
+      window.sessionStorage.removeItem(SESSION_KEYS_STORAGE_KEY);
+    }
+    memoryKeys.delete(storage);
+  } catch {
+    memoryKeys.set(storage, keys);
+  }
 }
 
 export function readProviderState(storage: Storage): ProviderState {
@@ -53,9 +81,15 @@ export function readProviderState(storage: Storage): ProviderState {
     cleanMode: saved?.cleanMode === true || saved?.cleanWorkspaceMode === true,
     activeProvider: isProvider(saved?.activeProvider) ? saved.activeProvider : null,
   };
+  const sessionKeys = readSessionKeys(storage);
+  let needsMigration = false;
   for (const provider of providerIds) {
-    const key = saved?.keys?.[provider];
-    if (typeof key === 'string') state.keys[provider] = key.slice(0, 512);
+    const remembered = saved?.rememberKeys?.[provider] === true;
+    if (remembered) (state.rememberKeys ??= {})[provider] = true;
+    const localKey = saved?.keys?.[provider];
+    if (!remembered && typeof localKey === 'string') needsMigration = true;
+    const key = remembered ? localKey : (sessionKeys[provider] ?? localKey);
+    if (typeof key === 'string' && key) state.keys[provider] = key.slice(0, 512);
     for (const tier of tierIds) {
       const model = saved?.models?.[provider]?.[tier];
       if (providers[provider].models.some((candidate) => candidate === model)) {
@@ -63,11 +97,21 @@ export function readProviderState(storage: Storage): ProviderState {
       }
     }
   }
+  if (needsMigration) saveProviderState(storage, state);
   return state;
 }
 
 export function saveProviderState(storage: Storage, state: ProviderState) {
-  storage.setItem(PROVIDER_STORAGE_KEY, JSON.stringify(state));
+  const rememberedKeys: ProviderKeys = {};
+  const sessionKeys: ProviderKeys = {};
+  for (const provider of providerIds) {
+    const key = state.keys[provider];
+    if (!key) continue;
+    const target = state.rememberKeys?.[provider] === true ? rememberedKeys : sessionKeys;
+    target[provider] = key;
+  }
+  storage.setItem(PROVIDER_STORAGE_KEY, JSON.stringify({ ...state, keys: rememberedKeys }));
+  saveSessionKeys(storage, sessionKeys);
 }
 
 export function modelFor(state: ProviderState, provider: Provider, tier: Tier) {

@@ -55,6 +55,7 @@ function ResultColumn({
       </header>
 
       <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        {result.mode && <Telemetry label="Mode" value={result.mode === 'live' ? 'Live' : 'Synthesizer'} />}
         <Telemetry label="Latency" value={`${result.latencyMs} ms`} />
         <Telemetry label="Throughput" value={`${result.tokensPerSecond} tok/s`} />
         <Telemetry label="Total tokens" value={String(formatTokens(result))} />
