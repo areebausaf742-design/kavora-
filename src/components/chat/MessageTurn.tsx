@@ -84,10 +84,6 @@ export function MessageTurn({
       aria-label="Kavora response"
     >
       <div className="response-byline">
-        <span className="response-mark" aria-hidden="true">
-          K
-        </span>
-        <span>Kavora</span>
         <span className="demo-label">Kavora AI</span>
       </div>
       {message.thoughts && (
