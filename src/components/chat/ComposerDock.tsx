@@ -1,25 +1,10 @@
 'use client';
 import { useRef, useState } from 'react';
-import {
-  ArrowUp,
-  Check,
-  ChevronDown,
-  FileCode2,
-  Globe,
-  Paperclip,
-  Sparkles,
-  Square,
-  X,
-  Zap,
-} from 'lucide-react';
+import { ArrowUp, Paperclip, Sparkles, Square, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, DropdownMenu, Input, MenuItem, Tooltip } from '@/components/ui';
+import { Button, Input, Tooltip } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
-import { models } from '@/lib/mock-threads';
-import { estimateTokens } from '@/lib/token-estimator';
 export function ComposerDock({
-  modelId,
-  selectModel,
   streaming,
   onSend,
   onStop,
@@ -27,8 +12,6 @@ export function ComposerDock({
   extended,
   onExtendedChange,
 }: {
-  modelId: string;
-  selectModel: (id: string) => void;
   streaming: boolean;
   onSend: (text: string, extended: boolean) => boolean;
   onStop: () => void;
@@ -58,8 +41,6 @@ export function ComposerDock({
       textarea.current?.focus();
     }
   };
-  const promptText = [draft, context?.text ?? ''].filter(Boolean).join('\n\n');
-  const tokenEstimate = estimateTokens(promptText);
   return (
     <div className="composer-wrap">
       <form
@@ -103,21 +84,6 @@ export function ComposerDock({
         )}
         <div className="composer-toolbar">
           <div className="composer-options">
-            <DropdownMenu
-              trigger={
-                <Button className="composer-pill" aria-label="Composer model">
-                  {models.find((m) => m.id === modelId)?.name}
-                  <ChevronDown />
-                </Button>
-              }
-            >
-              {models.map((m) => (
-                <MenuItem key={m.id} onSelect={() => selectModel(m.id)}>
-                  {m.name}
-                  {m.id === modelId && <Check />}
-                </MenuItem>
-              ))}
-            </DropdownMenu>
             <Button
               className="composer-pill thinking-toggle"
               aria-label="Extended Thinking"
@@ -160,12 +126,6 @@ export function ComposerDock({
             />
           </div>
           <div className="composer-send">
-            <span
-              className="token-counter"
-              aria-label={`Approximately ${tokenEstimate} prompt tokens`}
-            >
-              ~{tokenEstimate.toLocaleString()} <span>tokens</span>
-            </span>
             {streaming ? (
               <Button className="send-button" aria-label="Stop response" onClick={onStop}>
                 <Square />
@@ -183,94 +143,6 @@ export function ComposerDock({
           </div>
         </div>
       </form>
-      <div
-        className="capability-grid grid grid-cols-1 sm:grid-cols-2"
-        aria-label="Kavora capabilities"
-      >
-        {[
-          {
-            title: 'Live Intelligence & Research',
-            description:
-              'Synthesize distributed consensus protocols with live Wikipedia & citation grounding',
-            badge: 'Web + RAG',
-            prompt:
-              'Synthesize distributed consensus protocols with live Wikipedia research and citation grounding.',
-            icon: Globe,
-          },
-          {
-            title: 'Code Security & Complexity Audit',
-            description:
-              'Audit a TypeScript & SQL payment service for injection risks and cyclomatic complexity',
-            badge: 'AST Analyzer',
-            prompt:
-              'Audit a TypeScript and SQL payment service for injection risks and cyclomatic complexity.',
-            icon: FileCode2,
-          },
-          {
-            title: 'Exact Math & SLO Modeling',
-            description:
-              "Calculate Little's Law concurrency and p95/p99 latency budgets for 12,000 req/s",
-            badge: 'Math Solver',
-            prompt:
-              "Calculate Little's Law concurrency and p95/p99 latency budgets for 12,000 requests per second.",
-            icon: Zap,
-          },
-          {
-            title: 'System Architecture & Artifacts',
-            description:
-              'Design a multi-region event-driven microservices blueprint with TypeScript schemas',
-            badge: 'Artifact Studio',
-            prompt:
-              'Design a multi-region event-driven microservices blueprint with TypeScript schemas.',
-            icon: Sparkles,
-          },
-        ].map(({ title, description, prompt, icon: Icon }) => (
-          <button
-            key={title}
-            type="button"
-            aria-label={title}
-            className="group flex min-h-28 flex-col items-start rounded-xl border border-border bg-surface p-4 text-left transition-colors hover:border-accent hover:bg-elevated"
-            disabled={streaming}
-            onClick={() => onSend(prompt, extended)}
-          >
-            <span className="mb-3 flex w-full items-center gap-2">
-              <span className="flex items-center gap-2 text-sm font-medium text-text">
-                <Icon aria-hidden="true" className="size-4 text-accent" /> {title}
-              </span>
-            </span>
-            <span className="text-xs leading-relaxed text-text-muted">{description}</span>
-          </button>
-        ))}
-      </div>
-      <style jsx global>{`
-        .welcome {
-          position: relative;
-        }
-        .welcome-mark,
-        .welcome > .eyebrow {
-          display: none !important;
-        }
-        .welcome > .starter-prompts {
-          max-height: 0;
-          overflow: hidden;
-          opacity: 0;
-          margin: 0;
-        }
-        .welcome h2 {
-          padding-top: var(--s7);
-        }
-        .welcome .capability-grid {
-          display: grid;
-          gap: var(--s3);
-          margin-top: var(--s4);
-        }
-        .dock-anchor .capability-grid {
-          display: none;
-        }
-      `}</style>
-      <p className="composer-caption">
-        Responses stream from Kavora when connected · Conversations stay on this device.
-      </p>
     </div>
   );
 }

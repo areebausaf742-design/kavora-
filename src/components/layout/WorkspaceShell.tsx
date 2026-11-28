@@ -3,7 +3,6 @@ import { useCallback, useRef, useState } from 'react';
 import { useTheme } from 'next-themes';
 import { toast } from 'sonner';
 import { Button, Dialog, Input } from '@/components/ui';
-import { starterPrompts } from '@/lib/mock-threads';
 import { createExportedSession } from '@/lib/session-export';
 import {
   buildSessionExport,
@@ -31,18 +30,8 @@ import { ShortcutsDialog } from './ShortcutsDialog';
 export function WorkspaceShell() {
   const [artifact, setArtifact] = useState<Artifact | null>(null);
   const engine = useWorkspace({ onArtifact: setArtifact });
-  const {
-    state,
-    setState,
-    streaming,
-    send,
-    stop,
-    revise,
-    branch,
-    storageError,
-    telemetry,
-    updateSettings,
-  } = engine;
+  const { state, setState, streaming, send, stop, revise, branch, storageError, updateSettings } =
+    engine;
   const { threads, activeId, modelId, settings } = state;
   const messages: Message[] = state.conversations[activeId ?? ''] ?? [];
   const setThreads = (update: Thread[] | ((threads: Thread[]) => Thread[])) =>
@@ -255,8 +244,6 @@ export function WorkspaceShell() {
   const composer = (
     <ComposerDock
       key={activeId}
-      modelId={modelId}
-      selectModel={selectModel}
       streaming={streaming}
       onSend={send}
       onStop={stop}
@@ -283,10 +270,7 @@ export function WorkspaceShell() {
           toggle={toggle}
           modelId={modelId}
           selectModel={selectModel}
-          newThread={newThread}
-          search={() => setPalette(true)}
           messages={messages}
-          telemetry={telemetry}
           onExport={exportActiveThread}
           onImport={openImportPicker}
         />
@@ -319,19 +303,6 @@ export function WorkspaceShell() {
             <div className="welcome">
               <h2>What are we building today?</h2>
               {composer}
-              <div className="starter-prompts" aria-label="Starter prompts">
-                {starterPrompts.map((item) => (
-                  <Button
-                    key={item.label}
-                    className="starter-pill"
-                    disabled={streaming}
-                    onClick={() => send(item.prompt, extended)}
-                  >
-                    {item.label}
-                    <span aria-hidden="true">↗</span>
-                  </Button>
-                ))}
-              </div>
             </div>
           )}
         </main>

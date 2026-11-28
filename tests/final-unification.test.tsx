@@ -68,7 +68,6 @@ describe('Kavora Studio Launchpad in Sidebar and CommandPalette', () => {
     render(<WorkspaceShell />);
 
     const studiosSection = screen.getByRole('region', { name: 'Studios' });
-    expect(within(studiosSection).getByRole('heading', { name: 'Studios' })).toBeInTheDocument();
     expect(KAVORA_STUDIOS).toHaveLength(11);
 
     for (const [label, href] of EXPECTED_STUDIOS) {

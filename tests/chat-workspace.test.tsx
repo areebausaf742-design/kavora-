@@ -58,17 +58,16 @@ describe('editorial conversation workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close Artifact Panel' }));
     expect(screen.queryByRole('complementary', { name: 'Artifact Panel' })).not.toBeInTheDocument();
   });
-  it('shows four starter pills in an empty thread and sends the selected prompt', () => {
+  it('shows only the centered heading and composer in an empty thread', () => {
     render(<WorkspaceShell />);
     startThread();
     expect(
       screen.getByRole('heading', { name: 'What are we building today?' }),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText('Starter prompts').querySelectorAll('button')).toHaveLength(4);
-    fireEvent.click(screen.getByRole('button', { name: 'Shape an idea' }));
-    expect(screen.getByLabelText('Your message')).toHaveTextContent(
-      'Help me turn a rough product idea into a focused plan.',
-    );
+    expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Starter prompts')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Responses stream from Kavora/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/tokens$/)).not.toBeInTheDocument();
   });
   it('persists conversations and the selected thread across remounts', async () => {
     const first = render(<WorkspaceShell />);
@@ -91,7 +90,10 @@ describe('editorial conversation workspace', () => {
     render(<WorkspaceShell />);
     startThread();
     vi.useFakeTimers();
-    fireEvent.click(screen.getByRole('button', { name: 'Build something' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Kavora' }), {
+      target: { value: 'Write a typed roadmap for a small product launch.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     act(() => vi.advanceTimersByTime(15000));
     expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open in Artifact Panel' })).toBeInTheDocument();

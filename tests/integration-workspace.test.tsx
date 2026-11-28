@@ -177,7 +177,6 @@ describe('workspace integration', () => {
     });
 
     render(<WorkspaceShell />);
-    expect(screen.getByLabelText('Context token telemetry')).toHaveTextContent('/ 128k ctx');
 
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Export thread' }), {
       button: 0,
@@ -268,12 +267,6 @@ describe('workspace integration', () => {
     expect(thinkingToggle).toHaveAttribute('aria-pressed', 'false');
     await waitFor(() => expect(localStorage.getItem(STORAGE_KEY)).toContain('Always be concise.'));
     fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
-
-    // Live prompt token telemetry while typing in the composer.
-    fireEvent.change(screen.getByRole('textbox', { name: 'Message Kavora' }), {
-      target: { value: 'Hello there' },
-    });
-    expect(screen.getByLabelText(/prompt tokens/)).toHaveTextContent('~3');
 
     // Prompt minimap jumps straight to a prompt turn.
     const minimap = await screen.findByRole('navigation', { name: 'Prompt minimap' });

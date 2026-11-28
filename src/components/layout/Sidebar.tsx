@@ -1,24 +1,6 @@
 'use client';
 import Link from 'next/link';
-import {
-  Activity,
-  Brain,
-  Columns2,
-  FileCode2,
-  Globe,
-  Layers,
-  MessageSquare,
-  MoreHorizontal,
-  Palette,
-  PanelLeftClose,
-  Plug,
-  Plus,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  SunMoon,
-  Trash2,
-} from 'lucide-react';
+import { MoreHorizontal, PanelLeftClose, Plus, Search, SunMoon } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, ScrollArea, Tooltip } from '@/components/ui';
 import {
   readProviderState,
@@ -60,6 +42,7 @@ export function ThemeToggle({ setTheme }: { setTheme: (theme: string) => void })
     </DropdownMenu>
   );
 }
+
 export function Sidebar({
   threads,
   activeId,
@@ -113,34 +96,6 @@ export function Sidebar({
     }
   };
 
-  const primaryStudios = [
-    { label: 'Deep Research', href: '/research', icon: Globe },
-    { label: 'Model Arena', href: '/compare', icon: Columns2 },
-    { label: 'Workflows', href: '/workflows', icon: Layers },
-    { label: 'Knowledge Vault', href: '/memory', icon: Brain },
-    { label: 'AI Providers', href: '/providers', icon: Plug },
-  ];
-  const moreStudios = [
-    { label: 'Workspace', href: '/', icon: MessageSquare },
-    { label: 'Artifacts', href: '/artifacts', icon: FileCode2 },
-    { label: 'Prompt Lab', href: '/prompts', icon: Sparkles },
-    { label: 'Evaluations', href: '/evals', icon: ShieldCheck },
-    { label: 'Analytics', href: '/analytics', icon: Activity },
-    { label: 'Design System', href: '/design', icon: Palette },
-  ];
-  const studioLink = ({ label, href, icon: Icon }: (typeof primaryStudios)[number]) => (
-    <li key={href}>
-      <Link
-        href={href}
-        aria-label={KAVORA_STUDIOS.find((studio) => studio.href === href)?.label ?? label}
-        className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-xs text-text-muted no-underline transition-colors hover:bg-elevated hover:text-text"
-      >
-        <Icon aria-hidden="true" className="size-4 shrink-0 text-accent" />
-        <span className="min-w-0 truncate">{label}</span>
-      </Link>
-    </li>
-  );
-
   return (
     <nav className="sidebar" aria-label="Threads">
       <div className="sidebar-header">
@@ -158,22 +113,31 @@ export function Sidebar({
       </div>
       <Button className="action sidebar-new-thread" onClick={newThread}>
         <Plus />
-        New thread<kbd>⌘N</kbd>
+        New thread
       </Button>
       <Button className="action quiet" aria-label="Search threads" onClick={search}>
         <Search />
-        Search threads...<kbd>⌘K</kbd>
+        Search threads...
       </Button>
-      <section aria-label="Studios" className="px-3 py-3">
-        <h2 className="group-label">Studios</h2>
-        <ul className="mt-2 flex flex-col gap-0.5">{primaryStudios.map(studioLink)}</ul>
-        <details className="mt-1">
-          <summary className="cursor-pointer rounded-md px-2 py-1.5 text-xs text-text-muted hover:bg-elevated hover:text-text">
-            More studios
-          </summary>
-          <ul className="mt-1 flex flex-col gap-0.5">{moreStudios.map(studioLink)}</ul>
-        </details>
-      </section>
+      <details className="px-3 py-2 text-xs text-text-muted">
+        <summary className="cursor-pointer rounded-md px-2 py-1.5 hover:bg-elevated hover:text-text">
+          Explore studios
+        </summary>
+        <section aria-label="Studios" className="mt-1">
+          <ul className="flex flex-col gap-0.5">
+            {KAVORA_STUDIOS.map((studio) => (
+              <li key={studio.href}>
+                <Link
+                  href={studio.href}
+                  className="block truncate rounded-md px-2 py-1.5 no-underline transition-colors hover:bg-elevated hover:text-text"
+                >
+                  {studio.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </details>
       <ScrollArea>
         {threads.length === 0 && <p className="empty">No conversations yet</p>}
         {(['Pinned', 'Today', 'Previous 7 Days'] as const).map((group) => {
@@ -216,39 +180,28 @@ export function Sidebar({
         })}
       </ScrollArea>
       <div className="footer">
-        <ThemeToggle setTheme={setTheme} />
-        <div className="grid grid-cols-2 gap-2">
-          <Button
-            className="flex items-center justify-between gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:bg-elevated hover:text-text"
-            onClick={openSettings}
-          >
+        <div className="flex items-center justify-between gap-2">
+          <ThemeToggle setTheme={setTheme} />
+          <Button className="quiet whitespace-nowrap" onClick={openSettings}>
             Settings
-            <kbd className="ml-auto rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-xs text-text-muted">
-              ⌘,
-            </kbd>
-          </Button>
-          <Button
-            className="flex items-center justify-between gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:bg-elevated hover:text-text"
-            onClick={openShortcuts}
-          >
-            Shortcuts
-            <kbd className="ml-auto rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-xs text-text-muted">
-              ⌘/
-            </kbd>
           </Button>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            className="quiet flex items-center gap-1.5 whitespace-nowrap"
-            onClick={handleClearDemoThreads}
-          >
-            <Trash2 aria-hidden="true" className="size-3.5" />
-            Clear demo threads
-          </Button>
-          <Button className="quiet whitespace-nowrap" onClick={reset}>
-            Reset demo threads
-          </Button>
-        </div>
+        <details className="mt-2 text-xs text-text-muted">
+          <summary className="cursor-pointer rounded-md px-2 py-1.5 hover:bg-elevated hover:text-text">
+            More options
+          </summary>
+          <div className="mt-1 flex flex-col items-start gap-1">
+            <Button className="quiet whitespace-nowrap" onClick={openShortcuts}>
+              Shortcuts
+            </Button>
+            <Button className="quiet whitespace-nowrap" onClick={handleClearDemoThreads}>
+              Clear demo threads
+            </Button>
+            <Button className="quiet whitespace-nowrap" onClick={reset}>
+              Reset demo threads
+            </Button>
+          </div>
+        </details>
       </div>
     </nav>
   );
