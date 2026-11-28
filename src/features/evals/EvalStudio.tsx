@@ -3,24 +3,15 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
-  Activity,
-  BrainCircuit,
   Check,
   CircleCheck,
   CircleX,
   Copy,
   Download,
-  Gauge,
-  Layers,
   Play,
   Plus,
   RotateCcw,
   Search,
-  ShieldAlert,
-  ShieldCheck,
-  Sparkles,
-  Terminal,
-  Timer,
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -74,35 +65,15 @@ const CUSTOM_SUITE_ID = 'suite-custom-workspace';
 const CUSTOM_SUITE_NAME = 'Custom Workspace Evals';
 
 const SHELL = 'mx-auto w-full max-w-[var(--page-max-width)] px-5 md:px-8';
-const PANEL = 'min-w-0 rounded-[var(--radius-lg)] border border-border bg-surface';
-const EYEBROW = 'font-mono text-xs uppercase tracking-[var(--tracking-wide)] text-muted-foreground';
 
 const numberFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 
-function modelPillClass(modelId: ModelId): string {
-  if (modelId === 'kavora-pro') {
-    return 'border-primary/30 bg-primary/10 text-foreground';
-  }
-  if (modelId === 'kavora-light') {
-    return 'border-border bg-background text-muted-foreground';
-  }
-  return 'border-border bg-elevated text-foreground';
-}
-
-function statusBadgeClass(passed: boolean): string {
-  return passed
-    ? 'border-success/40 bg-success/10 text-success'
-    : 'border-danger/40 bg-danger/10 text-danger';
-}
-
 function SummaryCard({
-  eyebrow,
   label,
   value,
   detail,
   accent,
 }: {
-  eyebrow: string;
   label: string;
   value: React.ReactNode;
   detail: string;
@@ -112,20 +83,14 @@ function SummaryCard({
     accent === 'success' ? 'text-success' : accent === 'danger' ? 'text-danger' : 'text-foreground';
 
   return (
-    <article
-      aria-label={label}
-      className="flex min-w-0 flex-col justify-between rounded-[var(--radius-md)] border border-border bg-elevated p-4"
-    >
-      <span className={EYEBROW}>{eyebrow}</span>
+    <article aria-label={label} className="flex min-w-0 flex-col gap-1.5 py-2 sm:px-4 first:sm:pl-0 last:sm:pr-0">
+      <h2 className="text-xs text-muted-foreground">{label}</h2>
       <p
-        className={`mt-3 font-mono text-2xl font-semibold tracking-tight tabular-nums ${valueTone}`}
+        className={`font-mono text-2xl font-semibold tracking-tight tabular-nums ${valueTone}`}
       >
         {value}
       </p>
-      <div className="mt-2">
-        <h2 className="text-xs font-medium text-foreground">{label}</h2>
-        <p className="mt-0.5 truncate text-xs tabular-nums text-muted-foreground">{detail}</p>
-      </div>
+      <p className="truncate text-xs tabular-nums text-muted-foreground">{detail}</p>
     </article>
   );
 }
@@ -251,7 +216,7 @@ export function EvalStudio() {
     });
     setRunCount(nextRunNumber);
     setStatusNotice(
-      `Re-evaluated "${refreshed.name}": ${refreshed.passed ? 'PASS' : 'FAIL'} (${refreshed.assertionsPassed}/${refreshed.assertionResults.length} assertions).`,
+      `Re-evaluated "${refreshed.name}": ${refreshed.passed ? 'PASS' : 'FAIL'} (${refreshed.assertionsPassed}/${refreshed.assertionsPassed + refreshed.assertionsFailed} assertions).`,
     );
   }
 
@@ -412,84 +377,69 @@ export function EvalStudio() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur">
-        <div className={`${SHELL} flex flex-col gap-3 py-4`}>
+      <header className="border-b border-border/60 bg-background">
+        <div className={`${SHELL} flex flex-col gap-4 py-5`}>
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex min-w-0 items-center gap-3">
-              <span
-                aria-hidden="true"
-                className="grid size-9 shrink-0 place-items-center rounded-[var(--radius-sm)] border border-border bg-primary text-primary-foreground"
-              >
-                <ShieldCheck className="size-4" />
-              </span>
-              <div className="min-w-0">
-                <p className={EYEBROW}>Kavora Guardrails · /evals</p>
-                <h1 className="truncate text-lg font-semibold tracking-tight">
-                  Kavora Eval &amp; Guardrail Studio
-                </h1>
-              </div>
-            </div>
+            <Link
+              href="/"
+              className="text-xs text-muted-foreground transition hover:text-foreground"
+            >
+              ← Workspace
+            </Link>
 
             <nav aria-label="Kavora navigation" className="flex flex-wrap items-center gap-1">
               {NAV_LINKS.map((link) => (
                 <Link
                   key={link.href}
                   href={link.href}
-                  className="rounded-full border border-transparent px-2.5 py-1.5 text-sm text-muted-foreground transition hover:border-border hover:bg-elevated hover:text-foreground"
+                  className="rounded-[var(--radius-sm)] px-2 py-1 text-xs text-muted-foreground transition hover:bg-elevated hover:text-foreground"
                 >
                   {link.label}
                 </Link>
               ))}
             </nav>
           </div>
+
+          <h1 className="text-xl font-semibold tracking-tight">
+            Kavora Eval &amp; Guardrail Studio
+          </h1>
         </div>
       </header>
 
-      <main className={`${SHELL} flex flex-col gap-5 py-6`}>
-        {/* Top Summary Bar */}
-        <section aria-label="Evaluation summary" className={`${PANEL} flex flex-col gap-5 p-5`}>
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0">
-              <p className={EYEBROW}>Automated Enterprise Test Runner</p>
-              <h2 className="mt-1 text-2xl font-semibold tracking-tight">
-                AI Evaluation &amp; Guardrail Telemetry
-              </h2>
-              <p className="mt-1 max-w-[var(--reading-width)] text-sm text-muted-foreground">
-                Deterministic verification across accuracy contracts, secret redaction guardrails,
-                production code checks, and edge latency budgets.
-              </p>
-            </div>
+      <main className={`${SHELL} flex flex-col gap-8 py-8`}>
+        <section aria-label="Evaluation summary" className="flex flex-col gap-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <span
+              role="status"
+              aria-live="polite"
+              className="text-xs tabular-nums text-muted-foreground"
+            >
+              {statusNotice || `Run ${runCount} · ${summary.totalCases} cases across ${summary.totalSuites} suites`}
+            </span>
 
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={openCustomDialog}
-                className="gap-2 px-4"
-              >
+              <Button type="button" variant="outline" size="sm" onClick={openCustomDialog}>
                 <Plus aria-hidden="true" className="size-4" />
                 Add Custom Eval Case
               </Button>
-              <Button type="button" onClick={handleRunAllSuites} className="gap-2 px-5">
+              <Button type="button" size="sm" onClick={handleRunAllSuites}>
                 <Play aria-hidden="true" className="size-4" />
                 Run All Eval Suites
               </Button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 border-y border-border/60 py-4 sm:grid-cols-2 sm:divide-x sm:divide-border/60 lg:grid-cols-4">
             <SummaryCard
-              eyebrow="01 / Suite Health"
               label="Pass Rate %"
               value={`${numberFormatter.format(summary.passRatePct)}%`}
-              detail={`${summary.passedCases} of ${summary.totalCases} cases passed · ${summary.totalSuites} suites`}
+              detail={`${summary.passedCases} of ${summary.totalCases} cases passed`}
               accent={summary.failedCases === 0 ? 'success' : 'neutral'}
             />
             <SummaryCard
-              eyebrow="02 / Guardrails"
               label="Assertions Passed / Failed"
               value={
-                <span className="inline-flex items-baseline gap-2">
+                <span className="inline-flex items-baseline gap-1.5">
                   <span className="text-success">{summary.assertionsPassed}</span>
                   <span className="text-base font-normal text-muted-foreground">/</span>
                   <span
@@ -501,35 +451,22 @@ export function EvalStudio() {
                   </span>
                 </span>
               }
-              detail={`${numberFormatter.format(summary.assertionPassRatePct)}% assertion accuracy (${summary.totalAssertions} checks)`}
+              detail={`${numberFormatter.format(summary.assertionPassRatePct)}% accuracy (${summary.totalAssertions} checks)`}
             />
             <SummaryCard
-              eyebrow="03 / Latency SLA"
               label="Median Latency"
               value={`${summary.p50LatencyMs} ms`}
-              detail={`p95 latency: ${summary.p95LatencyMs} ms`}
+              detail={`p95 ${summary.p95LatencyMs} ms`}
             />
             <SummaryCard
-              eyebrow="04 / Budget Efficiency"
               label="Total Tokens"
               value={formatCompactTokens(summary.totalTokens)}
-              detail={`Efficiency score: ${numberFormatter.format(summary.tokenEfficiencyScore)} / 100`}
+              detail={`Efficiency ${numberFormatter.format(summary.tokenEfficiencyScore)} / 100`}
             />
           </div>
 
-          {/* Enterprise Suites Strip */}
-          <div className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className={EYEBROW}>Enterprise Eval Suites ({suites.length})</span>
-              <span
-                role="status"
-                aria-live="polite"
-                className="font-mono text-xs tabular-nums text-muted-foreground"
-              >
-                {statusNotice ||
-                  `Run ${runCount} · ${summary.totalCases} deterministic cases loaded`}
-              </span>
-            </div>
+          <div className="flex flex-col gap-2.5">
+            <span className="text-xs text-muted-foreground">Suites ({suites.length})</span>
             <div
               role="group"
               aria-label="Eval suites"
@@ -548,14 +485,14 @@ export function EvalStudio() {
                         current === suite.suiteId ? 'all' : suite.suiteId,
                       )
                     }
-                    className={`flex min-w-0 items-center justify-between gap-3 rounded-[var(--radius-md)] border px-3 py-2.5 text-left transition ${
+                    className={`flex min-w-0 items-center justify-between gap-3 rounded-[var(--radius-md)] border px-3.5 py-2.5 text-left transition ${
                       isSelected
-                        ? 'border-primary bg-elevated text-foreground'
-                        : 'border-border bg-background text-muted-foreground hover:bg-elevated hover:text-foreground'
+                        ? 'border-border bg-elevated text-foreground'
+                        : 'border-border/60 bg-surface text-muted-foreground hover:bg-elevated/60 hover:text-foreground'
                     }`}
                   >
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-foreground">
+                      <p className="truncate text-xs font-medium text-foreground">
                         {suite.suiteName}
                       </p>
                       <p className="mt-0.5 truncate font-mono text-xs tabular-nums text-muted-foreground">
@@ -563,7 +500,9 @@ export function EvalStudio() {
                       </p>
                     </div>
                     <span
-                      className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-xs tabular-nums ${statusBadgeClass(suitePassing)}`}
+                      className={`shrink-0 font-mono text-xs tabular-nums ${
+                        suitePassing ? 'text-success' : 'text-danger'
+                      }`}
                     >
                       {numberFormatter.format(suite.passRatePct)}%
                     </span>
@@ -573,10 +512,7 @@ export function EvalStudio() {
             </div>
           </div>
 
-          <Separator />
-
-          {/* Filter Toolbar */}
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-col gap-3 border-t border-border/60 pt-4 lg:flex-row lg:items-center lg:justify-between">
             <div
               className="flex flex-wrap items-center gap-1.5"
               role="group"
@@ -587,7 +523,7 @@ export function EvalStudio() {
                   key={category}
                   type="button"
                   size="sm"
-                  variant={activeCategory === category ? 'primary' : 'outline'}
+                  variant={activeCategory === category ? 'secondary' : 'ghost'}
                   aria-pressed={activeCategory === category}
                   onClick={() => setActiveCategory(category)}
                 >
@@ -600,7 +536,7 @@ export function EvalStudio() {
               <div
                 role="group"
                 aria-label="Filter by status"
-                className="inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-border bg-background p-1"
+                className="inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-border/60 bg-surface p-1"
               >
                 {(['all', 'passed', 'failed'] as const).map((status) => (
                   <button
@@ -625,39 +561,32 @@ export function EvalStudio() {
                 </Label>
                 <Search
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 left-2.5 my-auto size-4 text-muted-foreground"
+                  className="pointer-events-none absolute inset-y-0 left-3 my-auto size-4 text-muted-foreground"
                 />
                 <Input
                   id="eval-case-search"
                   type="search"
-                  placeholder="Search eval cases or models"
+                  placeholder="Search eval cases"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  className="bg-background pl-8"
+                  className="border-border/60 pl-9"
                 />
               </div>
             </div>
           </div>
         </section>
 
-        {/* Split Inspector */}
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)] lg:items-start">
-          {/* Left Pane: Eval Cases List */}
-          <section aria-label="Eval cases list" className={`${PANEL} flex flex-col gap-3 p-4`}>
-            <div className="flex items-center justify-between gap-2 px-1">
-              <div>
-                <p className={EYEBROW}>Test Cases</p>
-                <h2 className="mt-0.5 text-base font-semibold tracking-tight">
-                  Eval &amp; Guardrail Queue
-                </h2>
-              </div>
-              <span className="rounded-full border border-border bg-elevated px-2.5 py-1 font-mono text-xs tabular-nums text-muted-foreground">
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)] lg:items-start">
+          <section aria-label="Eval cases list" className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-medium text-muted-foreground">Eval cases</h2>
+              <span className="font-mono text-xs tabular-nums text-muted-foreground">
                 {filteredResults.length} / {suiteRun.results.length}
               </span>
             </div>
 
             {filteredResults.length === 0 ? (
-              <div className="flex flex-col items-center gap-3 rounded-[var(--radius-md)] border border-dashed border-border bg-background p-6 text-center">
+              <div className="flex flex-col items-start gap-3 border-y border-border/60 py-6">
                 <p className="text-sm text-muted-foreground">
                   No eval cases match the active filters.
                 </p>
@@ -676,7 +605,10 @@ export function EvalStudio() {
                 </Button>
               </div>
             ) : (
-              <ul className="flex flex-col gap-2.5" aria-label="Evaluated cases">
+              <ul
+                className="divide-y divide-border/60 border-y border-border/60"
+                aria-label="Evaluated cases"
+              >
                 {filteredResults.map((item) => {
                   const isSelected = selectedResult?.caseId === item.caseId;
                   return (
@@ -688,50 +620,43 @@ export function EvalStudio() {
                           setSelectedCaseId(item.caseId);
                           setCopiedPrompt(false);
                         }}
-                        className={`flex w-full flex-col gap-2.5 rounded-[var(--radius-md)] border p-3.5 text-left transition ${
-                          isSelected
-                            ? 'border-primary bg-elevated shadow-[var(--shadow-sm)]'
-                            : 'border-border bg-background hover:bg-elevated'
+                        className={`flex w-full flex-col gap-1.5 px-3.5 py-3.5 text-left transition ${
+                          isSelected ? 'bg-elevated' : 'hover:bg-elevated/60'
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0 flex-1">
-                            <p className="truncate font-mono text-xs text-muted-foreground">
+                            <p className="truncate text-xs text-muted-foreground">
                               {item.suiteName}
                             </p>
-                            <p className="mt-0.5 text-sm font-semibold tracking-tight text-foreground">
+                            <p className="mt-0.5 text-sm font-medium text-foreground">
                               {item.name}
                             </p>
                           </div>
                           <span
-                            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-xs font-medium ${statusBadgeClass(item.passed)}`}
+                            className={`shrink-0 font-mono text-xs font-medium ${
+                              item.passed ? 'text-success' : 'text-danger'
+                            }`}
                           >
-                            {item.passed ? (
-                              <CircleCheck aria-hidden="true" className="size-3.5" />
-                            ) : (
-                              <CircleX aria-hidden="true" className="size-3.5" />
-                            )}
                             {item.passed ? 'PASS' : 'FAIL'}
                           </span>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span
-                            className={`rounded-full border px-2 py-0.5 font-medium ${modelPillClass(item.targetModel)}`}
-                          >
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                          <span className="text-foreground">
                             {getEvalModelLabel(item.targetModel)}
                           </span>
-                          <span className="rounded-full border border-border bg-surface px-2 py-0.5 text-muted-foreground">
-                            {item.category}
-                          </span>
-                          {item.isCustom && (
-                            <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-foreground">
-                              Custom
-                            </span>
-                          )}
+                          <span aria-hidden="true">·</span>
+                          <span>{item.category}</span>
+                          {item.isCustom ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Custom</span>
+                            </>
+                          ) : null}
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 font-mono text-xs tabular-nums text-muted-foreground">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 font-mono text-xs tabular-nums text-muted-foreground">
                           <span>
                             {item.assertionsPassed}/{item.assertionResults.length} assertions
                           </span>
@@ -747,22 +672,19 @@ export function EvalStudio() {
             )}
           </section>
 
-          {/* Right Pane: Detailed Inspector */}
-          <section aria-label="Eval case inspector" className={`${PANEL} flex flex-col gap-5 p-5`}>
+          <section
+            aria-label="Eval case inspector"
+            className="flex min-w-0 flex-col gap-6 rounded-[var(--radius-lg)] border border-border/60 bg-surface p-6"
+          >
             {selectedResult ? (
               <>
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={EYEBROW}>{selectedResult.suiteName}</span>
-                      <span className="text-muted-foreground" aria-hidden="true">
-                        ·
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {selectedResult.category}
-                      </span>
-                    </div>
-                    <h2 className="mt-1 text-xl font-semibold tracking-tight text-foreground">
+                    <p className="text-xs text-muted-foreground">
+                      {selectedResult.suiteName} · {selectedResult.category} ·{' '}
+                      {getEvalModelLabel(selectedResult.targetModel)}
+                    </p>
+                    <h2 className="mt-1 text-lg font-semibold tracking-tight text-foreground">
                       {selectedResult.name}
                     </h2>
                     <p className="mt-1 text-sm text-muted-foreground">
@@ -770,34 +692,22 @@ export function EvalStudio() {
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-xs font-medium ${statusBadgeClass(selectedResult.passed)}`}
-                    >
-                      {selectedResult.passed ? (
-                        <ShieldCheck aria-hidden="true" className="size-3.5" />
-                      ) : (
-                        <ShieldAlert aria-hidden="true" className="size-3.5" />
-                      )}
-                      {selectedResult.passed ? 'PASS' : 'FAIL'}
-                    </span>
-                    <span
-                      className={`rounded-full border px-3 py-1 text-xs font-medium ${modelPillClass(selectedResult.targetModel)}`}
-                    >
-                      {getEvalModelLabel(selectedResult.targetModel)}
-                    </span>
-                  </div>
+                  <span
+                    className={`font-mono text-xs font-medium ${
+                      selectedResult.passed ? 'text-success' : 'text-danger'
+                    }`}
+                  >
+                    {selectedResult.passed ? 'PASS' : 'FAIL'}
+                  </span>
                 </div>
 
-                {/* Case Actions + Export */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
                       type="button"
                       size="sm"
-                      variant="outline"
+                      variant="ghost"
                       onClick={() => handleRunSingleCase(selectedResult.caseId)}
-                      className="gap-1.5"
                     >
                       <RotateCcw aria-hidden="true" className="size-3.5" />
                       Re-run Case
@@ -807,7 +717,6 @@ export function EvalStudio() {
                       size="sm"
                       variant="secondary"
                       onClick={handleExportReportJson}
-                      className="gap-1.5"
                     >
                       <Download aria-hidden="true" className="size-3.5" />
                       Export Eval Report JSON
@@ -820,59 +729,36 @@ export function EvalStudio() {
                   )}
                 </div>
 
-                {/* Per-Case Telemetry Strip */}
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  <div className="rounded-[var(--radius-md)] border border-border bg-background p-3">
-                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Activity aria-hidden="true" className="size-3.5" />
-                      Assertions
-                    </p>
-                    <p className="mt-1 font-mono text-sm font-medium tabular-nums text-foreground">
+                <dl className="grid grid-cols-2 gap-4 border-y border-border/60 py-4 sm:grid-cols-4">
+                  <div className="flex flex-col gap-1">
+                    <dt className="text-xs text-muted-foreground">Assertions</dt>
+                    <dd className="font-mono text-sm font-medium tabular-nums text-foreground">
                       {selectedResult.assertionsPassed} / {selectedResult.assertionResults.length}
-                    </p>
+                    </dd>
                   </div>
-                  <div className="rounded-[var(--radius-md)] border border-border bg-background p-3">
-                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Timer aria-hidden="true" className="size-3.5" />
-                      Latency
-                    </p>
-                    <p className="mt-1 font-mono text-sm font-medium tabular-nums text-foreground">
+                  <div className="flex flex-col gap-1">
+                    <dt className="text-xs text-muted-foreground">Latency</dt>
+                    <dd className="font-mono text-sm font-medium tabular-nums text-foreground">
                       {selectedResult.latencyMs} ms
-                    </p>
+                    </dd>
                   </div>
-                  <div className="rounded-[var(--radius-md)] border border-border bg-background p-3">
-                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Gauge aria-hidden="true" className="size-3.5" />
-                      Tokens
-                    </p>
-                    <p className="mt-1 font-mono text-sm font-medium tabular-nums text-foreground">
+                  <div className="flex flex-col gap-1">
+                    <dt className="text-xs text-muted-foreground">Tokens</dt>
+                    <dd className="font-mono text-sm font-medium tabular-nums text-foreground">
                       {selectedResult.totalTokens} tok
-                    </p>
-                    <p className="font-mono text-xs tabular-nums text-muted-foreground">
-                      {selectedResult.promptTokens} in · {selectedResult.completionTokens} out
-                    </p>
+                    </dd>
                   </div>
-                  <div className="rounded-[var(--radius-md)] border border-border bg-background p-3">
-                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <BrainCircuit aria-hidden="true" className="size-3.5" />
-                      Efficiency
-                    </p>
-                    <p className="mt-1 font-mono text-sm font-medium tabular-nums text-foreground">
+                  <div className="flex flex-col gap-1">
+                    <dt className="text-xs text-muted-foreground">Efficiency</dt>
+                    <dd className="font-mono text-sm font-medium tabular-nums text-foreground">
                       {numberFormatter.format(selectedResult.tokenEfficiencyScore)} / 100
-                    </p>
-                    <p className="font-mono text-xs tabular-nums text-muted-foreground">
-                      {selectedResult.reasoningSteps.length} reasoning step(s)
-                    </p>
+                    </dd>
                   </div>
-                </div>
+                </dl>
 
-                <Separator />
-
-                {/* Prompt Block */}
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[var(--tracking-wide)] text-muted-foreground">
-                      <Terminal aria-hidden="true" className="size-3.5" />
+                    <h3 className="text-xs font-medium text-muted-foreground">
                       Evaluation Prompt
                     </h3>
                     <Button
@@ -880,7 +766,7 @@ export function EvalStudio() {
                       variant="ghost"
                       size="xs"
                       onClick={handleCopyPrompt}
-                      className="gap-1 text-muted-foreground"
+                      className="text-muted-foreground"
                     >
                       {copiedPrompt ? (
                         <Check aria-hidden="true" className="size-3" />
@@ -890,40 +776,35 @@ export function EvalStudio() {
                       {copiedPrompt ? 'Copied' : 'Copy prompt'}
                     </Button>
                   </div>
-                  <div className="rounded-[var(--radius-md)] border border-border bg-background p-4">
-                    <p className="whitespace-pre-wrap break-words text-sm leading-6 text-foreground">
+                  <div className="rounded-[var(--radius-md)] border border-border/60 bg-background p-4">
+                    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">
                       {selectedResult.prompt}
                     </p>
                   </div>
                 </div>
 
-                {/* Generated Output + Reasoning Trace */}
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[var(--tracking-wide)] text-muted-foreground">
-                      <Sparkles aria-hidden="true" className="size-3.5" />
+                    <h3 className="text-xs font-medium text-muted-foreground">
                       Generated Model Output
                     </h3>
-                    <span className="rounded-full border border-border bg-elevated px-2 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+                    <span className="font-mono text-xs tabular-nums text-muted-foreground">
                       {selectedResult.completionTokens} completion tok
                     </span>
                   </div>
-                  <div className="overflow-x-auto rounded-[var(--radius-md)] border border-border bg-background p-4">
-                    <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-6 text-foreground">
+                  <div className="overflow-x-auto rounded-[var(--radius-md)] border border-border/60 bg-background p-4">
+                    <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-foreground">
                       {selectedResult.output}
                     </pre>
                   </div>
 
                   {selectedResult.reasoningSteps.length > 0 && (
-                    <details className="rounded-[var(--radius-md)] border border-border bg-background px-4 py-3">
-                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                        <span className="inline-flex items-center gap-2">
-                          <Layers aria-hidden="true" className="size-3.5" />
-                          Reasoning trace ({selectedResult.reasoningSteps.length} steps)
-                        </span>
+                    <details className="rounded-[var(--radius-md)] border border-border/60 bg-background px-4 py-3">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <span>Reasoning trace ({selectedResult.reasoningSteps.length} steps)</span>
                         <span className="font-mono text-xs">Inspect</span>
                       </summary>
-                      <ol className="mt-3 flex flex-col gap-2 border-t border-border pt-3">
+                      <ol className="mt-3 flex flex-col gap-2 border-t border-border/60 pt-3">
                         {selectedResult.reasoningSteps.map((step, index) => (
                           <li
                             key={index}
@@ -932,7 +813,7 @@ export function EvalStudio() {
                             <span className="mt-0.5 shrink-0 font-mono tabular-nums text-foreground">
                               {String(index + 1).padStart(2, '0')}
                             </span>
-                            <span className="leading-5">{step}</span>
+                            <span className="leading-relaxed">{step}</span>
                           </li>
                         ))}
                       </ol>
@@ -940,27 +821,25 @@ export function EvalStudio() {
                   )}
                 </div>
 
-                {/* Assertion-by-Assertion Checklist */}
                 <div className="flex flex-col gap-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold uppercase tracking-[var(--tracking-wide)] text-muted-foreground">
-                      Assertion Checklist ({selectedResult.assertionsPassed} passed ·{' '}
+                    <h3 className="text-xs font-medium text-muted-foreground">
+                      Assertions ({selectedResult.assertionsPassed} passed ·{' '}
                       {selectedResult.assertionsFailed} failed)
                     </h3>
                     <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                      {selectedResult.assertionResults.length} deterministic checks
+                      {selectedResult.assertionResults.length} checks
                     </span>
                   </div>
 
-                  <ul aria-label="Assertion checklist results" className="flex flex-col gap-2.5">
+                  <ul
+                    aria-label="Assertion checklist results"
+                    className="divide-y divide-border/60 rounded-[var(--radius-md)] border border-border/60 bg-background"
+                  >
                     {selectedResult.assertionResults.map((assertion) => (
                       <li
                         key={assertion.id}
-                        className={`rounded-[var(--radius-md)] border p-3.5 ${
-                          assertion.passed
-                            ? 'border-border bg-background'
-                            : 'border-danger/40 bg-danger/10'
-                        }`}
+                        className={`p-4 ${assertion.passed ? '' : 'bg-danger/5'}`}
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="flex min-w-0 items-start gap-2.5">
@@ -985,19 +864,15 @@ export function EvalStudio() {
                             </div>
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <span className="rounded-[var(--radius-sm)] border border-border bg-elevated px-2 py-0.5 font-mono text-xs text-muted-foreground">
-                              {assertion.type}
-                            </span>
-                            <span
-                              className={`rounded-full border px-2 py-0.5 font-mono text-xs font-medium ${statusBadgeClass(assertion.passed)}`}
-                            >
+                          <div className="flex shrink-0 items-center gap-2 font-mono text-xs">
+                            <span className="text-muted-foreground">{assertion.type}</span>
+                            <span className={assertion.passed ? 'text-success' : 'text-danger'}>
                               {assertion.passed ? 'PASS' : 'FAIL'}
                             </span>
                           </div>
                         </div>
 
-                        <dl className="mt-2.5 grid grid-cols-1 gap-2 border-t border-border pt-2.5 font-mono text-xs sm:grid-cols-2">
+                        <dl className="mt-3 grid grid-cols-1 gap-2 border-t border-border/60 pt-2.5 font-mono text-xs sm:grid-cols-2">
                           <div className="flex flex-col gap-0.5">
                             <dt className="text-muted-foreground">Expected</dt>
                             <dd className="break-words text-foreground">{assertion.expected}</dd>
@@ -1022,7 +897,6 @@ export function EvalStudio() {
         </div>
       </main>
 
-      {/* Add Custom Eval Case Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -1053,47 +927,53 @@ export function EvalStudio() {
               />
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="custom-eval-category">Category</Label>
-                <select
-                  id="custom-eval-category"
-                  value={draft.category}
-                  onChange={(event) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      category: event.target.value as EvalCategory,
-                    }))
-                  }
-                  className="h-9 rounded-[var(--radius-md)] border border-border bg-background px-2.5 text-sm text-foreground"
-                >
-                  {EVAL_CATEGORIES.map((category) => (
-                    <option key={category} value={category}>
-                      {category}
-                    </option>
-                  ))}
-                </select>
+            <div className="flex flex-col gap-2">
+              <span id="custom-eval-category-label" className="text-xs text-muted-foreground">
+                Category
+              </span>
+              <div
+                role="radiogroup"
+                aria-labelledby="custom-eval-category-label"
+                className="flex flex-wrap gap-1.5"
+              >
+                {EVAL_CATEGORIES.map((category) => (
+                  <Button
+                    key={category}
+                    type="button"
+                    role="radio"
+                    size="sm"
+                    variant={draft.category === category ? 'secondary' : 'outline'}
+                    aria-checked={draft.category === category}
+                    onClick={() => setDraft((prev) => ({ ...prev, category }))}
+                  >
+                    {category}
+                  </Button>
+                ))}
               </div>
+            </div>
 
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="custom-eval-model">Target model</Label>
-                <select
-                  id="custom-eval-model"
-                  value={draft.targetModel}
-                  onChange={(event) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      targetModel: event.target.value as ModelId,
-                    }))
-                  }
-                  className="h-9 rounded-[var(--radius-md)] border border-border bg-background px-2.5 text-sm text-foreground"
-                >
-                  {MODEL_IDS.map((modelId) => (
-                    <option key={modelId} value={modelId}>
-                      {getEvalModelLabel(modelId)}
-                    </option>
-                  ))}
-                </select>
+            <div className="flex flex-col gap-2">
+              <span id="custom-eval-model-label" className="text-xs text-muted-foreground">
+                Target model
+              </span>
+              <div
+                role="radiogroup"
+                aria-labelledby="custom-eval-model-label"
+                className="flex flex-wrap gap-1.5"
+              >
+                {MODEL_IDS.map((modelId) => (
+                  <Button
+                    key={modelId}
+                    type="button"
+                    role="radio"
+                    size="sm"
+                    variant={draft.targetModel === modelId ? 'secondary' : 'outline'}
+                    aria-checked={draft.targetModel === modelId}
+                    onClick={() => setDraft((prev) => ({ ...prev, targetModel: modelId }))}
+                  >
+                    {getEvalModelLabel(modelId)}
+                  </Button>
+                ))}
               </div>
             </div>
 
@@ -1122,7 +1002,7 @@ export function EvalStudio() {
               />
             </div>
 
-            <Separator />
+            <Separator className="bg-border/60" />
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
@@ -1189,7 +1069,7 @@ export function EvalStudio() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 rounded-[var(--radius-md)] border border-border bg-background p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-4 border-t border-border/60 pt-3 text-xs">
               <label className="inline-flex items-center gap-2 text-foreground">
                 <input
                   type="checkbox"

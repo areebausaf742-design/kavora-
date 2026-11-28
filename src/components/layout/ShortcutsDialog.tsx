@@ -1,4 +1,5 @@
 'use client';
+
 import { useMemo } from 'react';
 import { Dialog } from '@/components/ui';
 import {
@@ -26,6 +27,7 @@ export function ShortcutsDialog({
     }
     return [...byCategory.entries()];
   }, []);
+
   return (
     <Dialog
       open={open}
@@ -33,22 +35,33 @@ export function ShortcutsDialog({
       title="Keyboard shortcuts"
       contentClassName="shortcuts-dialog"
     >
-      {groups.map(([category, definitions]) => (
-        <section key={category} className="shortcut-group">
-          <h3 className="group-label">{category}</h3>
-          <ul className="shortcut-list">
-            {definitions.map((definition) => (
-              <li key={definition.id} className="shortcut-row">
-                <div className="shortcut-copy">
-                  <span className="settings-label">{definition.title}</span>
-                  <p className="settings-hint">{definition.description}</p>
-                </div>
-                <kbd>{formatShortcutDisplay(definition, isMac)}</kbd>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+      <div className="flex flex-col gap-5">
+        {groups.map(([category, definitions]) => (
+          <section key={category} className="flex flex-col gap-2">
+            <h3 className="text-xs font-medium text-muted-foreground">{category}</h3>
+            <ul className="m-0 list-none divide-y divide-border/60 border-t border-border/60 p-0">
+              {definitions.map((definition) => (
+                <li
+                  key={definition.id}
+                  className="flex items-center justify-between gap-4 py-3 text-left"
+                >
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="text-sm font-medium text-foreground">
+                      {definition.title}
+                    </span>
+                    <p className="m-0 text-xs text-muted-foreground">
+                      {definition.description}
+                    </p>
+                  </div>
+                  <kbd className="shrink-0 rounded-[var(--radius-sm)] border border-border/60 bg-background px-2 py-1 font-mono text-xs text-muted-foreground">
+                    {formatShortcutDisplay(definition, isMac)}
+                  </kbd>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
     </Dialog>
   );
 }
