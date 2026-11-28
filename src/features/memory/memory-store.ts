@@ -407,14 +407,36 @@ export interface HybridSearchResult {
   source?: "server" | "local";
 }
 
-/** Sends a snapshot, not a replacement: the API does not support server-side deletion. */
+/** Server-side sync is opt-in via env kill switch. Local vault always works regardless. */
+export function isServerSyncEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_KAVORA_MEMORY_SERVER_SYNC === "on" || process.env.KAVORA_MEMORY_SERVER_SYNC === "on";
+}
+
+/**
+ * Sends a full snapshot for this owner. The server treats it as a replacement: documents absent
+ * from the snapshot are deleted server-side. With an empty snapshot this clears this owner's
+ * server index (best effort). Server routes are gated by KAVORA_MEMORY_SERVER_SYNC.
+ */
 export async function syncVaultToServerRag(entries: MemoryEntry[] = loadMemories()): Promise<{ indexedCount: number; chunkCount: number }> {
   const documents = entries.filter((entry) => entry.title.trim() && entry.content.trim()).map(({ id, title, category, content }) => ({ id, title, category, content }));
-  if (!documents.length) return { indexedCount: 0, chunkCount: 0 };
-  const response = await fetch("/api/rag/index", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ documents }) });
-  if (!response.ok) throw new Error("Vault indexing failed");
-  const data = await response.json() as { documentsIndexed: number; chunksIndexed: number };
-  return { indexedCount: data.documentsIndexed, chunkCount: data.chunksIndexed };
+  try {
+    const response = await fetch("/api/rag/index", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ documents }) });
+    if (!response.ok) throw new Error("Vault indexing failed");
+    const data = await response.json() as { documentsIndexed: number; chunksIndexed: number };
+    return { indexedCount: data.documentsIndexed ?? 0, chunkCount: data.chunksIndexed ?? 0 };
+  } catch (error) {
+    if (documents.length === 0) return { indexedCount: 0, chunkCount: 0 };
+    throw error instanceof Error ? error : new Error("Vault indexing failed");
+  }
+}
+
+/** Deletes the given document ids from the server index for the current owner. */
+export async function deleteServerDocuments(ids: readonly string[]): Promise<boolean> {
+  if (!isServerSyncEnabled()) return false;
+  const clean = ids.filter((id) => typeof id === "string" && id.trim());
+  if (!clean.length) return true;
+  const response = await fetch("/api/rag/index", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: clean }) });
+  return response.ok;
 }
 
 export async function searchServerHybridRag(query: string, topK = 5): Promise<HybridSearchResult[]> {

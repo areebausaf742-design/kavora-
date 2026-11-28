@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { isSupabaseConfigured, supabaseUpsert, supabaseSelect, supabaseDelete } from '../supabase/client';
 import { cosineSimilarity, embed, maximalMarginalRelevance, tokenize, VECTOR_DIMENSIONS } from './vector-math';
 
-export interface Document { id?: string; title: string; category?: string; content: string }
+export interface Document { id?: string; title: string; category?: string; content: string; ownerId?: string }
 export interface Chunk {
   id: string; documentId: string; title: string; category?: string; content: string;
-  tokenCount: number; anchor: string;
+  tokenCount: number; anchor: string; ownerId?: string;
 }
 interface IndexedChunk { chunk: Chunk; vector: Float64Array; terms: Map<string, number>; length: number }
 export interface RankedChunk extends Chunk { bm25Score: number; vectorScore: number; rrfScore: number }
-export interface QueryOptions { topK?: number; maxTokens?: number; category?: string; useMMR?: boolean }
+export interface QueryOptions { topK?: number; maxTokens?: number; category?: string; useMMR?: boolean; ownerId?: string }
 
 // Count lexical tokens and punctuation, including code symbols; unlike whitespace counts this
 // provides a useful conservative budget for source code. It is not a model-specific tokenizer.
@@ -44,11 +44,71 @@ export function chunkText(text: string, maxTokens = 256, overlap = 32): string[]
 
 let persistenceQueue: Promise<boolean> = Promise.resolve(true);
 
+function namespaceId(ownerId: string | undefined, rawId: string): string {
+  if (!ownerId) return rawId;
+  const prefix = `${ownerId}:`;
+  return rawId.startsWith(prefix) ? rawId : `${prefix}${rawId}`;
+}
+
+function unnamespaceId(ownerId: string | undefined, namespaced: string): string {
+  if (!ownerId) return namespaced;
+  const prefix = `${ownerId}:`;
+  return namespaced.startsWith(prefix) ? namespaced.slice(prefix.length) : namespaced;
+}
+
 export class HybridRetriever {
   private entries = new Map<string, IndexedChunk>();
   private postings = new Map<string, Map<string, number>>();
   private hydration: Promise<void> | null = null;
   private changedDuringHydration = new Set<string>();
+  private hydrationByOwner = new Map<string, Promise<void>>();
+  private hydratedOwners = new Set<string>();
+
+  async ensureHydrated(ownerId?: string): Promise<void> {
+    if (ownerId !== undefined) {
+      const existing = this.hydrationByOwner.get(ownerId);
+      if (existing) return existing;
+      if (this.hydratedOwners.has(ownerId)) return;
+      if (!isSupabaseConfigured()) return;
+      const hasEntries = [...this.entries.values()].some((e) => e.chunk.ownerId === ownerId);
+      if (hasEntries) {
+        this.hydratedOwners.add(ownerId);
+        return;
+      }
+      const promise = (async () => {
+        await persistenceQueue;
+        const rows: { id: string; title: string; content: string; tags: unknown; owner_id?: string }[] = [];
+        for (let offset = 0; ; offset += 1000) {
+          const page = await supabaseSelect<typeof rows[number]>(
+            'kavora_rag_documents',
+            `select=id,title,content,tags,owner_id&owner_id=eq.${encodeURIComponent(ownerId)}&order=id.asc&limit=1000&offset=${offset}`,
+          );
+          rows.push(...page);
+          if (page.length < 1000) break;
+        }
+        const documents = rows
+          .filter((row) => typeof row.id === 'string' && typeof row.title === 'string' && typeof row.content === 'string' && !this.changedDuringHydration.has(row.id))
+          .map((row) => {
+            const rowOwner = typeof row.owner_id === 'string' ? row.owner_id : ownerId;
+            const rawId = unnamespaceId(rowOwner, row.id);
+            return {
+              id: rawId,
+              title: row.title,
+              content: row.content,
+              category: Array.isArray(row.tags) && typeof row.tags[0] === 'string' ? row.tags[0] : undefined,
+              ownerId: rowOwner,
+            };
+          });
+        if (documents.length) this.index(documents, { persist: false });
+        this.hydratedOwners.add(ownerId);
+      })().finally(() => {
+        this.hydrationByOwner.delete(ownerId);
+      });
+      this.hydrationByOwner.set(ownerId, promise);
+      return promise;
+    }
+    return this.hydrateFromSupabaseIfNeeded();
+  }
 
   async hydrateFromSupabaseIfNeeded(): Promise<void> {
     if (this.hydration) return this.hydration;
@@ -56,40 +116,84 @@ export class HybridRetriever {
     this.changedDuringHydration.clear();
     this.hydration = (async () => {
       await persistenceQueue;
-      const rows: { id: string; title: string; content: string; tags: unknown }[] = [];
+      const rows: { id: string; title: string; content: string; tags: unknown; owner_id?: string }[] = [];
       for (let offset = 0; ; offset += 1000) {
-        const page = await supabaseSelect<typeof rows[number]>('kavora_rag_documents', `select=id,title,content,tags&order=id.asc&limit=1000&offset=${offset}`);
+        const page = await supabaseSelect<typeof rows[number]>('kavora_rag_documents', `select=id,title,content,tags,owner_id&order=id.asc&limit=1000&offset=${offset}`);
         rows.push(...page);
         if (page.length < 1000) break;
       }
       const documents = rows.filter((row) => typeof row.id === 'string' && typeof row.title === 'string' && typeof row.content === 'string' && !this.changedDuringHydration.has(row.id))
-        .map((row) => ({ id: row.id, title: row.title, content: row.content, category: Array.isArray(row.tags) && typeof row.tags[0] === 'string' ? row.tags[0] : undefined }));
+        .map((row) => {
+          const rowOwner = typeof row.owner_id === 'string' ? row.owner_id : undefined;
+          const rawId = unnamespaceId(rowOwner, row.id);
+          return { id: rawId, title: row.title, content: row.content, category: Array.isArray(row.tags) && typeof row.tags[0] === 'string' ? row.tags[0] : undefined, ownerId: rowOwner };
+        });
       if (documents.length) this.index(documents, { persist: false });
     })().finally(() => { this.hydration = null; });
     return this.hydration;
   }
 
-  removeDocument(id: string): void {
-    if (this.hydration) this.changedDuringHydration.add(id);
-    for (const [key, entry] of this.entries) if (entry.chunk.documentId === id) this.remove(key);
-    if (isSupabaseConfigured()) persistenceQueue = persistenceQueue.then(() => supabaseDelete('kavora_rag_documents', id)).catch(() => false);
+  listDocumentIdsForOwner(ownerId: string): string[] {
+    const ids = new Set<string>();
+    for (const entry of this.entries.values()) {
+      if (entry.chunk.ownerId === ownerId) ids.add(entry.chunk.documentId);
+    }
+    return [...ids];
   }
 
-  index(documents: Document[], options: { maxTokens?: number; overlap?: number; persist?: boolean } = {}) {
-    const prepared = documents.map((doc) => ({ doc, id: doc.id ?? randomUUID(), pieces: chunkText(doc.content, options.maxTokens, options.overlap) }));
+  removeDocument(id: string, ownerId?: string): void {
+    const effectiveOwner = ownerId;
+    const namespaced = namespaceId(effectiveOwner, id);
+    if (this.hydration) this.changedDuringHydration.add(namespaced);
+    if (effectiveOwner) this.changedDuringHydration.add(namespaced);
+    for (const [key, entry] of this.entries) {
+      if (entry.chunk.documentId === namespaced && (effectiveOwner === undefined || entry.chunk.ownerId === effectiveOwner)) this.remove(key);
+    }
+    if (isSupabaseConfigured()) {
+      if (effectiveOwner !== undefined) {
+        persistenceQueue = persistenceQueue.then(() => supabaseDelete('kavora_rag_documents', namespaced, effectiveOwner)).catch(() => false);
+      } else {
+        persistenceQueue = persistenceQueue.then(() => supabaseDelete('kavora_rag_documents', namespaced)).catch(() => false);
+      }
+    }
+  }
+
+  async removeDocumentAndPersist(id: string, ownerId?: string): Promise<boolean> {
+    const namespaced = namespaceId(ownerId, id);
+    if (this.hydration) this.changedDuringHydration.add(namespaced);
+    if (ownerId) this.changedDuringHydration.add(namespaced);
+    for (const [key, entry] of this.entries) {
+      if (entry.chunk.documentId === namespaced && (ownerId === undefined || entry.chunk.ownerId === ownerId)) this.remove(key);
+    }
+    if (!isSupabaseConfigured()) return true;
+    const task = ownerId !== undefined
+      ? supabaseDelete('kavora_rag_documents', namespaced, ownerId)
+      : supabaseDelete('kavora_rag_documents', namespaced);
+    const result = await task;
+    persistenceQueue = persistenceQueue.then(() => Promise.resolve(result)).catch(() => false);
+    return result;
+  }
+
+  index(documents: Document[], options: { maxTokens?: number; overlap?: number; persist?: boolean; ownerId?: string } = {}) {
+    const prepared = documents.map((doc) => {
+      const effectiveOwner = options.ownerId ?? doc.ownerId;
+      const rawId = doc.id ?? randomUUID();
+      const id = namespaceId(effectiveOwner, rawId);
+      return { doc, id, effectiveOwner, pieces: chunkText(doc.content, options.maxTokens, options.overlap) };
+    });
     if (this.hydration && options.persist !== false) for (const { id } of prepared) this.changedDuringHydration.add(id);
     // Re-indexing a document ID replaces its previous chunks rather than accumulating stale results.
     for (const { id } of prepared) {
       for (const [key, entry] of this.entries) if (entry.chunk.documentId === id) this.remove(key);
     }
     let chunksAdded = 0;
-    for (const { doc, id, pieces } of prepared) {
+    for (const { doc, id, effectiveOwner, pieces } of prepared) {
       pieces.forEach((content, index) => {
         const key = `${id}:${index}`;
         const words = tokenize(content);
         const terms = new Map<string, number>();
         for (const word of words) terms.set(word, (terms.get(word) ?? 0) + 1);
-        const chunk: Chunk = { id: key, documentId: id, title: doc.title, category: doc.category, content, tokenCount: countTokens(content), anchor: `[${encodeURIComponent(id)}:${index + 1}]` };
+        const chunk: Chunk = { id: key, documentId: id, title: doc.title, category: doc.category, content, tokenCount: countTokens(content), anchor: `[${encodeURIComponent(id)}:${index + 1}]`, ownerId: effectiveOwner };
         this.entries.set(key, { chunk, vector: embed(content), terms, length: words.length });
         for (const [term, frequency] of terms) {
           if (!this.postings.has(term)) this.postings.set(term, new Map());
@@ -99,11 +203,63 @@ export class HybridRetriever {
       });
     }
     if (options.persist !== false && isSupabaseConfigured()) {
-      const rows = prepared.map(({ doc, id }) => ({ id, title: doc.title, content: doc.content, tags: doc.category ? [doc.category] : [], updated_at: new Date().toISOString() }));
+      const rows = prepared.map(({ doc, id, effectiveOwner }) => {
+        const row: Record<string, unknown> = { id, title: doc.title, content: doc.content, tags: doc.category ? [doc.category] : [], updated_at: new Date().toISOString() };
+        if (effectiveOwner !== undefined) row.owner_id = effectiveOwner;
+        return row;
+      });
       // Serialize writes so a later re-index cannot be overwritten by an earlier request.
       persistenceQueue = persistenceQueue.then(() => supabaseUpsert('kavora_rag_documents', rows)).catch(() => false);
     }
     return { documentsIndexed: documents.length, chunksIndexed: chunksAdded, vectorIndex: this.stats() };
+  }
+
+  async indexAndPersist(documents: Document[], options: { maxTokens?: number; overlap?: number; ownerId?: string } = {}): Promise<{ documentsIndexed: number; chunksIndexed: number; vectorIndex: { dimensions: number; vectors: number; terms: number }; persisted: boolean }> {
+    const effectiveOwner = options.ownerId;
+    const withIds = documents.map((doc) => {
+      const owner = effectiveOwner ?? doc.ownerId;
+      const rawId = doc.id ?? randomUUID();
+      return { ...doc, id: rawId, ownerId: owner };
+    });
+    const result = this.index(withIds, { maxTokens: options.maxTokens, overlap: options.overlap, ownerId: effectiveOwner, persist: false });
+    if (!isSupabaseConfigured()) return { ...result, persisted: true };
+    const rows = withIds.map((doc) => {
+      const owner = effectiveOwner ?? doc.ownerId;
+      const id = namespaceId(owner, doc.id!);
+      const row: Record<string, unknown> = { id, title: doc.title, content: doc.content, tags: doc.category ? [doc.category] : [], updated_at: new Date().toISOString() };
+      if (owner !== undefined) row.owner_id = owner;
+      return row;
+    });
+    const ok = await supabaseUpsert('kavora_rag_documents', rows);
+    persistenceQueue = persistenceQueue.then(() => Promise.resolve(ok)).catch(() => false);
+    return { ...result, persisted: ok };
+  }
+
+  async replaceForOwnerAndPersist(ownerId: string, documents: Document[]): Promise<{ documentsIndexed: number; chunksIndexed: number; vectorIndex: { dimensions: number; vectors: number; terms: number }; persisted: boolean; deleted: number }> {
+    await this.ensureHydrated(ownerId);
+    // For documents without explicit ids, generate stable ids first.
+    const withIds = documents.map((doc) => ({ ...doc, id: doc.id ?? randomUUID(), ownerId }));
+    const incomingSet = new Set(withIds.map((doc) => namespaceId(ownerId, doc.id!)));
+    const existing = this.listDocumentIdsForOwner(ownerId);
+    const toDelete = existing.filter((id) => !incomingSet.has(id));
+    let deleted = 0;
+    let persisted = true;
+    for (const id of toDelete) {
+      const raw = unnamespaceId(ownerId, id);
+      const ok = await this.removeDocumentAndPersist(raw, ownerId);
+      if (ok) deleted++;
+      else persisted = false;
+    }
+    if (withIds.length) {
+      const indexed = await this.indexAndPersist(withIds, { ownerId });
+      if (!indexed.persisted) persisted = false;
+      return { documentsIndexed: indexed.documentsIndexed, chunksIndexed: indexed.chunksIndexed, vectorIndex: indexed.vectorIndex, persisted, deleted };
+    }
+    return { documentsIndexed: 0, chunksIndexed: 0, vectorIndex: this.stats(), persisted, deleted };
+  }
+
+  async awaitPersistence(): Promise<boolean> {
+    return persistenceQueue;
   }
 
   private remove(key: string) {
@@ -123,7 +279,11 @@ export class HybridRetriever {
     if (!this.entries.size) void this.hydrateFromSupabaseIfNeeded();
     const start = performance.now();
     const topK = options.topK ?? 5, maxTokens = options.maxTokens ?? 2048;
-    const entries = [...this.entries.values()].filter((e) => options.category === undefined || e.chunk.category === options.category);
+    const entries = [...this.entries.values()].filter((e) => {
+      if (options.category !== undefined && e.chunk.category !== options.category) return false;
+      if (options.ownerId !== undefined && e.chunk.ownerId !== options.ownerId) return false;
+      return true;
+    });
     const ids = new Set(entries.map((e) => e.chunk.id));
     const avgLength = entries.reduce((sum, e) => sum + e.length, 0) / (entries.length || 1);
     const scores = new Map<string, number>();
