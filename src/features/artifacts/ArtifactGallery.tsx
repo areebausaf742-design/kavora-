@@ -389,7 +389,7 @@ export function ArtifactGallery() {
 
         <section
           aria-label="Code and diff inspector"
-          className="flex min-h-[var(--space-24)] flex-col gap-5 rounded-[var(--radius-lg)] border border-border/60 bg-surface p-6"
+          className="flex min-w-0 min-h-[var(--space-24)] flex-col gap-5 rounded-[var(--radius-lg)] border border-border/60 bg-surface p-4 sm:p-6"
         >
           {selected ? (
             <>
@@ -406,7 +406,7 @@ export function ArtifactGallery() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button type="button" variant="ghost" size="sm" onClick={handleCopy}>
+                  <Button type="button" variant="ghost" size="sm" className="min-h-[44px]" onClick={handleCopy}>
                     {copied ? (
                       <Check aria-hidden="true" className="size-4" />
                     ) : (
@@ -414,11 +414,11 @@ export function ArtifactGallery() {
                     )}
                     {copied ? 'Copied' : 'Copy Code'}
                   </Button>
-                  <Button type="button" variant="ghost" size="sm" onClick={handleDownload}>
+                  <Button type="button" variant="ghost" size="sm" className="min-h-[44px]" onClick={handleDownload}>
                     <Download aria-hidden="true" className="size-4" />
                     Download File
                   </Button>
-                  <Button type="button" size="sm" onClick={openRevisionDialog}>
+                  <Button type="button" size="sm" className="min-h-[44px]" onClick={openRevisionDialog}>
                     <Plus aria-hidden="true" className="size-4" />
                     Create New Artifact Revision
                   </Button>
@@ -447,7 +447,7 @@ export function ArtifactGallery() {
                 ))}
               </div>
 
-              <div className="flex flex-col gap-3">
+              <div className="flex min-w-0 flex-col gap-3 overflow-x-auto">
                 {viewMode === 'source' ? <SourceView artifact={selected} /> : null}
                 {viewMode === 'diff' ? <DiffView artifact={selected} /> : null}
                 {viewMode === 'spec' ? <SpecView artifact={selected} /> : null}
@@ -475,8 +475,9 @@ export function ArtifactGallery() {
       </div>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
+        <DialogContent showCloseButton={false} className="top-auto bottom-0 left-0 max-h-[90dvh] w-full max-w-full translate-x-0 translate-y-0 overflow-y-auto rounded-b-none md:top-1/2 md:bottom-auto md:left-1/2 md:max-w-[var(--dialog-max-width)] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[var(--radius-lg)]">
           <DialogHeader>
+            <Button type="button" variant="outline" className="min-h-[44px] self-end" onClick={() => setDialogOpen(false)} aria-label="Close revision dialog">Close</Button>
             <DialogTitle>Create new artifact revision</DialogTitle>
             <DialogDescription>
               The current code becomes the comparison baseline, and the new revision is bumped to

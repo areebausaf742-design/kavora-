@@ -139,9 +139,12 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
         }
       }}
     >
-      <header className="workbench-header">
-        <h2>{artifact.title}</h2>
-        <div className="workbench-actions">
+      <header
+        className="workbench-header"
+        style={mobile ? { height: 'auto', alignItems: 'stretch', flexDirection: 'column', padding: 'var(--s3) var(--s4)' } : undefined}
+      >
+        <h2 className="min-w-0 break-words">{artifact.title}</h2>
+        <div className="workbench-actions" style={mobile ? { flexWrap: 'wrap' } : undefined}>
           <div className="workbench-tabs" role="tablist" aria-label="Artifact view">
             <button
               type="button"
@@ -149,7 +152,7 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
               id="workbench-tab-code"
               aria-selected={tab === 'code'}
               aria-controls="workbench-panel-code"
-              className="workbench-tab"
+              className="workbench-tab min-h-11"
               onClick={() => setTab('code')}
             >
               <Code aria-hidden="true" />
@@ -161,7 +164,7 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
               id="workbench-tab-preview"
               aria-selected={tab === 'preview'}
               aria-controls="workbench-panel-preview"
-              className="workbench-tab"
+              className="workbench-tab min-h-11"
               disabled={!previewable}
               title={previewable ? 'Preview artifact' : 'Preview is available for HTML, SVG and Markdown'}
               onClick={() => setTab('preview')}
@@ -171,18 +174,18 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
             </button>
           </div>
           <Button
-            className="icon"
+            className="icon min-h-11 min-w-11"
             aria-label="Download artifact"
             onClick={() => downloadArtifact(artifact)}
           >
             <Download />
           </Button>
-          <Button ref={close} className="icon" aria-label="Close Artifact Panel" onClick={onClose}>
+          <Button ref={close} className="icon min-h-11 min-w-11" aria-label="Close Artifact Panel" onClick={onClose}>
             <X />
           </Button>
         </div>
       </header>
-      <div className="workbench-content">
+      <div className="workbench-content min-w-0 overflow-x-auto">
         {tab === 'code' || !previewable ? (
           <div
             role="tabpanel"
@@ -206,7 +209,7 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
   return mobile ? (
     <Dialog
       drawer
-      contentClassName="artifact-dialog"
+      contentClassName="artifact-dialog w-full max-w-full"
       open
       onOpenChange={(open) => {
         if (!open) onClose();

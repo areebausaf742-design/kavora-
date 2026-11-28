@@ -55,7 +55,7 @@ export function GET(request?: Request): Response | Promise<Response> {
   });
 }
 
-export async function POST(request: Request): Promise<Response> {
+async function executePost(request: Request): Promise<Response> {
   if (contentLengthExceeds(request, TOOLS_MAX_BODY_BYTES)) {
     return payloadTooLargeResponse();
   }
@@ -134,4 +134,17 @@ export async function POST(request: Request): Promise<Response> {
     status: 200,
     headers: { 'Cache-Control': 'no-store' },
   });
+}
+
+export async function POST(request: Request): Promise<Response> {
+  try {
+    const response = await executePost(request);
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
+  } catch {
+    return Response.json(
+      { ok: false, error: { code: 'EXECUTION_ERROR', message: 'Tool execution failed.' } },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
 }
