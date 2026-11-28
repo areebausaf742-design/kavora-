@@ -1,16 +1,49 @@
 'use client';
-import { memo, useMemo } from 'react';
-import Markdown, { type Components } from 'react-markdown';
+import { memo, useMemo, useRef, useState } from 'react';
+import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
+import { VisualExplanationCard, isSafeImageUrl } from './VisualExplanationCard';
 
 const STREAMING_SPLIT_THRESHOLD = 1000;
 const MIN_BLOCK_CHUNK_CHARS = 600;
 
+function CopyablePre({ children }: { children?: React.ReactNode }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const [status, setStatus] = useState('Copy code');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(ref.current?.querySelector('code')?.textContent ?? '');
+      setStatus('Copied');
+    } catch {
+      setStatus('Copy failed');
+    }
+  }
+  return (
+    <pre ref={ref} className="relative max-w-full overflow-x-auto pr-20">
+      <button type="button" onClick={copy} className="sticky left-full top-2 z-10 min-h-11 min-w-11 rounded-md bg-zinc-800 px-3 text-xs text-white hover:bg-zinc-700" aria-label={status}>{status}</button>
+      {children}
+    </pre>
+  );
+}
+
 export const markdownComponents: Components = {
+  p: ({ node, children, ...props }) =>
+    node?.children.some((child) => child.type === 'element' && child.tagName === 'img')
+      ? <div {...props}>{children}</div>
+      : <p {...props}>{children}</p>,
+  img: ({ node, src, alt, title }) => {
+    void node;
+    const imageSrc = typeof src === 'string' ? src : '';
+    return <VisualExplanationCard key={imageSrc} src={imageSrc} alt={alt} title={title ?? undefined} />;
+  },
+  pre: ({ node, children }) => {
+    void node;
+    return <CopyablePre>{children}</CopyablePre>;
+  },
   table: (props) => {
     const { node, ...rest } = props;
     void node;
     return (
-      <div className="kavora-table-wrap">
+      <div className="kavora-table-wrap overflow-x-auto max-w-full">
         <table {...rest} />
       </div>
     );
@@ -29,7 +62,7 @@ export const markdownComponents: Components = {
 };
 
 const MemoMarkdownBlock = memo(function MemoMarkdownBlock({ content }: { content: string }) {
-  return <Markdown components={markdownComponents}>{content}</Markdown>;
+  return <Markdown components={markdownComponents} urlTransform={(url, key, node) => node.tagName === 'img' && key === 'src' ? (isSafeImageUrl(url) ? url : '') : defaultUrlTransform(url)}>{content}</Markdown>;
 });
 
 function isUnsafeBoundaryLine(line: string): boolean {
