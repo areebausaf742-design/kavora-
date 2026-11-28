@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isSupabaseConfigured, supabaseSelect, supabaseUpsert } from '@/server/supabase/client';
+import { isSupabaseConfigured, supabaseSelect, supabaseUpsert, supabaseDelete } from '@/server/supabase/client';
 import { HybridRetriever } from '@/server/rag/hybrid-retriever';
 import { DEFAULT_MEMORIES, MEMORY_STORAGE_KEY, searchServerHybridRag, syncVaultToServerRag } from '@/features/memory/memory-store';
 
@@ -57,4 +57,29 @@ describe('RAG memory integration', () => {
     await expect(syncVaultToServerRag([DEFAULT_MEMORIES[0]])).rejects.toThrow();
     expect(await syncVaultToServerRag([])).toEqual({ indexedCount: 0, chunkCount: 0 });
   });
+  it('hydrates a cold index and deletes documents without restoring stale rows', async () => {
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    expect(await supabaseDelete('kavora_rag_documents', 'x')).toBe(false);
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.test';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
+    let resolveRead!: (value: unknown) => void;
+    const fetchMock = vi.fn().mockImplementation((_url, options) => options?.method === 'DELETE'
+      ? Promise.resolve({ ok: true }) : new Promise((resolve) => { resolveRead = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+    const store = new HybridRetriever();
+    const ready = store.hydrateFromSupabaseIfNeeded();
+    store.removeDocument('deleted');
+    await vi.waitFor(() => expect(resolveRead).toBeTypeOf('function'));
+    resolveRead({ ok: true, json: async () => [
+      { id: 'deleted', title: 'Old', content: 'obsolete', tags: [] },
+      { id: 'saved', title: 'Saved', content: 'nebula stars', tags: ['Science'] },
+    ] });
+    await ready;
+    expect(store.query('nebula', { category: 'Science' }).chunks[0].documentId).toBe('saved');
+    expect(store.query('obsolete').chunks.some((chunk) => chunk.documentId === 'deleted')).toBe(false);
+    store.removeDocument('saved');
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith('https://example.test/rest/v1/kavora_rag_documents?id=eq.saved', expect.objectContaining({ method: 'DELETE' })));
+    expect(store.stats().vectors).toBe(0);
+  });
+
 });

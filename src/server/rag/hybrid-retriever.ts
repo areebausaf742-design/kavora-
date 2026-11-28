@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { isSupabaseConfigured, supabaseUpsert } from '../supabase/client';
+import { isSupabaseConfigured, supabaseUpsert, supabaseSelect, supabaseDelete } from '../supabase/client';
 import { cosineSimilarity, embed, maximalMarginalRelevance, tokenize, VECTOR_DIMENSIONS } from './vector-math';
 
 export interface Document { id?: string; title: string; category?: string; content: string }
@@ -47,9 +47,37 @@ let persistenceQueue: Promise<boolean> = Promise.resolve(true);
 export class HybridRetriever {
   private entries = new Map<string, IndexedChunk>();
   private postings = new Map<string, Map<string, number>>();
+  private hydration: Promise<void> | null = null;
+  private changedDuringHydration = new Set<string>();
 
-  index(documents: Document[], options: { maxTokens?: number; overlap?: number } = {}) {
+  async hydrateFromSupabaseIfNeeded(): Promise<void> {
+    if (this.hydration) return this.hydration;
+    if (this.entries.size || !isSupabaseConfigured()) return;
+    this.changedDuringHydration.clear();
+    this.hydration = (async () => {
+      await persistenceQueue;
+      const rows: { id: string; title: string; content: string; tags: unknown }[] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const page = await supabaseSelect<typeof rows[number]>('kavora_rag_documents', `select=id,title,content,tags&order=id.asc&limit=1000&offset=${offset}`);
+        rows.push(...page);
+        if (page.length < 1000) break;
+      }
+      const documents = rows.filter((row) => typeof row.id === 'string' && typeof row.title === 'string' && typeof row.content === 'string' && !this.changedDuringHydration.has(row.id))
+        .map((row) => ({ id: row.id, title: row.title, content: row.content, category: Array.isArray(row.tags) && typeof row.tags[0] === 'string' ? row.tags[0] : undefined }));
+      if (documents.length) this.index(documents, { persist: false });
+    })().finally(() => { this.hydration = null; });
+    return this.hydration;
+  }
+
+  removeDocument(id: string): void {
+    if (this.hydration) this.changedDuringHydration.add(id);
+    for (const [key, entry] of this.entries) if (entry.chunk.documentId === id) this.remove(key);
+    if (isSupabaseConfigured()) persistenceQueue = persistenceQueue.then(() => supabaseDelete('kavora_rag_documents', id)).catch(() => false);
+  }
+
+  index(documents: Document[], options: { maxTokens?: number; overlap?: number; persist?: boolean } = {}) {
     const prepared = documents.map((doc) => ({ doc, id: doc.id ?? randomUUID(), pieces: chunkText(doc.content, options.maxTokens, options.overlap) }));
+    if (this.hydration && options.persist !== false) for (const { id } of prepared) this.changedDuringHydration.add(id);
     // Re-indexing a document ID replaces its previous chunks rather than accumulating stale results.
     for (const { id } of prepared) {
       for (const [key, entry] of this.entries) if (entry.chunk.documentId === id) this.remove(key);
@@ -70,7 +98,7 @@ export class HybridRetriever {
         chunksAdded++;
       });
     }
-    if (isSupabaseConfigured()) {
+    if (options.persist !== false && isSupabaseConfigured()) {
       const rows = prepared.map(({ doc, id }) => ({ id, title: doc.title, content: doc.content, tags: doc.category ? [doc.category] : [], updated_at: new Date().toISOString() }));
       // Serialize writes so a later re-index cannot be overwritten by an earlier request.
       persistenceQueue = persistenceQueue.then(() => supabaseUpsert('kavora_rag_documents', rows)).catch(() => false);
@@ -92,6 +120,7 @@ export class HybridRetriever {
   stats() { return { dimensions: VECTOR_DIMENSIONS, vectors: this.entries.size, terms: this.postings.size }; }
 
   query(query: string, options: QueryOptions = {}) {
+    if (!this.entries.size) void this.hydrateFromSupabaseIfNeeded();
     const start = performance.now();
     const topK = options.topK ?? 5, maxTokens = options.maxTokens ?? 2048;
     const entries = [...this.entries.values()].filter((e) => options.category === undefined || e.chunk.category === options.category);
@@ -132,3 +161,5 @@ export class HybridRetriever {
 // Shared only within a Node process. This is not durable or shared across serverless instances.
 const globalStore = globalThis as typeof globalThis & { __kavoraRagStore?: HybridRetriever };
 export const ragStore = globalStore.__kavoraRagStore ??= new HybridRetriever();
+
+void ragStore.hydrateFromSupabaseIfNeeded();
