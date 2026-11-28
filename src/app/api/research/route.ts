@@ -26,13 +26,18 @@ export async function POST(request: Request): Promise<Response> {
 
   const rateLimit = await researchRateLimiter.checkAsync(getClientKey(request));
   if (!rateLimit.allowed) {
-    return rateLimitResponse(rateLimit, 'Too many research requests. Please try again later.');
+    const response = rateLimitResponse(rateLimit, 'Too many research requests. Please try again later.');
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
   }
 
   const parsed = await readJsonBody(request, RESEARCH_MAX_BODY_BYTES);
   if (!parsed.ok) {
     if (parsed.status === 413) return payloadTooLargeResponse();
-    return Response.json({ error: 'Request body must contain valid JSON.' }, { status: 400 });
+    return Response.json(
+      { error: 'Request body must contain valid JSON.' },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
   }
   const payload = parsed.value;
 
@@ -43,7 +48,7 @@ export async function POST(request: Request): Promise<Response> {
         error: 'Invalid research request.',
         details: validation.errors,
       },
-      { status: 400 },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 
@@ -55,7 +60,7 @@ export async function POST(request: Request): Promise<Response> {
   } catch {
     return Response.json(
       { error: 'Research synthesis could not be completed. Please try again.' },
-      { status: 500 },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 }

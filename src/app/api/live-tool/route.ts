@@ -1,6 +1,7 @@
 import {
   contentLengthExceeds,
   getClientKey,
+  isServerProvidersDisabled,
   payloadTooLargeResponse,
   rateLimitResponse,
   readBoundedBody,
@@ -65,8 +66,15 @@ export async function POST(request: Request): Promise<Response> {
 
   const rateLimit = await liveToolRateLimiter.checkAsync(getClientKey(request));
   if (!rateLimit.allowed) {
-    return withOwnerCookie(
-      rateLimitResponse(rateLimit, 'Too many voice searches. Wait a moment, then try again.'),
+    const response = rateLimitResponse(rateLimit, 'Too many voice searches. Wait a moment, then try again.');
+    response.headers.set('Cache-Control', 'no-store');
+    return withOwnerCookie(response, owner);
+  }
+
+  if (isServerProvidersDisabled()) {
+    return jsonWithOwner(
+      { error: { code: 'LIVE_DISABLED', message: 'Voice is disabled on this server.' } },
+      503,
       owner,
     );
   }

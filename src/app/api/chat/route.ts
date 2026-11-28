@@ -25,7 +25,7 @@ function jsonError(message: string, errors?: ValidationIssue[]): Response {
         ...(errors ? { details: errors } : {}),
       },
     },
-    { status: 400 },
+    { status: 400, headers: { 'Cache-Control': 'no-store' } },
   );
 }
 
@@ -60,7 +60,9 @@ export async function POST(request: Request): Promise<Response> {
   withRateLimitHeaders(headers, rateLimit);
 
   if (!rateLimit.allowed) {
-    return rateLimitResponse(rateLimit, 'Too many chat requests. Please try again after the rate-limit window resets.');
+    const response = rateLimitResponse(rateLimit, 'Too many chat requests. Please try again after the rate-limit window resets.');
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
   }
 
   const parsed = await readJsonBody(request, CHAT_MAX_BODY_BYTES);
@@ -85,7 +87,9 @@ export async function POST(request: Request): Promise<Response> {
     // Web searches cost provider quota, so they get their own budget on top of the chat limit.
     const searchLimit = await webSearchRateLimiter.checkAsync(clientKey);
     if (!searchLimit.allowed) {
-      return rateLimitResponse(searchLimit, 'Too many web searches. Please wait before searching again.');
+      const response = rateLimitResponse(searchLimit, 'Too many web searches. Please wait before searching again.');
+      response.headers.set('Cache-Control', 'no-store');
+      return response;
     }
   }
 

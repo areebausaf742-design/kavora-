@@ -85,13 +85,12 @@ export async function POST(request: Request): Promise<Response> {
 
   const rateLimit = await liveTokenRateLimiter.checkAsync(getClientKey(request));
   if (!rateLimit.allowed) {
-    return withOwnerCookie(
-      rateLimitResponse(
-        rateLimit,
-        'Too many voice session requests. Wait a moment, then try again.',
-      ),
-      owner,
+    const response = rateLimitResponse(
+      rateLimit,
+      'Too many voice session requests. Wait a moment, then try again.',
     );
+    response.headers.set('Cache-Control', 'no-store');
+    return withOwnerCookie(response, owner);
   }
 
   const body = await readBoundedBody(request, LIVE_TOKEN_MAX_BODY_BYTES);
