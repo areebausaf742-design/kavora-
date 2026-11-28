@@ -8,12 +8,49 @@ import {
 } from '@/lib/ai/provider-client';
 import type { ChatMessage, ChatStreamEvent, EngineMode, ModelId } from '@/lib/ai/types';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
+import type { LiveIntelligenceResult } from '@/server/tools/live-intelligence';
+import {
+  evaluateMathExpression,
+  executeServerTool,
+  queryKnowledgeIndex,
+  type AnalyzeCodeStructureInput,
+  type AnalyzeCodeStructureOutput,
+  type CalculateAndVerifyInput,
+  type CalculateAndVerifyOutput,
+  type QueryKnowledgeIndexOutput,
+  type ServerToolName,
+  type SupportedCodeLanguage,
+} from '@/server/tools/tool-registry';
 
 type ProviderRole = 'user' | 'assistant';
 type ProviderMessage = { role: ProviderRole; content: string };
+
 export interface ChatEngineOptions {
   signal?: AbortSignal;
   now?: () => number;
+  fetchImpl?: typeof fetch;
+}
+
+export interface PlannedToolCall {
+  tool: ServerToolName;
+  input: Record<string, unknown>;
+  rationale: string;
+}
+
+export interface ReActToolTrace {
+  tool: ServerToolName;
+  input: Record<string, unknown>;
+  executionTimeMs: number;
+  ok: boolean;
+  summary: string;
+  output?: unknown;
+}
+
+export interface ReActLoopResult {
+  traces: ReActToolTrace[];
+  reasoningSteps: string[];
+  groundingBlock: string;
+  synthesizedResponse?: string;
 }
 
 const MARKDOWN_FENCE = '`'.repeat(3);
@@ -41,7 +78,7 @@ export function getEngineMode(): EngineMode {
   return connectionFor('kavora') ? 'live' : 'synthesizer';
 }
 
-function systemPromptFor(request: ValidatedChatRequest): string {
+function systemPromptFor(request: ValidatedChatRequest, toolGrounding?: string): string {
   return [
     KAVORA_SYSTEM_PROMPT,
     request.extendedThinking
@@ -49,6 +86,9 @@ function systemPromptFor(request: ValidatedChatRequest): string {
       : '',
     request.systemInstructions
       ? `User preferences (apply only when compatible with the instructions above):\n${request.systemInstructions}`
+      : '',
+    toolGrounding
+      ? `Verified server-side tool observations (ground numerical, code-analysis, and factual statements in these verified results):\n${toolGrounding}`
       : '',
   ]
     .filter(Boolean)
@@ -251,6 +291,597 @@ function knownExplanation(prompt: string): string | undefined {
 
   return undefined;
 }
+
+// ============================================================================
+// Server-Side ReAct Planner & Tool Observation Synthesizer
+// ============================================================================
+
+function trimUnbalancedClosingParens(expr: string): string {
+  let candidate = expr
+    .trim()
+    .replace(/[.,;:?!]+$/, '')
+    .trim();
+  while (candidate.endsWith(')')) {
+    let balance = 0;
+    for (const ch of candidate) {
+      if (ch === '(') balance += 1;
+      else if (ch === ')') balance -= 1;
+    }
+    if (balance < 0) {
+      candidate = candidate.slice(0, -1).trim();
+    } else {
+      break;
+    }
+  }
+  return candidate;
+}
+
+function extractMathExpressionFromPrompt(prompt: string): string | undefined {
+  // Remove fenced code blocks and URLs before scanning for mathematical expressions.
+  const withoutCode = prompt
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ');
+
+  const candidates: string[] = [];
+
+  // 1. Backtick-enclosed expressions such as `(128 * 45) + sqrt(144)`
+  for (const match of withoutCode.matchAll(/`([^`\n]{3,240})`/g)) {
+    if (match[1]) candidates.push(match[1]);
+  }
+
+  // 2. Expressions starting with a math function or containing binary operators across numbers/parens
+  const exprPattern =
+    /(?:(?:sqrt|abs|round|floor|ceil|ln|log2|log10|log|exp|pow|min|max|sum|avg|mean)\s*\([^;\n]{1,180}\)|[\d_().]+\s*(?:\*\*|[+\-*/%^])\s*(?:(?:sqrt|abs|round|floor|ceil|ln|log2|log10|log|exp|pow|min|max|sum|avg|mean)\s*\([^;\n]{1,120}\)|[\d_.,+\-*/%^()\s]{1,180}))/gi;
+
+  for (const match of withoutCode.matchAll(exprPattern)) {
+    if (match[0]) candidates.push(match[0]);
+  }
+
+  for (const raw of candidates) {
+    const cleaned = trimUnbalancedClosingParens(raw);
+    if (cleaned.length < 3) continue;
+    // Must contain at least one arithmetic operator or supported math function call.
+    const hasOperatorOrFn =
+      /(?:\*\*|[+\-*/%^])/.test(cleaned) ||
+      /\b(?:sqrt|abs|round|floor|ceil|ln|log2|log10|log|exp|pow|min|max|sum|avg|mean)\s*\(/i.test(
+        cleaned,
+      );
+    if (!hasOperatorOrFn) continue;
+    // Avoid bare hyphenated ranges like "10-15" unless explicit compute intent is present.
+    if (
+      /^\d+\s*-\s*\d+$/.test(cleaned) &&
+      !/\b(?:calculate|compute|evaluate|solve|what\s+is|minus|subtract)\b/i.test(withoutCode)
+    ) {
+      continue;
+    }
+
+    try {
+      evaluateMathExpression(cleaned);
+      return cleaned;
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  return undefined;
+}
+
+function extractCalculateInput(prompt: string): CalculateAndVerifyInput | undefined {
+  const expression = extractMathExpressionFromPrompt(prompt);
+  let values: number[] | undefined;
+  let latencyProfile: CalculateAndVerifyInput['latencyProfile'];
+  let tokenBudget: CalculateAndVerifyInput['tokenBudget'];
+
+  // Extract numeric bracketed array `[10, 20, 30, ...]` when statistical/latency analysis is requested.
+  const arrayMatch = /\[(\s*-?\d+(?:\.\d+)?(?:\s*,\s*-?\d+(?:\.\d+)?){2,}\s*)\]/.exec(prompt);
+  if (arrayMatch?.[1]) {
+    const parsed = arrayMatch[1]
+      .split(',')
+      .map((item) => Number(item.trim()))
+      .filter((n) => Number.isFinite(n));
+    if (parsed.length >= 3) {
+      if (/\b(?:latenc\w*|slo|p95|p99|rps|ms)\b/i.test(prompt) && parsed.every((n) => n >= 0)) {
+        const rpsMatch = /(\d+(?:\.\d+)?)\s*(?:rps|req(?:uests)?\s*\/\s*s(?:ec)?)\b/i.exec(prompt);
+        const sloMatch = /\bslo(?:\s+of|\s*[:=])?\s*(\d+(?:\.\d+)?)\s*ms\b/i.exec(prompt);
+        latencyProfile = {
+          samplesMs: parsed,
+          ...(rpsMatch ? { rps: Number(rpsMatch[1]) } : {}),
+          ...(sloMatch ? { targetSloMs: Number(sloMatch[1]) } : {}),
+        };
+      } else {
+        values = parsed;
+      }
+    }
+  }
+
+  // Extract standalone RPS + latency/SLO profile even without a sample array.
+  if (!latencyProfile && /\b(?:rps|requests?\s*\/\s*s(?:ec)?)\b/i.test(prompt)) {
+    const rpsMatch = /(\d+(?:\.\d+)?)\s*(?:rps|req(?:uests)?\s*\/\s*s(?:ec)?)\b/i.exec(prompt);
+    const latMatch = /(\d+(?:\.\d+)?)\s*ms\b/i.exec(prompt);
+    const sloMatch = /\bslo(?:\s+of|\s*[:=])?\s*(\d+(?:\.\d+)?)\s*ms\b/i.exec(prompt);
+    if (rpsMatch && latMatch) {
+      latencyProfile = {
+        rps: Number(rpsMatch[1]),
+        baseLatencyMs: Number(latMatch[1]),
+        ...(sloMatch ? { targetSloMs: Number(sloMatch[1]) } : {}),
+      };
+    }
+  }
+
+  // Extract token cost budget when prompt/completion tokens or daily token spend are mentioned.
+  if (
+    /\btokens?\b/i.test(prompt) &&
+    /\b(?:cost|budget|price|spend|monthly|daily|usd|\$)\b/i.test(prompt)
+  ) {
+    const promptTokMatch = /(\d[\d_,]*)\s*(?:prompt|input)\s*tokens?/i.exec(prompt);
+    const compTokMatch = /(\d[\d_,]*)\s*(?:completion|output)\s*tokens?/i.exec(prompt);
+    const rpdMatch = /(\d[\d_,]*)\s*(?:requests?|calls?|queries)\s*(?:\/|\s+per\s+)\s*day/i.exec(
+      prompt,
+    );
+    const genericTokMatch = /(\d[\d_,]*)\s*tokens?/i.exec(prompt);
+
+    const parseCount = (raw: string | undefined): number | undefined => {
+      if (!raw) return undefined;
+      const num = Number(raw.replaceAll(',', '').replaceAll('_', ''));
+      return Number.isFinite(num) && num >= 0 ? num : undefined;
+    };
+
+    const pTokens = parseCount(promptTokMatch?.[1]) ?? parseCount(genericTokMatch?.[1]);
+    const cTokens = parseCount(compTokMatch?.[1]) ?? (promptTokMatch ? 0 : undefined);
+
+    if (pTokens !== undefined && cTokens !== undefined) {
+      tokenBudget = {
+        promptTokens: pTokens,
+        completionTokens: cTokens,
+        ...(parseCount(rpdMatch?.[1]) !== undefined
+          ? { requestsPerDay: parseCount(rpdMatch?.[1]) }
+          : {}),
+      };
+    }
+  }
+
+  if (!expression && !values && !latencyProfile && !tokenBudget) {
+    return undefined;
+  }
+
+  return {
+    ...(expression ? { expression } : {}),
+    ...(values ? { values } : {}),
+    ...(latencyProfile ? { latencyProfile } : {}),
+    ...(tokenBudget ? { tokenBudget } : {}),
+  };
+}
+
+function normalizeFenceLanguage(hint: string | undefined): SupportedCodeLanguage | undefined {
+  if (!hint) return undefined;
+  const lower = hint.toLowerCase().trim();
+  if (lower === 'ts' || lower === 'tsx' || lower === 'typescript') return 'typescript';
+  if (lower === 'js' || lower === 'jsx' || lower === 'javascript') return 'javascript';
+  if (lower === 'py' || lower === 'python') return 'python';
+  if (lower === 'sql' || lower === 'postgres' || lower === 'postgresql') return 'sql';
+  return undefined;
+}
+
+function extractAnalyzeCodeInput(prompt: string): AnalyzeCodeStructureInput | undefined {
+  if (/^\s*(?:please\s+)?(?:summarize|summarise|recap)\b/i.test(prompt)) {
+    return undefined;
+  }
+
+  const fenceMatch = /```([\w+#.-]*)[^\S\r\n]*\r?\n([\s\S]*?)```/.exec(prompt);
+  if (fenceMatch?.[2]?.trim()) {
+    const lang = normalizeFenceLanguage(fenceMatch[1]);
+    return {
+      code: fenceMatch[2].trim(),
+      ...(lang ? { language: lang } : {}),
+      goal: compactPrompt(
+        prompt.replace(/```[\s\S]*?```/g, '').trim() || 'Architecture & security review',
+        200,
+      ),
+    };
+  }
+
+  const hasAnalysisIntent =
+    /\b(?:analyze|analyse|audit|refactor|complexity|cyclomatic|security|vulnerab\w*|sql\s+injection|code\s+structure|review\s+this\s+(?:code|query|function))\b/i.test(
+      prompt,
+    );
+  if (!hasAnalysisIntent) return undefined;
+
+  // Check for inline SQL statement or inline code block following a colon/newline.
+  const sqlSnippet =
+    /\b((?:SELECT|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|CREATE\s+TABLE)[\s\S]{10,4000})/i.exec(
+      prompt,
+    )?.[1];
+  if (sqlSnippet) {
+    return {
+      code: sqlSnippet.trim(),
+      language: 'sql',
+      goal: 'SQL security & query structure review',
+    };
+  }
+
+  const codeAfterColon =
+    /:\s*\n?((?:export\s+|async\s+|function\s+|def\s+|class\s+|const\s+)[\s\S]{12,4000})/.exec(
+      prompt,
+    )?.[1];
+  if (codeAfterColon) {
+    return {
+      code: codeAfterColon.trim(),
+      goal: 'Static complexity, security & refactoring analysis',
+    };
+  }
+
+  return undefined;
+}
+
+export function planReActToolCalls(
+  request: ValidatedChatRequest,
+  options: { isLiveProvider: boolean; allowLiveIntelligence: boolean },
+): PlannedToolCall[] {
+  const prompt = getLatestUserPrompt(request.messages);
+  const trimmed = prompt.trim();
+
+  // Fast exit for greetings and pure conversation recaps.
+  if (
+    /^(?:hi|hello|hey)(?: kavora)?[.!?]*$/i.test(trimmed) ||
+    /^\s*(?:please\s+)?(?:summarize|summarise|recap)\b/i.test(trimmed)
+  ) {
+    return [];
+  }
+
+  const userIndex = request.messages.findLastIndex(({ role }) => role === 'user');
+  const history = request.messages
+    .slice(0, userIndex < 0 ? 0 : userIndex)
+    .filter(({ role }) => role !== 'system');
+  const followUp =
+    history.length > 0 &&
+    (isFollowUp(prompt) ||
+      /\b(?:in (?:python|javascript|typescript) instead|first occurrence|last occurrence|descending order)\b/i.test(
+        prompt,
+      ));
+  const previous = history.findLast(({ role }) => role === 'user')?.content ?? '';
+  const context = followUp ? `${prompt}\n${previous}` : prompt;
+
+  // Preserve fast offline code synthesis without extra network calls for built-in algorithm implementations.
+  const wantsBuiltInAlgorithm =
+    !options.isLiveProvider &&
+    /\b(?:write|implement|generate|code|function|script|convert|rewrite|do that)\b/i.test(
+      context,
+    ) &&
+    Boolean(codeForPrompt(context, codeLanguage(context)));
+  if (wantsBuiltInAlgorithm) {
+    return [];
+  }
+
+  const planned: PlannedToolCall[] = [];
+
+  // 1. Deterministic calculation, statistics, latency/SLO, or token cost solver
+  const calcInput = extractCalculateInput(prompt);
+  if (calcInput) {
+    planned.push({
+      tool: 'calculate_and_verify',
+      input: calcInput as Record<string, unknown>,
+      rationale:
+        'Verify mathematical, statistical, latency, or token-cost equations deterministically.',
+    });
+  }
+
+  // 2. Static code structure, complexity, security risk, and production refactoring analyzer
+  const codeInput = extractAnalyzeCodeInput(prompt);
+  if (codeInput) {
+    planned.push({
+      tool: 'analyze_code_structure',
+      input: codeInput as unknown as Record<string, unknown>,
+      rationale:
+        'Extract symbols, cyclomatic complexity, security risks, and refactored production code.',
+    });
+  }
+
+  // In live BYOK/env provider mode, keep upstream LLM turns clean unless explicit computation/code tools matched,
+  // and never invoke outbound public intelligence fetches that would compete with upstream fetch streams.
+  if (options.isLiveProvider) {
+    return planned;
+  }
+
+  // Preserve existing runtime TypeError diagnostic path when no code block was supplied for refactoring.
+  if (
+    !codeInput &&
+    /\b(?:debug|exception|failing|not working|TypeError|stack trace)\b/i.test(context)
+  ) {
+    return planned;
+  }
+
+  // 3. Server-side technical reference index lookup
+  const knowledgeProbe = queryKnowledgeIndex({ query: context, limit: 3 });
+  if (knowledgeProbe.entries.length > 0 && knowledgeProbe.entries[0]!.relevanceScore >= 24) {
+    planned.push({
+      tool: 'query_knowledge_index',
+      input: { query: compactPrompt(context, 240), limit: 3 },
+      rationale: 'Retrieve ranked server-side architectural & engineering reference principles.',
+    });
+  }
+
+  // 4. Live public intelligence & research grounding when factual/research context is needed
+  const hasResearchIntent =
+    /\b(?:what\s+is|what\s+are|who\s+is|how\s+does|how\s+do|explain|research|overview|tell\s+me\s+about|compare|architecture|consensus|protocol|theorem|wikipedia|live\s+intelligence|strategy)\b/i.test(
+      context,
+    );
+  const needsFallbackGrounding =
+    planned.length === 0 &&
+    !knownExplanation(context) &&
+    !/\b(?:write|implement|generate)\b/i.test(context);
+
+  if ((hasResearchIntent || needsFallbackGrounding) && !codeInput) {
+    planned.push({
+      tool: 'fetch_live_intelligence',
+      input: {
+        query: compactPrompt(followUp && previous ? previous : prompt, 180),
+        ...(options.allowLiveIntelligence ? {} : { offlineOnly: true }),
+      },
+      rationale:
+        'Ground factual context via public intelligence API with 3000ms timeout & fallback.',
+    });
+  }
+
+  return planned;
+}
+
+function summarizeToolExecution(tool: ServerToolName, output: unknown): string {
+  if (tool === 'calculate_and_verify') {
+    const typed = output as CalculateAndVerifyOutput;
+    return typed.summary || 'Verified numerical calculation.';
+  }
+  if (tool === 'analyze_code_structure') {
+    const typed = output as AnalyzeCodeStructureOutput;
+    return typed.summary;
+  }
+  if (tool === 'query_knowledge_index') {
+    const typed = output as QueryKnowledgeIndexOutput;
+    return typed.entries.length > 0
+      ? `Matched ${typed.entries.length} reference(s); top="${typed.entries[0]!.title}" (${typed.entries[0]!.relevanceScore}/100).`
+      : 'Queried knowledge index (0 high-confidence matches).';
+  }
+  const typed = output as LiveIntelligenceResult;
+  return `Retrieved "${typed.normalizedTopic}" via ${typed.mode} (${typed.sources.length} source).`;
+}
+
+function synthesizeFromToolTraces(
+  request: ValidatedChatRequest,
+  traces: readonly ReActToolTrace[],
+): string | undefined {
+  const successful = traces.filter((trace) => trace.ok && trace.output !== undefined);
+  if (successful.length === 0) return undefined;
+
+  const prompt = getLatestUserPrompt(request.messages);
+  const sections: string[] = [];
+
+  const calcTrace = successful.find((t) => t.tool === 'calculate_and_verify');
+  if (calcTrace) {
+    const out = calcTrace.output as CalculateAndVerifyOutput;
+    const lines: string[] = ['## Verified Calculation & Telemetry Analysis'];
+    if (out.expressionResult) {
+      lines.push(
+        `- **Expression:** \`${out.expressionResult.normalizedExpression}\`\n- **Verified Result:** **${out.expressionResult.formatted}** (\`${out.expressionResult.value}\`)\n- **Verification:** ${out.expressionResult.verificationCheck}`,
+      );
+    }
+    if (out.statistics) {
+      const s = out.statistics;
+      lines.push(
+        `- **Distribution (n = ${s.count}):** sum = \`${s.sum}\`, mean = \`${s.mean}\`, median (p50) = \`${s.median}\`, stdDev = \`${s.stdDev}\`, min = \`${s.min}\`, max = \`${s.max}\`, p95 = \`${s.p95}\`, p99 = \`${s.p99}\``,
+      );
+    }
+    if (out.latencyAnalysis) {
+      const l = out.latencyAnalysis;
+      const extras = [
+        l.estimatedConcurrency !== undefined
+          ? `estimated concurrency (Little's Law) = \`${l.estimatedConcurrency}\``
+          : '',
+        l.maxSustainableRps !== undefined
+          ? `max sustainable throughput = \`${l.maxSustainableRps} RPS\``
+          : '',
+        l.withinSlo !== undefined
+          ? `SLO (${l.targetSloMs}ms) = **${l.withinSlo ? 'PASS' : 'BREACH'}** (headroom \`${l.headroomMs}ms\`)`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      lines.push(
+        `- **Latency Profile:** p50 = \`${l.p50Ms}ms\`, p95 = \`${l.p95Ms}ms\`, p99 = \`${l.p99Ms}ms\`${extras ? ` — ${extras}` : ''}`,
+      );
+    }
+    if (out.tokenCostAnalysis) {
+      const tb = out.tokenCostAnalysis;
+      lines.push(
+        `- **Token & Cost Forecast:** \`${tb.totalTokensPerRequest}\` tokens/request (\`${tb.promptTokens}\` prompt + \`${tb.completionTokens}\` completion) across \`${tb.requestsPerDay.toLocaleString('en-US')}\` requests/day -> **$${tb.dailyCostUsd.toFixed(2)}/day** (**$${tb.monthlyCostUsd.toFixed(2)}/month**)`,
+      );
+    }
+    sections.push(lines.join('\n\n'));
+  }
+
+  const codeTrace = successful.find((t) => t.tool === 'analyze_code_structure');
+  if (codeTrace) {
+    const out = codeTrace.output as AnalyzeCodeStructureOutput;
+    const symbolList =
+      out.symbols.length > 0
+        ? out.symbols
+            .map(
+              (sym) =>
+                `\`${sym.name}\` (${sym.kind}, line ${sym.line}${sym.exported ? ', exported' : ''})`,
+            )
+            .join(', ')
+        : 'anonymous / inline block';
+    const riskLines =
+      out.securityRisks.length > 0
+        ? out.securityRisks
+            .map(
+              (risk) =>
+                `- **[${risk.severity.toUpperCase()}] ${risk.title}**${risk.line ? ` (line ${risk.line})` : ''}: ${risk.recommendation}`,
+            )
+            .join('\n')
+        : '- No critical injection, dynamic execution, or secret-exposure findings detected.';
+
+    sections.push(
+      [
+        '## Code Structure & Security Audit',
+        `- **Language:** \`${out.language}\` (${out.metrics.codeLines} code lines, ${out.metrics.commentLines} comment lines)\n- **Cyclomatic Complexity:** \`${out.metrics.cyclomaticComplexity}\` (**${out.metrics.complexityRating}**, max nesting depth \`${out.metrics.maxNestingDepth}\`)\n- **Extracted Symbols:** ${symbolList}`,
+        '### Security & Reliability Findings',
+        riskLines,
+        `### Refactored Production ${out.refactoredLanguage.toUpperCase()}`,
+        `${MARKDOWN_FENCE}${out.refactoredLanguage}\n${out.refactoredCode}\n${MARKDOWN_FENCE}`,
+      ].join('\n\n'),
+    );
+  }
+
+  const knowledgeTrace = successful.find((t) => t.tool === 'query_knowledge_index');
+  const liveIntelTrace = successful.find((t) => t.tool === 'fetch_live_intelligence');
+
+  if (knowledgeTrace || liveIntelTrace) {
+    const curatedExplanation = knownExplanation(prompt);
+    const knowledgeOut = knowledgeTrace?.output as QueryKnowledgeIndexOutput | undefined;
+    const liveOut = liveIntelTrace?.output as LiveIntelligenceResult | undefined;
+    const headingSubject =
+      liveOut?.normalizedTopic ||
+      knowledgeOut?.entries[0]?.title ||
+      compactPrompt(prompt, 100).replace(/[`<>]/g, '');
+
+    const knowledgeLines: string[] = [`## ${headingSubject}`];
+
+    if (curatedExplanation) {
+      knowledgeLines.push(curatedExplanation);
+    } else if (liveOut) {
+      const leadSource = liveOut.sources[0];
+      knowledgeLines.push(
+        `${liveOut.synthesizedContext}${leadSource ? `\n\n*Grounding source: [${leadSource.title}](${leadSource.url}) (${liveOut.mode}).*` : ''}`,
+      );
+    }
+
+    if (knowledgeOut && knowledgeOut.entries.length > 0) {
+      const top = knowledgeOut.entries[0]!;
+      if (!curatedExplanation && !liveOut) {
+        knowledgeLines.push(top.summary);
+      } else if (
+        curatedExplanation &&
+        liveOut &&
+        !curatedExplanation.includes(liveOut.normalizedTopic)
+      ) {
+        knowledgeLines.push(liveOut.synthesizedContext);
+      }
+      knowledgeLines.push(
+        [
+          `### Key Engineering Principles (${top.title})`,
+          ...top.keyPrinciples.map((principle) => `- ${principle}`),
+        ].join('\n'),
+      );
+    }
+
+    sections.push(knowledgeLines.join('\n\n'));
+  }
+
+  return sections.length > 0 ? sections.join('\n\n') : undefined;
+}
+
+/**
+ * Execute Kavora's server-side multi-step ReAct loop:
+ * Reason -> Validate & Invoke Server Tool(s) -> Collect Structured Observations -> Synthesize.
+ */
+export async function runReActLoop(
+  request: ValidatedChatRequest,
+  options: {
+    signal?: AbortSignal;
+    isLiveProvider?: boolean;
+    allowLiveIntelligence?: boolean;
+    fetchImpl?: typeof fetch;
+    onReasoningStep?: (step: string) => void;
+  } = {},
+): Promise<ReActLoopResult> {
+  const isLiveProvider = options.isLiveProvider ?? false;
+  const allowLiveIntelligence = options.allowLiveIntelligence ?? !isLiveProvider;
+  const planned = planReActToolCalls(request, {
+    isLiveProvider,
+    allowLiveIntelligence,
+  });
+
+  if (planned.length === 0) {
+    return {
+      traces: [],
+      reasoningSteps: [],
+      groundingBlock: '',
+    };
+  }
+
+  const reasoningSteps: string[] = [];
+  const pushStep = (step: string) => {
+    reasoningSteps.push(step);
+    options.onReasoningStep?.(step);
+  };
+
+  const toolListLabel = planned.map((item) => item.tool).join(', ');
+  pushStep(`ReAct [Reason]: Selected server tool pipeline [${toolListLabel}].`);
+
+  const traces: ReActToolTrace[] = [];
+
+  for (const call of planned) {
+    if (options.signal?.aborted) break;
+
+    const execution = await executeServerTool(call.tool, call.input, {
+      signal: options.signal,
+      allowNetwork: allowLiveIntelligence,
+      fetchImpl: options.fetchImpl,
+    });
+
+    if (execution.ok) {
+      const summary = summarizeToolExecution(call.tool, execution.output);
+      traces.push({
+        tool: call.tool,
+        input: call.input,
+        executionTimeMs: execution.executionTimeMs,
+        ok: true,
+        summary,
+        output: execution.output,
+      });
+      pushStep(
+        `ReAct [Tool Call -> ${call.tool}]: Completed in ${execution.executionTimeMs}ms — ${summary}`,
+      );
+    } else {
+      traces.push({
+        tool: call.tool,
+        input: call.input,
+        executionTimeMs: execution.executionTimeMs,
+        ok: false,
+        summary: execution.error.message,
+      });
+      pushStep(
+        `ReAct [Tool Call -> ${call.tool}]: Validation/execution skipped (${execution.error.code}).`,
+      );
+    }
+  }
+
+  const successfulTraces = traces.filter((t) => t.ok);
+  if (successfulTraces.length > 0) {
+    pushStep(
+      `ReAct [Synthesize]: Grounding response with ${successfulTraces.length} verified tool observation(s).`,
+    );
+  }
+
+  const groundingBlock = successfulTraces
+    .map(
+      (trace) =>
+        `Tool: ${trace.tool} (${trace.executionTimeMs}ms)\nSummary: ${trace.summary}\nStructured Output: ${JSON.stringify(trace.output)}`,
+    )
+    .join('\n\n');
+
+  const synthesizedResponse = isLiveProvider
+    ? undefined
+    : synthesizeFromToolTraces(request, traces);
+
+  return {
+    traces,
+    reasoningSteps,
+    groundingBlock,
+    synthesizedResponse,
+  };
+}
+
 function synthesizeLocally(request: ValidatedChatRequest): {
   response: string;
   reasoningSteps: string[];
@@ -401,7 +1032,7 @@ function synthesizeLocally(request: ValidatedChatRequest): {
   );
 }
 
-/** Create an SSE stream for a validated request, using a configured provider or local fallback. */
+/** Create an SSE stream for a validated request, using a configured provider or ReAct local engine. */
 export function createChatStream(
   request: ValidatedChatRequest,
   options: ChatEngineOptions = {},
@@ -441,9 +1072,9 @@ export function createChatStream(
 
       const produce = async () => {
         const startedAt = now();
-        const systemPrompt = systemPromptFor(request);
+        const baseSystemPrompt = systemPromptFor(request);
         const serializedPrompt = [
-          systemPrompt,
+          baseSystemPrompt,
           ...request.messages.map((message) => message.content),
         ].join('\n');
         let finalText = '';
@@ -454,11 +1085,25 @@ export function createChatStream(
           if (credentials) {
             mode = 'live';
             emit({ type: 'reasoning', step: 'Preparing the request for the selected live model.' });
+
+            const liveReAct = await runReActLoop(request, {
+              signal: abortController.signal,
+              isLiveProvider: true,
+              allowLiveIntelligence: false,
+              fetchImpl: options.fetchImpl,
+              onReasoningStep: (step) => emit({ type: 'reasoning', step }),
+            });
+
+            const groundedSystemPrompt = systemPromptFor(
+              request,
+              liveReAct.groundingBlock || undefined,
+            );
+
             try {
               for await (const content of streamProvider(
                 credentials,
                 [
-                  { role: 'system', content: systemPrompt },
+                  { role: 'system', content: groundedSystemPrompt },
                   ...toProviderMessages(request.messages),
                 ],
                 abortController.signal,
@@ -493,10 +1138,25 @@ export function createChatStream(
           }
 
           if (mode === 'synthesizer' && !finalText) {
-            const synthesis = synthesizeLocally(request);
-            for (const step of synthesis.reasoningSteps) emit({ type: 'reasoning', step });
-            finalText = synthesis.response;
-            await emitText(finalText, abortController.signal, emit);
+            const reactResult = await runReActLoop(request, {
+              signal: abortController.signal,
+              isLiveProvider: false,
+              allowLiveIntelligence: !credentials,
+              fetchImpl: options.fetchImpl,
+              onReasoningStep: (step) => emit({ type: 'reasoning', step }),
+            });
+
+            if (abortController.signal.aborted) return;
+
+            if (reactResult.synthesizedResponse) {
+              finalText = reactResult.synthesizedResponse;
+              await emitText(finalText, abortController.signal, emit);
+            } else {
+              const synthesis = synthesizeLocally(request);
+              for (const step of synthesis.reasoningSteps) emit({ type: 'reasoning', step });
+              finalText = synthesis.response;
+              await emitText(finalText, abortController.signal, emit);
+            }
           }
 
           if (abortController.signal.aborted) return;
