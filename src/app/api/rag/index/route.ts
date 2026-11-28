@@ -1,13 +1,9 @@
-import { ragStore, RagPersistenceError, type Document } from '@/server/rag/hybrid-retriever';
+import { assertRagDocumentLimits, RAG_DOCUMENT_LIMITS, ragStore, RagPersistenceError, RagQuotaError, type Document } from '@/server/rag/hybrid-retriever';
 import { getOwner, withOwnerCookie } from '@/server/identity/owner';
 import { checkRateLimitAsync, getClientKey, rateLimitResponse } from '@/lib/ai/rate-limit';
 
 export const runtime = 'nodejs';
 
-const MAX_BODY_BYTES = 2_000_000;
-const MAX_DOCS = 200;
-const MAX_CONTENT_CHARS = 100_000;
-const MAX_TOTAL_CHARS = 1_000_000;
 
 function jsonWithOwner(body: unknown, init: { status?: number; headers?: Record<string, string> }, owner: { setCookie: string | null }): Response {
   const headers = new Headers(init.headers ?? {});
@@ -17,26 +13,49 @@ function jsonWithOwner(body: unknown, init: { status?: number; headers?: Record<
 }
 
 async function readJsonWithLimits(request: Request): Promise<{ payload?: unknown; error?: Response }> {
+  const tooLarge = () => Response.json({ error: 'Request body too large.', code: 'RAG_PAYLOAD_TOO_LARGE' }, { status: 413 });
   const contentLength = request.headers.get('content-length');
   if (contentLength !== null) {
     const n = Number(contentLength);
-    if (Number.isFinite(n) && n > MAX_BODY_BYTES) {
-      return { error: Response.json({ error: 'Request body too large.' }, { status: 413 }) };
+    if (Number.isFinite(n) && n > RAG_DOCUMENT_LIMITS.requestBytes) return { error: tooLarge() };
+  }
+
+  const reader = request.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let byteLength = 0;
+  if (reader) {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        byteLength += value.byteLength;
+        if (byteLength > RAG_DOCUMENT_LIMITS.requestBytes) {
+          await reader.cancel();
+          return { error: tooLarge() };
+        }
+        chunks.push(value);
+      }
+    } catch {
+      return { error: Response.json({ error: 'Invalid request body.', code: 'RAG_INVALID_BODY' }, { status: 400 }) };
     }
+  }
+
+  const bytes = new Uint8Array(byteLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
   }
   let text: string;
   try {
-    text = await request.text();
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
-    return { error: Response.json({ error: 'Invalid request body.' }, { status: 400 }) };
-  }
-  if (text.length > MAX_BODY_BYTES) {
-    return { error: Response.json({ error: 'Request body too large.' }, { status: 413 }) };
+    return { error: Response.json({ error: 'Invalid request encoding.', code: 'RAG_INVALID_BODY' }, { status: 400 }) };
   }
   try {
     return { payload: JSON.parse(text) };
   } catch {
-    return { error: Response.json({ error: 'Invalid JSON.' }, { status: 400 }) };
+    return { error: Response.json({ error: 'Invalid JSON.', code: 'RAG_INVALID_JSON' }, { status: 400 }) };
   }
 }
 
@@ -81,36 +100,40 @@ export async function POST(request: Request): Promise<Response> {
     return jsonWithOwner({ error: 'A documents array is required.' }, { status: 400 }, owner);
   }
   const docs: unknown[] = payload.documents;
-  if (docs.length > MAX_DOCS) {
-    return jsonWithOwner({ error: 'Too many documents.' }, { status: 413 }, owner);
+  if (docs.length > RAG_DOCUMENT_LIMITS.documentsPerOwner) {
+    return jsonWithOwner({ error: 'Per-owner RAG document quota exceeded.', code: 'RAG_DOCUMENT_QUOTA_EXCEEDED' }, { status: 413 }, owner);
   }
   const ids = new Set<string>();
   let totalChars = 0;
   for (const value of docs) {
-    if (!value || typeof value !== 'object') return jsonWithOwner({ error: 'Invalid document.' }, { status: 400 }, owner);
+    if (!value || typeof value !== 'object') return jsonWithOwner({ error: 'Invalid document.', code: 'RAG_INVALID_DOCUMENT' }, { status: 400 }, owner);
     const doc = value as Record<string, unknown>;
     if (typeof doc.title !== 'string' || !doc.title.trim() || typeof doc.content !== 'string' || !doc.content.trim() ||
         (doc.id !== undefined && (typeof doc.id !== 'string' || !doc.id.trim() || ids.has(doc.id))) ||
         (doc.category !== undefined && typeof doc.category !== 'string')) {
-      return jsonWithOwner({ error: 'Invalid document or duplicate ID.' }, { status: 400 }, owner);
+      return jsonWithOwner({ error: 'Invalid document or duplicate ID.', code: 'RAG_INVALID_DOCUMENT' }, { status: 400 }, owner);
     }
     if (typeof doc.content === 'string') {
-      if (doc.content.length > MAX_CONTENT_CHARS) return jsonWithOwner({ error: 'Document content too large.' }, { status: 413 }, owner);
+      if (doc.content.length > RAG_DOCUMENT_LIMITS.contentCharsPerDocument) {
+        return jsonWithOwner({ error: 'RAG document content exceeds the per-document limit.', code: 'RAG_DOCUMENT_TOO_LARGE' }, { status: 413 }, owner);
+      }
       totalChars += doc.content.length;
     }
     if (typeof doc.id === 'string') ids.add(doc.id);
   }
-  if (totalChars > MAX_TOTAL_CHARS) {
-    return jsonWithOwner({ error: 'Total document content too large.' }, { status: 413 }, owner);
+  if (totalChars > RAG_DOCUMENT_LIMITS.totalContentChars) {
+    return jsonWithOwner({ error: 'Total RAG document content exceeds the request limit.', code: 'RAG_PAYLOAD_TOO_LARGE' }, { status: 413 }, owner);
   }
   const documents = docs as Document[];
   try {
+    assertRagDocumentLimits(documents);
     const result = await ragStore.replaceForOwnerAndPersist(owner.ownerId, documents);
     if (!result.persisted && process.env.NODE_ENV === 'production') {
       return persistenceFailure(new RagPersistenceError('PERSISTENCE_UNAVAILABLE', 'Durable RAG persistence is unavailable.'), owner);
     }
     return jsonWithOwner({ documentsIndexed: result.documentsIndexed, chunksIndexed: result.chunksIndexed, vectorIndex: result.vectorIndex, deleted: result.deleted, persisted: result.persisted, durable: result.persisted, mode: result.persisted ? 'supabase' : 'memory-only' }, { status: 200 }, owner);
   } catch (error) {
+    if (error instanceof RagQuotaError) return jsonWithOwner({ error: error.message, code: error.code }, { status: error.status }, owner);
     return persistenceFailure(error, owner);
   }
 }
@@ -141,7 +164,7 @@ export async function DELETE(request: Request): Promise<Response> {
   } else {
     return jsonWithOwner({ error: 'An id or ids array is required.' }, { status: 400 }, owner);
   }
-  if (!ids.length || ids.length > MAX_DOCS) {
+  if (!ids.length || ids.length > RAG_DOCUMENT_LIMITS.documentsPerOwner) {
     return jsonWithOwner({ error: 'Invalid ids.' }, { status: 400 }, owner);
   }
   for (const id of ids) {

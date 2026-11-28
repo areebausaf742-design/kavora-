@@ -11,6 +11,50 @@ interface IndexedChunk { chunk: Chunk; vector: Float64Array; terms: Map<string, 
 export interface RankedChunk extends Chunk { bm25Score: number; vectorScore: number; rrfScore: number }
 export interface QueryOptions { topK?: number; maxTokens?: number; category?: string; useMMR?: boolean; ownerId?: string }
 
+export const RAG_DOCUMENT_LIMITS = Object.freeze({
+  requestBytes: 2_000_000,
+  documentsPerOwner: 200,
+  contentCharsPerDocument: 100_000,
+  totalContentChars: 1_000_000,
+});
+
+export type RagQuotaErrorCode = 'RAG_DOCUMENT_QUOTA_EXCEEDED' | 'RAG_DOCUMENT_TOO_LARGE' | 'RAG_PAYLOAD_TOO_LARGE' | 'RAG_INVALID_DOCUMENT';
+
+export class RagQuotaError extends Error {
+  constructor(readonly code: RagQuotaErrorCode, message: string, readonly status: 400 | 413) {
+    super(message);
+    this.name = 'RagQuotaError';
+  }
+}
+
+export function assertRagDocumentLimits(documents: readonly Document[]): void {
+  if (documents.length > RAG_DOCUMENT_LIMITS.documentsPerOwner) {
+    throw new RagQuotaError('RAG_DOCUMENT_QUOTA_EXCEEDED', 'Per-owner RAG document quota exceeded.', 413);
+  }
+  let totalChars = 0;
+  for (const document of documents) {
+    if (!document || typeof document.content !== 'string') {
+      throw new RagQuotaError('RAG_INVALID_DOCUMENT', 'Each RAG document must have string content.', 400);
+    }
+    if (document.content.length > RAG_DOCUMENT_LIMITS.contentCharsPerDocument) {
+      throw new RagQuotaError('RAG_DOCUMENT_TOO_LARGE', 'RAG document content exceeds the per-document limit.', 413);
+    }
+    totalChars += document.content.length;
+  }
+  if (totalChars > RAG_DOCUMENT_LIMITS.totalContentChars) {
+    throw new RagQuotaError('RAG_PAYLOAD_TOO_LARGE', 'Total RAG document content exceeds the request limit.', 413);
+  }
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(documents);
+  } catch {
+    throw new RagQuotaError('RAG_INVALID_DOCUMENT', 'RAG documents must be JSON-serializable.', 400);
+  }
+  if (Buffer.byteLength(serialized, 'utf8') > RAG_DOCUMENT_LIMITS.requestBytes) {
+    throw new RagQuotaError('RAG_PAYLOAD_TOO_LARGE', 'RAG document payload exceeds the request limit.', 413);
+  }
+}
+
 export class RagPersistenceError extends Error {
   readonly code: 'PERSISTENCE_UNAVAILABLE' | 'PERSISTENCE_FAILED' | 'DATABASE_READ_FAILED';
   constructor(code: RagPersistenceError['code'], message: string) {
@@ -84,30 +128,30 @@ export class HybridRetriever {
       }
       const promise = (async () => {
         if (!(await persistenceQueue)) throw new RagPersistenceError('PERSISTENCE_FAILED', 'A prior RAG persistence operation failed.');
-        const rows: { id: string; title: string; content: string; tags: unknown; owner_id?: string }[] = [];
+        const rows: { id: string; title: string; content: string; tags: unknown; owner_id?: string | null }[] = [];
         for (let offset = 0; ; offset += 1000) {
           const page = await supabaseSelectResult<typeof rows[number]>(
             'kavora_rag_documents',
             `select=id,title,content,tags,owner_id&owner_id=eq.${encodeURIComponent(ownerId)}&order=id.asc&limit=1000&offset=${offset}`,
           );
           if (!page.ok) throw new RagPersistenceError('DATABASE_READ_FAILED', page.error.message);
-          if (page.data.some((row) => !row || typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.content !== 'string')) {
+          const ownedPage = page.data.filter((row) => !!row && row.owner_id === ownerId);
+          if (ownedPage.some((row) => typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.content !== 'string')) {
             throw new RagPersistenceError('DATABASE_READ_FAILED', 'Supabase returned malformed RAG document rows.');
           }
-          rows.push(...page.data);
+          rows.push(...ownedPage);
           if (page.data.length < 1000) break;
         }
         const documents = rows
           .filter((row) => !this.changedDuringHydration.has(row.id))
           .map((row) => {
-            const rowOwner = typeof row.owner_id === 'string' ? row.owner_id : ownerId;
-            const rawId = unnamespaceId(rowOwner, row.id);
+            const rawId = unnamespaceId(ownerId, row.id);
             return {
               id: rawId,
               title: row.title,
               content: row.content,
               category: Array.isArray(row.tags) && typeof row.tags[0] === 'string' ? row.tags[0] : undefined,
-              ownerId: rowOwner,
+              ownerId,
             };
           });
         if (documents.length) this.index(documents, { persist: false });
@@ -130,7 +174,7 @@ export class HybridRetriever {
     this.changedDuringHydration.clear();
     this.hydration = (async () => {
       if (!(await persistenceQueue)) throw new RagPersistenceError('PERSISTENCE_FAILED', 'A prior RAG persistence operation failed.');
-      const rows: { id: string; title: string; content: string; tags: unknown; owner_id?: string }[] = [];
+      const rows: { id: string; title: string; content: string; tags: unknown; owner_id?: string | null }[] = [];
       for (let offset = 0; ; offset += 1000) {
         const page = await supabaseSelectResult<typeof rows[number]>('kavora_rag_documents', `select=id,title,content,tags,owner_id&order=id.asc&limit=1000&offset=${offset}`);
         if (!page.ok) throw new RagPersistenceError('DATABASE_READ_FAILED', page.error.message);
@@ -142,7 +186,9 @@ export class HybridRetriever {
       }
       const documents = rows.filter((row) => !this.changedDuringHydration.has(row.id))
         .map((row) => {
-          const rowOwner = typeof row.owner_id === 'string' ? row.owner_id : undefined;
+          // This legacy unscoped helper can hydrate rows without an owner, but user-facing
+          // queries always provide ownerId and the query filter requires exact ownership.
+          const rowOwner = typeof row.owner_id === 'string' && row.owner_id.length > 0 ? row.owner_id : undefined;
           const rawId = unnamespaceId(rowOwner, row.id);
           return { id: rawId, title: row.title, content: row.content, category: Array.isArray(row.tags) && typeof row.tags[0] === 'string' ? row.tags[0] : undefined, ownerId: rowOwner };
         });
@@ -239,12 +285,21 @@ export class HybridRetriever {
   }
 
   async indexAndPersist(documents: Document[], options: { maxTokens?: number; overlap?: number; ownerId?: string } = {}): Promise<{ documentsIndexed: number; chunksIndexed: number; vectorIndex: { dimensions: number; vectors: number; terms: number }; persisted: boolean }> {
+    assertRagDocumentLimits(documents);
     const effectiveOwner = options.ownerId;
     const withIds = documents.map((doc) => {
       const owner = effectiveOwner ?? doc.ownerId;
       const rawId = doc.id ?? randomUUID();
       return { ...doc, id: rawId, ownerId: owner };
     });
+    if (effectiveOwner !== undefined) {
+      await this.ensureHydrated(effectiveOwner);
+      const resultingIds = new Set(this.listDocumentIdsForOwner(effectiveOwner));
+      for (const doc of withIds) resultingIds.add(namespaceId(effectiveOwner, doc.id!));
+      if (resultingIds.size > RAG_DOCUMENT_LIMITS.documentsPerOwner) {
+        throw new RagQuotaError('RAG_DOCUMENT_QUOTA_EXCEEDED', 'Per-owner RAG document quota exceeded.', 413);
+      }
+    }
     if (!isSupabaseConfigured()) {
       if (process.env.NODE_ENV === 'production') throw new RagPersistenceError('PERSISTENCE_UNAVAILABLE', 'Durable RAG persistence is unavailable.');
       const result = this.index(withIds, { maxTokens: options.maxTokens, overlap: options.overlap, ownerId: effectiveOwner, persist: false });
@@ -266,6 +321,7 @@ export class HybridRetriever {
   }
 
   async replaceForOwnerAndPersist(ownerId: string, documents: Document[]): Promise<{ documentsIndexed: number; chunksIndexed: number; vectorIndex: { dimensions: number; vectors: number; terms: number }; persisted: boolean; deleted: number }> {
+    assertRagDocumentLimits(documents);
     await this.ensureHydrated(ownerId);
     const withIds = documents.map((doc) => ({ ...doc, id: doc.id ?? randomUUID(), ownerId }));
     const incomingSet = new Set(withIds.map((doc) => namespaceId(ownerId, doc.id!)));
