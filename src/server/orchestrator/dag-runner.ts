@@ -1,0 +1,272 @@
+import { CircuitBreaker, retry, TokenBudgetGuard } from './resilience';
+
+export interface WorkflowStep {
+  id: string;
+  dependsOn: string[];
+  provider: 'local' | 'openai';
+  prompt: string;
+  maxTokens: number;
+}
+export interface Workflow {
+  steps: WorkflowStep[];
+  perRequestTokens: number;
+  perPipelineTokens: number;
+}
+export class WorkflowValidationError extends Error {}
+export function validateWorkflow(value: unknown): Workflow {
+  const fail = (): never => {
+    throw new WorkflowValidationError(
+      'Expected 1–32 uniquely named DAG steps with valid dependencies, provider, prompt and token limits',
+    );
+  };
+  if (!value || typeof value !== 'object') return fail();
+  const v = value as Record<string, unknown>;
+  const ceiling = (n: unknown, max: number): n is number =>
+    typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n <= max;
+  if (
+    !ceiling(v.perRequestTokens, 32768) ||
+    !ceiling(v.perPipelineTokens, 262144) ||
+    !Array.isArray(v.steps) ||
+    !v.steps.length ||
+    v.steps.length > 32
+  )
+    return fail();
+  const steps: WorkflowStep[] = v.steps.map((s: unknown) => {
+    if (!s || typeof s !== 'object') return fail();
+    const x = s as Record<string, unknown>;
+    if (
+      typeof x.id !== 'string' ||
+      !/^[a-zA-Z0-9_-]{1,64}$/.test(x.id) ||
+      !Array.isArray(x.dependsOn) ||
+      !x.dependsOn.every((d) => typeof d === 'string') ||
+      new Set(x.dependsOn).size !== x.dependsOn.length ||
+      !['local', 'openai'].includes(String(x.provider)) ||
+      typeof x.prompt !== 'string' ||
+      !x.prompt.trim() ||
+      x.prompt.length > 16000 ||
+      !ceiling(x.maxTokens, 8192)
+    )
+      return fail();
+    return {
+      id: x.id,
+      dependsOn: [...x.dependsOn],
+      provider: x.provider as WorkflowStep['provider'],
+      prompt: x.prompt,
+      maxTokens: x.maxTokens,
+    };
+  });
+  const ids = new Set(steps.map((s) => s.id));
+  if (
+    ids.size !== steps.length ||
+    steps.some((s) => s.dependsOn.some((d) => !ids.has(d) || d === s.id))
+  )
+    return fail();
+  const visited = new Set<string>();
+  while (visited.size < steps.length) {
+    const ready = steps.filter(
+      (s) => !visited.has(s.id) && s.dependsOn.every((d) => visited.has(d)),
+    );
+    if (!ready.length) return fail();
+    ready.forEach((s) => visited.add(s.id));
+  }
+  return { steps, perRequestTokens: v.perRequestTokens, perPipelineTokens: v.perPipelineTokens };
+}
+export interface StepResult {
+  output: string;
+  promptTokens: number;
+  completionTokens: number;
+}
+export interface Span {
+  spanId: string;
+  stepId: string;
+  parentSpanIds: string[];
+  provider: string;
+  startedAt: number;
+  durationMs: number;
+  status: 'ok' | 'error';
+  attempts: number;
+  promptTokens: number;
+  completionTokens: number;
+}
+export interface Trace {
+  traceId: string;
+  startedAt: number;
+  durationMs: number;
+  status: 'ok' | 'error';
+  spans: Span[];
+  reservedTokens: number;
+}
+export class TelemetryRecorder {
+  private traces: Trace[] = [];
+  constructor(private capacity = 200) {
+    if (!Number.isInteger(capacity) || capacity < 1) throw new RangeError('Invalid capacity');
+  }
+  record(trace: Trace) {
+    this.traces.push(structuredClone(trace));
+    if (this.traces.length > this.capacity) this.traces.shift();
+  }
+  snapshot() {
+    const traces = structuredClone(this.traces);
+    const spans = traces.flatMap((t) => t.spans);
+    const durations = spans.map((s) => s.durationMs).sort((a, b) => a - b);
+    const percentile = (p: number) =>
+      durations.length ? durations[Math.ceil(p * durations.length) - 1] : 0;
+    return {
+      scope: 'process-local bounded history',
+      traces,
+      sampleCount: durations.length,
+      latencyMs: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99) },
+      tokens: {
+        prompt: spans.reduce((n, s) => n + s.promptTokens, 0),
+        completion: spans.reduce((n, s) => n + s.completionTokens, 0),
+        consumedOrReserved: traces.reduce((n, t) => n + t.reservedTokens, 0),
+      },
+    };
+  }
+}
+export const circuitBreaker = new CircuitBreaker();
+export const telemetry = new TelemetryRecorder();
+export type StepExecutor = (
+  step: WorkflowStep,
+  prompt: string,
+  signal: AbortSignal,
+) => Promise<StepResult>;
+class UpstreamError extends Error {
+  constructor(readonly retryable: boolean) {
+    super('Upstream request failed');
+  }
+}
+/** Local is an explicit text pass-through operation, not a simulated model. Remote usage comes from the provider. */
+export const executeStep: StepExecutor = async (step, prompt, signal) => {
+  if (step.provider === 'local') return { output: prompt, promptTokens: 0, completionTokens: 0 };
+  if (!process.env.OPENAI_API_KEY) throw new UpstreamError(false);
+  const response = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+    },
+    body: JSON.stringify({
+      model: process.env.KAVORA_WORKFLOW_MODEL || 'gpt-4o-mini',
+      messages: [{ role: 'user', content: prompt }],
+      max_tokens: step.maxTokens,
+    }),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new UpstreamError(response.status === 429 || response.status >= 500);
+  }
+  const data = await response.json();
+  const output = data.choices?.[0]?.message?.content;
+  const promptTokens = data.usage?.prompt_tokens;
+  const completionTokens = data.usage?.completion_tokens;
+  if (
+    typeof output !== 'string' ||
+    ![promptTokens, completionTokens].every((n) => Number.isSafeInteger(n) && n >= 0)
+  )
+    throw new UpstreamError(false);
+  return { output, promptTokens, completionTokens };
+};
+
+export async function runWorkflow(
+  input: Workflow,
+  options: {
+    signal?: AbortSignal;
+    executor?: StepExecutor;
+    breaker?: CircuitBreaker;
+    recorder?: TelemetryRecorder;
+  } = {},
+) {
+  const workflow = validateWorkflow(input);
+  const signal = AbortSignal.any([
+    ...(options.signal ? [options.signal] : []),
+    AbortSignal.timeout(120000),
+  ]);
+  const breaker = options.breaker ?? circuitBreaker;
+  const recorder = options.recorder ?? telemetry;
+  const budget = new TokenBudgetGuard(workflow.perRequestTokens, workflow.perPipelineTokens);
+  const trace: Trace = {
+    traceId: crypto.randomUUID(),
+    startedAt: Date.now(),
+    durationMs: 0,
+    status: 'error',
+    spans: [],
+    reservedTokens: 0,
+  };
+  const start = performance.now();
+  const results = new Map<string, StepResult>();
+  const spanIds = new Map(workflow.steps.map((s) => [s.id, crypto.randomUUID()]));
+  try {
+    while (results.size < workflow.steps.length) {
+      signal.throwIfAborted();
+      const ready = workflow.steps.filter(
+        (s) => !results.has(s.id) && s.dependsOn.every((d) => results.has(d)),
+      );
+      const settled = await Promise.allSettled(
+        ready.map(async (step) => {
+          const span: Span = {
+            spanId: spanIds.get(step.id)!,
+            stepId: step.id,
+            parentSpanIds: step.dependsOn.map((d) => spanIds.get(d)!),
+            provider: step.provider,
+            startedAt: Date.now(),
+            durationMs: 0,
+            status: 'error',
+            attempts: 0,
+            promptTokens: 0,
+            completionTokens: 0,
+          };
+          const stepStart = performance.now();
+          trace.spans.push(span);
+          try {
+            const parts = [step.prompt, ...step.dependsOn.map((d) => results.get(d)!.output)];
+            if (parts.reduce((n, part) => n + part.length + 1, 0) > 65536)
+              throw new RangeError('Step context exceeds server limit');
+            const prompt = parts.join('\n');
+            // UTF-8 bytes conservatively upper-bound input tokens, including framing overhead.
+            const reservation =
+              step.provider === 'local'
+                ? 0
+                : new TextEncoder().encode(prompt).length + 256 + step.maxTokens;
+            const result = await retry(
+              () => {
+                const settle = budget.reserve(reservation);
+                return breaker.execute(
+                  step.provider,
+                  async () => {
+                    span.attempts++;
+                    const result = await (options.executor ?? executeStep)(step, prompt, signal);
+                    span.promptTokens += result.promptTokens;
+                    span.completionTokens += result.completionTokens;
+                    settle(result.promptTokens + result.completionTokens);
+                    signal.throwIfAborted();
+                    return result;
+                  },
+                  signal,
+                );
+              },
+              {
+                signal,
+                shouldRetry: (e) =>
+                  e instanceof UpstreamError ? e.retryable : !(e instanceof RangeError),
+              },
+            );
+            results.set(step.id, result);
+            span.status = 'ok';
+          } finally {
+            span.durationMs = performance.now() - stepStart;
+          }
+        }),
+      );
+      const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (failed) throw failed.reason;
+    }
+    trace.status = 'ok';
+    return { traceId: trace.traceId, results: Object.fromEntries(results) };
+  } finally {
+    trace.durationMs = performance.now() - start;
+    trace.reservedTokens = budget.consumedOrReserved;
+    recorder.record(trace);
+  }
+}
