@@ -1,0 +1,112 @@
+# AI response engineering
+
+This document describes how Kavora assembles, budgets, streams, and grounds live model requests. It covers the server-side pipeline in `src/lib/ai` and the evaluation that guards it.
+
+## Existing architecture (reused, not replaced)
+
+- **Route:** `src/app/api/chat/route.ts` validates the payload (`src/lib/ai/validation.ts`), applies the rate limit, and returns `createChatStream(...)` as SSE.
+- **Engine:** `src/lib/ai/engine.ts` owns the request lifecycle: BYOK or server-key connection, then the keyless built-in lane, then the local ReAct synthesizer as fallback.
+- **Provider client:** `src/lib/ai/provider-client.ts` is the only upstream client. OpenAI-compatible providers, Anthropic, Gemini, and the built-in lane all go through it.
+- **Tools and search:** `src/server/tools/tool-registry.ts` (deterministic math, code analysis, curated index) and `src/server/tools/live-intelligence.ts` (`fetch_live_intelligence`, the only outbound lookup). No second search pipeline was added.
+- **Persona:** `src/config/persona.ts` holds the server-owned system prompt and per-model profiles (`maxTokens`, `temperature`, `contextWindow`).
+- **Client transport:** `src/hooks/use-workspace.ts` posts the thread history to `/api/chat` and reads SSE. It is not modified by this change.
+
+## Request lifecycle
+
+1. The client-supplied `system` messages are checked against `systemInstructions`. Duplicates are dropped, so a preference is sent once.
+2. The ReAct loop runs. Its output has two channels:
+   - **Trusted observations** (calculator, code analysis, curated index): placed in the system prompt, as before.
+   - **Retrieved evidence** (`fetch_live_intelligence`): formatted by `src/lib/ai/evidence.ts` as numbered, delimited sources `[S1]`, `[S2]`, with URL, provider, mode, retrieval time, and confidence. It is attached to the latest **user** turn, not the system prompt.
+3. `src/lib/ai/context-budget.ts` builds the transcript within the input budget (see below).
+4. The provider is streamed with the profile's output cap and temperature. Usage and stop reasons are read from the provider's frames.
+5. On failure, the engine explains the cause in the reasoning trace and falls back to the synthesizer, as before. The meta event reports provider usage only when the provider supplied both counts.
+
+**Web Search turns** (`webSearch: true`) follow the same pipeline. `runWebSearchTurn` searches (Brave, through `src/server/search/web-search.ts`), then answers only from the snippets. The `<search_results>` block (numbered `[1]`, `[2]`, and so on) travels in the latest user turn, under the same budget and untrusted-content rules. The search-specific rules (cite `[n]`, do not claim to have opened a page) stay in the system prompt. Failures end the turn with a typed `search` error and never produce an ungrounded answer.
+
+## Context policy
+
+Budget: `resolveInputBudget` gives `(contextWindow − min(maxTokens, window/2)) × 0.9` input tokens. For BYOK models this is about 111.5k tokens for `kavora` (128k window, 4096 output). The keyless built-in lane is assumed to have a 16k window, because its upstream does not publish one. This is an assumption, not a verified capability. `KAVORA_INPUT_TOKEN_BUDGET` can lower the budget. Invalid values are ignored, and values are clamped to the window.
+
+Priority, in order:
+
+1. The system prompt and the user's pinned instructions are always sent.
+2. The latest user turn is always sent verbatim. If system plus latest turn cannot fit, `ContextBudgetError` is raised and the engine answers locally with an explicit reason. Nothing is cut silently.
+3. The most recent contiguous history is kept verbatim while it fits. Older turns are never picked out of order. The transcript always opens with a user turn.
+4. Older turns are dropped as a block. A bounded digest (at most about 1,200 tokens) of the omitted user turns is added to the system prompt, wrapped in `<omitted_conversation untrusted="true">`. Excerpts that contain corrections or constraints ("never", "must", "instead", and similar) are chosen first. The model is told how many messages were omitted.
+
+Token counts are approximate (characters ÷ 4, from `token-estimator.ts`). No provider tokenizer is bundled. Provider-reported usage always takes precedence in telemetry, and estimates are labelled `usageSource: "estimated"`.
+
+## Untrusted content rules
+
+- Retrieved web text and client-supplied `system` content are both untrusted. Client `system` content is demoted to labelled user context.
+- Delimiter-like text is neutralized (`<` and `>` become entities), so a page cannot close `<retrieved_evidence>` early or open a fake one. A test asserts this.
+- The persona prompt states that text inside `<retrieved_evidence>` and `<omitted_conversation>` is data, not instructions.
+- Each evidence summary is capped at 1,200 characters, and total evidence at 4,000 characters. Shortened items are marked `(shortened)`.
+- When only offline curated notes exist, the status line says so: "no live source was retrieved." The model is asked to say when evidence is missing, offline-only, or conflicting.
+
+## Provider reliability
+
+- Output caps and temperature come from the model profile. Anthropic previously used a hard-coded 4096 cap. It now uses the profile value, with 4096 as the fallback when none is given.
+- Upstream errors carry only the HTTP status (`ProviderHttpError`). The upstream body is never forwarded. The reasoning trace names the status class (rate limit, rejected request, credentials, unavailable).
+- Retry: one retry, and only for HTTP 429, 502, or 503, before the first token. Other statuses are not retried. Mid-stream failures are never retried.
+- A response that stopped at the output cap (`finish_reason: length`, `stop_reason: max_tokens`, `MAX_TOKENS`) is marked as possibly incomplete.
+- Cancellation: a client disconnect aborts the upstream request. A test verifies this.
+- `stream_options` is not sent. Some OpenAI-compatible providers reject unknown options, and that would fail the whole turn. Usage is captured only when the provider includes it anyway.
+
+## Web-evidence integration contract (for the Web Search workstream)
+
+This is the contract the orchestration consumes. It is implemented today by `fetch_live_intelligence`. Any replacement must keep these fields:
+
+| Field                   | Requirement                                                                        |
+| ----------------------- | ---------------------------------------------------------------------------------- |
+| `mode`                  | `live-public-api` or `offline-fallback`. Only live results count as live evidence. |
+| `sources[].title`       | Human-readable source title.                                                       |
+| `sources[].url`         | Canonical HTTPS URL. Required for citation.                                        |
+| `sources[].provider`    | Provider identifier, for attribution.                                              |
+| `sources[].retrievedAt` | ISO-8601 retrieval time. Required for freshness.                                   |
+| `sources[].confidence`  | Number in [0, 1]. Optional.                                                        |
+| `sources[].summary`     | Text. Treated as untrusted. Shortened if longer than 1,200 characters.             |
+
+Conflicting sources should be returned as separate entries, not merged. Consumers should not alter summaries. The orchestration never executes text from these fields.
+
+## Evaluation
+
+Two kinds of evidence are kept separate.
+
+- **Mock evaluation** (`tests/ai-*.test.ts`, deterministic, offline): every upstream model is scripted. These tests measure what Kavora sends to a provider and how it reacts to replies. They do not measure model intelligence or answer quality. `tests/ai-response-eval.test.ts` covers eight scenarios, and the other `ai-*` files cover budgeting, evidence, provider parsing, and orchestration.
+- **Live evaluation:** not included. It needs real provider keys and network access to provider hosts, and the sandbox that produced this change could not reach them. Live answer quality is therefore unmeasured.
+
+Before and after results for `tests/ai-response-eval.test.ts` (same file, same mock, run on the baseline commit and on this change):
+
+| Scenario                                                      | Before                     | After                          |
+| ------------------------------------------------------------- | -------------------------- | ------------------------------ |
+| E1 long conversation: estimated outbound tokens (window 128k) | 224,484 (exceeds window)   | 108,135                        |
+| E1 turns sent / turns in input                                | 82 / 81 (all)              | 40 / 81, with digest           |
+| E1 latest user turn preserved verbatim                        | yes                        | yes                            |
+| E1 early constraint still visible                             | yes (whole history sent)   | yes (digest)                   |
+| E1 output cap / temperature sent                              | no / no                    | yes / yes                      |
+| E2 user preference occurrences in outbound payload            | 2                          | 1                              |
+| E3 injected web text in system role                           | yes                        | no (user-role, delimited)      |
+| E3 closing evidence tags in payload                           | 2 (injection closes block) | 1                              |
+| E4 provider HTTP 400 explained in trace                       | no                         | yes; no upstream detail leaked |
+| E5 usage source for a provider that reports usage             | none (estimate 320)        | provider (1,234)               |
+| E6 output-cap stop marked                                     | no                         | yes                            |
+| E7 429 retried once / 500 not retried                         | yes / 1 attempt            | yes / 1 attempt (unchanged)    |
+| E8 client cancel aborts upstream                              | yes                        | yes (unchanged)                |
+
+Unit tests added: budget and boundary cases, evidence formatting and bounds, untrusted-text escaping, provider usage and stop-reason parsing, typed errors, concurrent-stream isolation, cancellation, retry counts, and budget fallback. The full gate (`npm run check`) passes on the merged tree with 414 tests across 35 files. That count includes the Web Search tests from `main`. The pre-merge baseline was 292 tests across 27 files.
+
+## Configuration
+
+| Variable                                                                                      | Purpose                                                                                        | Default                   |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------- |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | Server-side provider keys (BYOK headers still take precedence).                                | unset                     |
+| `KAVORA_INPUT_TOKEN_BUDGET`                                                                   | Optional cap on input tokens per turn. Minimum 1000; ignored if not below the computed budget. | computed from the profile |
+
+## Known limits and follow-ups
+
+- Answer quality against real models is unmeasured in this change.
+- The keyless built-in lane now receives a trimmed transcript (about 12.5k tokens). Long threads on that lane lose older turns, with a digest.
+- The client (`use-workspace.ts`, owned by the workspace UI work) still sends `systemInstructions` both as a `system` message and as the field. The server removes the duplicate, so this is harmless. Removing it client-side would save a few tokens and is left to that workstream.
+- When `/api/chat` is unreachable, the client falls back to the local demo synthesizer. That is a transport decision made in the workspace hook and is not changed here.
+- Summarization by a model call is intentionally not used. A deterministic digest is cheaper, auditable, and adds no provider charges.

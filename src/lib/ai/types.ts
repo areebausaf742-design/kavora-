@@ -61,6 +61,11 @@ export type ChatStreamEvent =
         totalTokens: number;
         latencyMs: number;
         mode: EngineMode;
+        /**
+         * `provider` only when the live upstream reported both counts; otherwise
+         * `estimated` (approximate characters / 4, never a billed figure).
+         */
+        usageSource: 'provider' | 'estimated';
       };
     }
   | { type: 'done' };
