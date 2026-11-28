@@ -15,6 +15,21 @@ export const DEFAULT_SETTINGS: WorkspaceSettings = {
   defaultExtendedThinking: true,
 };
 
+/**
+ * A quiet, empty starting workspace: no seeded demo threads, no marketing copy.
+ * Kept compatible with `parseWorkspace` so it can be persisted and reloaded.
+ */
+export function createDefaultSnapshot(): WorkspaceSnapshot {
+  return {
+    version: 1,
+    threads: [],
+    conversations: {},
+    activeId: null,
+    modelId: 'kavora',
+    settings: { ...DEFAULT_SETTINGS },
+  };
+}
+
 const text = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 100000;
 

@@ -21,7 +21,7 @@ export function MessageList({
         following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
       }}
     >
-      <div className="message-list" aria-label="Conversation">
+      <div className="message-list mx-auto max-w-3xl space-y-8" aria-label="Conversation">
         {messages.map((message) => (
           <MessageTurn key={message.id} message={message} {...actions} />
         ))}
