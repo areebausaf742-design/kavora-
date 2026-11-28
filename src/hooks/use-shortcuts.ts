@@ -7,6 +7,9 @@ export type ShortcutId =
   | 'command-palette'
   | 'toggle-sidebar'
   | 'new-chat'
+  | 'toggle-workbench'
+  | 'shortcuts-dialog'
+  | 'settings-dialog'
   | 'toggle-extended'
   | 'stop-generation';
 
@@ -57,11 +60,38 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     category: 'Chat',
   },
   {
+    id: 'toggle-workbench',
+    title: 'Toggle workbench',
+    description: 'Open or close the artifact workbench for this thread.',
+    keys: ['Mod', '.'],
+    display: '⌘.',
+    allowInInputs: false,
+    category: 'Workspace',
+  },
+  {
+    id: 'shortcuts-dialog',
+    title: 'Keyboard shortcuts',
+    description: 'Open the keyboard shortcut reference dialog.',
+    keys: ['Mod', '/'],
+    display: '⌘/',
+    allowInInputs: true,
+    category: 'Navigation',
+  },
+  {
+    id: 'settings-dialog',
+    title: 'Settings',
+    description: 'Open workspace settings, data, and shortcuts.',
+    keys: ['Mod', ','],
+    display: '⌘,',
+    allowInInputs: true,
+    category: 'Navigation',
+  },
+  {
     id: 'toggle-extended',
     title: 'Toggle extended thinking',
     description: 'Switch extended reasoning on or off for the next reply.',
-    keys: ['Mod', '.'],
-    display: '⌘.',
+    keys: ['Mod', 'Shift', 'E'],
+    display: '⌘⇧E',
     allowInInputs: false,
     category: 'Chat',
   },
@@ -84,8 +114,11 @@ export const SHORTCUT_MAP: Record<ShortcutId, ShortcutDefinition> = {
   'command-palette': SHORTCUT_REGISTRY[0],
   'toggle-sidebar': SHORTCUT_REGISTRY[1],
   'new-chat': SHORTCUT_REGISTRY[2],
-  'toggle-extended': SHORTCUT_REGISTRY[3],
-  'stop-generation': SHORTCUT_REGISTRY[4],
+  'toggle-workbench': SHORTCUT_REGISTRY[3],
+  'shortcuts-dialog': SHORTCUT_REGISTRY[4],
+  'settings-dialog': SHORTCUT_REGISTRY[5],
+  'toggle-extended': SHORTCUT_REGISTRY[6],
+  'stop-generation': SHORTCUT_REGISTRY[7],
 };
 
 /** Minimal event shape accepted by the pure matching helpers (testable without a DOM). */
@@ -152,8 +185,14 @@ export function matchesShortcut(event: ShortcutEventLike, shortcutId: ShortcutId
       return hasMod && !event.shiftKey && !event.altKey && key.toLowerCase() === 'b';
     case 'new-chat':
       return hasMod && !event.shiftKey && !event.altKey && key.toLowerCase() === 'n';
-    case 'toggle-extended':
+    case 'toggle-workbench':
       return hasMod && !event.shiftKey && !event.altKey && key === '.';
+    case 'shortcuts-dialog':
+      return hasMod && !event.shiftKey && !event.altKey && key === '/';
+    case 'settings-dialog':
+      return hasMod && !event.shiftKey && !event.altKey && key === ',';
+    case 'toggle-extended':
+      return hasMod && event.shiftKey && !event.altKey && key.toLowerCase() === 'e';
     case 'stop-generation':
       return hasMod && event.shiftKey && !event.altKey && key === 'Backspace';
     default:

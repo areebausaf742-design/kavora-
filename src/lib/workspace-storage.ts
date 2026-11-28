@@ -1,7 +1,38 @@
-import type { Artifact, Message, Thread, WorkspaceSnapshot } from '@/types/workspace';
+import type {
+  Artifact,
+  Message,
+  Thread,
+  WorkspaceSettings,
+  WorkspaceSnapshot,
+} from '@/types/workspace';
 export const STORAGE_KEY = 'kavora.workspace.v1';
+
+/** Upper bound for custom system instructions kept in local storage. */
+export const MAX_SYSTEM_INSTRUCTIONS = 8000;
+
+export const DEFAULT_SETTINGS: WorkspaceSettings = {
+  systemInstructions: '',
+  defaultExtendedThinking: true,
+};
+
 const text = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 100000;
+
+/**
+ * Validate persisted settings. Missing settings fall back to defaults so
+ * older snapshots keep loading; malformed settings fail the whole parse
+ * (consistent with the strict snapshot validator).
+ */
+function isSettings(value: unknown): value is WorkspaceSettings {
+  if (value === undefined) return true;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const settings = value as Partial<WorkspaceSettings>;
+  return (
+    typeof settings.systemInstructions === 'string' &&
+    settings.systemInstructions.length <= MAX_SYSTEM_INSTRUCTIONS &&
+    typeof settings.defaultExtendedThinking === 'boolean'
+  );
+}
 function isArtifact(value: unknown): value is Artifact {
   if (!value || typeof value !== 'object') return false;
   const a = value as Artifact;
@@ -43,6 +74,10 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
       !(value.activeId === null || value.threads.some((t) => t.id === value.activeId))
     )
       return null;
+    if (!isSettings(value.settings)) return null;
+    const settings: WorkspaceSettings = value.settings
+      ? { ...value.settings }
+      : { ...DEFAULT_SETTINGS };
     const conversations: Record<string, Message[]> = {};
     for (const thread of value.threads) {
       const messages = value.conversations[thread.id] ?? [];
@@ -53,7 +88,7 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
         status: m.status === 'streaming' ? 'stopped' : m.status,
       }));
     }
-    return { ...value, conversations };
+    return { ...value, settings, conversations };
   } catch {
     return null;
   }

@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Button, DropdownMenu, Input, MenuItem, Tooltip } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
 import { models } from '@/lib/mock-threads';
+import { estimateTokens } from '@/lib/token-estimator';
 export function ComposerDock({
   modelId,
   selectModel,
@@ -12,6 +13,8 @@ export function ComposerDock({
   onSend,
   onStop,
   initialDraft = '',
+  extended,
+  onExtendedChange,
 }: {
   modelId: string;
   selectModel: (id: string) => void;
@@ -19,9 +22,10 @@ export function ComposerDock({
   onSend: (text: string, extended: boolean) => boolean;
   onStop: () => void;
   initialDraft?: string;
+  extended: boolean;
+  onExtendedChange: (extended: boolean) => void;
 }) {
   const [draft, setDraft] = useState(initialDraft);
-  const [extended, setExtended] = useState(true);
   const [context, setContext] = useState<{ name: string; text: string } | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -43,7 +47,8 @@ export function ComposerDock({
       textarea.current?.focus();
     }
   };
-  const tokenEstimate = Math.ceil((draft.length + (context?.text.length ?? 0)) / 4);
+  const promptText = [draft, context?.text ?? ''].filter(Boolean).join('\n\n');
+  const tokenEstimate = estimateTokens(promptText);
   return (
     <div className="composer-wrap">
       <form
@@ -106,7 +111,7 @@ export function ComposerDock({
               className="composer-pill thinking-toggle"
               aria-label="Extended Thinking"
               aria-pressed={extended}
-              onClick={() => setExtended((v) => !v)}
+              onClick={() => onExtendedChange(!extended)}
             >
               <Sparkles />
               <span>Extended Thinking</span>
@@ -144,7 +149,10 @@ export function ComposerDock({
             />
           </div>
           <div className="composer-send">
-            <span className="token-counter" aria-label={`Approximately ${tokenEstimate} tokens`}>
+            <span
+              className="token-counter"
+              aria-label={`Approximately ${tokenEstimate} prompt tokens`}
+            >
               ~{tokenEstimate.toLocaleString()} <span>tokens</span>
             </span>
             {streaming ? (
@@ -165,7 +173,7 @@ export function ComposerDock({
         </div>
       </form>
       <p className="composer-caption">
-        Local preview · Responses are simulated. Your conversations stay on this device.
+        Responses stream from Kavora when connected · Conversations stay on this device.
       </p>
     </div>
   );

@@ -21,10 +21,29 @@ export type Message = {
   artifact?: Artifact;
   status?: 'complete' | 'streaming' | 'stopped';
 };
+
+/** User-owned workspace preferences edited through the Settings dialog. */
+export type WorkspaceSettings = {
+  /** Extra instructions prepended as client context on every live request. */
+  systemInstructions: string;
+  /** Whether new replies start with extended thinking enabled. */
+  defaultExtendedThinking: boolean;
+};
+
+/** Real usage reported by the /api/chat `meta` stream event (or the local synthesizer). */
+export type StreamTelemetry = {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  latencyMs: number;
+  mode: 'live' | 'synthesizer';
+};
+
 export type WorkspaceSnapshot = {
   version: 1;
   threads: Thread[];
   conversations: Record<string, Message[]>;
   activeId: string | null;
   modelId: string;
+  settings: WorkspaceSettings;
 };
