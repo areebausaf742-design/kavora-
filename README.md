@@ -16,10 +16,12 @@ npm run dev
 
 ## Web Search (optional)
 
-The composer's **Web Search** toggle answers from current web results. It needs a Brave
-Search API key on the server: copy `.env.example` to `.env.local` and set
-`BRAVE_SEARCH_API_KEY`. Without it, Web Search reports that it is not configured and
-ordinary chat is unaffected.
+The composer's **Web Search** toggle answers from current web results using the Tavily
+Search API. It needs a free Tavily key on the server: sign up at https://app.tavily.com
+(no credit card; the free plan includes 1,000 API credits a month, and a basic search uses
+one credit). Copy `.env.example` to `.env.local` and set `TAVILY_SEARCH_API_KEY`. Without
+it, Web Search reports that it is not configured and ordinary chat is unaffected. When the
+monthly quota runs out, Web Search reports that the quota is used up until it resets.
 
 ## Scripts
 

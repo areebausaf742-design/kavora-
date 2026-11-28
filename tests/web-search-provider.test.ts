@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { searchBrave, BRAVE_SEARCH_ENDPOINT } from '@/server/search/brave';
+import { searchTavily, TAVILY_SEARCH_ENDPOINT } from '@/server/search/tavily';
 import {
   buildSearchGrounding,
   cleanText,
@@ -14,10 +14,10 @@ import { canonicalUrlKey, domainFromUrl, normalizeSourceUrl } from '@/server/sea
 import { sanitizeSources, safeSourceUrl, sourceAnchorId } from '@/lib/web-search-client';
 import { MAX_WEB_SOURCES, type WebSource } from '@/types/web-search';
 
-const KEY = 'test-brave-key-0001';
+const KEY = 'tvly-test-key-0001';
 
-function braveResponse(results: unknown[], status = 200): Response {
-  return new Response(JSON.stringify({ web: { results } }), {
+function tavilyResponse(results: unknown[], status = 200): Response {
+  return new Response(JSON.stringify({ query: 'q', results, response_time: '0.4' }), {
     status,
     headers: { 'content-type': 'application/json' },
   });
@@ -26,8 +26,8 @@ function braveResponse(results: unknown[], status = 200): Response {
 const sampleResult = (overrides: Record<string, unknown> = {}) => ({
   title: 'Quantum computing basics',
   url: 'https://www.example.org/quantum/?utm_source=feed',
-  description: 'An <strong>overview</strong> of quantum computing &amp; qubits.',
-  page_age: '2026-03-14T09:00:00',
+  content: 'An <strong>overview</strong> of quantum computing &amp; qubits.',
+  published_date: '2026-03-14T09:00:00',
   ...overrides,
 });
 
@@ -216,7 +216,7 @@ describe('result normalization', () => {
   });
 });
 
-describe('Brave adapter and runWebSearch', () => {
+describe('Tavily adapter and runWebSearch', () => {
   it('reports not_configured without calling the provider', async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const outcome = await runWebSearch('latest news', { apiKey: '', fetchImpl });
@@ -231,11 +231,11 @@ describe('Brave adapter and runWebSearch', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it('sends the key in a header and returns normalized sources on success', async () => {
+  it('posts a JSON query with a bearer key and returns normalized sources on success', async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockResolvedValue(
-        braveResponse([
+        tavilyResponse([
           sampleResult(),
           sampleResult({ title: 'Second', url: 'https://second.example.com/' }),
         ]),
@@ -253,14 +253,21 @@ describe('Brave adapter and runWebSearch', () => {
     });
 
     const [requestUrl, init] = fetchImpl.mock.calls[0];
-    expect(String(requestUrl).startsWith(BRAVE_SEARCH_ENDPOINT)).toBe(true);
-    expect(new URL(String(requestUrl)).searchParams.get('q')).toBe('quantum computing');
-    expect((init?.headers as Record<string, string>)['X-Subscription-Token']).toBe(KEY);
+    expect(requestUrl).toBe(TAVILY_SEARCH_ENDPOINT);
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      query: 'quantum computing',
+      search_depth: 'basic',
+      max_results: 10,
+      include_answer: false,
+    });
+    expect((init?.headers as Record<string, string>).Authorization).toBe(`Bearer ${KEY}`);
     expect(String(requestUrl)).not.toContain(KEY);
+    expect(String(init?.body)).not.toContain(KEY);
   });
 
   it('reports empty when the provider returns no usable results', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(braveResponse([]));
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(tavilyResponse([]));
     expect(await runWebSearch('nothing here', { apiKey: KEY, fetchImpl })).toMatchObject({
       ok: false,
       code: 'empty',
@@ -269,6 +276,8 @@ describe('Brave adapter and runWebSearch', () => {
 
   it.each([
     [429, 'rate_limited'],
+    [432, 'quota_exhausted'],
+    [433, 'quota_exhausted'],
     [401, 'provider_error'],
     [500, 'provider_error'],
   ])('maps HTTP %i to %s without leaking the provider body', async (status, code) => {
@@ -278,6 +287,16 @@ describe('Brave adapter and runWebSearch', () => {
     const outcome = await runWebSearch('status check', { apiKey: KEY, fetchImpl });
     expect(outcome).toMatchObject({ ok: false, code });
     expect(JSON.stringify(outcome)).not.toContain('secret upstream detail');
+  });
+
+  it('treats a payload without a results array as a provider error, not an empty result', async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(JSON.stringify({ detail: 'unexpected' }), { status: 200 }));
+    expect(await runWebSearch('shape check', { apiKey: KEY, fetchImpl })).toMatchObject({
+      ok: false,
+      code: 'provider_error',
+    });
   });
 
   it('maps a network failure to network_error', async () => {
@@ -294,7 +313,7 @@ describe('Brave adapter and runWebSearch', () => {
         init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
       });
     });
-    const result = await searchBrave('slow', {
+    const result = await searchTavily('slow', {
       apiKey: KEY,
       count: 3,
       timeoutMs: 20,

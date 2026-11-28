@@ -50,8 +50,10 @@ chat request. The server then runs one grounded turn in `src/lib/ai/engine.ts`
 
 1. Validate the query (the user's own text, without attached-file context) and check the
    model is available. No search runs when no model can write the answer.
-2. Call the provider adapter (`src/server/search/brave.ts`, Brave Web Search API) with an
-   8-second timeout. The key is read from `BRAVE_SEARCH_API_KEY` on the server only.
+2. Call the provider adapter (`src/server/search/tavily.ts`, Tavily Search API `POST /search`,
+   basic depth) with an 8-second timeout. The key is read from `TAVILY_SEARCH_API_KEY` on the
+   server only and sent as a bearer token. HTTP 432/433 map to `quota_exhausted`, 429 to
+   `rate_limited`, and other failures to `provider_error`.
 3. Normalize hits (`src/server/search/web-search.ts`): drop unsafe or malformed URLs and
    empty titles, strip markup, rank by provider position and query-term overlap, collapse
    equivalent URLs, and keep at most `MAX_WEB_SOURCES` (5).
