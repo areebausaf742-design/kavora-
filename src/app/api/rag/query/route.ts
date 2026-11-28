@@ -1,22 +1,28 @@
-import { ragStore, type QueryOptions } from '@/server/rag/hybrid-retriever';
+import { ragStore, RagPersistenceError, type QueryOptions } from '@/server/rag/hybrid-retriever';
 import { getOwner, withOwnerCookie } from '@/server/identity/owner';
-import { checkRateLimit } from '@/lib/ai/rate-limit';
+import { checkRateLimitAsync, getClientKey, rateLimitResponse } from '@/lib/ai/rate-limit';
 
 export const runtime = 'nodejs';
 
 const MAX_BODY_BYTES = 100_000;
 
+function syncDisabled(): boolean {
+  return process.env.KAVORA_MEMORY_SERVER_SYNC !== 'on' && process.env.NEXT_PUBLIC_KAVORA_MEMORY_SERVER_SYNC !== 'on';
+}
+
 export async function POST(request: Request): Promise<Response> {
+  const ipLimit = await checkRateLimitAsync(`rag:ip:${getClientKey(request)}`);
+  if (!ipLimit.allowed) return rateLimitResponse(ipLimit);
   let owner: { ownerId: string; setCookie: string | null };
   try {
     owner = await getOwner(request);
   } catch {
     return Response.json({ error: 'Owner secret not configured.' }, { status: 503 });
   }
-  const rate = checkRateLimit(owner.ownerId);
-  if (!rate.allowed) {
-    const response = Response.json({ error: 'Rate limit exceeded.' }, { status: 429, headers: { 'Retry-After': String(Math.ceil(rate.retryAfterMs / 1000)) } });
-    return withOwnerCookie(response, owner);
+  const ownerLimit = await checkRateLimitAsync(`rag:owner:${owner.ownerId}`);
+  if (!ownerLimit.allowed) return withOwnerCookie(rateLimitResponse(ownerLimit), owner);
+  if (syncDisabled()) {
+    return withOwnerCookie(Response.json({ error: 'RAG server synchronization is disabled.', code: 'RAG_SERVER_SYNC_DISABLED' }, { status: 403 }), owner);
   }
   const contentLength = request.headers.get('content-length');
   if (contentLength !== null) {
@@ -45,7 +51,16 @@ export async function POST(request: Request): Promise<Response> {
       (data.useMMR !== undefined && typeof data.useMMR !== 'boolean')) {
     return withOwnerCookie(Response.json({ error: 'Invalid query or options.' }, { status: 400 }), owner);
   }
-  await ragStore.ensureHydrated(owner.ownerId);
+  try {
+    await ragStore.ensureHydrated(owner.ownerId);
+  } catch (error) {
+    const unavailable = error instanceof RagPersistenceError && error.code === 'PERSISTENCE_UNAVAILABLE';
+    const code = error instanceof RagPersistenceError ? error.code : 'DATABASE_READ_FAILED';
+    return withOwnerCookie(Response.json({
+      error: unavailable ? 'Durable RAG persistence is unavailable' : 'RAG data could not be loaded safely.',
+      code: unavailable ? 'PERSISTENCE_UNAVAILABLE' : code,
+    }, { status: 503 }), owner);
+  }
   const options: QueryOptions = { ownerId: owner.ownerId };
   if (data.topK !== undefined) options.topK = data.topK as number;
   if (data.maxTokens !== undefined) options.maxTokens = data.maxTokens as number;

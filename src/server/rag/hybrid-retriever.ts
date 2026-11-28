@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { isSupabaseConfigured, supabaseUpsert, supabaseSelect, supabaseDelete } from '../supabase/client';
+import { isSupabaseConfigured, supabaseUpsert, supabaseSelectResult, supabaseDelete } from '../supabase/client';
 import { cosineSimilarity, embed, maximalMarginalRelevance, tokenize, VECTOR_DIMENSIONS } from './vector-math';
 
 export interface Document { id?: string; title: string; category?: string; content: string; ownerId?: string }
@@ -10,6 +10,15 @@ export interface Chunk {
 interface IndexedChunk { chunk: Chunk; vector: Float64Array; terms: Map<string, number>; length: number }
 export interface RankedChunk extends Chunk { bm25Score: number; vectorScore: number; rrfScore: number }
 export interface QueryOptions { topK?: number; maxTokens?: number; category?: string; useMMR?: boolean; ownerId?: string }
+
+export class RagPersistenceError extends Error {
+  readonly code: 'PERSISTENCE_UNAVAILABLE' | 'PERSISTENCE_FAILED' | 'DATABASE_READ_FAILED';
+  constructor(code: RagPersistenceError['code'], message: string) {
+    super(message);
+    this.name = 'RagPersistenceError';
+    this.code = code;
+  }
+}
 
 // Count lexical tokens and punctuation, including code symbols; unlike whitespace counts this
 // provides a useful conservative budget for source code. It is not a model-specific tokenizer.
@@ -69,25 +78,27 @@ export class HybridRetriever {
       const existing = this.hydrationByOwner.get(ownerId);
       if (existing) return existing;
       if (this.hydratedOwners.has(ownerId)) return;
-      if (!isSupabaseConfigured()) return;
-      const hasEntries = [...this.entries.values()].some((e) => e.chunk.ownerId === ownerId);
-      if (hasEntries) {
-        this.hydratedOwners.add(ownerId);
+      if (!isSupabaseConfigured()) {
+        if (process.env.NODE_ENV === 'production') throw new RagPersistenceError('PERSISTENCE_UNAVAILABLE', 'Durable RAG persistence is unavailable.');
         return;
       }
       const promise = (async () => {
-        await persistenceQueue;
+        if (!(await persistenceQueue)) throw new RagPersistenceError('PERSISTENCE_FAILED', 'A prior RAG persistence operation failed.');
         const rows: { id: string; title: string; content: string; tags: unknown; owner_id?: string }[] = [];
         for (let offset = 0; ; offset += 1000) {
-          const page = await supabaseSelect<typeof rows[number]>(
+          const page = await supabaseSelectResult<typeof rows[number]>(
             'kavora_rag_documents',
             `select=id,title,content,tags,owner_id&owner_id=eq.${encodeURIComponent(ownerId)}&order=id.asc&limit=1000&offset=${offset}`,
           );
-          rows.push(...page);
-          if (page.length < 1000) break;
+          if (!page.ok) throw new RagPersistenceError('DATABASE_READ_FAILED', page.error.message);
+          if (page.data.some((row) => !row || typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.content !== 'string')) {
+            throw new RagPersistenceError('DATABASE_READ_FAILED', 'Supabase returned malformed RAG document rows.');
+          }
+          rows.push(...page.data);
+          if (page.data.length < 1000) break;
         }
         const documents = rows
-          .filter((row) => typeof row.id === 'string' && typeof row.title === 'string' && typeof row.content === 'string' && !this.changedDuringHydration.has(row.id))
+          .filter((row) => !this.changedDuringHydration.has(row.id))
           .map((row) => {
             const rowOwner = typeof row.owner_id === 'string' ? row.owner_id : ownerId;
             const rawId = unnamespaceId(rowOwner, row.id);
@@ -112,17 +123,24 @@ export class HybridRetriever {
 
   async hydrateFromSupabaseIfNeeded(): Promise<void> {
     if (this.hydration) return this.hydration;
-    if (this.entries.size || !isSupabaseConfigured()) return;
+    if (this.entries.size || !isSupabaseConfigured()) {
+      if (!isSupabaseConfigured() && process.env.NODE_ENV === 'production') throw new RagPersistenceError('PERSISTENCE_UNAVAILABLE', 'Durable RAG persistence is unavailable.');
+      return;
+    }
     this.changedDuringHydration.clear();
     this.hydration = (async () => {
-      await persistenceQueue;
+      if (!(await persistenceQueue)) throw new RagPersistenceError('PERSISTENCE_FAILED', 'A prior RAG persistence operation failed.');
       const rows: { id: string; title: string; content: string; tags: unknown; owner_id?: string }[] = [];
       for (let offset = 0; ; offset += 1000) {
-        const page = await supabaseSelect<typeof rows[number]>('kavora_rag_documents', `select=id,title,content,tags,owner_id&order=id.asc&limit=1000&offset=${offset}`);
-        rows.push(...page);
-        if (page.length < 1000) break;
+        const page = await supabaseSelectResult<typeof rows[number]>('kavora_rag_documents', `select=id,title,content,tags,owner_id&order=id.asc&limit=1000&offset=${offset}`);
+        if (!page.ok) throw new RagPersistenceError('DATABASE_READ_FAILED', page.error.message);
+        if (page.data.some((row) => !row || typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.content !== 'string')) {
+          throw new RagPersistenceError('DATABASE_READ_FAILED', 'Supabase returned malformed RAG document rows.');
+        }
+        rows.push(...page.data);
+        if (page.data.length < 1000) break;
       }
-      const documents = rows.filter((row) => typeof row.id === 'string' && typeof row.title === 'string' && typeof row.content === 'string' && !this.changedDuringHydration.has(row.id))
+      const documents = rows.filter((row) => !this.changedDuringHydration.has(row.id))
         .map((row) => {
           const rowOwner = typeof row.owner_id === 'string' ? row.owner_id : undefined;
           const rawId = unnamespaceId(rowOwner, row.id);
@@ -160,18 +178,24 @@ export class HybridRetriever {
 
   async removeDocumentAndPersist(id: string, ownerId?: string): Promise<boolean> {
     const namespaced = namespaceId(ownerId, id);
+    if (!isSupabaseConfigured()) {
+      if (process.env.NODE_ENV === 'production') throw new RagPersistenceError('PERSISTENCE_UNAVAILABLE', 'Durable RAG persistence is unavailable.');
+      for (const [key, entry] of this.entries) {
+        if (entry.chunk.documentId === namespaced && (ownerId === undefined || entry.chunk.ownerId === ownerId)) this.remove(key);
+      }
+      return false;
+    }
+    const result = ownerId !== undefined
+      ? await supabaseDelete('kavora_rag_documents', namespaced, ownerId)
+      : await supabaseDelete('kavora_rag_documents', namespaced);
+    if (!result) throw new RagPersistenceError('PERSISTENCE_FAILED', 'RAG document deletion failed.');
     if (this.hydration) this.changedDuringHydration.add(namespaced);
     if (ownerId) this.changedDuringHydration.add(namespaced);
     for (const [key, entry] of this.entries) {
       if (entry.chunk.documentId === namespaced && (ownerId === undefined || entry.chunk.ownerId === ownerId)) this.remove(key);
     }
-    if (!isSupabaseConfigured()) return true;
-    const task = ownerId !== undefined
-      ? supabaseDelete('kavora_rag_documents', namespaced, ownerId)
-      : supabaseDelete('kavora_rag_documents', namespaced);
-    const result = await task;
-    persistenceQueue = persistenceQueue.then(() => Promise.resolve(result)).catch(() => false);
-    return result;
+    persistenceQueue = persistenceQueue.then(() => true);
+    return true;
   }
 
   index(documents: Document[], options: { maxTokens?: number; overlap?: number; persist?: boolean; ownerId?: string } = {}) {
@@ -221,8 +245,11 @@ export class HybridRetriever {
       const rawId = doc.id ?? randomUUID();
       return { ...doc, id: rawId, ownerId: owner };
     });
-    const result = this.index(withIds, { maxTokens: options.maxTokens, overlap: options.overlap, ownerId: effectiveOwner, persist: false });
-    if (!isSupabaseConfigured()) return { ...result, persisted: true };
+    if (!isSupabaseConfigured()) {
+      if (process.env.NODE_ENV === 'production') throw new RagPersistenceError('PERSISTENCE_UNAVAILABLE', 'Durable RAG persistence is unavailable.');
+      const result = this.index(withIds, { maxTokens: options.maxTokens, overlap: options.overlap, ownerId: effectiveOwner, persist: false });
+      return { ...result, persisted: false };
+    }
     const rows = withIds.map((doc) => {
       const owner = effectiveOwner ?? doc.ownerId;
       const id = namespaceId(owner, doc.id!);
@@ -230,32 +257,53 @@ export class HybridRetriever {
       if (owner !== undefined) row.owner_id = owner;
       return row;
     });
+    if (!(await persistenceQueue)) throw new RagPersistenceError('PERSISTENCE_FAILED', 'A prior RAG persistence operation failed.');
     const ok = await supabaseUpsert('kavora_rag_documents', rows);
-    persistenceQueue = persistenceQueue.then(() => Promise.resolve(ok)).catch(() => false);
-    return { ...result, persisted: ok };
+    if (!ok) throw new RagPersistenceError('PERSISTENCE_FAILED', 'RAG document persistence failed.');
+    persistenceQueue = persistenceQueue.then(() => true);
+    const result = this.index(withIds, { maxTokens: options.maxTokens, overlap: options.overlap, ownerId: effectiveOwner, persist: false });
+    return { ...result, persisted: true };
   }
 
   async replaceForOwnerAndPersist(ownerId: string, documents: Document[]): Promise<{ documentsIndexed: number; chunksIndexed: number; vectorIndex: { dimensions: number; vectors: number; terms: number }; persisted: boolean; deleted: number }> {
     await this.ensureHydrated(ownerId);
-    // For documents without explicit ids, generate stable ids first.
     const withIds = documents.map((doc) => ({ ...doc, id: doc.id ?? randomUUID(), ownerId }));
     const incomingSet = new Set(withIds.map((doc) => namespaceId(ownerId, doc.id!)));
     const existing = this.listDocumentIdsForOwner(ownerId);
     const toDelete = existing.filter((id) => !incomingSet.has(id));
+
+    if (!isSupabaseConfigured()) {
+      if (process.env.NODE_ENV === 'production') throw new RagPersistenceError('PERSISTENCE_UNAVAILABLE', 'Durable RAG persistence is unavailable.');
+      for (const id of existing) {
+        for (const [key, entry] of this.entries) if (entry.chunk.documentId === id && entry.chunk.ownerId === ownerId) this.remove(key);
+      }
+      const indexed = this.index(withIds, { ownerId, persist: false });
+      return { ...indexed, persisted: false, deleted: toDelete.length };
+    }
+
+    // All reads complete before reconciliation. Upsert first; never delete against a partial snapshot.
+    const rows = withIds.map((doc) => {
+      const id = namespaceId(ownerId, doc.id!);
+      return { id, owner_id: ownerId, title: doc.title, content: doc.content, tags: doc.category ? [doc.category] : [], updated_at: new Date().toISOString() };
+    });
+    if (!(await persistenceQueue)) throw new RagPersistenceError('PERSISTENCE_FAILED', 'A prior RAG persistence operation failed.');
+    if (rows.length && !(await supabaseUpsert('kavora_rag_documents', rows))) {
+      throw new RagPersistenceError('PERSISTENCE_FAILED', 'RAG document persistence failed.');
+    }
     let deleted = 0;
-    let persisted = true;
+    for (const namespacedId of toDelete) {
+      if (!(await supabaseDelete('kavora_rag_documents', namespacedId, ownerId))) {
+        throw new RagPersistenceError('PERSISTENCE_FAILED', 'RAG document deletion failed.');
+      }
+      deleted++;
+    }
+    persistenceQueue = persistenceQueue.then(() => true);
     for (const id of toDelete) {
-      const raw = unnamespaceId(ownerId, id);
-      const ok = await this.removeDocumentAndPersist(raw, ownerId);
-      if (ok) deleted++;
-      else persisted = false;
+      for (const [key, entry] of this.entries) if (entry.chunk.documentId === id && entry.chunk.ownerId === ownerId) this.remove(key);
     }
-    if (withIds.length) {
-      const indexed = await this.indexAndPersist(withIds, { ownerId });
-      if (!indexed.persisted) persisted = false;
-      return { documentsIndexed: indexed.documentsIndexed, chunksIndexed: indexed.chunksIndexed, vectorIndex: indexed.vectorIndex, persisted, deleted };
-    }
-    return { documentsIndexed: 0, chunksIndexed: 0, vectorIndex: this.stats(), persisted, deleted };
+    const indexed = this.index(withIds, { ownerId, persist: false });
+    this.hydratedOwners.add(ownerId);
+    return { ...indexed, persisted: true, deleted };
   }
 
   async awaitPersistence(): Promise<boolean> {

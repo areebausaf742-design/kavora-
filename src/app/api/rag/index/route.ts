@@ -1,6 +1,6 @@
-import { ragStore, type Document } from '@/server/rag/hybrid-retriever';
+import { ragStore, RagPersistenceError, type Document } from '@/server/rag/hybrid-retriever';
 import { getOwner, withOwnerCookie } from '@/server/identity/owner';
-import { checkRateLimit } from '@/lib/ai/rate-limit';
+import { checkRateLimitAsync, getClientKey, rateLimitResponse } from '@/lib/ai/rate-limit';
 
 export const runtime = 'nodejs';
 
@@ -40,18 +40,41 @@ async function readJsonWithLimits(request: Request): Promise<{ payload?: unknown
   }
 }
 
+function syncDisabled(): boolean {
+  return process.env.KAVORA_MEMORY_SERVER_SYNC !== 'on' && process.env.NEXT_PUBLIC_KAVORA_MEMORY_SERVER_SYNC !== 'on';
+}
+
+async function checkIpRateLimit(request: Request): Promise<Response | null> {
+  const result = await checkRateLimitAsync(`rag:ip:${getClientKey(request)}`);
+  return result.allowed ? null : rateLimitResponse(result);
+}
+
+async function checkOwnerRateLimit(ownerId: string): Promise<Response | null> {
+  const result = await checkRateLimitAsync(`rag:owner:${ownerId}`);
+  return result.allowed ? null : rateLimitResponse(result);
+}
+
+function persistenceFailure(error: unknown, owner: { setCookie: string | null }): Response {
+  const unavailable = error instanceof RagPersistenceError && error.code === 'PERSISTENCE_UNAVAILABLE';
+  const body = unavailable
+    ? { error: 'Durable RAG persistence is unavailable', code: 'PERSISTENCE_UNAVAILABLE' }
+    : { error: 'RAG persistence failed.', code: error instanceof RagPersistenceError ? error.code : 'PERSISTENCE_FAILED' };
+  const status = unavailable || (error instanceof RagPersistenceError && error.code === 'DATABASE_READ_FAILED') ? 503 : 500;
+  return jsonWithOwner(body, { status }, owner);
+}
+
 export async function POST(request: Request): Promise<Response> {
+  const ipLimited = await checkIpRateLimit(request);
+  if (ipLimited) return ipLimited;
   let owner: { ownerId: string; setCookie: string | null };
   try {
     owner = await getOwner(request);
   } catch {
     return Response.json({ error: 'Owner secret not configured.' }, { status: 503 });
   }
-  const rate = checkRateLimit(owner.ownerId);
-  if (!rate.allowed) {
-    const response = Response.json({ error: 'Rate limit exceeded.' }, { status: 429, headers: { 'Retry-After': String(Math.ceil(rate.retryAfterMs / 1000)) } });
-    return withOwnerCookie(response, owner);
-  }
+  const ownerLimited = await checkOwnerRateLimit(owner.ownerId);
+  if (ownerLimited) return withOwnerCookie(ownerLimited, owner);
+  if (syncDisabled()) return jsonWithOwner({ error: 'RAG server synchronization is disabled.', code: 'RAG_SERVER_SYNC_DISABLED' }, { status: 403 }, owner);
   const { payload, error } = await readJsonWithLimits(request);
   if (error) return withOwnerCookie(error, owner);
   if (!payload || typeof payload !== 'object' || !('documents' in payload) || !Array.isArray(payload.documents)) {
@@ -81,25 +104,29 @@ export async function POST(request: Request): Promise<Response> {
     return jsonWithOwner({ error: 'Total document content too large.' }, { status: 413 }, owner);
   }
   const documents = docs as Document[];
-  const result = await ragStore.replaceForOwnerAndPersist(owner.ownerId, documents);
-  if (!result.persisted) {
-    return jsonWithOwner({ error: 'Persistence failed.' }, { status: 500 }, owner);
+  try {
+    const result = await ragStore.replaceForOwnerAndPersist(owner.ownerId, documents);
+    if (!result.persisted && process.env.NODE_ENV === 'production') {
+      return persistenceFailure(new RagPersistenceError('PERSISTENCE_UNAVAILABLE', 'Durable RAG persistence is unavailable.'), owner);
+    }
+    return jsonWithOwner({ documentsIndexed: result.documentsIndexed, chunksIndexed: result.chunksIndexed, vectorIndex: result.vectorIndex, deleted: result.deleted, persisted: result.persisted, durable: result.persisted, mode: result.persisted ? 'supabase' : 'memory-only' }, { status: 200 }, owner);
+  } catch (error) {
+    return persistenceFailure(error, owner);
   }
-  return jsonWithOwner({ documentsIndexed: result.documentsIndexed, chunksIndexed: result.chunksIndexed, vectorIndex: result.vectorIndex, deleted: result.deleted }, { status: 200 }, owner);
 }
 
 export async function DELETE(request: Request): Promise<Response> {
+  const ipLimited = await checkIpRateLimit(request);
+  if (ipLimited) return ipLimited;
   let owner: { ownerId: string; setCookie: string | null };
   try {
     owner = await getOwner(request);
   } catch {
     return Response.json({ error: 'Owner secret not configured.' }, { status: 503 });
   }
-  const rate = checkRateLimit(owner.ownerId);
-  if (!rate.allowed) {
-    const response = Response.json({ error: 'Rate limit exceeded.' }, { status: 429, headers: { 'Retry-After': String(Math.ceil(rate.retryAfterMs / 1000)) } });
-    return withOwnerCookie(response, owner);
-  }
+  const ownerLimited = await checkOwnerRateLimit(owner.ownerId);
+  if (ownerLimited) return withOwnerCookie(ownerLimited, owner);
+  if (syncDisabled()) return jsonWithOwner({ error: 'RAG server synchronization is disabled.', code: 'RAG_SERVER_SYNC_DISABLED' }, { status: 403 }, owner);
   const { payload, error } = await readJsonWithLimits(request);
   if (error) return withOwnerCookie(error, owner);
   if (!payload || typeof payload !== 'object') {
@@ -123,12 +150,18 @@ export async function DELETE(request: Request): Promise<Response> {
     }
   }
   let deleted = 0;
-  for (const id of ids) {
-    const ok = await ragStore.removeDocumentAndPersist(id, owner.ownerId);
-    if (!ok) {
-      return jsonWithOwner({ error: 'Persistence failed.' }, { status: 500 }, owner);
+  let durable = true;
+  try {
+    for (const id of ids) {
+      const persisted = await ragStore.removeDocumentAndPersist(id, owner.ownerId);
+      if (!persisted) {
+        if (process.env.NODE_ENV === 'production') return persistenceFailure(new RagPersistenceError('PERSISTENCE_UNAVAILABLE', 'Durable RAG persistence is unavailable.'), owner);
+        durable = false;
+      }
+      deleted++;
     }
-    deleted++;
+    return jsonWithOwner({ deleted, persisted: durable, durable, mode: durable ? 'supabase' : 'memory-only' }, { status: 200 }, owner);
+  } catch (error) {
+    return persistenceFailure(error, owner);
   }
-  return jsonWithOwner({ deleted }, { status: 200 }, owner);
 }

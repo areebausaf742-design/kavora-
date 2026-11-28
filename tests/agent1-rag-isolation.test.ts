@@ -110,7 +110,7 @@ beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://example.test');
   vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'service-key');
   vi.stubEnv('KAVORA_OWNER_SECRET', SECRET);
-  vi.stubEnv('KAVORA_MEMORY_SERVER_SYNC', '');
+  vi.stubEnv('KAVORA_MEMORY_SERVER_SYNC', 'on');
   vi.stubEnv('NEXT_PUBLIC_KAVORA_MEMORY_SERVER_SYNC', '');
   vi.stubGlobal('fetch', makeFetchFake());
 });
@@ -274,6 +274,7 @@ describe('RAG owner isolation (Step B/C)', () => {
   });
 
   it('keeps server sync off by default and on only with the kill switch', () => {
+    vi.stubEnv('KAVORA_MEMORY_SERVER_SYNC', '');
     expect(isServerSyncEnabled()).toBe(false);
     vi.stubEnv('KAVORA_MEMORY_SERVER_SYNC', 'on');
     expect(isServerSyncEnabled()).toBe(true);

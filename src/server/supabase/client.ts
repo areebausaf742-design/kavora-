@@ -21,17 +21,32 @@ export async function supabaseUpsert(table: string, rows: Record<string, unknown
   } catch { return false; }
 }
 
-export async function supabaseSelect<T>(table: string, query = ''): Promise<T[]> {
+export type SupabaseSelectResult<T> =
+  | { ok: true; data: T[] }
+  | { ok: false; error: Error };
+
+/** Read rows without conflating an empty table with an unavailable database. */
+export async function supabaseSelectResult<T>(table: string, query = ''): Promise<SupabaseSelectResult<T>> {
   const settings = config();
-  if (!settings || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) return [];
+  if (!settings) return { ok: false, error: new Error('Supabase is not configured.') };
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) return { ok: false, error: new Error('Invalid Supabase table name.') };
   try {
     const response = await fetch(`${settings.url}/rest/v1/${table}${query ? `?${query.replace(/^\?/, '')}` : ''}`, {
       headers: { apikey: settings.key, Authorization: `Bearer ${settings.key}` },
     });
-    if (!response.ok) return [];
+    if (!response.ok) return { ok: false, error: new Error(`Supabase read failed (HTTP ${response.status}).`) };
     const data: unknown = await response.json();
-    return Array.isArray(data) ? data as T[] : [];
-  } catch { return []; }
+    if (!Array.isArray(data)) return { ok: false, error: new Error('Supabase returned a malformed read response.') };
+    return { ok: true, data: data as T[] };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error : new Error('Supabase read failed.') };
+  }
+}
+
+/** Backward-compatible best-effort helper for callers that historically expected [] on errors. */
+export async function supabaseSelect<T>(table: string, query = ''): Promise<T[]> {
+  const result = await supabaseSelectResult<T>(table, query);
+  return result.ok ? result.data : [];
 }
 
 export async function supabaseDelete(table: string, id: string, ownerId?: string): Promise<boolean> {
