@@ -14,6 +14,7 @@ export interface RateLimitResult {
 export interface RateLimiterOptions {
   limit?: number;
   windowMs?: number;
+  maxClients?: number;
   now?: () => number;
 }
 
@@ -22,10 +23,13 @@ export interface RateLimiter {
   reset(clientKey?: string): void;
 }
 
+const DEFAULT_MAX_CLIENTS = 10_000;
+
 /** Create an in-memory sliding-window limiter; the clock is injectable for tests. */
 export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter {
   const limit = options.limit ?? DEFAULT_RATE_LIMIT;
   const windowMs = options.windowMs ?? DEFAULT_RATE_WINDOW_MS;
+  const maxClients = options.maxClients ?? DEFAULT_MAX_CLIENTS;
   const now = options.now ?? Date.now;
 
   if (!Number.isInteger(limit) || limit < 1) {
@@ -33,6 +37,9 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
   }
   if (!Number.isFinite(windowMs) || windowMs <= 0) {
     throw new RangeError('Rate-limit window must be greater than zero.');
+  }
+  if (!Number.isInteger(maxClients) || maxClients < 1) {
+    throw new RangeError('Max clients must be a positive integer.');
   }
 
   const requestsByClient = new Map<string, number[]>();
@@ -61,6 +68,11 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
           removeExpiredRequests(keyInStore, timestamp);
         }
         lastSweepAt = timestamp;
+      }
+
+      if (!requestsByClient.has(key) && requestsByClient.size >= maxClients) {
+        const oldestKey = requestsByClient.keys().next().value;
+        if (oldestKey !== undefined) requestsByClient.delete(oldestKey);
       }
 
       const activeRequests = removeExpiredRequests(key, timestamp);

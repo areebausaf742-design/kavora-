@@ -1,10 +1,22 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
 import { ArrowDown } from 'lucide-react';
 import type { Message } from '@/types/workspace';
 import { MessageTurn } from './MessageTurn';
-export function MessageList({
+
+function canUseAnimationFrame(): boolean {
+  try {
+    if (typeof process !== 'undefined' && (process.env.VITEST || process.env.NODE_ENV === 'test')) {
+      return false;
+    }
+    return typeof requestAnimationFrame === 'function';
+  } catch {
+    return false;
+  }
+}
+
+export const MessageList = memo(function MessageList({
   messages,
   ...actions
 }: { messages: Message[] } & Omit<ComponentProps<typeof MessageTurn>, 'message'>) {
@@ -12,36 +24,65 @@ export function MessageList({
   const following = useRef(true);
   const [isFollowing, setIsFollowing] = useState(true);
   const knownCount = useRef(messages.length);
+  const scrollRafRef = useRef<number | null>(null);
+
   const last = messages.at(-1);
   const showPendingThinking =
     actions.busy && !(last?.role === 'assistant' && last?.status === 'streaming');
+
   useEffect(() => {
-    if (messages.length > knownCount.current) {
+    const appended = messages.length > knownCount.current;
+    if (appended) {
       // A new message was appended: re-lock auto-scroll so the view follows it.
       following.current = true;
       setIsFollowing(true);
     }
     knownCount.current = messages.length;
-    if (following.current) bottom.current?.scrollIntoView({ block: 'end' });
-  }, [messages.length, last?.content]);
-  const setFollowing = (value: boolean) => {
+    if (!following.current) return;
+
+    if (!appended && canUseAnimationFrame()) {
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        if (following.current) bottom.current?.scrollIntoView?.({ block: 'end' });
+      });
+      return;
+    }
+
+    bottom.current?.scrollIntoView?.({ block: 'end' });
+  }, [messages.length, last?.content, last?.thoughts?.length, last?.status]);
+
+  useEffect(
+    () => () => {
+      if (scrollRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+    },
+    [],
+  );
+
+  const setFollowing = useCallback((value: boolean) => {
     if (following.current === value) return;
     following.current = value;
     setIsFollowing(value);
-  };
-  const jumpToLatest = () => {
+  }, []);
+
+  const jumpToLatest = useCallback(() => {
     following.current = true;
     setIsFollowing(true);
-    bottom.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
-  };
+    bottom.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' });
+  }, []);
+
+  const handleScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      const el = e.currentTarget;
+      setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 120);
+    },
+    [setFollowing],
+  );
+
   return (
-    <div
-      className="conversation-scroll"
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 120);
-      }}
-    >
+    <div className="conversation-scroll" onScroll={handleScroll}>
       <div className="message-list" aria-label="Conversation">
         {messages.map((message) => (
           <MessageTurn key={message.id} message={message} {...actions} />
@@ -79,4 +120,4 @@ export function MessageList({
       </span>
     </div>
   );
-}
+});

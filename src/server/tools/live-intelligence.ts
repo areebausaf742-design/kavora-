@@ -1,4 +1,6 @@
 export const LIVE_INTELLIGENCE_TIMEOUT_MS = 3000;
+const LIVE_CACHE_MAX_ENTRIES = 64;
+const LIVE_CACHE_TTL_MS = 5 * 60_000;
 
 export interface LiveIntelligenceSource {
   title: string;
@@ -24,6 +26,25 @@ export interface LiveIntelligenceOptions {
   offlineOnly?: boolean;
   fetchImpl?: typeof fetch;
   now?: () => number;
+  useCache?: boolean;
+}
+
+const liveIntelligenceCache = new Map<
+  string,
+  { expiresAt: number; result: LiveIntelligenceResult }
+>();
+
+export function clearLiveIntelligenceCache(): void {
+  liveIntelligenceCache.clear();
+}
+
+function isTestRuntimeEnv(): boolean {
+  try {
+    if (typeof process === 'undefined' || !process.env) return false;
+    return process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+  } catch {
+    return false;
+  }
 }
 
 interface CuratedReferenceTopic {
@@ -295,6 +316,28 @@ export async function fetchLiveIntelligence(
     );
   }
 
+  if (options.signal?.aborted) {
+    throw options.signal.reason ?? new DOMException('Aborted', 'AbortError');
+  }
+
+  const slug = toWikipediaSlug(normalizedTopic);
+  const cacheEnabled = options.useCache ?? (!options.offlineOnly && !options.fetchImpl && !isTestRuntimeEnv());
+  const cacheKey = slug.toLowerCase();
+  const wallNow = Date.now();
+  if (cacheEnabled) {
+    const cached = liveIntelligenceCache.get(cacheKey);
+    if (cached && cached.expiresAt > wallNow) {
+      liveIntelligenceCache.delete(cacheKey);
+      liveIntelligenceCache.set(cacheKey, cached);
+      return {
+        ...cached.result,
+        query,
+        latencyMs: elapsedMs(),
+      };
+    }
+    if (cached) liveIntelligenceCache.delete(cacheKey);
+  }
+
   const timeoutMs = Math.min(
     10_000,
     Math.max(50, options.timeoutMs ?? LIVE_INTELLIGENCE_TIMEOUT_MS),
@@ -310,7 +353,6 @@ export async function fetchLiveIntelligence(
     ? AbortSignal.any([options.signal, timeoutSignal])
     : timeoutSignal;
 
-  const slug = toWikipediaSlug(normalizedTopic);
   const endpoint = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(slug)}`;
 
   try {
@@ -358,7 +400,7 @@ export async function fetchLiveIntelligence(
 
     const summary = description ? `${title} (${description}): ${extract}` : extract;
 
-    return {
+    const result: LiveIntelligenceResult = {
       query,
       normalizedTopic: title,
       mode: 'live-public-api',
@@ -375,6 +417,19 @@ export async function fetchLiveIntelligence(
       ],
       synthesizedContext: summary,
     };
+
+    if (cacheEnabled) {
+      if (liveIntelligenceCache.size >= LIVE_CACHE_MAX_ENTRIES) {
+        const oldestKey = liveIntelligenceCache.keys().next().value;
+        if (oldestKey !== undefined) liveIntelligenceCache.delete(oldestKey);
+      }
+      liveIntelligenceCache.set(cacheKey, {
+        expiresAt: Date.now() + LIVE_CACHE_TTL_MS,
+        result,
+      });
+    }
+
+    return result;
   } catch {
     return buildFallbackIntelligence(query, normalizedTopic, elapsedMs(), retrievedAt);
   }

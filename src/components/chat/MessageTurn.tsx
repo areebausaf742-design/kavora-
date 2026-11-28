@@ -1,6 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
-import Markdown, { type Components } from 'react-markdown';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -16,6 +15,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { isRetryableSearchError, searchErrorMessage } from '@/lib/web-search-client';
 import type { Artifact, Message } from '@/types/workspace';
 import { CodeBlock, copyText } from './CodeBlock';
+import { MemoizedMarkdown } from './MemoizedMarkdown';
 import { linkCitations, SearchErrorNotice, SearchStatusLine, SourceList } from './WebSearch';
 
 const COPY_FEEDBACK_MS = 1600;
@@ -32,30 +32,7 @@ function stripArtifactFence(content: string, artifact: Artifact): string {
   );
 }
 
-const markdownComponents: Components = {
-  table: (props) => {
-    const { node, ...rest } = props;
-    void node;
-    return (
-      <div className="kavora-table-wrap">
-        <table {...rest} />
-      </div>
-    );
-  },
-  a: (props) => {
-    const { node, ...rest } = props;
-    void node;
-    const href = typeof rest.href === 'string' ? rest.href : '';
-    if (href.startsWith('#source-')) {
-      // In-page citation pointing at a source card; no new tab.
-      return <a {...rest} className="citation-ref" />;
-    }
-    const external = /^https?:\/\//i.test(href);
-    return external ? <a {...rest} target="_blank" rel="noopener noreferrer" /> : <a {...rest} />;
-  },
-};
-
-export function MessageTurn({
+export const MessageTurn = memo(function MessageTurn({
   message,
   busy,
   onOpen,
@@ -86,6 +63,17 @@ export function MessageTurn({
     if (copyResetRef.current) clearTimeout(copyResetRef.current);
     copyResetRef.current = setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
   };
+
+  const search = message.search;
+  const sources = search?.sources ?? [];
+
+  const markdown = useMemo(() => {
+    if (message.role !== 'assistant') return message.content;
+    const stripped = message.artifact
+      ? stripArtifactFence(message.content, message.artifact)
+      : message.content;
+    return linkCitations(stripped, message.id, sources.length);
+  }, [message.role, message.content, message.artifact, message.id, sources.length]);
 
   if (message.role === 'user')
     return (
@@ -149,16 +137,12 @@ export function MessageTurn({
         )}
       </article>
     );
+
   const streaming = message.status === 'streaming';
   const thinking = streaming && message.content.trim().length === 0;
-  const search = message.search;
-  const sources = search?.sources ?? [];
   const activeSearch =
     search?.status === 'searching' || search?.status === 'synthesizing' ? search.status : null;
-  const stripped = message.artifact
-    ? stripArtifactFence(message.content, message.artifact)
-    : message.content;
-  const markdown = linkCitations(stripped, message.id, sources.length);
+
   return (
     <article
       className="message-turn assistant-turn"
@@ -190,15 +174,15 @@ export function MessageTurn({
           </summary>
           <div className="reasoning-trace">
             <ol>
-              {message.thoughts.map((step) => (
-                <li key={step}>{step}</li>
+              {message.thoughts.map((step, index) => (
+                <li key={`${index}-${step}`}>{step}</li>
               ))}
             </ol>
           </div>
         </details>
       )}
       <div className={streaming ? 'editorial-prose is-streaming' : 'editorial-prose'}>
-        <Markdown components={markdownComponents}>{markdown}</Markdown>
+        <MemoizedMarkdown content={markdown} streaming={streaming} />
       </div>
       {search?.status === 'error' && search.error && (
         <SearchErrorNotice
@@ -253,4 +237,4 @@ export function MessageTurn({
       </div>
     </article>
   );
-}
+});

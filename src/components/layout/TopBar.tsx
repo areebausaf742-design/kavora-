@@ -1,18 +1,11 @@
+import { memo } from 'react';
 import { Check, ChevronDown, Download, PanelLeftOpen } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, Tooltip } from '@/components/ui';
 import type { ExportFormat } from '@/lib/session-io';
 import { models } from '@/lib/mock-threads';
 import type { Message } from '@/types/workspace';
 
-export function TopBar({
-  collapsed,
-  modelId,
-  toggle,
-  selectModel,
-  messages,
-  onExport,
-  onImport,
-}: {
+type TopBarProps = {
   collapsed: boolean;
   modelId: string;
   toggle: () => void;
@@ -20,7 +13,29 @@ export function TopBar({
   messages: Message[];
   onExport: (format: ExportFormat) => void;
   onImport: () => void;
-}) {
+};
+
+function areTopBarPropsEqual(prev: TopBarProps, next: TopBarProps): boolean {
+  return (
+    prev.collapsed === next.collapsed &&
+    prev.modelId === next.modelId &&
+    prev.toggle === next.toggle &&
+    prev.selectModel === next.selectModel &&
+    prev.onExport === next.onExport &&
+    prev.onImport === next.onImport &&
+    (prev.messages.length > 0) === (next.messages.length > 0)
+  );
+}
+
+export const TopBar = memo(function TopBar({
+  collapsed,
+  modelId,
+  toggle,
+  selectModel,
+  messages,
+  onExport,
+  onImport,
+}: TopBarProps) {
   return (
     <header className="topbar" aria-label="Workspace controls">
       <div className="topbar-side">
@@ -69,4 +84,4 @@ export function TopBar({
       </div>
     </header>
   );
-}
+}, areTopBarPropsEqual);

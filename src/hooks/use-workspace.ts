@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SetStateAction } from 'react';
 import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
 import {
   activeProviderConfig,
@@ -49,10 +50,19 @@ import type {
  */
 export type StreamTransport = 'auto' | 'sse' | 'local';
 
+export interface WorkspaceError {
+  code: string;
+  message: string;
+  status?: number;
+  retryAfterSec?: number;
+}
+
 export interface UseWorkspaceOptions {
   transport?: StreamTransport;
   /** Called when a live stream emits a generated artifact (opens the Workbench). */
   onArtifact?: (artifact: Artifact) => void;
+  /** Called when a chat request is explicitly rejected (e.g. 429 rate limit or 400 validation). */
+  onError?: (error: WorkspaceError) => void;
 }
 
 interface StartGenerationArgs {
@@ -90,6 +100,7 @@ async function searchRequestFailureCode(response: Response): Promise<WebSearchEr
 }
 
 const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
+const CLIENT_STREAM_IDLE_TIMEOUT_MS = 30_000;
 
 const seededState = (): WorkspaceSnapshot => ({
   version: 1,
@@ -178,21 +189,72 @@ function shouldUseSse(transport: StreamTransport): boolean {
   return true;
 }
 
+function updateMessageById(
+  messages: Message[],
+  messageId: string,
+  patch: (message: Message) => Message,
+): Message[] {
+  const index = messages.findLastIndex((m) => m.id === messageId);
+  if (index < 0) return messages;
+  const next = messages.slice();
+  next[index] = patch(messages[index]!);
+  return next;
+}
+
+async function readErrorDetails(response: Response): Promise<WorkspaceError> {
+  const fallbackMessage =
+    response.status === 429
+      ? 'Rate limit reached. Please wait a moment before sending another message.'
+      : 'Your message could not be processed. Check the request and try again.';
+  const rawRetryAfter = response.headers?.get?.('retry-after');
+  const parsedRetrySec = rawRetryAfter ? Number(rawRetryAfter.trim()) : NaN;
+  const retryAfterSec =
+    Number.isFinite(parsedRetrySec) && parsedRetrySec > 0 ? Math.ceil(parsedRetrySec) : undefined;
+  try {
+    const body = (await response.json()) as {
+      error?: string | { code?: unknown; message?: unknown };
+    };
+    const errorObj = typeof body?.error === 'object' && body.error !== null ? body.error : null;
+    const code =
+      typeof errorObj?.code === 'string'
+        ? errorObj.code
+        : response.status === 429
+          ? 'RATE_LIMITED'
+          : `HTTP_${response.status}`;
+    const message =
+      typeof errorObj?.message === 'string' && errorObj.message.trim()
+        ? errorObj.message
+        : typeof body?.error === 'string' && body.error.trim()
+          ? body.error
+          : fallbackMessage;
+    return { code, message, status: response.status, retryAfterSec };
+  } catch {
+    return {
+      code: response.status === 429 ? 'RATE_LIMITED' : `HTTP_${response.status}`,
+      message: fallbackMessage,
+      status: response.status,
+      retryAfterSec,
+    };
+  }
+}
+
 /**
  * Consume a `text/event-stream` body, dispatching each `data:` frame as a
- * parsed ChatStreamEvent. Frames are split on blank lines per the SSE spec.
+ * parsed ChatStreamEvent. Consecutive delta frames arriving inside the same
+ * read chunk are coalesced so high-throughput streams do not flood React state.
  */
 async function readSseStream(
   response: Response,
   signal: AbortSignal,
   onEvent: (event: ChatStreamEvent) => void,
+  onChunk?: () => void,
 ): Promise<void> {
   if (!response.body) throw new Error('The chat stream has no body.');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
 
-  const dispatchFrame = (frame: string) => {
+  const parseFrame = (frame: string): ChatStreamEvent | null => {
     const data: string[] = [];
     for (const line of frame.split('\n')) {
       if (!line || line.startsWith(':')) continue;
@@ -201,27 +263,46 @@ async function readSseStream(
       const value = separator < 0 ? '' : line.slice(separator + 1).replace(/^ /, '');
       if (field === 'data') data.push(value);
     }
-    if (data.length === 0) return;
+    if (data.length === 0) return null;
     try {
-      onEvent(JSON.parse(data.join('\n')) as ChatStreamEvent);
+      return JSON.parse(data.join('\n')) as ChatStreamEvent;
     } catch {
-      // Ignore malformed frames and keep consuming the stream.
+      return null;
     }
   };
 
   const pump = (flush: boolean) => {
     buffer = buffer.replace(/\r\n/g, '\n');
+    let pendingDelta = '';
+    const flushDelta = () => {
+      if (!pendingDelta) return;
+      onEvent({ type: 'delta', content: pendingDelta });
+      pendingDelta = '';
+    };
+
+    const handleFrame = (frame: string) => {
+      const event = parseFrame(frame);
+      if (!event) return;
+      if (event.type === 'delta') {
+        pendingDelta += event.content;
+      } else {
+        flushDelta();
+        onEvent(event);
+      }
+    };
+
     let separator = buffer.indexOf('\n\n');
     while (separator >= 0) {
       const frame = buffer.slice(0, separator);
       buffer = buffer.slice(separator + 2);
-      if (frame.trim()) dispatchFrame(frame);
+      if (frame.trim()) handleFrame(frame);
       separator = buffer.indexOf('\n\n');
     }
     if (flush && buffer.trim()) {
-      dispatchFrame(buffer);
+      handleFrame(buffer);
       buffer = '';
     }
+    flushDelta();
   };
 
   try {
@@ -229,6 +310,7 @@ async function readSseStream(
       if (signal.aborted) throw new Error('The chat stream was aborted.');
       const { done, value } = await reader.read();
       if (done) break;
+      onChunk?.();
       buffer += decoder.decode(value, { stream: true });
       pump(false);
     }
@@ -240,26 +322,43 @@ async function readSseStream(
 }
 
 export function useWorkspace(options: UseWorkspaceOptions = {}) {
-  const transport: StreamTransport = options.transport ?? 'auto';
-  const [state, setState] = useState<WorkspaceSnapshot>(initialState);
+  const transportOption = options.transport ?? 'auto';
+  const transportRef = useRef<StreamTransport>(transportOption);
+
+  const [state, setStateRaw] = useState<WorkspaceSnapshot>(initialState);
+  const stateRef = useRef<WorkspaceSnapshot>(state);
+  const setState = useCallback((update: SetStateAction<WorkspaceSnapshot>) => {
+    const next = typeof update === 'function' ? update(stateRef.current) : update;
+    stateRef.current = next;
+    setStateRaw(next);
+  }, []);
+
   const [providerState, setProviderState] = useState<ProviderState>(defaultProviderState);
   const [ready, setReady] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [telemetry, setTelemetry] = useState<StreamTelemetry | null>(null);
+  const [lastError, setLastError] = useState<WorkspaceError | null>(null);
+
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const job = useRef<{ threadId: string; messageId: string } | null>(null);
+  const generationRef = useRef(0);
+  const dirtyRef = useRef(false);
   const onArtifactRef = useRef(options.onArtifact);
+  const onErrorRef = useRef(options.onError);
+
+  useEffect(() => {
+    transportRef.current = transportOption;
+    onArtifactRef.current = options.onArtifact;
+    onErrorRef.current = options.onError;
+  });
 
   const activeProvider = providerState.activeProvider;
   const cleanMode = providerState.cleanMode;
   const isLiveMode = Boolean(activeProvider) || telemetry?.mode === 'live';
   const modeLabel: 'LIVE AI' | 'Kavora AI' = isLiveMode ? 'LIVE AI' : 'Kavora AI';
-
-  useEffect(() => {
-    onArtifactRef.current = options.onArtifact;
-  });
+  const activeMessageCount = state.activeId ? (state.conversations[state.activeId]?.length ?? 0) : 0;
 
   useEffect(() => {
     let disposed = false;
@@ -319,10 +418,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       disposed = true;
       window.removeEventListener('storage', onStorage);
       window.removeEventListener(WORKSPACE_SYNC_EVENT, onWorkspaceSync);
+      generationRef.current += 1;
       if (timer.current) clearInterval(timer.current);
       abortRef.current?.abort();
     };
-  }, []);
+  }, [setState]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -332,448 +432,609 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         node.textContent = modeLabel;
       }
     }
-  }, [modeLabel, state.activeId, state.conversations, telemetry]);
+  }, [modeLabel, state.activeId, activeMessageCount]);
 
+  // Register pagehide/visibilitychange persistence listeners once on ready.
   useEffect(() => {
     if (!ready) return;
-    const persist = () => {
+    const persistNow = () => {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(stateRef.current));
+        dirtyRef.current = false;
       } catch {
         setStorageError(true);
       }
     };
     const onHidden = () => {
-      if (document.visibilityState === 'hidden') persist();
+      if (document.visibilityState === 'hidden' && dirtyRef.current) persistNow();
     };
-    const save = setTimeout(persist, 250);
-    window.addEventListener('pagehide', persist);
+    window.addEventListener('pagehide', persistNow);
     document.addEventListener('visibilitychange', onHidden);
     return () => {
-      clearTimeout(save);
-      window.removeEventListener('pagehide', persist);
+      window.removeEventListener('pagehide', persistNow);
       document.removeEventListener('visibilitychange', onHidden);
     };
+  }, [ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    dirtyRef.current = true;
+    const save = setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(stateRef.current));
+        dirtyRef.current = false;
+      } catch {
+        setStorageError(true);
+      }
+    }, 250);
+    return () => clearTimeout(save);
   }, [state, ready]);
 
-  const clearJob = () => {
+  const clearJob = useCallback(() => {
     job.current = null;
     setStreaming(false);
-  };
+  }, []);
 
-  const patchMessage = (
-    threadId: string,
-    messageId: string,
-    patch: (message: Message) => Message,
-  ) => {
-    setState((s) => ({
-      ...s,
-      conversations: {
-        ...s.conversations,
-        [threadId]: (s.conversations[threadId] ?? []).map((m) =>
-          m.id === messageId ? patch(m) : m,
-        ),
-      },
-    }));
-  };
+  const patchMessage = useCallback(
+    (threadId: string, messageId: string, patch: (message: Message) => Message) => {
+      setState((s) => {
+        const existing = s.conversations[threadId];
+        if (!existing) return s;
+        const nextMessages = updateMessageById(existing, messageId, patch);
+        if (nextMessages === existing) return s;
+        return {
+          ...s,
+          conversations: {
+            ...s.conversations,
+            [threadId]: nextMessages,
+          },
+        };
+      });
+    },
+    [setState],
+  );
 
   const stop = useCallback(() => {
+    generationRef.current += 1;
     if (timer.current) clearInterval(timer.current);
     timer.current = null;
     const activeAbort = abortRef.current;
     abortRef.current = null;
     activeAbort?.abort();
     const current = job.current;
-    if (current)
-      setState((s) => ({
-        ...s,
-        conversations: {
-          ...s.conversations,
-          [current.threadId]: (s.conversations[current.threadId] ?? []).map((m) => {
-            if (m.id !== current.messageId) return m;
-            // A search cut short by the user is an interruption, not an endless status line.
-            const searchPending =
-              m.search?.status === 'searching' || m.search?.status === 'synthesizing';
-            return {
-              ...m,
-              status: 'stopped' as const,
-              ...(searchPending && m.search
-                ? {
-                    search: {
-                      status: 'error' as const,
-                      ...(m.search.sources ? { sources: m.search.sources } : {}),
-                      error: {
-                        code: 'interrupted' as const,
-                        message: WEB_SEARCH_ERROR_MESSAGES.interrupted,
-                      },
+    if (current) {
+      setState((s) => {
+        const existing = s.conversations[current.threadId];
+        if (!existing) return s;
+        const nextMessages = updateMessageById(existing, current.messageId, (m) => {
+          // A search cut short by the user is an interruption, not an endless status line.
+          const searchPending =
+            m.search?.status === 'searching' || m.search?.status === 'synthesizing';
+          return {
+            ...m,
+            status: 'stopped' as const,
+            ...(searchPending && m.search
+              ? {
+                  search: {
+                    status: 'error' as const,
+                    ...(m.search.sources ? { sources: m.search.sources } : {}),
+                    error: {
+                      code: 'interrupted' as const,
+                      message: WEB_SEARCH_ERROR_MESSAGES.interrupted,
                     },
-                  }
-                : {}),
-            };
-          }),
-        },
-      }));
+                  },
+                }
+              : {}),
+          };
+        });
+        if (nextMessages === existing) return s;
+        return {
+          ...s,
+          conversations: {
+            ...s.conversations,
+            [current.threadId]: nextMessages,
+          },
+        };
+      });
+    }
     job.current = null;
     setStreaming(false);
-  }, []);
+  }, [setState]);
 
   /** Local streaming synthesis — the offline / test / no-fetch fallback. */
-  const runLocalStream = (threadId: string, prompt: string, extended: boolean, base: Message[]) => {
-    const startedAt = Date.now();
-    const reply: Message = { ...createDemoReply(prompt, extended), id: crypto.randomUUID() };
-    const tokens = reply.content.match(/\S+\s*/g) ?? [];
-    let position = 0;
-    job.current = { threadId, messageId: reply.id };
-    setStreaming(true);
-    setState((s) => ({
-      ...s,
-      conversations: {
-        ...s.conversations,
-        [threadId]: [...base, { ...reply, content: '', artifact: undefined }],
-      },
-    }));
-    timer.current = setInterval(() => {
-      position += 1;
-      const complete = position >= tokens.length;
+  const runLocalStream = useCallback(
+    (threadId: string, prompt: string, extended: boolean, base: Message[]) => {
+      const gen = ++generationRef.current;
+      const startedAt = Date.now();
+      const reply: Message = { ...createDemoReply(prompt, extended), id: crypto.randomUUID() };
+      const tokens = reply.content.match(/\S+\s*/g) ?? [];
+      let position = 0;
+      let streamedText = '';
+      job.current = { threadId, messageId: reply.id };
+      setStreaming(true);
       setState((s) => ({
         ...s,
         conversations: {
           ...s.conversations,
-          [threadId]: (s.conversations[threadId] ?? []).map((m) =>
-            m.id === reply.id
-              ? {
-                  ...reply,
-                  content: tokens.slice(0, position).join(''),
-                  artifact: complete ? reply.artifact : undefined,
-                  status: complete ? ('complete' as const) : ('streaming' as const),
-                }
-              : m,
-          ),
+          [threadId]: [...base, { ...reply, content: '', artifact: undefined }],
         },
       }));
-      if (complete) {
-        if (timer.current) clearInterval(timer.current);
-        timer.current = null;
-        job.current = null;
-        setStreaming(false);
-        setTelemetry({
-          promptTokens: estimateMessagesTokens(base),
-          completionTokens: estimateTokens(reply.content),
-          totalTokens: estimateMessagesTokens(base) + estimateTokens(reply.content),
-          latencyMs: Math.max(0, Date.now() - startedAt),
-          mode: 'synthesizer',
+      timer.current = setInterval(() => {
+        if (generationRef.current !== gen) {
+          if (timer.current) clearInterval(timer.current);
+          timer.current = null;
+          return;
+        }
+        position += 1;
+        streamedText += tokens[position - 1] ?? '';
+        const complete = position >= tokens.length;
+        const contentSnapshot = streamedText;
+        setState((s) => {
+          const existing = s.conversations[threadId];
+          if (!existing) return s;
+          const nextMessages = updateMessageById(existing, reply.id, () => ({
+            ...reply,
+            content: contentSnapshot,
+            artifact: complete ? reply.artifact : undefined,
+            status: complete ? ('complete' as const) : ('streaming' as const),
+          }));
+          if (nextMessages === existing) return s;
+          return {
+            ...s,
+            conversations: {
+              ...s.conversations,
+              [threadId]: nextMessages,
+            },
+          };
         });
-      }
-    }, 24);
-  };
+        if (complete) {
+          if (timer.current) clearInterval(timer.current);
+          timer.current = null;
+          if (generationRef.current === gen) {
+            job.current = null;
+            setStreaming(false);
+            setTelemetry({
+              promptTokens: estimateMessagesTokens(base),
+              completionTokens: estimateTokens(reply.content),
+              totalTokens: estimateMessagesTokens(base) + estimateTokens(reply.content),
+              latencyMs: Math.max(0, Date.now() - startedAt),
+              mode: 'synthesizer',
+            });
+          }
+        }
+      }, 24);
+    },
+    [setState],
+  );
 
   /** Live POST /api/chat SSE streaming with a clean local fallback. */
-  const runSseStream = async ({
-    threadId,
-    prompt,
-    extended,
-    base,
-    modelId,
-    systemInstructions,
-    webSearch = false,
-  }: StartGenerationArgs) => {
-    const controller = new AbortController();
-    abortRef.current = controller;
-    const startedAt = Date.now();
-    const replyId = crypto.randomUUID();
-    job.current = { threadId, messageId: replyId };
-    setStreaming(true);
-    setState((s) => ({
-      ...s,
-      conversations: {
-        ...s.conversations,
-        [threadId]: [
-          ...base,
-          {
-            id: replyId,
-            role: 'assistant' as const,
-            content: '',
-            status: 'streaming' as const,
-            ...(webSearch ? { search: { status: 'searching' as const } } : {}),
-          },
-        ],
-      },
-    }));
-
-    let receivedText = false;
-    let openedArtifact = false;
-    let accumulatedText = '';
-    // Collected through the event callback; read back after the stream ends.
-    const metas: StreamTelemetry[] = [];
-
-    const history: ChatMessage[] = [
-      ...(systemInstructions.trim()
-        ? [{ role: 'system' as const, content: systemInstructions.trim() }]
-        : []),
-      ...base
-        .filter((message) => message.content.trim())
-        .map((message) => ({ role: message.role, content: message.content })),
-    ];
-
-    const finish = () => {
-      patchMessage(threadId, replyId, (m) => ({ ...m, status: 'complete' }));
-      clearJob();
-      const meta = metas[0];
-      if (meta) {
-        setTelemetry(meta);
-        return;
-      }
-      const promptTokens = estimateMessagesTokens(base);
-      const completionTokens = estimateTokens(accumulatedText);
-      setTelemetry({
-        promptTokens,
-        completionTokens,
-        totalTokens: promptTokens + completionTokens,
-        latencyMs: Math.max(0, Date.now() - startedAt),
-        mode: 'synthesizer',
-      });
-    };
-
-    const latestProvider = safeReadProviderState();
-    setProviderState(latestProvider);
-    const tier = toProviderTier(modelId);
-    const providerHeaders = activeProviderHeaders(latestProvider, tier);
-    const providerConfig = activeProviderConfig(latestProvider, tier);
-    const requestHeaders: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-    };
-    providerHeaders.forEach((value, key) => {
-      requestHeaders[key] = value;
-    });
-    const combinedSystemInstructions = buildSystemInstructionsWithMemory(systemInstructions);
-
-    try {
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: requestHeaders,
-        body: JSON.stringify({
-          messages: history,
-          modelId,
-          extendedThinking: extended,
-          ...(webSearch ? { webSearch: true } : {}),
-          ...(combinedSystemInstructions ? { systemInstructions: combinedSystemInstructions } : {}),
-          ...(providerConfig ? { providerConfig } : {}),
-        }),
-        signal: controller.signal,
-      });
-
-      const contentType = response.headers.get('content-type') ?? '';
-      if (!response.ok || !response.body || !contentType.includes('text/event-stream')) {
-        if (webSearch) throw new SearchRequestFailed(await searchRequestFailureCode(response));
-        throw new Error('The chat stream is unavailable.');
-      }
-
-      await readSseStream(response, controller.signal, (event) => {
-        if (controller.signal.aborted) return;
-        switch (event.type) {
-          case 'reasoning':
-            patchMessage(threadId, replyId, (m) => ({
-              ...m,
-              thoughts: [...(m.thoughts ?? []), event.step],
-            }));
-            break;
-          case 'delta':
-            receivedText = true;
-            accumulatedText += event.content;
-            patchMessage(threadId, replyId, (m) => ({ ...m, content: m.content + event.content }));
-            break;
-          case 'artifact': {
-            const artifact: Artifact = {
-              id: event.artifact.id,
-              title: event.artifact.title,
-              language: event.artifact.language,
-              code: event.artifact.code,
-            };
-            patchMessage(threadId, replyId, (m) => ({ ...m, artifact }));
-            if (!openedArtifact) {
-              openedArtifact = true;
-              onArtifactRef.current?.(artifact);
-            }
-            break;
-          }
-          case 'meta':
-            metas.push({ ...event.usage });
-            setTelemetry(event.usage);
-            break;
-          case 'search': {
-            const parsed = sanitizeSearchState(event);
-            if (!parsed) break;
-            // An error without a usable code still gets an honest, retryable message.
-            const next: SearchState =
-              parsed.status === 'error' && !parsed.error
-                ? {
-                    ...parsed,
-                    error: {
-                      code: 'provider_error',
-                      message: WEB_SEARCH_ERROR_MESSAGES.provider_error,
-                    },
-                  }
-                : parsed;
-            patchMessage(threadId, replyId, (m) => ({
-              ...m,
-              search: { ...next, sources: next.sources ?? m.search?.sources },
-            }));
-            break;
-          }
-          case 'done':
-            break;
-        }
-      });
-
-      if (controller.signal.aborted) return;
-      finish();
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      if (receivedText) {
-        // The stream broke mid-response: keep the partial answer.
-        finish();
-        return;
-      }
-      if (webSearch) {
-        // A search turn must never fall back to an ungrounded local answer.
-        const code: WebSearchErrorCode =
-          error instanceof SearchRequestFailed
-            ? error.code
-            : typeof navigator !== 'undefined' && navigator.onLine === false
-              ? 'offline'
-              : 'network_error';
-        patchMessage(threadId, replyId, (m) => ({
-          ...m,
-          search: {
-            status: 'error',
-            ...(m.search?.sources ? { sources: m.search.sources } : {}),
-            error: { code, message: WEB_SEARCH_ERROR_MESSAGES[code] },
-          },
-        }));
-        finish();
-        return;
-      }
-      // Could not reach /api/chat — fall back to local streaming synthesis.
-      if (abortRef.current === controller) abortRef.current = null;
-      job.current = null;
-      setState((s) => ({
-        ...s,
-        conversations: {
-          ...s.conversations,
-          [threadId]: (s.conversations[threadId] ?? []).filter((m) => m.id !== replyId),
-        },
-      }));
-      runLocalStream(threadId, prompt, extended, base);
-    } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-    }
-  };
-
-  const startGeneration = (args: StartGenerationArgs) => {
-    if (args.webSearch || shouldUseSse(transport)) void runSseStream(args);
-    else runLocalStream(args.threadId, args.prompt, args.extended, args.base);
-  };
-
-  const send = (content: string, extended: boolean, webSearch = false) => {
-    if (!content.trim() || job.current || content.length > 20000) return false;
-    const prompt = content.trim();
-    const threadId = state.activeId ?? crypto.randomUUID();
-    const base = [
-      ...(state.conversations[threadId] ?? []),
-      {
-        id: crypto.randomUUID(),
-        role: 'user' as const,
-        content: prompt,
-        ...(webSearch ? { webSearch: true } : {}),
-      },
-    ];
-    setState((s) => ({
-      ...s,
-      activeId: threadId,
-      threads: s.threads.some((t) => t.id === threadId)
-        ? s.threads.map((t) =>
-            t.id === threadId
-              ? {
-                  ...t,
-                  updatedAt: new Date().toISOString(),
-                  title:
-                    t.title === 'Untitled thread' || t.title === 'New thread'
-                      ? prompt.slice(0, 48)
-                      : t.title,
-                }
-              : t,
-          )
-        : [
-            {
-              id: threadId,
-              title: prompt.slice(0, 48),
-              group: 'Today',
-              updatedAt: new Date().toISOString(),
-              modelId: s.modelId,
-            },
-            ...s.threads,
-          ],
-    }));
-    startGeneration({
+  const runSseStream = useCallback(
+    async ({
       threadId,
       prompt,
       extended,
       base,
-      modelId: state.modelId,
-      systemInstructions: state.settings.systemInstructions,
-      webSearch,
-    });
-    return true;
-  };
-
-  const revise = (messageId: string, content?: string, extended?: boolean) => {
-    if (!state.activeId || job.current) return;
-    const messages = state.conversations[state.activeId] ?? [];
-    const index = messages.findIndex((m) => m.id === messageId);
-    const userIndex = messages[index]?.role === 'user' ? index : index - 1;
-    if (userIndex < 0 || messages[userIndex]?.role !== 'user') return;
-    const base = messages.slice(0, userIndex + 1);
-    if (content !== undefined) base[userIndex] = { ...base[userIndex], content };
-    startGeneration({
-      threadId: state.activeId,
-      prompt: base[userIndex].content,
-      extended: extended ?? state.settings.defaultExtendedThinking,
-      base,
-      modelId: state.modelId,
-      systemInstructions: state.settings.systemInstructions,
-      // Edits and retries keep the mode the turn was originally sent with.
-      webSearch: base[userIndex].webSearch === true,
-    });
-  };
-
-  const branch = (messageId: string) => {
-    if (!state.activeId) return;
-    const messages = state.conversations[state.activeId] ?? [];
-    const index = messages.findIndex((m) => m.id === messageId);
-    if (index < 0) return;
-    const id = crypto.randomUUID();
-    setState((s) => ({
-      ...s,
-      activeId: id,
-      threads: [
-        {
-          id,
-          title: `Branch · ${s.threads.find((t) => t.id === s.activeId)?.title ?? 'Conversation'}`,
-          group: 'Today',
-          modelId: s.modelId,
-          updatedAt: new Date().toISOString(),
+      modelId,
+      systemInstructions,
+      webSearch = false,
+    }: StartGenerationArgs) => {
+      const gen = ++generationRef.current;
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const startedAt = Date.now();
+      const replyId = crypto.randomUUID();
+      job.current = { threadId, messageId: replyId };
+      setStreaming(true);
+      setLastError(null);
+      setState((s) => ({
+        ...s,
+        conversations: {
+          ...s.conversations,
+          [threadId]: [
+            ...base,
+            {
+              id: replyId,
+              role: 'assistant' as const,
+              content: '',
+              status: 'streaming' as const,
+              ...(webSearch ? { search: { status: 'searching' as const } } : {}),
+            },
+          ],
         },
-        ...s.threads,
-      ],
-      conversations: {
-        ...s.conversations,
-        [id]: messages
-          .slice(0, index + 1)
-          .map((m) => ({ ...m, status: m.status === 'streaming' ? 'stopped' : m.status })),
-      },
-    }));
-  };
+      }));
+
+      let receivedText = false;
+      let openedArtifact = false;
+      let accumulatedText = '';
+      let pendingDelta = '';
+      let rafId: number | null = null;
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      // Collected through the event callback; read back after the stream ends.
+      const metas: StreamTelemetry[] = [];
+
+      const canBatchRaf = !isUnitTestEnvironment() && typeof requestAnimationFrame === 'function';
+
+      const clearIdleWatchdog = () => {
+        if (idleTimer !== null) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
+        }
+      };
+
+      const resetIdleWatchdog = () => {
+        if (isUnitTestEnvironment()) return;
+        clearIdleWatchdog();
+        idleTimer = setTimeout(() => {
+          if (!controller.signal.aborted) {
+            controller.abort(new DOMException('Stream timed out waiting for data.', 'TimeoutError'));
+          }
+        }, CLIENT_STREAM_IDLE_TIMEOUT_MS);
+      };
+
+      const flushPendingDelta = () => {
+        if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (!pendingDelta || generationRef.current !== gen || controller.signal.aborted) {
+          pendingDelta = '';
+          return;
+        }
+        const chunk = pendingDelta;
+        pendingDelta = '';
+        patchMessage(threadId, replyId, (m) => ({ ...m, content: m.content + chunk }));
+      };
+
+      const scheduleDelta = (chunk: string) => {
+        if (!chunk) return;
+        pendingDelta += chunk;
+        if (!canBatchRaf) {
+          flushPendingDelta();
+          return;
+        }
+        if (rafId === null) {
+          rafId = requestAnimationFrame(() => {
+            rafId = null;
+            flushPendingDelta();
+          });
+        }
+      };
+
+      const history: ChatMessage[] = [
+        ...(systemInstructions.trim()
+          ? [{ role: 'system' as const, content: systemInstructions.trim() }]
+          : []),
+        ...base
+          .filter((message) => message.content.trim())
+          .map((message) => ({ role: message.role, content: message.content })),
+      ];
+
+      const finish = () => {
+        flushPendingDelta();
+        if (generationRef.current !== gen) return;
+        patchMessage(threadId, replyId, (m) => ({ ...m, status: 'complete' }));
+        clearJob();
+        const meta = metas[0];
+        if (meta) {
+          setTelemetry(meta);
+          return;
+        }
+        const promptTokens = estimateMessagesTokens(base);
+        const completionTokens = estimateTokens(accumulatedText);
+        setTelemetry({
+          promptTokens,
+          completionTokens,
+          totalTokens: promptTokens + completionTokens,
+          latencyMs: Math.max(0, Date.now() - startedAt),
+          mode: 'synthesizer',
+        });
+      };
+
+      const latestProvider = safeReadProviderState();
+      setProviderState(latestProvider);
+      const tier = toProviderTier(modelId);
+      const providerHeaders = activeProviderHeaders(latestProvider, tier);
+      const providerConfig = activeProviderConfig(latestProvider, tier);
+      const requestHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      };
+      providerHeaders.forEach((value, key) => {
+        requestHeaders[key] = value;
+      });
+      const combinedSystemInstructions = buildSystemInstructionsWithMemory(systemInstructions);
+
+      try {
+        resetIdleWatchdog();
+        const response = await fetch('/api/chat', {
+          method: 'POST',
+          headers: requestHeaders,
+          body: JSON.stringify({
+            messages: history,
+            modelId,
+            extendedThinking: extended,
+            ...(webSearch ? { webSearch: true } : {}),
+            ...(combinedSystemInstructions ? { systemInstructions: combinedSystemInstructions } : {}),
+            ...(providerConfig ? { providerConfig } : {}),
+          }),
+          signal: controller.signal,
+        });
+
+        if (generationRef.current !== gen || controller.signal.aborted) return;
+
+        // Explicit non-search client/rate-limit rejections (400 / 429) must not fabricate a local answer.
+        if (!webSearch && (response.status === 429 || response.status === 400)) {
+          const errorInfo = await readErrorDetails(response);
+          if (generationRef.current !== gen || controller.signal.aborted) return;
+          setState((s) => ({
+            ...s,
+            conversations: {
+              ...s.conversations,
+              [threadId]: (s.conversations[threadId] ?? []).filter((m) => m.id !== replyId),
+            },
+          }));
+          clearJob();
+          setLastError(errorInfo);
+          onErrorRef.current?.(errorInfo);
+          return;
+        }
+
+        const contentType = response.headers.get('content-type') ?? '';
+        if (!response.ok || !response.body || !contentType.includes('text/event-stream')) {
+          if (webSearch) throw new SearchRequestFailed(await searchRequestFailureCode(response));
+          throw new Error('The chat stream is unavailable.');
+        }
+
+        resetIdleWatchdog();
+        await readSseStream(
+          response,
+          controller.signal,
+          (event) => {
+            if (controller.signal.aborted || generationRef.current !== gen) return;
+            switch (event.type) {
+              case 'reasoning':
+                flushPendingDelta();
+                patchMessage(threadId, replyId, (m) => ({
+                  ...m,
+                  thoughts: [...(m.thoughts ?? []), event.step],
+                }));
+                break;
+              case 'delta':
+                receivedText = true;
+                accumulatedText += event.content;
+                scheduleDelta(event.content);
+                break;
+              case 'artifact': {
+                flushPendingDelta();
+                const artifact: Artifact = {
+                  id: event.artifact.id,
+                  title: event.artifact.title,
+                  language: event.artifact.language,
+                  code: event.artifact.code,
+                };
+                patchMessage(threadId, replyId, (m) => ({ ...m, artifact }));
+                if (!openedArtifact) {
+                  openedArtifact = true;
+                  onArtifactRef.current?.(artifact);
+                }
+                break;
+              }
+              case 'meta':
+                metas.push({ ...event.usage });
+                setTelemetry(event.usage);
+                break;
+              case 'search': {
+                flushPendingDelta();
+                const parsed = sanitizeSearchState(event);
+                if (!parsed) break;
+                // An error without a usable code still gets an honest, retryable message.
+                const next: SearchState =
+                  parsed.status === 'error' && !parsed.error
+                    ? {
+                        ...parsed,
+                        error: {
+                          code: 'provider_error',
+                          message: WEB_SEARCH_ERROR_MESSAGES.provider_error,
+                        },
+                      }
+                    : parsed;
+                patchMessage(threadId, replyId, (m) => ({
+                  ...m,
+                  search: { ...next, sources: next.sources ?? m.search?.sources },
+                }));
+                break;
+              }
+              case 'done':
+                flushPendingDelta();
+                break;
+            }
+          },
+          resetIdleWatchdog,
+        );
+
+        if (controller.signal.aborted || generationRef.current !== gen) return;
+        finish();
+      } catch (error) {
+        flushPendingDelta();
+        if (generationRef.current !== gen) return;
+        if (controller.signal.aborted) {
+          // If aborted by idle timeout after partial text, keep partial progress stopped cleanly.
+          if (receivedText) {
+            patchMessage(threadId, replyId, (m) => ({ ...m, status: 'stopped' }));
+          }
+          clearJob();
+          return;
+        }
+        if (receivedText) {
+          // The stream broke mid-response: keep the partial answer.
+          finish();
+          return;
+        }
+        if (webSearch) {
+          // A search turn must never fall back to an ungrounded local answer.
+          const code: WebSearchErrorCode =
+            error instanceof SearchRequestFailed
+              ? error.code
+              : typeof navigator !== 'undefined' && navigator.onLine === false
+                ? 'offline'
+                : 'network_error';
+          patchMessage(threadId, replyId, (m) => ({
+            ...m,
+            search: {
+              status: 'error',
+              ...(m.search?.sources ? { sources: m.search.sources } : {}),
+              error: { code, message: WEB_SEARCH_ERROR_MESSAGES[code] },
+            },
+          }));
+          finish();
+          return;
+        }
+        // Could not reach /api/chat — fall back to local streaming synthesis if thread still exists.
+        if (abortRef.current === controller) abortRef.current = null;
+        job.current = null;
+        const stillExists = Boolean(stateRef.current.conversations[threadId]);
+        if (!stillExists) {
+          clearJob();
+          return;
+        }
+        setState((s) => ({
+          ...s,
+          conversations: {
+            ...s.conversations,
+            [threadId]: (s.conversations[threadId] ?? []).filter((m) => m.id !== replyId),
+          },
+        }));
+        runLocalStream(threadId, prompt, extended, base);
+      } finally {
+        clearIdleWatchdog();
+        if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafId);
+        }
+        if (abortRef.current === controller) abortRef.current = null;
+      }
+    },
+    [clearJob, patchMessage, runLocalStream, setState],
+  );
+
+  const startGeneration = useCallback(
+    (args: StartGenerationArgs) => {
+      if (args.webSearch || shouldUseSse(transportRef.current)) void runSseStream(args);
+      else runLocalStream(args.threadId, args.prompt, args.extended, args.base);
+    },
+    [runLocalStream, runSseStream],
+  );
+
+  const send = useCallback(
+    (content: string, extended: boolean, webSearch = false) => {
+      if (!content.trim() || job.current || content.length > 20000) return false;
+      const current = stateRef.current;
+      const prompt = content.trim();
+      const threadId = current.activeId ?? crypto.randomUUID();
+      const base = [
+        ...(current.conversations[threadId] ?? []),
+        {
+          id: crypto.randomUUID(),
+          role: 'user' as const,
+          content: prompt,
+          ...(webSearch ? { webSearch: true } : {}),
+        },
+      ];
+      setState((s) => ({
+        ...s,
+        activeId: threadId,
+        threads: s.threads.some((t) => t.id === threadId)
+          ? s.threads.map((t) =>
+              t.id === threadId
+                ? {
+                    ...t,
+                    updatedAt: new Date().toISOString(),
+                    title:
+                      t.title === 'Untitled thread' || t.title === 'New thread'
+                        ? prompt.slice(0, 48)
+                        : t.title,
+                  }
+                : t,
+            )
+          : [
+              {
+                id: threadId,
+                title: prompt.slice(0, 48),
+                group: 'Today',
+                updatedAt: new Date().toISOString(),
+                modelId: s.modelId,
+              },
+              ...s.threads,
+            ],
+      }));
+      startGeneration({
+        threadId,
+        prompt,
+        extended,
+        base,
+        modelId: current.modelId,
+        systemInstructions: current.settings.systemInstructions,
+        webSearch,
+      });
+      return true;
+    },
+    [setState, startGeneration],
+  );
+
+  const revise = useCallback(
+    (messageId: string, content?: string, extended?: boolean) => {
+      const current = stateRef.current;
+      if (!current.activeId || job.current) return;
+      const messages = current.conversations[current.activeId] ?? [];
+      const index = messages.findIndex((m) => m.id === messageId);
+      const userIndex = messages[index]?.role === 'user' ? index : index - 1;
+      if (userIndex < 0 || messages[userIndex]?.role !== 'user') return;
+      const base = messages.slice(0, userIndex + 1);
+      if (content !== undefined) base[userIndex] = { ...base[userIndex]!, content };
+      startGeneration({
+        threadId: current.activeId,
+        prompt: base[userIndex]!.content,
+        extended: extended ?? current.settings.defaultExtendedThinking,
+        base,
+        modelId: current.modelId,
+        systemInstructions: current.settings.systemInstructions,
+        // Edits and retries keep the mode the turn was originally sent with.
+        webSearch: base[userIndex]!.webSearch === true,
+      });
+    },
+    [startGeneration],
+  );
+
+  const branch = useCallback(
+    (messageId: string) => {
+      const current = stateRef.current;
+      if (!current.activeId) return;
+      const messages = current.conversations[current.activeId] ?? [];
+      const index = messages.findIndex((m) => m.id === messageId);
+      if (index < 0) return;
+      const id = crypto.randomUUID();
+      setState((s) => ({
+        ...s,
+        activeId: id,
+        threads: [
+          {
+            id,
+            title: `Branch · ${s.threads.find((t) => t.id === s.activeId)?.title ?? 'Conversation'}`,
+            group: 'Today',
+            modelId: s.modelId,
+            updatedAt: new Date().toISOString(),
+          },
+          ...s.threads,
+        ],
+        conversations: {
+          ...s.conversations,
+          [id]: messages
+            .slice(0, index + 1)
+            .map((m) => ({ ...m, status: m.status === 'streaming' ? 'stopped' : m.status })),
+        },
+      }));
+    },
+    [setState],
+  );
 
   const newThread = useCallback(() => {
     setState((s) => {
@@ -800,11 +1061,14 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         conversations: { ...s.conversations, [id]: [] },
       };
     });
-  }, []);
+  }, [setState]);
 
-  const updateSettings = useCallback((patch: Partial<WorkspaceSettings>) => {
-    setState((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
-  }, []);
+  const updateSettings = useCallback(
+    (patch: Partial<WorkspaceSettings>) => {
+      setState((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
+    },
+    [setState],
+  );
 
   const clearDemoThreads = useCallback(() => {
     stop();
@@ -817,9 +1081,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     }
     setState((s) => stripDemoThreads(s));
     setTelemetry(null);
-  }, [stop]);
+  }, [setState, stop]);
 
-  const reset = () => {
+  const reset = useCallback(() => {
     stop();
     const currentProvider = safeReadProviderState();
     if (currentProvider.cleanMode) {
@@ -834,7 +1098,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     setState(initialState());
     setStorageError(false);
     setTelemetry(null);
-  };
+    setLastError(null);
+  }, [setState, stop]);
 
   return {
     state,
@@ -843,6 +1108,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     storageError,
     streaming,
     telemetry,
+    lastError,
     activeProvider,
     cleanMode,
     isLiveMode,

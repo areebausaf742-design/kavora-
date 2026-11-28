@@ -1,0 +1,289 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
+import { streamProvider } from '@/lib/ai/provider-client';
+import { createRateLimiter } from '@/lib/ai/rate-limit';
+import {
+  clearLiveIntelligenceCache,
+  fetchLiveIntelligence,
+} from '@/server/tools/live-intelligence';
+
+function createSseStream(chunks: string[], delayMs = 0) {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      for (const chunk of chunks) {
+        if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+}
+
+describe('Network & runtime reliability hardening', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    clearLiveIntelligenceCache();
+    localStorage.clear();
+  });
+
+  it('surfaces 429 rate limits via onError without fabricating a fake reply and respects Retry-After', async () => {
+    const errors: WorkspaceError[] = [];
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: 'Too many requests' }), {
+        status: 429,
+        headers: {
+          'Content-Type': 'application/json',
+          'Retry-After': '12',
+        },
+      }),
+    );
+
+    const { result } = renderHook(() =>
+      useWorkspace({
+        transport: 'sse',
+        onError: (err) => errors.push(err),
+      }),
+    );
+
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    act(() => {
+      result.current.newThread();
+    });
+
+    await act(async () => {
+      const sent = result.current.send('Check live status', false);
+      expect(sent).toBe(true);
+    });
+    await waitFor(() => expect(result.current.streaming).toBe(false));
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.status).toBe(429);
+    expect(errors[0]?.retryAfterSec).toBe(12);
+    expect(result.current.lastError?.status).toBe(429);
+    const activeId = result.current.state.activeId!;
+    const activeMessages = result.current.state.conversations[activeId] ?? [];
+    // Must not contain any fabricated fallback assistant message.
+    expect(activeMessages).toHaveLength(1);
+    expect(activeMessages[0]?.role).toBe('user');
+    expect(activeMessages[0]?.content).toBe('Check live status');
+  });
+
+  it('prevents duplicate submissions while streaming and prevents stale or deleted-thread overwrites', async () => {
+    let resolveFirstFetch: ((value: Response) => void) | undefined;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFirstFetch = resolve;
+        }),
+    );
+
+    const { result } = renderHook(() => useWorkspace({ transport: 'sse' }));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    act(() => {
+      const firstSent = result.current.send('First prompt', false);
+      expect(firstSent).toBe(true);
+    });
+
+    const originalThreadId = result.current.state.activeId!;
+    expect(originalThreadId).toBeTruthy();
+
+    // Duplicate send while busy must be blocked immediately.
+    act(() => {
+      const duplicateSent = result.current.send('Duplicate prompt', false);
+      expect(duplicateSent).toBe(false);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Deleting the active thread aborts & invalidates the in-flight response.
+    act(() => {
+      result.current.stop();
+      result.current.setState((s) => {
+        const rest = { ...s.conversations };
+        delete rest[originalThreadId];
+        const threads = s.threads.filter((t) => t.id !== originalThreadId);
+        return {
+          ...s,
+          threads,
+          conversations: rest,
+          activeId: threads[0]?.id ?? null,
+        };
+      });
+    });
+    expect(result.current.streaming).toBe(false);
+
+    // Even if a late SSE response resolves afterwards, deleted thread must stay deleted.
+    await act(async () => {
+      resolveFirstFetch?.(
+        new Response(createSseStream(['data: {"type":"delta","content":"late chunk"}\n\n']), {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    expect(result.current.state.threads.some((t) => t.id === originalThreadId)).toBe(false);
+    expect(result.current.state.conversations[originalThreadId]).toBeUndefined();
+  });
+
+  it('preserves partial streamed progress when cancelled mid-stream', async () => {
+    const encoder = new TextEncoder();
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamController = controller;
+            controller.enqueue(
+              encoder.encode('data: {"type":"delta","content":"Partial verified answer"}\n\n'),
+            );
+          },
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        },
+      ),
+    );
+
+    const { result } = renderHook(() => useWorkspace({ transport: 'sse' }));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    act(() => {
+      expect(result.current.send('Stream then stop', false)).toBe(true);
+    });
+
+    await waitFor(() => {
+      const id = result.current.state.activeId;
+      const msgs = id ? result.current.state.conversations[id] : undefined;
+      expect(msgs?.at(-1)?.content).toContain('Partial verified answer');
+    });
+
+    act(() => {
+      result.current.stop();
+      try {
+        streamController?.close();
+      } catch {
+        /* already closed */
+      }
+    });
+
+    expect(result.current.streaming).toBe(false);
+    const activeId = result.current.state.activeId!;
+    const assistant = result.current.state.conversations[activeId]?.at(-1);
+    expect(assistant?.role).toBe('assistant');
+    expect(assistant?.content).toContain('Partial verified answer');
+    expect(assistant?.status).toBe('stopped');
+  });
+
+  it('aborts upstream retries cleanly when signal aborts during backoff and skips huge Retry-After', async () => {
+    const hugeRetryFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: 'slow down' }), {
+        status: 429,
+        headers: { 'Retry-After': '60' },
+      }),
+    );
+
+    await expect(async () => {
+      for await (const chunk of streamProvider(
+        { provider: 'openai', model: 'gpt-4o-mini', apiKey: 'sk-test' },
+        [{ role: 'user', content: 'hi' }],
+      )) {
+        void chunk;
+      }
+    }).rejects.toThrow(/429/);
+    // Must not retry or wait 60s when Retry-After exceeds MAX_RETRY_AFTER_MS.
+    expect(hugeRetryFetch).toHaveBeenCalledTimes(1);
+
+    hugeRetryFetch.mockRestore();
+
+    const controller = new AbortController();
+    const retryableFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      setTimeout(() => controller.abort(new DOMException('Cancelled', 'AbortError')), 10);
+      return new Response('transient', {
+        status: 503,
+        headers: { 'Retry-After': '2' },
+      });
+    });
+
+    await expect(async () => {
+      for await (const chunk of streamProvider(
+        { provider: 'openai', model: 'gpt-4o-mini', apiKey: 'sk-test' },
+        [{ role: 'user', content: 'hi' }],
+        controller.signal,
+      )) {
+        void chunk;
+      }
+    }).rejects.toThrow();
+    // Aborting during backoff must prevent the second upstream call.
+    expect(retryableFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds rate-limiter client map growth via maxClients eviction', () => {
+    let now = 1000;
+    const limiter = createRateLimiter({ limit: 5, windowMs: 60_000, maxClients: 2, now: () => now });
+
+    expect(limiter.check('client-a').allowed).toBe(true);
+    now += 10;
+    expect(limiter.check('client-b').allowed).toBe(true);
+    now += 10;
+    expect(limiter.check('client-c').allowed).toBe(true);
+
+    // Exhaust client-c (5 calls total)
+    for (let i = 0; i < 4; i++) limiter.check('client-c');
+    expect(limiter.check('client-c').allowed).toBe(false);
+
+    // client-a was evicted as oldest so its quota resets cleanly.
+    const aResult = limiter.check('client-a');
+    expect(aResult.allowed).toBe(true);
+    expect(aResult.remaining).toBe(4);
+  });
+
+  it('caches successful live-public-api intelligence responses within TTL and skips caching failures', async () => {
+    const okFetch = vi.fn<typeof fetch>(async () =>
+      new Response(
+        JSON.stringify({
+          title: 'Raft',
+          description: 'Consensus algorithm',
+          extract: 'Raft is a consensus algorithm designed as an alternative to Paxos.',
+          content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Raft_(algorithm)' } },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const first = await fetchLiveIntelligence('What is Raft consensus', {
+      fetchImpl: okFetch,
+      useCache: true,
+    });
+    const second = await fetchLiveIntelligence('Explain Raft consensus', {
+      fetchImpl: okFetch,
+      useCache: true,
+    });
+
+    expect(first.mode).toBe('live-public-api');
+    expect(second.mode).toBe('live-public-api');
+    expect(okFetch).toHaveBeenCalledTimes(1);
+
+    clearLiveIntelligenceCache();
+
+    const failFetch = vi.fn<typeof fetch>(async () => new Response('down', { status: 503 }));
+    const fallback = await fetchLiveIntelligence('What is Raft consensus', {
+      fetchImpl: failFetch,
+      useCache: true,
+    });
+    expect(fallback.mode).toBe('offline-fallback');
+
+    await fetchLiveIntelligence('What is Raft consensus', {
+      fetchImpl: okFetch,
+      useCache: true,
+    });
+    expect(okFetch).toHaveBeenCalledTimes(2);
+  });
+});

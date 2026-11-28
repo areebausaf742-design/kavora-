@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTheme } from 'next-themes';
 import { toast } from 'sonner';
 import { Button, Dialog, Input } from '@/components/ui';
@@ -13,7 +13,7 @@ import {
   toWorkspaceModelId,
   type ExportFormat,
 } from '@/lib/session-io';
-import { useWorkspace } from '@/hooks/use-workspace';
+import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { MessageList } from '@/components/chat/MessageList';
@@ -27,17 +27,30 @@ import { OfflineBanner } from './OfflineBanner';
 import { SettingsDialog } from './SettingsDialog';
 import { ShortcutsDialog } from './ShortcutsDialog';
 
+const EMPTY_MESSAGES: Message[] = [];
+
 export function WorkspaceShell() {
   const [artifact, setArtifact] = useState<Artifact | null>(null);
-  const engine = useWorkspace({ onArtifact: setArtifact });
-  const { state, setState, streaming, send, stop, revise, branch, storageError, updateSettings } =
-    engine;
+  const handleWorkspaceError = useCallback((error: WorkspaceError) => {
+    toast.error(error.message);
+  }, []);
+  const engine = useWorkspace({ onArtifact: setArtifact, onError: handleWorkspaceError });
+  const {
+    state,
+    setState,
+    streaming,
+    send,
+    stop,
+    revise,
+    branch,
+    newThread: createThread,
+    reset: resetWorkspace,
+    storageError,
+    updateSettings,
+  } = engine;
   const { threads, activeId, modelId, settings } = state;
-  const messages: Message[] = state.conversations[activeId ?? ''] ?? [];
-  const setThreads = (update: Thread[] | ((threads: Thread[]) => Thread[])) =>
-    setState((s) => ({ ...s, threads: typeof update === 'function' ? update(s.threads) : update }));
-  const setActiveId = (id: string | null) => setState((s) => ({ ...s, activeId: id }));
-  const setModelId = (id: string) => setState((s) => ({ ...s, modelId: id }));
+  const messages: Message[] = state.conversations[activeId ?? ''] ?? EMPTY_MESSAGES;
+
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -50,6 +63,18 @@ export function WorkspaceShell() {
   const [trackedDefault, setTrackedDefault] = useState(settings.defaultExtendedThinking);
   const importInput = useRef<HTMLInputElement>(null);
 
+  const extendedRef = useRef(extended);
+  const stateRef = useRef(state);
+  const artifactRef = useRef(artifact);
+  const messagesRef = useRef(messages);
+
+  useEffect(() => {
+    extendedRef.current = extended;
+    stateRef.current = state;
+    artifactRef.current = artifact;
+    messagesRef.current = messages;
+  });
+
   // Re-align the composer's extended-thinking default when the setting changes.
   if (settings.defaultExtendedThinking !== trackedDefault) {
     setTrackedDefault(settings.defaultExtendedThinking);
@@ -60,23 +85,24 @@ export function WorkspaceShell() {
     if (window.innerWidth < 768) setDrawer((v) => !v);
     else setCollapsed((v) => !v);
   }, []);
-  const createThread = engine.newThread;
+
   const newThread = useCallback(() => {
     createThread();
     setDrawer(false);
     setArtifact(null);
   }, [createThread]);
+
   const { setTheme } = useTheme();
 
-  const toggleWorkbench = () => {
-    if (artifact) {
+  const toggleWorkbench = useCallback(() => {
+    if (artifactRef.current) {
       setArtifact(null);
       return;
     }
-    const latest = [...messages].reverse().find((message) => message.artifact);
+    const latest = [...messagesRef.current].reverse().find((message) => message.artifact);
     if (latest?.artifact) setArtifact(latest.artifact);
     else toast('No artifact in this thread yet.');
-  };
+  }, []);
 
   useShortcuts({
     'command-palette': () => setPalette((v) => !v),
@@ -89,17 +115,23 @@ export function WorkspaceShell() {
     'stop-generation': stop,
   });
 
-  const select = (id: string) => {
-    setArtifact(null);
-    setActiveId(id);
-    setModelId(threads.find((t) => t.id === id)?.modelId ?? 'kavora');
-    setDrawer(false);
-  };
+  const select = useCallback(
+    (id: string) => {
+      setArtifact(null);
+      setState((s) => ({
+        ...s,
+        activeId: id,
+        modelId: s.threads.find((t) => t.id === id)?.modelId ?? 'kavora',
+      }));
+      setDrawer(false);
+    },
+    [setState],
+  );
 
-  const exportSession = (thread: Thread, format: ExportFormat) => {
+  const exportSession = useCallback((thread: Thread, format: ExportFormat) => {
     try {
       const built = buildSessionExport(
-        { thread, messages: state.conversations[thread.id] ?? [] },
+        { thread, messages: stateRef.current.conversations[thread.id] ?? [] },
         format,
       );
       downloadTextFile(built.filename, built.content, built.mimeType);
@@ -107,21 +139,26 @@ export function WorkspaceShell() {
     } catch {
       toast.error('Could not export this thread.');
     }
-  };
+  }, []);
 
-  const exportActiveThread = (format: ExportFormat) => {
-    const thread = threads.find((t) => t.id === activeId);
-    if (!thread) {
-      toast.error('Open a thread to export.');
-      return;
-    }
-    exportSession(thread, format);
-  };
+  const exportActiveThread = useCallback(
+    (format: ExportFormat) => {
+      const current = stateRef.current;
+      const thread = current.threads.find((t) => t.id === current.activeId);
+      if (!thread) {
+        toast.error('Open a thread to export.');
+        return;
+      }
+      exportSession(thread, format);
+    },
+    [exportSession],
+  );
 
-  const exportAllSessions = () => {
+  const exportAllSessions = useCallback(() => {
     try {
-      const sessions = threads.map((thread) =>
-        createExportedSession({ thread, messages: state.conversations[thread.id] ?? [] }),
+      const current = stateRef.current;
+      const sessions = current.threads.map((thread) =>
+        createExportedSession({ thread, messages: current.conversations[thread.id] ?? [] }),
       );
       downloadTextFile(
         'kavora-workspace.json',
@@ -132,64 +169,134 @@ export function WorkspaceShell() {
     } catch {
       toast.error('Could not export the workspace.');
     }
-  };
+  }, []);
 
-  const importSessions = async (file: File) => {
-    try {
-      const raw = await readTextFile(file);
-      const sessions = parseImportedSessions(raw);
-      if (!sessions) {
-        toast.error('That file is not a valid Kavora session export.');
-        return;
-      }
-      setState((s) => {
-        let nextThreads = [...s.threads];
-        const conversations = { ...s.conversations };
-        for (const session of sessions) {
-          if (nextThreads.length >= 100) break;
-          let id = session.thread.id;
-          if (nextThreads.some((t) => t.id === id) || conversations[id]) {
-            id = crypto.randomUUID();
-          }
-          nextThreads = [
-            {
-              id,
-              title: session.thread.title || 'Imported conversation',
-              group: 'Today',
-              updatedAt: session.thread.updatedAt,
-              modelId: toWorkspaceModelId(session.thread.modelId),
-            },
-            ...nextThreads,
-          ];
-          conversations[id] = session.messages.map((m): Message => ({
-            id: m.id,
-            role: m.role,
-            content: m.content,
-            ...(m.thoughts && m.thoughts.length > 0 ? { thoughts: m.thoughts } : {}),
-            ...(m.artifact
-              ? {
-                  artifact: {
-                    id: m.artifact.id,
-                    title: m.artifact.title,
-                    language: m.artifact.language,
-                    code: m.artifact.code,
-                  },
-                }
-              : {}),
-            ...(m.status ? { status: m.status } : {}),
-          }));
+  const importSessions = useCallback(
+    async (file: File) => {
+      try {
+        const raw = await readTextFile(file);
+        const sessions = parseImportedSessions(raw);
+        if (!sessions) {
+          toast.error('That file is not a valid Kavora session export.');
+          return;
         }
-        return { ...s, threads: nextThreads, conversations };
-      });
-      toast.success(
-        sessions.length === 1 ? 'Session imported' : `${sessions.length} sessions imported`,
-      );
-    } catch {
-      toast.error('Could not read that file.');
-    }
-  };
+        setState((s) => {
+          let nextThreads = [...s.threads];
+          const conversations = { ...s.conversations };
+          for (const session of sessions) {
+            if (nextThreads.length >= 100) break;
+            let id = session.thread.id;
+            if (nextThreads.some((t) => t.id === id) || conversations[id]) {
+              id = crypto.randomUUID();
+            }
+            nextThreads = [
+              {
+                id,
+                title: session.thread.title || 'Imported conversation',
+                group: 'Today',
+                updatedAt: session.thread.updatedAt,
+                modelId: toWorkspaceModelId(session.thread.modelId),
+              },
+              ...nextThreads,
+            ];
+            conversations[id] = session.messages.map((m): Message => ({
+              id: m.id,
+              role: m.role,
+              content: m.content,
+              ...(m.thoughts && m.thoughts.length > 0 ? { thoughts: m.thoughts } : {}),
+              ...(m.artifact
+                ? {
+                    artifact: {
+                      id: m.artifact.id,
+                      title: m.artifact.title,
+                      language: m.artifact.language,
+                      code: m.artifact.code,
+                    },
+                  }
+                : {}),
+              ...(m.status ? { status: m.status } : {}),
+            }));
+          }
+          return { ...s, threads: nextThreads, conversations };
+        });
+        toast.success(
+          sessions.length === 1 ? 'Session imported' : `${sessions.length} sessions imported`,
+        );
+      } catch {
+        toast.error('Could not read that file.');
+      }
+    },
+    [setState],
+  );
 
-  const openImportPicker = () => importInput.current?.click();
+  const openImportPicker = useCallback(() => importInput.current?.click(), []);
+  const openSearchPalette = useCallback(() => {
+    setDrawer(false);
+    setPalette(true);
+  }, []);
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  const pinThread = useCallback(
+    (id: string) =>
+      setState((s) => ({
+        ...s,
+        threads: s.threads.map((t) =>
+          t.id === id ? { ...t, group: t.group === 'Pinned' ? 'Today' : 'Pinned' } : t,
+        ),
+      })),
+    [setState],
+  );
+  const renameThread = useCallback((thread: Thread) => {
+    setEditing(thread);
+    setTitle(thread.title);
+  }, []);
+  const removeThread = useCallback(
+    (id: string) => {
+      stop();
+      setArtifact(null);
+      setState((s) => {
+        const conversations = { ...s.conversations };
+        delete conversations[id];
+        return {
+          ...s,
+          threads: s.threads.filter((t) => t.id !== id),
+          conversations,
+          activeId: s.activeId === id ? null : s.activeId,
+        };
+      });
+      toast.success('Thread deleted');
+    },
+    [setState, stop],
+  );
+  const resetThreads = useCallback(() => {
+    resetWorkspace();
+    setArtifact(null);
+    toast.success('Demo threads reset');
+  }, [resetWorkspace]);
+
+  const selectModel = useCallback(
+    (id: string) => {
+      setState((s) => ({
+        ...s,
+        modelId: id,
+        threads: s.threads.map((t) => (t.id === s.activeId ? { ...t, modelId: id } : t)),
+      }));
+    },
+    [setState],
+  );
+
+  const handleRevise = useCallback(
+    (id: string, text?: string) => revise(id, text, extendedRef.current),
+    [revise],
+  );
+
+  const handleBranch = useCallback(
+    (id: string) => {
+      branch(id);
+      setArtifact(null);
+    },
+    [branch],
+  );
 
   const sidebar = (
     <Sidebar
@@ -197,51 +304,19 @@ export function WorkspaceShell() {
       activeId={activeId}
       toggle={toggle}
       newThread={newThread}
-      search={() => {
-        setDrawer(false);
-        setPalette(true);
-      }}
+      search={openSearchPalette}
       select={select}
-      pin={(id) =>
-        setThreads((ts) =>
-          ts.map((t) =>
-            t.id === id ? { ...t, group: t.group === 'Pinned' ? 'Today' : 'Pinned' } : t,
-          ),
-        )
-      }
-      rename={(thread) => {
-        setEditing(thread);
-        setTitle(thread.title);
-      }}
-      remove={(id) => {
-        stop();
-        setArtifact(null);
-        setState((s) => {
-          const conversations = { ...s.conversations };
-          delete conversations[id];
-          return { ...s, threads: s.threads.filter((t) => t.id !== id), conversations };
-        });
-        if (activeId === id) setActiveId(null);
-        toast.success('Thread deleted');
-      }}
-      reset={() => {
-        engine.reset();
-        setArtifact(null);
-        toast.success('Demo threads reset');
-      }}
+      pin={pinThread}
+      rename={renameThread}
+      remove={removeThread}
+      reset={resetThreads}
       setTheme={setTheme}
       exportThread={exportSession}
-      openSettings={() => setSettingsOpen(true)}
-      openShortcuts={() => setShortcutsOpen(true)}
+      openSettings={openSettings}
+      openShortcuts={openShortcuts}
     />
   );
-  const selectModel = (id: string) => {
-    setState((s) => ({
-      ...s,
-      modelId: id,
-      threads: s.threads.map((t) => (t.id === s.activeId ? { ...t, modelId: id } : t)),
-    }));
-  };
+
   const composer = (
     <ComposerDock
       key={activeId}
@@ -254,6 +329,7 @@ export function WorkspaceShell() {
       onWebSearchChange={setWebSearch}
     />
   );
+
   return (
     <div className="workspace">
       <aside
@@ -293,11 +369,8 @@ export function WorkspaceShell() {
                 messages={messages}
                 busy={streaming}
                 onOpen={setArtifact}
-                onRevise={(id, text) => revise(id, text, extended)}
-                onBranch={(id) => {
-                  branch(id);
-                  setArtifact(null);
-                }}
+                onRevise={handleRevise}
+                onBranch={handleBranch}
               />
               <PromptMinimap messages={messages} />
               <div className="dock-anchor">{composer}</div>
@@ -323,8 +396,8 @@ export function WorkspaceShell() {
           onExportMarkdown={() => exportActiveThread('markdown')}
           onExportJson={() => exportActiveThread('json')}
           onImportSession={openImportPicker}
-          openSettings={() => setSettingsOpen(true)}
-          openShortcuts={() => setShortcutsOpen(true)}
+          openSettings={openSettings}
+          openShortcuts={openShortcuts}
         />
       )}
       <SettingsDialog
@@ -335,7 +408,7 @@ export function WorkspaceShell() {
         onExportAll={exportAllSessions}
         onImport={importSessions}
         onReset={() => {
-          engine.reset();
+          resetWorkspace();
           setArtifact(null);
           setSettingsOpen(false);
           toast.success('Workspace reset');
@@ -366,13 +439,14 @@ export function WorkspaceShell() {
           onSubmit={(e) => {
             e.preventDefault();
             if (!title.trim()) return;
-            setThreads((ts) =>
-              ts.map((t) =>
+            setState((s) => ({
+              ...s,
+              threads: s.threads.map((t) =>
                 t.id === editing?.id
                   ? { ...t, title: title.trim(), updatedAt: new Date().toISOString() }
                   : t,
               ),
-            );
+            }));
             setEditing(null);
           }}
         >

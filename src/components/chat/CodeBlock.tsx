@@ -1,6 +1,6 @@
 'use client';
 import { Check, Copy, PanelRightOpen } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui';
 import type { Artifact } from '@/types/workspace';
@@ -17,7 +17,7 @@ export async function copyText(text: string) {
 
 const COPIED_FEEDBACK_MS = 1600;
 
-export function CodeBlock({
+export const CodeBlock = memo(function CodeBlock({
   artifact,
   onOpen,
 }: {
@@ -82,4 +82,4 @@ export function CodeBlock({
       </pre>
     </figure>
   );
-}
+});
