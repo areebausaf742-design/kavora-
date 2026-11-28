@@ -1,0 +1,233 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const projectRoot = process.cwd();
+const globalsCssPath = join(projectRoot, 'src/app/globals.css');
+const globalsCss = readFileSync(globalsCssPath, 'utf8');
+
+function stripCommentsAndStrings(css: string): string {
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/'(?:\\.|[^'\\])*'/g, "''")
+    .replace(/"(?:\\.|[^"\\])*"/g, '""');
+}
+
+function parseHexLuminance(hex: string): number {
+  const normalized = hex.replace('#', '');
+  const channels = normalized.match(/.{2}/g)?.map((part) => Number.parseInt(part, 16) / 255) ?? [];
+  const linear = channels.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * (linear[0] ?? 0) + 0.7152 * (linear[1] ?? 0) + 0.0722 * (linear[2] ?? 0);
+}
+
+function contrastRatio(hexA: string, hexB: string): number {
+  const lumA = parseHexLuminance(hexA);
+  const lumB = parseHexLuminance(hexB);
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities', () => {
+  it('is syntactically balanced with zero unclosed braces, parens, brackets, or merge markers', () => {
+    expect(globalsCss).not.toMatch(/^(?:<{7}|={7}|>{7})/m);
+
+    const sanitized = stripCommentsAndStrings(globalsCss);
+    let braceDepth = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+
+    for (const char of sanitized) {
+      if (char === '{') braceDepth += 1;
+      else if (char === '}') braceDepth -= 1;
+      else if (char === '(') parenDepth += 1;
+      else if (char === ')') parenDepth -= 1;
+      else if (char === '[') bracketDepth += 1;
+      else if (char === ']') bracketDepth -= 1;
+
+      expect(braceDepth).toBeGreaterThanOrEqual(0);
+      expect(parenDepth).toBeGreaterThanOrEqual(0);
+      expect(bracketDepth).toBeGreaterThanOrEqual(0);
+    }
+
+    expect(braceDepth).toBe(0);
+    expect(parenDepth).toBe(0);
+    expect(bracketDepth).toBe(0);
+  });
+
+  it('preserves 100% of existing imports, @theme inline tokens, @layer base, and control-target rules', () => {
+    const requiredImports = [
+      "@import './../styles/tokens.css';",
+      "@import 'tailwindcss';",
+      "@import 'tw-animate-css';",
+      "@import 'shadcn/tailwind.css';",
+      "@import '../styles/workspace.css';",
+    ];
+    for (const imp of requiredImports) {
+      expect(globalsCss).toContain(imp);
+    }
+
+    expect(globalsCss).toContain('@custom-variant dark (&:is(.dark *));');
+    expect(globalsCss).toContain('@theme inline {');
+    expect(globalsCss).toContain('@layer base {');
+
+    const existingThemeTokens = [
+      '--font-sans',
+      '--font-heading',
+      '--spacing',
+      '--font-mono',
+      '--animate-pulse',
+      '--animate-spin',
+      '--color-background',
+      '--color-foreground',
+      '--color-surface',
+      '--color-elevated',
+      '--color-success',
+      '--color-warning',
+      '--color-danger',
+      '--color-card',
+      '--color-card-foreground',
+      '--color-popover',
+      '--color-popover-foreground',
+      '--color-primary',
+      '--color-primary-hover',
+      '--color-primary-foreground',
+      '--color-secondary',
+      '--color-secondary-foreground',
+      '--color-muted',
+      '--color-muted-foreground',
+      '--color-accent',
+      '--color-accent-foreground',
+      '--color-destructive',
+      '--color-border',
+      '--color-input',
+      '--color-ring',
+      '--text-xs',
+      '--text-sm',
+      '--text-base',
+      '--text-lg',
+      '--text-xl',
+      '--text-2xl',
+      '--text-3xl',
+      '--text-4xl',
+      '--tracking-tight',
+      '--spacing-1',
+      '--spacing-4',
+      '--spacing-8',
+      '--spacing-12',
+      '--spacing-16',
+      '--spacing-20',
+      '--spacing-24',
+    ];
+
+    for (const token of existingThemeTokens) {
+      expect(globalsCss).toMatch(new RegExp(`${token}:\\s*[^;]*var\\(`));
+    }
+
+    expect(globalsCss).toMatch(
+      /@media\s*\(max-width:\s*40rem\)[\s\S]*?min-width:\s*var\(--control-target\);[\s\S]*?min-height:\s*var\(--control-target\);/,
+    );
+  });
+
+  it('defines vibrant multi-color chatbar mode tokens with WCAG AA contrast in both dark and light themes', () => {
+    const accentTokens = [
+      'accent-visual-amber',
+      'accent-search-emerald',
+      'accent-reason-violet',
+      'accent-fast-cyan',
+      'accent-verify-rose',
+    ] as const;
+
+    const rootSectionMatch = globalsCss.match(/:root\s*\{([\s\S]*?)\n\}/);
+    const lightSectionMatch = globalsCss.match(/\.light\s*\{([\s\S]*?)\n\}/);
+
+    expect(rootSectionMatch).toBeTruthy();
+    expect(lightSectionMatch).toBeTruthy();
+
+    const rootBlock = rootSectionMatch?.[1] ?? '';
+    const lightBlock = lightSectionMatch?.[1] ?? '';
+
+    for (const token of accentTokens) {
+      const darkMatch = rootBlock.match(new RegExp(`--${token}:\\s*(#[0-9a-f]{6});`, 'i'));
+      const lightMatch = lightBlock.match(new RegExp(`--${token}:\\s*(#[0-9a-f]{6});`, 'i'));
+
+      expect(darkMatch, `Missing --${token} in :root`).toBeTruthy();
+      expect(lightMatch, `Missing --${token} in .light`).toBeTruthy();
+
+      expect(contrastRatio(darkMatch![1]!, '#0a0a0a')).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(lightMatch![1]!, '#faf9f5')).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('defines .kavora-chatbar-glow and all five .kavora-pill-* classes with glass gradients, hover/active glows, and 60FPS GPU transforms', () => {
+    const requiredChatbarClasses = [
+      '.kavora-chatbar-glow',
+      '.kavora-pill-amber',
+      '.kavora-pill-emerald',
+      '.kavora-pill-violet',
+      '.kavora-pill-cyan',
+      '.kavora-pill-rose',
+    ];
+
+    for (const cls of requiredChatbarClasses) {
+      expect(globalsCss).toContain(cls);
+    }
+
+    // Subtle glass gradients + ambient radial glow
+    expect(globalsCss).toMatch(/\.kavora-chatbar-glow[\s\S]*?linear-gradient\(/);
+    expect(globalsCss).toMatch(/\.kavora-chatbar-glow::before[\s\S]*?radial-gradient\(/);
+
+    // Pill hover, active press, and aria-pressed / data-active glow states
+    expect(globalsCss).toMatch(/\.kavora-pill-amber:hover:not\(:disabled\)/);
+    expect(globalsCss).toMatch(/\.kavora-pill-amber:active:not\(:disabled\)/);
+    expect(globalsCss).toMatch(/aria-pressed=['"]true['"]/);
+    expect(globalsCss).toMatch(/translate3d\(/);
+    expect(globalsCss).toMatch(/scale3d\(/);
+
+    // Honors prefers-reduced-motion
+    expect(globalsCss).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.kavora-chatbar-glow[\s\S]*?animation:\s*none\s*!important/,
+    );
+  });
+
+  it('supports dynamic viewport height (100dvh / --kavora-vvh), safe-area insets, keyboard-open state, and .no-scrollbar', () => {
+    expect(globalsCss).toContain('--kavora-vvh: 100dvh;');
+    expect(globalsCss).toContain('height: var(--kavora-vvh, 100dvh);');
+    expect(globalsCss).toMatch(
+      /\.min-h-dvh-safe\s*\{[\s\S]*?min-height:\s*var\(--kavora-vvh,\s*100dvh\);/,
+    );
+
+    // Safe-area bottom padding
+    expect(globalsCss).toContain('padding-bottom: max(0.5rem, env(safe-area-inset-bottom));');
+
+    // Keyboard-open HTML attribute selector
+    expect(globalsCss).toMatch(/html\[data-keyboard-open=['"]true['"]\]/);
+
+    // .no-scrollbar hides scrollbars while preserving smooth iOS momentum scrolling
+    expect(globalsCss).toMatch(
+      /\.no-scrollbar\s*\{[\s\S]*?scrollbar-width:\s*none;[\s\S]*?-webkit-overflow-scrolling:\s*touch;/,
+    );
+    expect(globalsCss).toMatch(/\.no-scrollbar::-webkit-scrollbar\s*\{[\s\S]*?display:\s*none;/);
+  });
+
+  it('enforces @media (max-width: 768px) mobile iOS auto-zoom prevention and markdown media/table overflow guards', () => {
+    const mobileMediaIndex = globalsCss.indexOf('@media (max-width: 768px)');
+    expect(mobileMediaIndex).toBeGreaterThan(-1);
+
+    const mobileSection = globalsCss.slice(mobileMediaIndex);
+
+    // iOS Safari auto-zoom prevention (>= 16px on small screens)
+    expect(mobileSection).toContain('font-size: max(16px, 1rem);');
+    expect(mobileSection).toContain('textarea');
+    expect(mobileSection).toContain('input');
+
+    // Safe-area & dynamic viewport inside mobile media block
+    expect(mobileSection).toContain('height: var(--kavora-vvh, 100dvh);');
+    expect(mobileSection).toContain('padding-bottom: max(0.5rem, env(safe-area-inset-bottom));');
+
+    // Markdown images and tables never overflow mobile viewports
+    expect(mobileSection).toMatch(/\.editorial-prose img[\s\S]*?max-width:\s*100%;/);
+    expect(mobileSection).toMatch(/\.editorial-prose table[\s\S]*?max-width:\s*100%;/);
+    expect(mobileSection).toContain('.kavora-table-wrap');
+  });
+});
