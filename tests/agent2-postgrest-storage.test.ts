@@ -8,6 +8,7 @@ import {
   getDatabaseForRequest,
   resetDatabase,
 } from '@/server/db/repository';
+import { resetDbRateLimiters } from '@/server/db/request-owner';
 
 const SUPABASE_URL = 'https://storage.test.supabase.co';
 const TEST_SERVICE_KEY = 'test-only-service-key';
@@ -122,12 +123,14 @@ beforeEach(() => {
   vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', TEST_SERVICE_KEY);
   vi.stubEnv('KAVORA_OWNER_SECRET', 'agent2-postgrest-owner-test-secret');
   resetDatabase();
+  resetDbRateLimiters();
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   resetDatabase();
+  resetDbRateLimiters();
 });
 
 describe('durable thread repository adapter', () => {

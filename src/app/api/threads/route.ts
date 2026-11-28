@@ -26,15 +26,19 @@ function queryParams(request: Request): URLSearchParams {
  * `?cursor=` returned as `nextCursor` by the previous page.
  */
 export async function GET(request: Request): Promise<Response> {
-  return withRequestOwner(request, async (ownerId) => {
-    const parsed = parseThreadQuery(queryParams(request));
-    if (!parsed.ok) {
-      return validationResponse('Invalid thread query parameters.', parsed.issues);
-    }
-    const database = await getDatabaseForRequest(ownerId);
-    const page = database.listThreads(ownerId, parsed.value);
-    return Response.json({ ...page, query: parsed.value }, { headers: NO_STORE_HEADERS });
-  });
+  return withRequestOwner(
+    request,
+    async (ownerId) => {
+      const parsed = parseThreadQuery(queryParams(request));
+      if (!parsed.ok) {
+        return validationResponse('Invalid thread query parameters.', parsed.issues);
+      }
+      const database = await getDatabaseForRequest(ownerId);
+      const page = database.listThreads(ownerId, parsed.value);
+      return Response.json({ ...page, query: parsed.value }, { headers: NO_STORE_HEADERS });
+    },
+    { operation: 'read' },
+  );
 }
 
 /**
@@ -45,29 +49,33 @@ export async function GET(request: Request): Promise<Response> {
  * 400 with per-field validation details.
  */
 export async function POST(request: Request): Promise<Response> {
-  return withRequestOwner(request, async (ownerId) => {
-    const body = await readLimitedRequestJson(request, MAX_THREAD_REQUEST_BYTES);
-    if (!body.ok) {
-      if ('tooLarge' in body && body.tooLarge) {
-        return requestTooLargeResponse(MAX_THREAD_REQUEST_BYTES);
+  return withRequestOwner(
+    request,
+    async (ownerId) => {
+      const body = await readLimitedRequestJson(request, MAX_THREAD_REQUEST_BYTES);
+      if (!body.ok) {
+        if ('tooLarge' in body && body.tooLarge) {
+          return requestTooLargeResponse(MAX_THREAD_REQUEST_BYTES);
+        }
+        return validationResponse('Request body must contain valid JSON.', body.issues);
       }
-      return validationResponse('Request body must contain valid JSON.', body.issues);
-    }
-    const parsed = parseCreateThreadInput(body.value);
-    if (!parsed.ok) {
-      return validationResponse('Invalid thread payload.', parsed.issues);
-    }
+      const parsed = parseCreateThreadInput(body.value);
+      if (!parsed.ok) {
+        return validationResponse('Invalid thread payload.', parsed.issues);
+      }
 
-    const database = await getDatabaseForRequest(ownerId);
-    const result = database.createThread(ownerId, parsed.value);
-    await persistDatabase(database, ownerId);
-    return Response.json(
-      {
-        thread: result.thread,
-        messages: result.messages,
-        artifacts: result.artifacts,
-      },
-      { status: 201, headers: NO_STORE_HEADERS },
-    );
-  });
+      const database = await getDatabaseForRequest(ownerId);
+      const result = database.createThread(ownerId, parsed.value);
+      await persistDatabase(database, ownerId);
+      return Response.json(
+        {
+          thread: result.thread,
+          messages: result.messages,
+          artifacts: result.artifacts,
+        },
+        { status: 201, headers: NO_STORE_HEADERS },
+      );
+    },
+    { operation: 'write' },
+  );
 }

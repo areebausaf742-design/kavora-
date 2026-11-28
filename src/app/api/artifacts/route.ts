@@ -23,16 +23,20 @@ export const dynamic = 'force-dynamic';
  * `?limit=` and the opaque `?cursor=` returned as `nextCursor`.
  */
 export async function GET(request: Request): Promise<Response> {
-  return withRequestOwner(request, async (ownerId) => {
-    const params = new URL(request.url).searchParams;
-    const parsed = parseArtifactQuery(params);
-    if (!parsed.ok) {
-      return validationResponse('Invalid artifact query parameters.', parsed.issues);
-    }
-    const database = await getDatabaseForRequest(ownerId);
-    const page = database.listArtifacts(ownerId, parsed.value);
-    return Response.json({ ...page, query: parsed.value }, { headers: NO_STORE_HEADERS });
-  });
+  return withRequestOwner(
+    request,
+    async (ownerId) => {
+      const params = new URL(request.url).searchParams;
+      const parsed = parseArtifactQuery(params);
+      if (!parsed.ok) {
+        return validationResponse('Invalid artifact query parameters.', parsed.issues);
+      }
+      const database = await getDatabaseForRequest(ownerId);
+      const page = database.listArtifacts(ownerId, parsed.value);
+      return Response.json({ ...page, query: parsed.value }, { headers: NO_STORE_HEADERS });
+    },
+    { operation: 'read' },
+  );
 }
 
 /**
@@ -43,21 +47,25 @@ export async function GET(request: Request): Promise<Response> {
  * return 201; revisions return 200. Unknown or foreign ids return 404.
  */
 export async function POST(request: Request): Promise<Response> {
-  return withRequestOwner(request, async (ownerId) => {
-    const body = await readLimitedRequestJson(request, MAX_ARTIFACT_REQUEST_BYTES);
-    if (!body.ok) {
-      if ('tooLarge' in body && body.tooLarge) {
-        return requestTooLargeResponse(MAX_ARTIFACT_REQUEST_BYTES);
+  return withRequestOwner(
+    request,
+    async (ownerId) => {
+      const body = await readLimitedRequestJson(request, MAX_ARTIFACT_REQUEST_BYTES);
+      if (!body.ok) {
+        if ('tooLarge' in body && body.tooLarge) {
+          return requestTooLargeResponse(MAX_ARTIFACT_REQUEST_BYTES);
+        }
+        return validationResponse('Request body must contain valid JSON.', body.issues);
       }
-      return validationResponse('Request body must contain valid JSON.', body.issues);
-    }
-    const parsed = parseCreateArtifactInput(body.value);
-    if (!parsed.ok) return validationResponse('Invalid artifact payload.', parsed.issues);
+      const parsed = parseCreateArtifactInput(body.value);
+      if (!parsed.ok) return validationResponse('Invalid artifact payload.', parsed.issues);
 
-    const database = await getDatabaseForRequest(ownerId);
-    const result = database.createArtifact(ownerId, parsed.value);
-    await persistDatabase(database, ownerId);
-    const status = result.revisionOf === null ? 201 : 200;
-    return Response.json(result, { status, headers: NO_STORE_HEADERS });
-  });
+      const database = await getDatabaseForRequest(ownerId);
+      const result = database.createArtifact(ownerId, parsed.value);
+      await persistDatabase(database, ownerId);
+      const status = result.revisionOf === null ? 201 : 200;
+      return Response.json(result, { status, headers: NO_STORE_HEADERS });
+    },
+    { operation: 'write' },
+  );
 }
