@@ -41,3 +41,32 @@ encrypted storage: do not attach secrets or sensitive information to the demo.
 read-only code artifacts, responsive workbench, and composer. All visual constants live
 in `src/styles/tokens.css` and `src/styles/workspace.css`. The `/design` route demonstrates
 the same monochrome-first palette and retains semantic colors for statuses.
+
+## Web Search
+
+The composer's **Web Search** toggle (`ComposerDock`) sends `webSearch: true` with the
+chat request. The server then runs one grounded turn in `src/lib/ai/engine.ts`
+(`runWebSearchTurn`):
+
+1. Validate the query (the user's own text, without attached-file context) and check the
+   model is available. No search runs when no model can write the answer.
+2. Call the provider adapter (`src/server/search/brave.ts`, Brave Web Search API) with an
+   8-second timeout. The key is read from `BRAVE_SEARCH_API_KEY` on the server only.
+3. Normalize hits (`src/server/search/web-search.ts`): drop unsafe or malformed URLs and
+   empty titles, strip markup, rank by provider position and query-term overlap, collapse
+   equivalent URLs, and keep at most `MAX_WEB_SOURCES` (5).
+4. Emit `search` stream events (`searching`, `synthesizing` with sources, `complete`, or
+   `error` with a typed code) and stream the model answer, grounded in the snippets in a
+   delimited, escaped, untrusted block.
+
+Search turns never fall back to an ungrounded answer: any failure ends in an error state
+with a retry action. Searches have their own per-client budget, separate from chat.
+Snippets are the only evidence used; pages are not fetched, and the UI says so.
+
+Sources are stored on the assistant message (`search.sources`) and restored from
+`kavora.workspace.v1`; restored in-flight searches become retryable `interrupted` errors.
+Edits and retries keep the Web Search mode the turn was sent with.
+
+Authentication: Kavora has no user-login layer. Web search uses the same access rules as
+`/api/chat` (anonymous, rate-limited per client key).
+

@@ -153,6 +153,26 @@ export function validateChatRequest(
     }
   }
 
+  let webSearch = false;
+  if (payload.webSearch !== undefined) {
+    if (typeof payload.webSearch !== 'boolean') {
+      errors.push({
+        path: 'webSearch',
+        code: 'invalid_type',
+        message: 'Web search must be a boolean.',
+      });
+    } else {
+      webSearch = payload.webSearch;
+    }
+  }
+  if (webSearch && !messages.some((message) => message.role === 'user' && message.content.trim())) {
+    errors.push({
+      path: 'messages',
+      code: 'invalid_query',
+      message: 'Web search requires a user message to search for.',
+    });
+  }
+
   const instruction = payload.systemInstructions;
   if (
     instruction !== undefined &&
@@ -204,6 +224,7 @@ export function validateChatRequest(
       messages,
       modelId,
       extendedThinking,
+      webSearch,
       systemInstructions: typeof instruction === 'string' ? instruction.trim() : undefined,
       providerConfig: isProvider(provider)
         ? {

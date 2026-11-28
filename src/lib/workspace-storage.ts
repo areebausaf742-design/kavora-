@@ -6,6 +6,8 @@ import type {
   WorkspaceSnapshot,
 } from '@/types/workspace';
 import { initialConversations, initialThreads } from '@/lib/mock-threads';
+import { sanitizeSearchState } from '@/lib/web-search-client';
+import { WEB_SEARCH_ERROR_MESSAGES, type SearchState } from '@/types/web-search';
 export const STORAGE_KEY = 'kavora.workspace.v1';
 
 /** Upper bound for custom system instructions kept in local storage. */
@@ -182,8 +184,27 @@ function isMessage(value: unknown): value is Message {
     text(m.content) &&
     ['user', 'assistant'].includes(m.role) &&
     (!m.artifact || isArtifact(m.artifact)) &&
-    (!m.thoughts || (Array.isArray(m.thoughts) && m.thoughts.every(text)))
+    (!m.thoughts || (Array.isArray(m.thoughts) && m.thoughts.every(text))) &&
+    (m.webSearch === undefined || typeof m.webSearch === 'boolean') &&
+    (m.search === undefined || sanitizeSearchState(m.search) !== undefined)
   );
+}
+
+/**
+ * A search that was still running when the workspace was saved cannot resume.
+ * Restore it as a retryable interruption instead of an endless spinner.
+ */
+function restoreSearch(search: SearchState | undefined): SearchState | undefined {
+  const sanitized = sanitizeSearchState(search);
+  if (!sanitized) return undefined;
+  if (sanitized.status === 'searching' || sanitized.status === 'synthesizing') {
+    return {
+      status: 'error',
+      ...(sanitized.sources ? { sources: sanitized.sources } : {}),
+      error: { code: 'interrupted', message: WEB_SEARCH_ERROR_MESSAGES.interrupted },
+    };
+  }
+  return sanitized;
 }
 export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
   try {
@@ -219,10 +240,14 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
       const messages = value.conversations[thread.id] ?? [];
       if (!Array.isArray(messages) || messages.length > 500 || !messages.every(isMessage))
         return null;
-      conversations[thread.id] = messages.map((m) => ({
-        ...m,
-        status: m.status === 'streaming' ? 'stopped' : m.status,
-      }));
+      conversations[thread.id] = messages.map((m) => {
+        const restored: Message = {
+          ...m,
+          status: m.status === 'streaming' ? 'stopped' : m.status,
+        };
+        if (m.search !== undefined) restored.search = restoreSearch(m.search);
+        return restored;
+      });
     }
     return { ...value, settings, conversations };
   } catch {

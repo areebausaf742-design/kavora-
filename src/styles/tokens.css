@@ -196,3 +196,21 @@
   --pill-radius: 999px;
   --chat-motion: 220ms;
 }
+
+/* Composer and web-search geometry (16px root; desktop targets from the Kavora spec) */
+:root {
+  --composer-padding-x: 0.75rem;
+  --composer-padding-y: 0.75rem;
+  --composer-input-min: 2.5rem;
+  --composer-toolbar-gap: 0.25rem;
+  --composer-toolbar-height: 2.25rem;
+  --composer-control-gap: 0.5rem;
+  --search-control-height: 2rem;
+  --search-control-padding-x: 0.75rem;
+  --search-icon-size: 1rem;
+  --source-card-border: 1px;
+  --message-line-height: 1.7rem;
+  --duration-focus: 120ms;
+  --duration-search-status: 160ms;
+  --duration-search-panel: 180ms;
+}

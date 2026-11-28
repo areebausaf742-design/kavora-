@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Paperclip, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Paperclip, Search, Sparkles, Square, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, Input, Tooltip } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
@@ -13,6 +13,8 @@ const DYNAMIC_PROMPTS = [
   'Draft a high-converting product launch strategy...',
 ] as const;
 
+const WEB_SEARCH_HINT_ID = 'composer-web-search-hint';
+
 export function ComposerDock({
   streaming,
   onSend,
@@ -20,13 +22,17 @@ export function ComposerDock({
   initialDraft = '',
   extended,
   onExtendedChange,
+  webSearch = false,
+  onWebSearchChange,
 }: {
   streaming: boolean;
-  onSend: (text: string, extended: boolean) => boolean;
+  onSend: (text: string, extended: boolean, webSearch: boolean) => boolean;
   onStop: () => void;
   initialDraft?: string;
   extended: boolean;
   onExtendedChange: (extended: boolean) => void;
+  webSearch?: boolean;
+  onWebSearchChange?: (webSearch: boolean) => void;
 }) {
   const [draft, setDraft] = useState(initialDraft);
   const [context, setContext] = useState<{ name: string; text: string } | null>(null);
@@ -60,7 +66,7 @@ export function ComposerDock({
       toast.error('Shorten the message or remove some context before sending.');
       return;
     }
-    if (text && onSend(text, extended)) {
+    if (text && onSend(text, extended, webSearch)) {
       setDraft('');
       setContext(null);
       textarea.current?.focus();
@@ -142,6 +148,29 @@ export function ComposerDock({
               <Sparkles />
               <span>Extended Thinking</span>
             </Button>
+            {onWebSearchChange && (
+              <>
+                <Tooltip label="Search the web for current information before answering">
+                  <Button
+                    className="composer-pill web-search-toggle"
+                    aria-label="Web Search"
+                    aria-pressed={webSearch}
+                    aria-describedby={WEB_SEARCH_HINT_ID}
+                    disabled={streaming}
+                    onClick={() => onWebSearchChange(!webSearch)}
+                  >
+                    <Search className="web-search-icon" aria-hidden="true" />
+                    <span className="web-search-label">Web Search</span>
+                    <span className="web-search-state" aria-hidden="true" />
+                  </Button>
+                </Tooltip>
+                <span id={WEB_SEARCH_HINT_ID} className="sr-only">
+                  {webSearch
+                    ? 'Web search is on. Your next message will retrieve current web sources and cite them.'
+                    : 'Web search is off. Turn it on to retrieve current web sources for your next message.'}
+                </span>
+              </>
+            )}
             <Tooltip label="Attach a text file · stays on this device">
               <Button
                 className="icon"

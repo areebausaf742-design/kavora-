@@ -9,11 +9,14 @@ import {
   Pencil,
   RotateCcw,
   PanelRightOpen,
+  Search,
 } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
+import { isRetryableSearchError, searchErrorMessage } from '@/lib/web-search-client';
 import type { Artifact, Message } from '@/types/workspace';
 import { CodeBlock, copyText } from './CodeBlock';
+import { linkCitations, SearchErrorNotice, SearchStatusLine, SourceList } from './WebSearch';
 
 const COPY_FEEDBACK_MS = 1600;
 
@@ -43,6 +46,10 @@ const markdownComponents: Components = {
     const { node, ...rest } = props;
     void node;
     const href = typeof rest.href === 'string' ? rest.href : '';
+    if (href.startsWith('#source-')) {
+      // In-page citation pointing at a source card; no new tab.
+      return <a {...rest} className="citation-ref" />;
+    }
     const external = /^https?:\/\//i.test(href);
     return external ? <a {...rest} target="_blank" rel="noopener noreferrer" /> : <a {...rest} />;
   },
@@ -87,6 +94,12 @@ export function MessageTurn({
         id={`turn-${message.id}`}
         aria-label="Your message"
       >
+        {message.webSearch && (
+          <p className="user-search-note">
+            <Search aria-hidden="true" />
+            <span>Web search</span>
+          </p>
+        )}
         {editing ? (
           <form
             className="edit-message"
@@ -138,9 +151,14 @@ export function MessageTurn({
     );
   const streaming = message.status === 'streaming';
   const thinking = streaming && message.content.trim().length === 0;
-  const markdown = message.artifact
+  const search = message.search;
+  const sources = search?.sources ?? [];
+  const activeSearch =
+    search?.status === 'searching' || search?.status === 'synthesizing' ? search.status : null;
+  const stripped = message.artifact
     ? stripArtifactFence(message.content, message.artifact)
     : message.content;
+  const markdown = linkCitations(stripped, message.id, sources.length);
   return (
     <article
       className="message-turn assistant-turn"
@@ -149,7 +167,8 @@ export function MessageTurn({
       data-status={message.status}
     >
       <span className="demo-label sr-only">Kavora AI</span>
-      {streaming && (
+      {activeSearch && <SearchStatusLine status={activeSearch} sourceCount={sources.length} />}
+      {streaming && !activeSearch && (
         <div
           className="kavora-thinking-wrap"
           data-active={thinking ? 'true' : 'false'}
@@ -181,7 +200,20 @@ export function MessageTurn({
       <div className={streaming ? 'editorial-prose is-streaming' : 'editorial-prose'}>
         <Markdown components={markdownComponents}>{markdown}</Markdown>
       </div>
+      {search?.status === 'error' && search.error && (
+        <SearchErrorNotice
+          error={{
+            code: search.error.code,
+            message: searchErrorMessage(search.error.code, search.error.message),
+          }}
+          busy={busy}
+          onRetry={
+            isRetryableSearchError(search.error.code) ? () => onRevise(message.id) : undefined
+          }
+        />
+      )}
       {message.artifact && <CodeBlock artifact={message.artifact} onOpen={onOpen} />}
+      {sources.length > 0 && <SourceList messageId={message.id} sources={sources} />}
       {message.status === 'stopped' && (
         <p className="response-status">Response stopped. Regenerate to try again.</p>
       )}
