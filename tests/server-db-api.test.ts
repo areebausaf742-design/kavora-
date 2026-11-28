@@ -13,6 +13,7 @@ import {
   summarizeLineDiff,
   tokenizeText,
 } from '@/server/db/repository';
+import { resetDbRateLimiters } from '@/server/db/request-owner';
 import { GET as listThreads, POST as createThread } from '@/app/api/threads/route';
 import {
   DELETE as deleteThread,
@@ -137,10 +138,12 @@ async function seedThreads() {
 beforeEach(() => {
   // A fresh memory-only repository per test: no /tmp writes, no cross-test rows.
   resetDatabase();
+  resetDbRateLimiters();
 });
 
 afterEach(() => {
   resetDatabase();
+  resetDbRateLimiters();
 });
 
 /* -------------------------------------------------------------------------- */

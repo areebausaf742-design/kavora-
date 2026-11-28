@@ -7,6 +7,7 @@ import {
 } from '@/app/api/threads/[id]/route';
 import { GET as listThreads, POST as createThread } from '@/app/api/threads/route';
 import { getDatabase, resetDatabase } from '@/server/db/repository';
+import { resetDbRateLimiters } from '@/server/db/request-owner';
 
 const BASE = 'http://localhost:3000';
 
@@ -61,11 +62,13 @@ beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', '');
   vi.stubEnv('KAVORA_OWNER_SECRET', 'agent2-owner-test-secret');
   resetDatabase();
+  resetDbRateLimiters();
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
   resetDatabase();
+  resetDbRateLimiters();
 });
 
 describe('thread and artifact owner isolation', () => {
