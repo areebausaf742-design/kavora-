@@ -29,6 +29,7 @@ import {
   saveMemories,
   syncVaultToServerRag,
   searchServerHybridRag,
+  isServerSyncEnabled,
   type HybridSearchResult,
   togglePinned,
   type MemoryCategory,
@@ -55,6 +56,7 @@ export function MemoryVault() {
 
   useEffect(() => {
     saveMemories(memories);
+    if (!isServerSyncEnabled()) return;
     syncQueue.current = syncQueue.current.catch(() => {}).then(() => syncVaultToServerRag(memories));
     void syncQueue.current.catch(() => {});
   }, [memories]);
@@ -62,6 +64,11 @@ export function MemoryVault() {
   useEffect(() => {
     if (!hybridMode || !searchQuery.trim()) return;
     let active = true;
+    if (!isServerSyncEnabled()) {
+      const local = filterMemories(memories, { query: searchQuery }).slice(0, 100).map((entry) => ({ chunkId: entry.id, title: entry.title, text: entry.content, fusedScore: 0, vectorScore: 0, bm25Score: 0, source: "local" as const }));
+      void Promise.resolve().then(() => { if (active) setHybridResults(local); });
+      return () => { active = false; };
+    }
     void syncQueue.current.catch(() => {}).then(() => searchServerHybridRag(searchQuery, 100)).then((results) => {
       if (active) setHybridResults(results);
     });
