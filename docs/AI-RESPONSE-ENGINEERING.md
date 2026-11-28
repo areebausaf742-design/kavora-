@@ -80,7 +80,7 @@ Before and after results for `tests/ai-response-eval.test.ts` (same file, same m
 
 | Scenario                                                      | Before                     | After                          |
 | ------------------------------------------------------------- | -------------------------- | ------------------------------ |
-| E1 long conversation: estimated outbound tokens (window 128k) | 224,484 (exceeds window)   | 108,131                        |
+| E1 long conversation: estimated outbound tokens (window 128k) | 224,484 (exceeds window)   | 108,135                        |
 | E1 turns sent / turns in input                                | 82 / 81 (all)              | 40 / 81, with digest           |
 | E1 latest user turn preserved verbatim                        | yes                        | yes                            |
 | E1 early constraint still visible                             | yes (whole history sent)   | yes (digest)                   |
