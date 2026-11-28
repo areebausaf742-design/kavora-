@@ -10,7 +10,14 @@ type ThreadLink = {
   messages: string[];
   messageIds?: string[];
 };
-type ArtifactLink = { remoteId: string; fingerprint: string; revision: number };
+type ArtifactLink = {
+  remoteId: string;
+  fingerprint: string;
+  revision: number;
+  /** Local parent IDs let thread deletion preserve its detached library artifacts. */
+  threadId?: string;
+  messageId?: string;
+};
 type Links = {
   threads: Record<string, ThreadLink>;
   artifacts: Record<string, ArtifactLink>;
@@ -79,6 +86,43 @@ export function createWorkspaceApiSync() {
       /* offline/private storage */
     }
   };
+  const markRemovedArtifacts = (snapshot: WorkspaceSnapshot) => {
+    const present = new Set(
+      snapshot.threads.flatMap((thread) =>
+        (snapshot.conversations[thread.id] ?? []).flatMap((message) =>
+          message.artifact ? [message.artifact.id] : [],
+        ),
+      ),
+    );
+    for (const [id, link] of Object.entries(links.artifacts)) {
+      // A deleted conversation detaches its artifact, but does not delete the
+      // artifact library row. Only an artifact removed from a surviving thread
+      // is treated as an explicit workspace deletion.
+      if (!link.threadId || !snapshot.threads.some((thread) => thread.id === link.threadId))
+        continue;
+      if (!present.has(id) && !links.deletedArtifacts.includes(id)) links.deletedArtifacts.push(id);
+    }
+    save();
+  };
+  const flushArtifactDeletions = async () => {
+    for (const id of [...links.deletedArtifacts]) {
+      const link = links.artifacts[id];
+      if (!link) continue;
+      const response = await fetch(`/api/artifacts/${encodeURIComponent(link.remoteId)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      // A previous successful delete may have lost its response. 404 is the
+      // idempotent completion of that pending local tombstone.
+      if (!response.ok && response.status !== 404) {
+        throw new Error(`Workspace artifact deletion unavailable: ${response.status}`);
+      }
+      delete links.artifacts[id];
+      if (!links.deletedArtifacts.includes(link.remoteId))
+        links.deletedArtifacts.push(link.remoteId);
+      save();
+    }
+  };
   const pages = async <T>(url: string): Promise<T[]> => {
     const items: T[] = [];
     let cursor: string | null = null;
@@ -93,6 +137,9 @@ export function createWorkspaceApiSync() {
   };
 
   async function hydrate(readCurrent: () => WorkspaceSnapshot): Promise<WorkspaceSnapshot> {
+    // Record local deletions before fetching; a remote artifact must not
+    // reappear even when the delete request is still pending offline.
+    markRemovedArtifacts(readCurrent());
     // Fetch both lists before changing state: a 503 must leave the local cache untouched.
     const [threads, artifacts] = await Promise.all([
       pages<RemoteThread>('/api/threads'),
@@ -185,6 +232,8 @@ export function createWorkspaceApiSync() {
             remoteId: a?.id ?? m.artifact.id,
             fingerprint: artifactFingerprint(m.artifact),
             revision: a?.revision ?? 1,
+            threadId: id,
+            messageId: m.id,
           };
         }
       changed = true;
@@ -211,6 +260,10 @@ export function createWorkspaceApiSync() {
   }
 
   async function sync(snapshot: WorkspaceSnapshot): Promise<void> {
+    markRemovedArtifacts(snapshot);
+    // Flush tombstones first, before any thread mutation can detach references.
+    // If 503/429/offline, links and tombstones remain for the next sync.
+    await flushArtifactDeletions();
     const present = new Set(snapshot.threads.map((t) => t.id));
     for (const [id, link] of Object.entries(links.threads)) {
       if (present.has(id)) continue;
@@ -307,16 +360,12 @@ export function createWorkspaceApiSync() {
         m.artifact ? [{ artifact: m.artifact, threadId: t.id, index }] : [],
       ),
     );
-    const seen = new Set(embedded.map(({ artifact }) => artifact.id));
-    for (const [id] of Object.entries(links.artifacts)) {
-      if (!seen.has(id) && !links.deletedArtifacts.includes(id)) links.deletedArtifacts.push(id);
-    }
-    // There is no artifact DELETE endpoint. Tombstones prevent a deleted local
-    // artifact from being resurrected on hydration; the library row remains.
     for (const { artifact: a, threadId, index } of embedded) {
       const hash = artifactFingerprint(a);
       const link = links.artifacts[a.id];
       if (link?.fingerprint === hash) {
+        link.threadId = threadId;
+        link.messageId = snapshot.conversations[threadId]?.[index]?.id;
         links.deletedArtifacts = links.deletedArtifacts.filter((id) => id !== a.id);
         continue;
       }
@@ -334,6 +383,8 @@ export function createWorkspaceApiSync() {
         remoteId: result.artifact.id,
         revision: result.artifact.revision,
         fingerprint: hash,
+        threadId,
+        messageId: snapshot.conversations[threadId]?.[index]?.id,
       };
       links.deletedArtifacts = links.deletedArtifacts.filter((id) => id !== a.id);
       save();

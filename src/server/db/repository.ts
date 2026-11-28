@@ -105,6 +105,7 @@ export const AUDIT_ACTIONS = [
   'message.append',
   'artifact.create',
   'artifact.revise',
+  'artifact.delete',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -234,6 +235,13 @@ export interface DeleteThreadResult {
   threadId: string;
   messagesDeleted: number;
   artifactsDetached: number;
+}
+
+export interface DeleteArtifactResult {
+  deleted: true;
+  artifactId: string;
+  revisionsDeleted: number;
+  messagesDetached: number;
 }
 
 export interface LineDiff {
@@ -2141,6 +2149,49 @@ export class ServerDatabase {
     const ownerId = resolveOwnerId(maybeArtifactId === undefined ? undefined : ownerOrArtifactId);
     const artifactId = maybeArtifactId ?? ownerOrArtifactId;
     return this.requireArtifact(artifactId, ownerId);
+  }
+
+  /** Delete the complete lineage so an older revision cannot reappear as latest. */
+  deleteArtifact(artifactId: string): DeleteArtifactResult;
+  deleteArtifact(ownerId: string, artifactId: string): DeleteArtifactResult;
+  deleteArtifact(ownerOrArtifactId: string, maybeArtifactId?: string): DeleteArtifactResult {
+    const ownerId = resolveOwnerId(maybeArtifactId === undefined ? undefined : ownerOrArtifactId);
+    const artifactId = maybeArtifactId ?? ownerOrArtifactId;
+    return this.transaction((draft) => {
+      const target = this.requireArtifact(artifactId, ownerId);
+      const lineage = Object.values(this.state.artifacts).filter(
+        (artifact) => artifact.ownerId === ownerId && artifact.lineageId === target.lineageId,
+      );
+      const deletedIds = new Set(lineage.map((artifact) => artifact.id));
+      let messagesDetached = 0;
+      for (const message of Object.values(this.state.messages)) {
+        if (
+          message.ownerId === ownerId &&
+          message.artifactId !== null &&
+          deletedIds.has(message.artifactId)
+        ) {
+          message.artifactId = null;
+          messagesDetached += 1;
+        }
+      }
+      for (const artifact of lineage) delete this.state.artifacts[artifact.id];
+      draft.changed = true;
+      this.appendAudit(
+        'artifact.delete',
+        'artifact',
+        artifactId,
+        target.threadId,
+        { revisionsDeleted: lineage.length, messagesDetached },
+        target.revision,
+      );
+      this.recordOperation('artifact.delete', artifactId, target.threadId);
+      return {
+        deleted: true as const,
+        artifactId,
+        revisionsDeleted: lineage.length,
+        messagesDetached,
+      };
+    });
   }
 
   /** All revisions in a lineage ordered oldest to newest. */

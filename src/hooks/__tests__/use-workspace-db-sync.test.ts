@@ -237,6 +237,96 @@ describe('owner-scoped workspace sync', () => {
     );
   });
 
+  it('deletes a removed artifact remotely and retries an offline tombstone without rehydrating it', async () => {
+    let remoteArtifactExists = true;
+    let unavailable = true;
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.startsWith('/api/threads?'))
+        return reply({
+          items: [{ ...thread('remote-thread'), version: 1, modelId: 'kavora-pro' }],
+          nextCursor: null,
+        });
+      if (path.startsWith('/api/artifacts?'))
+        return reply({
+          items: remoteArtifactExists
+            ? [
+                {
+                  id: 'remote-artifact',
+                  title: 'spec.ts',
+                  language: 'typescript',
+                  code: 'export {}',
+                  threadId: 'remote-thread',
+                  messageId: 'remote-message',
+                  revision: 1,
+                },
+              ]
+            : [],
+          nextCursor: null,
+        });
+      if (path === '/api/threads/remote-thread')
+        return reply({
+          thread: { ...thread('remote-thread'), version: 1, modelId: 'kavora-pro' },
+          messages: [
+            {
+              id: 'remote-message',
+              role: 'assistant',
+              content: 'Specification',
+              thoughts: [],
+              status: 'complete',
+              sequence: 1,
+              artifactId: remoteArtifactExists ? 'remote-artifact' : null,
+            },
+          ],
+          artifacts: [],
+        });
+      if (path === '/api/artifacts/remote-artifact' && init?.method === 'DELETE') {
+        if (unavailable) return reply({ error: { code: 'PERSISTENCE_UNAVAILABLE' } }, 503);
+        remoteArtifactExists = false;
+        return reply({ deleted: true, artifactId: 'remote-artifact' });
+      }
+      throw new Error(`Unexpected fetch ${path}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const first = renderHook(() => useWorkspace({ sync: true }));
+    await waitFor(() =>
+      expect(first.result.current.state.conversations['remote-thread']?.[0].artifact?.id).toBe(
+        'remote-artifact',
+      ),
+    );
+    act(() =>
+      first.result.current.setState((s) => ({
+        ...s,
+        conversations: {
+          ...s.conversations,
+          'remote-thread': [{ ...s.conversations['remote-thread'][0], artifact: undefined }],
+        },
+      })),
+    );
+    await waitFor(() =>
+      expect(
+        fetcher.mock.calls.some(
+          ([path, init]) => path === '/api/artifacts/remote-artifact' && init?.method === 'DELETE',
+        ),
+      ).toBe(true),
+    );
+    first.unmount();
+
+    // The remote list is stale while offline; the persisted tombstone wins.
+    const second = renderHook(() => useWorkspace({ sync: true }));
+    await waitFor(() => expect(second.result.current.ready).toBe(true));
+    await waitFor(() =>
+      expect(
+        fetcher.mock.calls.filter(([path]) => path === '/api/artifacts/remote-artifact').length,
+      ).toBeGreaterThan(1),
+    );
+    expect(second.result.current.state.conversations['remote-thread'][0].artifact).toBeUndefined();
+    unavailable = false;
+    act(() => window.dispatchEvent(new Event('online')));
+    await waitFor(() => expect(remoteArtifactExists).toBe(false));
+    expect(second.result.current.state.conversations['remote-thread'][0].artifact).toBeUndefined();
+  });
+
   it('keeps local data on 503 and network failure without an unhandled rejection', async () => {
     localStorage.setItem(
       STORAGE_KEY,
