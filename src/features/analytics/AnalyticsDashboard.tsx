@@ -3,11 +3,11 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  Aperture,
   ArrowDownToLine,
-  AudioLines,
+  ArrowLeft,
   Boxes,
   BrainCircuit,
+  ChevronDown,
   Cpu,
   FlaskConical,
   Layers3,
@@ -46,9 +46,10 @@ const RANGES = { '24h': '24h', '7d': '7d', '30d': '30d', live: 'Live Workspace' 
   TimeRange,
   string
 >;
-const SHELL = 'mx-auto w-full max-w-[var(--page-max-width)] px-4 sm:px-6 lg:px-8';
-const PANEL = 'min-w-0 rounded-[var(--radius-lg)] border border-border bg-surface';
-const EYEBROW = 'font-mono text-xs uppercase tracking-[var(--tracking-wide)] text-muted-foreground';
+const SHELL = 'mx-auto w-full max-w-[var(--page-max-width)] px-6';
+const PANEL = 'min-w-0 border-t border-border/60';
+const SECTION = 'min-w-0';
+const EYEBROW = 'text-xs text-muted-foreground';
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const percent = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 3 });
 const date = new Intl.DateTimeFormat('en-GB', { month: 'short', day: '2-digit', timeZone: 'UTC' });
@@ -118,17 +119,17 @@ function MetricCard({
   note: string;
 }) {
   return (
-    <article aria-label={title} className={`${PANEL} flex flex-col p-5`}>
-      <div className="flex items-center justify-between">
+    <article aria-label={title} className="flex min-w-0 flex-col border-t border-border/60 pt-4">
+      <div className="flex items-center gap-2">
+        <Icon aria-hidden="true" className="size-3.5 text-muted-foreground" />
         <span className={EYEBROW}>{code}</span>
-        <Icon aria-hidden="true" className="text-muted-foreground" />
       </div>
-      <p className="mt-5 flex flex-wrap items-baseline gap-2 font-mono text-3xl font-medium tracking-tight tabular-nums">
+      <p className="mt-3 flex flex-wrap items-baseline gap-1.5 font-mono text-2xl font-medium tracking-tight tabular-nums">
         {value}
-        {unit && <span className="text-sm font-normal text-muted-foreground">{unit}</span>}
+        {unit && <span className="text-xs font-normal text-muted-foreground">{unit}</span>}
       </p>
-      <h2 className="mt-2 text-sm font-semibold">{title}</h2>
-      <p className="mt-1 text-xs tabular-nums text-muted-foreground">{note}</p>
+      <h2 className="mt-1 text-sm font-medium">{title}</h2>
+      <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">{note}</p>
     </article>
   );
 }
@@ -137,17 +138,17 @@ function Metrics({ totals: t }: { totals: TelemetryReport['totals'] }) {
   return (
     <section
       aria-label="Key performance indicators"
-      className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+      className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4"
     >
       <MetricCard
-        code="01 / Context"
+        code="Context"
         icon={Boxes}
         title="Total Context Tokens"
         value={number.format(t.totalTokens)}
         note={`${formatCompactTokens(t.promptTokens)} prompt · ${formatCompactTokens(t.completionTokens)} completion`}
       />
       <MetricCard
-        code="02 / Timing"
+        code="Timing"
         icon={Timer}
         title="Median First-Token Latency"
         value={t.medianFirstTokenMs === null ? '—' : number.format(t.medianFirstTokenMs)}
@@ -159,7 +160,7 @@ function Metrics({ totals: t }: { totals: TelemetryReport['totals'] }) {
         }
       />
       <MetricCard
-        code="03 / Reasoning"
+        code="Reasoning"
         icon={BrainCircuit}
         title="Reasoning Depth Index"
         value={t.reasoningDepthIndex?.toFixed(2) ?? '—'}
@@ -171,7 +172,7 @@ function Metrics({ totals: t }: { totals: TelemetryReport['totals'] }) {
         }
       />
       <MetricCard
-        code="04 / Sessions"
+        code="Sessions"
         icon={MessagesSquare}
         title="Active Threads & Artifacts"
         value={
@@ -194,14 +195,13 @@ function TokenSignal({ report }: { report: TelemetryReport }) {
     end = series[series.length - 1].end;
   const axis = end - start <= 86_400_000 ? clock : date;
   return (
-    <section aria-labelledby="signal-title" className={`${PANEL} flex flex-col p-5`}>
-      <div className="flex items-center justify-between gap-2">
+    <section aria-labelledby="signal-title" className={`${PANEL} flex flex-col pt-6`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="signal-title" className="text-base font-semibold tracking-tight">
+          Context signal
+        </h2>
         <span className={EYEBROW}>Token distribution</span>
-        <AudioLines aria-hidden="true" className="text-muted-foreground" />
       </div>
-      <h2 id="signal-title" className="mt-1 text-xl font-semibold tracking-tight">
-        Context signal
-      </h2>
       <figure className="my-5">
         <figcaption className="mb-4 flex flex-wrap gap-4 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-2">
@@ -225,7 +225,7 @@ function TokenSignal({ report }: { report: TelemetryReport }) {
           <div className="relative h-24 flex-1">
             <div aria-hidden="true" className="absolute inset-0 flex flex-col justify-between">
               {[0, 1, 2, 3].map((line) => (
-                <span key={line} className="border-t border-dashed border-border" />
+                <span key={line} className="border-t border-dashed border-border/60" />
               ))}
             </div>
             <ol
@@ -265,7 +265,7 @@ function TokenSignal({ report }: { report: TelemetryReport }) {
           <span>{axis.format(end)}</span>
         </div>
       </figure>
-      <div className="mt-auto flex items-baseline justify-between gap-3 border-t border-border pt-3 text-sm">
+      <div className="mt-auto flex items-baseline justify-between gap-3 border-t border-border/60 pt-3 text-sm">
         <span className="text-muted-foreground">Context window efficiency</span>
         <strong className="font-mono font-medium tabular-nums">
           {percent.format(totals.contextEfficiencyPct)}%
@@ -302,21 +302,21 @@ function Reading({
 
 function ModelMatrix({ report }: { report: TelemetryReport }) {
   return (
-    <section aria-labelledby="matrix-title" className={`${PANEL} flex flex-col`}>
-      <div className="p-5 pb-3">
-        <p className={EYEBROW}>Performance comparison</p>
-        <h2 id="matrix-title" className="mt-1 text-xl font-semibold tracking-tight">
+    <section aria-labelledby="matrix-title" className={`${PANEL} flex flex-col pt-6`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-4">
+        <h2 id="matrix-title" className="text-base font-semibold tracking-tight">
           Model Efficiency Matrix
         </h2>
+        <span className={EYEBROW}>Performance comparison</span>
       </div>
       <div
-        className="overflow-x-auto px-5"
+        className="overflow-x-auto"
         role="region"
         aria-label="Scrollable model metrics"
         tabIndex={0}
       >
         <table aria-labelledby="matrix-title" className="w-full text-right text-sm tabular-nums">
-          <thead className="border-b border-border text-xs text-muted-foreground">
+          <thead className="border-b border-border/60 text-xs text-muted-foreground">
             <tr>
               <th scope="col" className="py-2 text-left font-medium">
                 Model
@@ -340,7 +340,7 @@ function ModelMatrix({ report }: { report: TelemetryReport }) {
                 <tr key={m.modelId}>
                   <th scope="row" className="py-3 text-left font-medium">
                     <div className="flex items-center gap-3">
-                      <span className="hidden size-8 shrink-0 place-items-center rounded-[var(--radius-sm)] border border-border bg-elevated sm:grid">
+                      <span className="hidden shrink-0 text-muted-foreground sm:grid">
                         <Icon aria-hidden="true" />
                       </span>
                       <span className="whitespace-nowrap">
@@ -370,7 +370,7 @@ function ModelMatrix({ report }: { report: TelemetryReport }) {
           </tbody>
         </table>
       </div>
-      <p className="mx-5 mt-auto border-t border-border py-3 text-xs text-muted-foreground">
+      <p className="mt-auto border-t border-border/60 py-3 text-xs text-muted-foreground">
         {report.source === 'benchmark'
           ? 'Synthetic trials. Accuracy is the share of graded replies that passed.'
           : 'Dashes mark unrecorded timing or grades. Ref. values are synthetic, not workspace measurements.'}
@@ -401,13 +401,13 @@ function SessionLedger({ report }: { report: TelemetryReport }) {
   }, [query, sort, report.threads]);
   const visible = expanded ? rows : rows.slice(0, PREVIEW_ROWS);
   return (
-    <section aria-labelledby="ledger-title" className={PANEL}>
-      <div className="flex flex-wrap items-end justify-between gap-4 p-5">
+    <section aria-labelledby="ledger-title" className={`${PANEL} pt-6`}>
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-4">
         <div>
-          <p className={EYEBROW}>Session ledger</p>
-          <h2 id="ledger-title" className="mt-1 text-xl font-semibold tracking-tight">
+          <h2 id="ledger-title" className="text-base font-semibold tracking-tight">
             Session Token Breakdown
           </h2>
+          <p className={`${EYEBROW} mt-0.5`}>Session ledger</p>
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-2">
           <div className="relative min-w-0 flex-1">
@@ -427,19 +427,25 @@ function SessionLedger({ report }: { report: TelemetryReport }) {
               className="h-10 bg-background pl-10! sm:w-56"
             />
           </div>
-          <Label className="sr-only" htmlFor="session-sort">
-            Sort sessions
-          </Label>
-          <select
-            id="session-sort"
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-            className="h-10 rounded-[var(--radius-sm)] border border-border bg-background px-3 text-sm"
-          >
-            {Object.keys(SORTS).map((name) => (
-              <option key={name}>{name}</option>
-            ))}
-          </select>
+          <div className="relative">
+            <Label className="sr-only" htmlFor="session-sort">
+              Sort sessions
+            </Label>
+            <select
+              id="session-sort"
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+              className="h-8 appearance-none rounded-[var(--radius-md)] border border-border/60 bg-transparent py-1 pl-3 pr-8 text-xs text-muted-foreground transition hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {Object.keys(SORTS).map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+            <ChevronDown
+              aria-hidden="true"
+              className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+            />
+          </div>
         </div>
       </div>
       <div
@@ -449,7 +455,7 @@ function SessionLedger({ report }: { report: TelemetryReport }) {
         tabIndex={0}
       >
         <table aria-labelledby="ledger-title" className="w-full text-right text-sm tabular-nums">
-          <thead className="border-y border-border bg-elevated text-xs text-muted-foreground">
+          <thead className="border-y border-border/60 text-xs text-muted-foreground">
             <tr>
               {['Thread', 'Model', 'Prompt', 'Completion', 'Total tokens', 'Updated · UTC'].map(
                 (col, i) => (
@@ -466,17 +472,15 @@ function SessionLedger({ report }: { report: TelemetryReport }) {
           </thead>
           <tbody className="divide-y divide-border">
             {visible.map((r) => (
-              <tr key={r.id} className="hover:bg-elevated">
+              <tr key={r.id} className="transition hover:bg-elevated/60">
                 <th
                   scope="row"
                   className="min-w-40 max-w-[var(--tooltip-max-width)] break-words px-5 py-4 text-left font-medium"
                 >
                   {r.title}
                 </th>
-                <td className="whitespace-nowrap px-5 py-3 text-left">
-                  <span className="rounded-[var(--pill-radius)] border border-border px-2 py-1 text-xs text-muted-foreground">
-                    {modelName(r.modelId)}
-                  </span>
+                <td className="whitespace-nowrap px-5 py-3 text-left text-xs text-muted-foreground">
+                  {modelName(r.modelId)}
                 </td>
                 <td className="px-5 py-3 font-mono text-muted-foreground">
                   {number.format(r.promptTokens)}
@@ -500,7 +504,7 @@ function SessionLedger({ report }: { report: TelemetryReport }) {
         </table>
       </div>
       {!rows.length && (
-        <div className="space-y-2 p-6 text-center text-sm" role="status">
+        <div className="space-y-2 border-t border-border/60 py-8 text-center text-sm" role="status">
           {report.threads.length ? (
             <>
               <p>No sessions match your search.</p>
@@ -522,7 +526,7 @@ function SessionLedger({ report }: { report: TelemetryReport }) {
           )}
         </div>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 py-3 text-xs text-muted-foreground">
         <span aria-live="polite" className="font-mono tabular-nums">
           Showing {visible.length} of {rows.length} threads
         </span>
@@ -633,81 +637,66 @@ export function AnalyticsDashboard() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header>
-        <div className="border-b border-border bg-surface">
-          <div
-            className={`${SHELL} flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3`}
+      <header className="border-b border-border/60">
+        <div className={`${SHELL} py-6`}>
+          <Link
+            href="/"
+            aria-label="← Workspace"
+            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition hover:text-foreground"
           >
-            <div className="flex items-center gap-2">
-              <span className="grid size-8 place-items-center rounded-[var(--radius-sm)] bg-primary text-primary-foreground">
-                <Aperture aria-hidden="true" className="size-5!" />
-              </span>
-              <span className="text-lg font-semibold tracking-tight">Kavora</span>
-              <span className="mx-1 text-muted-foreground" aria-hidden="true">
-                /
-              </span>
-              <span aria-current="page" className="text-sm text-muted-foreground">
-                Observatory
-              </span>
-            </div>
-            <nav
-              aria-label="Workspace navigation"
-              className="order-last flex w-full flex-wrap gap-x-4 lg:order-none lg:w-auto"
-            >
-              {NAV.map(([name, href]) => (
-                <Link
-                  key={href}
-                  href={href}
-                  className="inline-flex min-h-11 items-center text-sm text-muted-foreground hover:text-foreground"
-                >
-                  {name}
-                </Link>
-              ))}
-            </nav>
-            <span className="inline-flex items-center gap-2 rounded-[var(--pill-radius)] border border-border px-3 py-1 font-mono text-xs">
-              <i className="size-2 rounded-full bg-muted-foreground" />
-              {frame?.offline ? 'Offline · local' : 'Local only'}
-            </span>
-          </div>
-        </div>
-        <div className={`${SHELL} pt-8 sm:pt-10`}>
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <p className={`${EYEBROW} flex items-center gap-2`}>
-                <span className="w-6 border-t border-muted-foreground" />
-                Workspace intelligence
-              </p>
+            <ArrowLeft aria-hidden="true" className="size-3.5" />
+            Workspace
+          </Link>
+          <div className="mt-6 flex flex-wrap items-start justify-between gap-6">
+            <div className="min-w-0">
               <h1
                 aria-label="Kavora Observatory · Performance & Token Telemetry"
-                className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl"
+                className="text-2xl font-semibold tracking-tight"
               >
                 Kavora Observatory<span className="sr-only"> · </span>
-                <span className="mt-2 block text-base font-normal tracking-normal text-muted-foreground">
+                <span className="mt-2 block text-sm font-normal tracking-normal text-muted-foreground">
                   Performance &amp; Token Telemetry
                 </span>
               </h1>
             </div>
-            <div>
+            <div className="flex flex-col items-start gap-1">
               <Button
                 onClick={exportReport}
                 disabled={!report}
-                className="gap-2 rounded-[var(--radius-sm)]! bg-primary! px-4 text-primary-foreground! hover:bg-primary-hover!"
+                variant="outline"
+                size="sm"
+                className="gap-2"
               >
                 <ArrowDownToLine aria-hidden="true" />
                 Export Telemetry JSON
               </Button>
               {exportNotice && (
-                <p role="status" className="mt-1 text-xs text-muted-foreground">
+                <p role="status" className="text-xs text-muted-foreground">
                   {exportNotice}
                 </p>
               )}
             </div>
           </div>
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border py-4">
+          <nav
+            aria-label="Workspace navigation"
+            className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2"
+          >
+            {NAV.map(([name, href]) => (
+              <Link
+                key={href}
+                href={href}
+                className="text-sm text-muted-foreground transition hover:text-foreground"
+              >
+                {name}
+              </Link>
+            ))}
+
+          </nav>
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
             <div
               role="group"
               aria-label="Time range"
-              className="inline-flex flex-wrap items-center gap-1 rounded-[var(--pill-radius)] border border-border bg-surface p-1"
+              className="inline-flex flex-wrap items-center gap-1"
             >
               {(Object.keys(RANGES) as TimeRange[]).map((key) => (
                 <Button
@@ -719,7 +708,7 @@ export function AnalyticsDashboard() {
                     setRange(key);
                     setExportNotice('');
                   }}
-                  className={`rounded-[var(--pill-radius)]! px-3 text-xs! ${range === key ? 'bg-primary! text-primary-foreground! hover:bg-primary-hover!' : 'text-muted-foreground! hover:bg-elevated! hover:text-foreground!'}`}
+                  className={`rounded-[var(--radius-sm)]! px-2.5 text-xs! ${range === key ? 'bg-elevated! text-foreground!' : 'text-muted-foreground! hover:bg-elevated! hover:text-foreground!'}`}
                 >
                   {RANGES[key]}
                 </Button>
@@ -727,10 +716,10 @@ export function AnalyticsDashboard() {
             </div>
             {report && (
               <div
-                className="flex flex-wrap items-center gap-3 font-mono text-xs text-muted-foreground"
+                className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground"
                 role="status"
               >
-                <span className="inline-flex items-center gap-2 text-foreground">
+                <span className="inline-flex items-center gap-1.5 text-foreground">
                   {report.source === 'benchmark' ? (
                     <FlaskConical aria-hidden="true" />
                   ) : (
@@ -740,15 +729,19 @@ export function AnalyticsDashboard() {
                     ? 'Synthetic benchmark series'
                     : 'Workspace snapshot'}
                 </span>
-                <time dateTime={report.asOf}>{clock.format(new Date(report.asOf))} UTC</time>
+                <time dateTime={report.asOf} className="font-mono tabular-nums">{clock.format(new Date(report.asOf))} UTC</time>
+                <span className="text-border" aria-hidden="true">
+                  ·
+                </span>
+                <span>{frame?.offline ? 'Offline · local' : 'Local only'}</span>
               </div>
             )}
           </div>
         </div>
       </header>
-      <main className={`${SHELL} space-y-4 pb-10`}>
-        <section aria-label="Server orchestrator telemetry" className={`${PANEL} space-y-2 p-5`}>
-          <h2 className="text-sm font-semibold text-foreground">
+      <main className={`${SHELL} space-y-8 py-6 pb-10`}>
+        <section aria-label="Server orchestrator telemetry" className={`${SECTION} space-y-1.5`}>
+          <h2 className="text-sm font-medium text-foreground">
             Server Orchestrator Telemetry (p50 / p95 / p99 &amp; Circuit Breakers)
           </h2>
           {serverTelemetry ? (
@@ -780,7 +773,7 @@ export function AnalyticsDashboard() {
           )}
         </section>
         {unreadable ? (
-          <section role="alert" className={`${PANEL} space-y-3 p-6`}>
+          <section role="alert" className="space-y-3 border-t border-border/60 pt-6">
             <h2 className="font-semibold">Workspace storage is unreadable</h2>
             <p className="text-sm text-muted-foreground">
               No data was changed. Restore access to your local workspace, then retry.
@@ -792,7 +785,7 @@ export function AnalyticsDashboard() {
         ) : report ? (
           <>
             <Metrics totals={report.totals} />
-            <div className="grid gap-4 lg:grid-cols-12">
+            <div className="grid gap-8 lg:grid-cols-12">
               <div className="grid min-w-0 lg:col-span-5">
                 <TokenSignal report={report} />
               </div>
@@ -801,7 +794,7 @@ export function AnalyticsDashboard() {
               </div>
             </div>
             <SessionLedger report={report} />
-            <footer className="flex flex-wrap justify-between gap-2 border-t border-border pt-4 text-xs text-muted-foreground">
+            <footer className="flex flex-wrap justify-between gap-2 border-t border-border/60 pt-4 text-xs text-muted-foreground">
               <p>
                 {report.source === 'benchmark'
                   ? 'Illustrative benchmarks, separate from your workspace.'

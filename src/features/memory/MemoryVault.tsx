@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
 import {
   Dialog,
   DialogContent,
@@ -151,83 +150,82 @@ export function MemoryVault() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="border-b border-border bg-background">
-        <div className="mx-auto flex max-w-[var(--page-max-width)] flex-wrap items-center justify-between gap-4 px-5 py-4 md:px-8">
-          <div className="flex items-center gap-4">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
-              aria-label="Back to Kavora workspace"
-            >
-              <ArrowLeft aria-hidden="true" />
-              <span>Back to workspace</span>
-            </Link>
-            <Separator orientation="vertical" />
-            <div className="flex flex-col gap-1">
-              <p className="text-xs uppercase tracking-[var(--tracking-wide)] text-muted-foreground">
-                Kavora Memory
-              </p>
-              <h1 className="text-xl font-semibold tracking-tight">
+      <header className="border-b border-border/60">
+        <div className="mx-auto w-full max-w-[var(--page-max-width)] px-6 py-6">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition hover:text-foreground"
+            aria-label="← Workspace"
+          >
+            <ArrowLeft aria-hidden="true" className="size-3.5" />
+            <span>Workspace</span>
+          </Link>
+          <div className="mt-6 flex flex-wrap items-end justify-between gap-6">
+            <div className="min-w-0">
+              <h1 className="text-2xl font-semibold tracking-tight">
                 {"Kavora Memory · Context & Knowledge Vault"}
               </h1>
+              <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+                Pinned entries are retrieved as context on every request.
+              </p>
             </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-4">
-            <div
-              aria-label="Active Context Budget"
-              className="flex min-w-56 flex-col gap-2 rounded-[var(--radius-md)] border border-border bg-surface px-4 py-3"
-            >
-              <span className="text-xs uppercase tracking-[var(--tracking-wide)] text-muted-foreground">
-                Active Context Budget
-              </span>
-              <span className="tabular-nums text-sm font-medium">
-                {pinnedTotal} tokens pinned
-              </span>
-              <span className="tabular-nums text-xs text-muted-foreground">
-                {pinnedCount} active memories · budget {MEMORY_BUDGET_TOKENS} tokens
-              </span>
-              <span
-                role="progressbar"
-                aria-label="Pinned token budget used"
-                aria-valuenow={budgetPercent}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                className="block h-2 w-full overflow-hidden rounded-[var(--radius-sm)] bg-elevated"
-              >
+            <div className="flex flex-wrap items-center gap-6">
+              <div aria-label="Active Context Budget" className="flex min-w-56 flex-col gap-1.5">
+                <span className="text-xs text-muted-foreground">Context budget</span>
+                <span className="tabular-nums text-sm text-foreground">
+                  {pinnedTotal} tokens pinned
+                </span>
+                <span className="tabular-nums text-xs text-muted-foreground">
+                  {pinnedCount} active memories · budget {MEMORY_BUDGET_TOKENS} tokens
+                </span>
                 <span
-                  className="block h-full rounded-[var(--radius-sm)] bg-accent"
-                  style={{ width: `${budgetPercent}%` }}
-                />
-              </span>
+                  role="progressbar"
+                  aria-label="Pinned token budget used"
+                  aria-valuenow={budgetPercent}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="mt-1 block h-1 w-full overflow-hidden rounded-[var(--radius-sm)] bg-elevated"
+                >
+                  <span
+                    className="block h-full rounded-[var(--radius-sm)] bg-accent"
+                    style={{ width: `${budgetPercent}%` }}
+                  />
+                </span>
+              </div>
+              <Button variant="ghost" size="sm" onClick={handleReset}>
+                <RotateCcw aria-hidden="true" />
+                Reset vault
+              </Button>
             </div>
-            <Button variant="outline" size="sm" onClick={handleReset}>
-              <RotateCcw aria-hidden="true" />
-              Reset vault
-            </Button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-[var(--page-max-width)] grid-cols-1 gap-6 px-5 py-6 md:px-8 lg:grid-cols-2">
+      <main className="mx-auto grid max-w-[var(--page-max-width)] grid-cols-1 gap-8 px-6 py-6 lg:grid-cols-2">
         <section
           aria-label="Knowledge library"
-          className="flex flex-col gap-4 rounded-[var(--radius-lg)] border border-border bg-surface p-5"
+          className="flex flex-col gap-5"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-border/60 pb-4">
             <h2 className="text-base font-semibold tracking-tight">Knowledge Library</h2>
-            <span className="tabular-nums text-sm text-muted-foreground">
+            <span className="tabular-nums text-xs text-muted-foreground">
               {filtered.length} of {memories.length} entries
             </span>
           </div>
 
-          <div role="group" aria-label="Filter by category" className="flex flex-wrap gap-2">
+          <div role="group" aria-label="Filter by category" className="flex flex-wrap items-center gap-1">
             {(["All", ...MEMORY_CATEGORIES] as const).map((category) => (
               <Button
                 key={category}
                 size="sm"
-                variant={categoryFilter === category ? "primary" : "outline"}
+                variant="ghost"
                 aria-pressed={categoryFilter === category}
                 onClick={() => setCategoryFilter(category)}
+                className={`rounded-[var(--radius-sm)] px-2 text-xs ${
+                  categoryFilter === category
+                    ? "bg-elevated text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
               >
                 {category}
               </Button>
@@ -235,7 +233,9 @@ export function MemoryVault() {
           </div>
 
           <div className="flex flex-col gap-2">
-            <Label htmlFor="memory-search">Search memories</Label>
+            <Label htmlFor="memory-search" className="text-xs text-muted-foreground">
+              Search memories
+            </Label>
             <Input
               id="memory-search"
               placeholder="Search titles, categories, or content"
@@ -244,16 +244,30 @@ export function MemoryVault() {
             />
           </div>
 
-          <Button variant={hybridMode ? "primary" : "outline"} size="sm" aria-pressed={hybridMode} onClick={() => setHybridMode((value) => !value)}>
-            Hybrid RAG Search (BM25 + Vector)
-          </Button>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-pressed={hybridMode}
+              onClick={() => setHybridMode((value) => !value)}
+              className={`rounded-[var(--radius-sm)] px-2 text-xs ${
+                hybridMode ? "bg-elevated text-foreground" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Hybrid RAG Search (BM25 + Vector)
+            </Button>
+            <Button size="sm" onClick={() => setDialogOpen(true)} className="gap-2">
+              <Plus aria-hidden="true" />
+              New Memory Entry
+            </Button>
+          </div>
           {hybridMode && searchQuery.trim() ? (
-            <div aria-label="Hybrid search results" className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-border bg-elevated p-4">
+            <div aria-label="Hybrid search results" className="flex flex-col gap-2 border-y border-border/60 py-3">
               {hybridResults.filter((result) => memories.some((entry) =>
                 (result.chunkId === entry.id || result.chunkId.startsWith(`${entry.id}:`)) && entry.content.includes(result.text) &&
                 (categoryFilter === "All" || entry.category === categoryFilter)
               )).slice(0, 5).map((result) => (
-                <article key={result.chunkId} className="rounded-[var(--radius-sm)] border border-border bg-surface p-3">
+                <article key={result.chunkId} className="py-1">
                   <h3 className="text-sm font-medium">{result.title}</h3>
                   {result.source === "local" ? <p className="text-xs text-muted-foreground">Local keyword fallback; relevance scores unavailable</p> : (
                     <p className="tabular-nums text-xs text-muted-foreground">BM25 {result.bm25Score.toFixed(3)} · Vector {result.vectorScore.toFixed(3)} · RRF {result.fusedScore.toFixed(3)}</p>
@@ -263,16 +277,6 @@ export function MemoryVault() {
               ))}
             </div>
           ) : null}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={() => setDialogOpen(true)}>
-              <Plus aria-hidden="true" />
-              New Memory Entry
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              Add markdown Kavora can retrieve as context.
-            </span>
-          </div>
 
           <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
             <DialogContent>
@@ -330,14 +334,14 @@ export function MemoryVault() {
             </DialogContent>
           </Dialog>
 
-          <Separator />
+          <div className="border-t border-border/60" />
 
           {filtered.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               No memories match the current filter.
             </p>
           ) : (
-            <ul className="flex flex-col gap-3">
+            <ul className="flex flex-col divide-y divide-border/60">
               {filtered.map((item) => {
                 const isSelected = selectedMemory?.id === item.id;
                 return (
@@ -348,26 +352,24 @@ export function MemoryVault() {
                       aria-label={`Memory: ${item.title}`}
                       className={
                         isSelected
-                          ? "flex cursor-pointer items-start justify-between gap-3 rounded-[var(--radius-md)] border border-accent bg-elevated p-4"
-                          : "flex cursor-pointer items-start justify-between gap-3 rounded-[var(--radius-md)] border border-border bg-background p-4"
+                          ? "flex cursor-pointer items-start justify-between gap-4 rounded-[var(--radius-md)] bg-elevated p-4"
+                          : "flex cursor-pointer items-start justify-between gap-4 rounded-[var(--radius-md)] p-4 transition hover:bg-elevated/60"
                       }
                     >
-                      <div className="flex min-w-0 flex-col gap-2">
+                      <div className="flex min-w-0 flex-col gap-1.5">
                         <h3 className="text-sm font-medium">{item.title}</h3>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-[var(--radius-sm)] border border-border bg-elevated px-2 py-1 text-xs">
-                            {item.category}
-                          </span>
-                          <span className="tabular-nums rounded-[var(--radius-sm)] border border-border bg-background px-2 py-1 text-xs text-muted-foreground">
-                            {item.tokenCount} tokens
-                          </span>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                          <span>{item.category}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">{item.tokenCount} tokens</span>
                           {item.pinned ? (
-                            <span className="rounded-[var(--radius-sm)] bg-accent px-2 py-1 text-xs text-primary-foreground">
-                              Active
-                            </span>
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Active</span>
+                            </>
                           ) : null}
                         </div>
-                        <p className="line-clamp-3 text-sm text-muted-foreground">
+                        <p className="mt-1 line-clamp-3 text-sm text-muted-foreground">
                           {item.content}
                         </p>
                       </div>
@@ -410,9 +412,9 @@ export function MemoryVault() {
 
         <section
           aria-label="Live Context Simulator"
-          className="flex flex-col gap-4 rounded-[var(--radius-lg)] border border-border bg-surface p-5"
+          className="flex flex-col gap-5 border-t border-border/60 pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0"
         >
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-1.5 border-b border-border/60 pb-4">
             <h2 className="text-base font-semibold tracking-tight">Live Context Simulator</h2>
             <p className="text-sm text-muted-foreground">
               Chunk Inspector for the selected memory. Ask a question to preview retrieval.
@@ -420,18 +422,14 @@ export function MemoryVault() {
           </div>
 
           {selectedMemory ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border bg-background p-4">
-              <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-col gap-0.5">
                 <h3 className="truncate text-sm font-medium">{selectedMemory.title}</h3>
                 <span className="text-xs text-muted-foreground">{selectedMemory.category}</span>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="tabular-nums rounded-[var(--radius-sm)] border border-border bg-elevated px-2 py-1 text-xs text-muted-foreground">
-                  {selectedMemory.tokenCount} tokens
-                </span>
-                <span className="tabular-nums rounded-[var(--radius-sm)] border border-border bg-elevated px-2 py-1 text-xs text-muted-foreground">
-                  {selectedChunks.length} chunks
-                </span>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+                <span>{selectedMemory.tokenCount} tokens</span>
+                <span>{selectedChunks.length} chunks</span>
               </div>
             </div>
           ) : (
@@ -456,7 +454,7 @@ export function MemoryVault() {
           {retrievalQuery.trim() ? (
             <div
               aria-label="Retrieval results"
-              className="flex flex-col gap-3 rounded-[var(--radius-md)] border border-border bg-background p-4"
+              className="flex flex-col gap-3 border-y border-border/60 py-4"
             >
               <div className="flex items-center justify-between gap-3">
                 <h3 className="text-sm font-medium">Injected chunks</h3>
@@ -476,7 +474,7 @@ export function MemoryVault() {
                   {retrievalResults.map((result) => (
                     <li
                       key={`${result.sourceId}-${result.chunk.id}`}
-                      className="flex flex-col gap-1 rounded-[var(--radius-sm)] border border-border bg-elevated p-3"
+                      className="flex flex-col gap-1 border-l border-border/60 pl-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-medium">
@@ -494,7 +492,7 @@ export function MemoryVault() {
             </div>
           ) : null}
 
-          <Separator />
+          <div className="border-t border-border/60" />
 
           <div className="flex flex-col gap-3">
             <h3 className="text-sm font-medium">Semantic chunks</h3>
@@ -512,23 +510,17 @@ export function MemoryVault() {
                       data-injected={isInjected}
                       className={
                         isInjected
-                          ? "flex flex-col gap-2 rounded-[var(--radius-md)] border border-accent bg-elevated p-4"
-                          : "flex flex-col gap-2 rounded-[var(--radius-md)] border border-border bg-background p-4"
+                          ? "flex flex-col gap-2 rounded-[var(--radius-md)] bg-elevated p-4"
+                          : "flex flex-col gap-2 rounded-[var(--radius-md)] p-4"
                       }
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-medium">
                           Chunk {chunk.index + 1} · {chunk.heading}
                         </span>
-                        <span className="flex items-center gap-2">
-                          <span className="tabular-nums text-xs text-muted-foreground">
-                            {chunk.tokenCount} tokens
-                          </span>
-                          {isInjected ? (
-                            <span className="rounded-[var(--radius-sm)] bg-accent px-2 py-1 text-xs text-primary-foreground">
-                              Injected
-                            </span>
-                          ) : null}
+                        <span className="flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
+                          <span>{chunk.tokenCount} tokens</span>
+                          {isInjected ? <span>Injected</span> : null}
                         </span>
                       </div>
                       <p className="whitespace-pre-wrap text-sm text-muted-foreground">
