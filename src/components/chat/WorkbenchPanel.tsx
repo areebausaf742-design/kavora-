@@ -1,6 +1,7 @@
 'use client';
-import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import Markdown, { type Components } from 'react-markdown';
+import { Code, Download, Eye, X } from 'lucide-react';
 import { Button, Dialog } from '@/components/ui';
 import type { Artifact } from '@/types/workspace';
 import { CodeBlock } from './CodeBlock';
@@ -9,14 +10,124 @@ const subscribeViewport = (notify: () => void) => {
   return () => window.removeEventListener('resize', notify);
 };
 const mobileSnapshot = () => window.innerWidth < 768;
+
+const PREVIEWABLE = new Set(['html', 'htm', 'svg', 'markdown', 'md']);
+
+const EXTENSION_BY_LANGUAGE: Record<string, string> = {
+  html: 'html',
+  htm: 'html',
+  svg: 'svg',
+  markdown: 'md',
+  md: 'md',
+  ts: 'ts',
+  typescript: 'ts',
+  tsx: 'tsx',
+  js: 'js',
+  javascript: 'js',
+  jsx: 'jsx',
+  py: 'py',
+  python: 'py',
+  json: 'json',
+  css: 'css',
+  txt: 'txt',
+  text: 'txt',
+};
+
+const MIME_BY_LANGUAGE: Record<string, string> = {
+  html: 'text/html;charset=utf-8',
+  htm: 'text/html;charset=utf-8',
+  svg: 'image/svg+xml;charset=utf-8',
+  markdown: 'text/markdown;charset=utf-8',
+  md: 'text/markdown;charset=utf-8',
+  ts: 'text/typescript;charset=utf-8',
+  typescript: 'text/typescript;charset=utf-8',
+  tsx: 'text/tsx;charset=utf-8',
+  js: 'text/javascript;charset=utf-8',
+  javascript: 'text/javascript;charset=utf-8',
+  jsx: 'text/jsx;charset=utf-8',
+  py: 'text/x-python;charset=utf-8',
+  python: 'text/x-python;charset=utf-8',
+  json: 'application/json;charset=utf-8',
+  css: 'text/css;charset=utf-8',
+};
+
+const previewComponents: Components = {
+  table: (props) => {
+    const { node, ...rest } = props;
+    void node;
+    return (
+      <div className="kavora-table-wrap">
+        <table {...rest} />
+      </div>
+    );
+  },
+  a: (props) => {
+    const { node, ...rest } = props;
+    void node;
+    const href = typeof rest.href === 'string' ? rest.href : '';
+    const external = /^https?:\/\//i.test(href);
+    return external ? <a {...rest} target="_blank" rel="noopener noreferrer" /> : <a {...rest} />;
+  },
+};
+
+function previewDocument(language: string, code: string): string {
+  if (language !== 'svg') return code;
+  // Center the graphic inside the sandboxed frame without touching colors.
+  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{height:100%;margin:0;display:grid;place-items:center}</style></head><body>${code}</body></html>`;
+}
+
+function downloadArtifact(artifact: Artifact) {
+  const language = (artifact.language || 'text').toLowerCase();
+  const extension = EXTENSION_BY_LANGUAGE[language] ?? 'txt';
+  const base =
+    artifact.title
+      .trim()
+      .replace(/[^\w.-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'artifact';
+  const fileName = base.includes('.') ? base : `${base}.${extension}`;
+  const blob = new Blob([artifact.code], {
+    type: MIME_BY_LANGUAGE[language] ?? 'text/plain;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onClose: () => void }) {
   const mobile = useSyncExternalStore(subscribeViewport, mobileSnapshot, () => false);
   const close = useRef<HTMLButtonElement>(null);
+  const [tab, setTab] = useState<'code' | 'preview'>('code');
+  const [lastArtifactId, setLastArtifactId] = useState(artifact.id);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     close.current?.focus();
     return () => previous?.focus();
   }, []);
+  if (lastArtifactId !== artifact.id) {
+    // Every artifact opens on the Code tab (reset during render, not in an effect).
+    setLastArtifactId(artifact.id);
+    setTab('code');
+  }
+  const language = (artifact.language || 'text').toLowerCase();
+  const previewable = PREVIEWABLE.has(language);
+  const preview =
+    language === 'markdown' || language === 'md' ? (
+      <div className="editorial-prose workbench-preview-prose">
+        <Markdown components={previewComponents}>{artifact.code}</Markdown>
+      </div>
+    ) : (
+      <iframe
+        title={artifact.title}
+        sandbox="allow-scripts"
+        srcDoc={previewDocument(language, artifact.code)}
+        className="w-full h-96 rounded-lg border border-border bg-elevated"
+      />
+    );
   const panel = (
     <aside
       className="workbench"
@@ -30,12 +141,65 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
     >
       <header className="workbench-header">
         <h2>{artifact.title}</h2>
-        <Button ref={close} className="icon" aria-label="Close Artifact Panel" onClick={onClose}>
-          <X />
-        </Button>
+        <div className="workbench-actions">
+          <div className="workbench-tabs" role="tablist" aria-label="Artifact view">
+            <button
+              type="button"
+              role="tab"
+              id="workbench-tab-code"
+              aria-selected={tab === 'code'}
+              aria-controls="workbench-panel-code"
+              className="workbench-tab"
+              onClick={() => setTab('code')}
+            >
+              <Code aria-hidden="true" />
+              Code
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="workbench-tab-preview"
+              aria-selected={tab === 'preview'}
+              aria-controls="workbench-panel-preview"
+              className="workbench-tab"
+              disabled={!previewable}
+              title={previewable ? 'Preview artifact' : 'Preview is available for HTML, SVG and Markdown'}
+              onClick={() => setTab('preview')}
+            >
+              <Eye aria-hidden="true" />
+              Preview
+            </button>
+          </div>
+          <Button
+            className="icon"
+            aria-label="Download artifact"
+            onClick={() => downloadArtifact(artifact)}
+          >
+            <Download />
+          </Button>
+          <Button ref={close} className="icon" aria-label="Close Artifact Panel" onClick={onClose}>
+            <X />
+          </Button>
+        </div>
       </header>
       <div className="workbench-content">
-        <CodeBlock artifact={artifact} />
+        {tab === 'code' || !previewable ? (
+          <div
+            role="tabpanel"
+            id="workbench-panel-code"
+            aria-labelledby="workbench-tab-code"
+          >
+            <CodeBlock artifact={artifact} />
+          </div>
+        ) : (
+          <div
+            role="tabpanel"
+            id="workbench-panel-preview"
+            aria-labelledby="workbench-tab-preview"
+          >
+            {preview}
+          </div>
+        )}
       </div>
     </aside>
   );

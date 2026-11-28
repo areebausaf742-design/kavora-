@@ -594,7 +594,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               ? {
                   ...t,
                   updatedAt: new Date().toISOString(),
-                  title: t.title === 'Untitled thread' ? prompt.slice(0, 48) : t.title,
+                  title:
+                    t.title === 'Untitled thread' || t.title === 'New thread'
+                      ? prompt.slice(0, 48)
+                      : t.title,
                 }
               : t,
           )
@@ -667,22 +670,30 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   };
 
   const newThread = useCallback(() => {
-    const id = crypto.randomUUID();
-    setState((s) => ({
-      ...s,
-      activeId: id,
-      threads: [
-        {
-          id,
-          title: 'Untitled thread',
-          group: 'Today',
-          modelId: s.modelId,
-          updatedAt: new Date().toISOString(),
-        },
-        ...s.threads,
-      ],
-      conversations: { ...s.conversations, [id]: [] },
-    }));
+    setState((s) => {
+      const active = s.threads.find((t) => t.id === s.activeId);
+      const activeMessages = s.activeId ? (s.conversations[s.activeId] ?? []) : [];
+      if (active && activeMessages.length === 0) {
+        // The active thread is already empty: reuse/focus it instead of stacking duplicates.
+        return s;
+      }
+      const id = crypto.randomUUID();
+      return {
+        ...s,
+        activeId: id,
+        threads: [
+          {
+            id,
+            title: 'Untitled thread',
+            group: 'Today',
+            modelId: s.modelId,
+            updatedAt: new Date().toISOString(),
+          },
+          ...s.threads,
+        ],
+        conversations: { ...s.conversations, [id]: [] },
+      };
+    });
   }, []);
 
   const updateSettings = useCallback((patch: Partial<WorkspaceSettings>) => {

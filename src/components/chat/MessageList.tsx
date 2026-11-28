@@ -1,6 +1,7 @@
 'use client';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
+import { ArrowDown } from 'lucide-react';
 import type { Message } from '@/types/workspace';
 import { MessageTurn } from './MessageTurn';
 export function MessageList({
@@ -9,18 +10,36 @@ export function MessageList({
 }: { messages: Message[] } & Omit<ComponentProps<typeof MessageTurn>, 'message'>) {
   const bottom = useRef<HTMLDivElement>(null);
   const following = useRef(true);
+  const [isFollowing, setIsFollowing] = useState(true);
+  const knownCount = useRef(messages.length);
   const last = messages.at(-1);
   const showPendingThinking =
     actions.busy && !(last?.role === 'assistant' && last?.status === 'streaming');
   useEffect(() => {
+    if (messages.length > knownCount.current) {
+      // A new message was appended: re-lock auto-scroll so the view follows it.
+      following.current = true;
+      setIsFollowing(true);
+    }
+    knownCount.current = messages.length;
     if (following.current) bottom.current?.scrollIntoView({ block: 'end' });
   }, [messages.length, last?.content]);
+  const setFollowing = (value: boolean) => {
+    if (following.current === value) return;
+    following.current = value;
+    setIsFollowing(value);
+  };
+  const jumpToLatest = () => {
+    following.current = true;
+    setIsFollowing(true);
+    bottom.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
+  };
   return (
     <div
       className="conversation-scroll"
       onScroll={(e) => {
         const el = e.currentTarget;
-        following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+        setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 120);
       }}
     >
       <div className="message-list mx-auto max-w-3xl space-y-8" aria-label="Conversation">
@@ -42,6 +61,17 @@ export function MessageList({
         )}
         <div ref={bottom} />
       </div>
+      {!isFollowing && (
+        <button
+          type="button"
+          className="jump-to-latest"
+          onClick={jumpToLatest}
+          aria-label="Jump to latest"
+        >
+          <span>Jump to latest</span>
+          <ArrowDown aria-hidden="true" />
+        </button>
+      )}
       <span role="status" aria-live="polite" className="sr-only">
         {actions.busy ? 'Kavora is responding' : 'Response complete'}
       </span>
