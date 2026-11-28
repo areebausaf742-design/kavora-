@@ -1,0 +1,56 @@
+export const MODEL_IDS = ['kavora', 'kavora-pro', 'kavora-light'] as const;
+
+export type ModelId = (typeof MODEL_IDS)[number];
+export type EngineMode = 'live' | 'synthesizer';
+export type MessageRole = 'system' | 'user' | 'assistant';
+
+export interface ChatMessage {
+  role: MessageRole;
+  content: string;
+}
+
+export interface ChatRequest {
+  messages: ChatMessage[];
+  modelId: ModelId;
+  extendedThinking: boolean;
+}
+
+export interface ModelProfile {
+  id: ModelId;
+  name: string;
+  description: string;
+  maxTokens: number;
+  contextWindow: 128000;
+  temperature: number;
+}
+
+export interface ValidationIssue {
+  path: string;
+  code: string;
+  message: string;
+}
+
+export type ChatStreamEvent =
+  | { type: 'reasoning'; step: string }
+  | { type: 'delta'; content: string }
+  | {
+      type: 'artifact';
+      artifact: {
+        id: string;
+        title: string;
+        language: string;
+        code: string;
+        summary: string;
+      };
+    }
+  | {
+      type: 'meta';
+      usage: {
+        promptTokens: number;
+        completionTokens: number;
+        totalTokens: number;
+        latencyMs: number;
+        mode: EngineMode;
+      };
+    }
+  | { type: 'done' };
