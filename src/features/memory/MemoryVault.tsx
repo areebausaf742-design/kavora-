@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Pin, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowLeft, CircleCheck, Loader2, Pin, Plus, RotateCcw, Trash2, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,18 +27,54 @@ import {
   removeMemory,
   resetMemories,
   saveMemories,
-  syncVaultToServerRag,
+  syncVaultToServerRagWithStatus,
   searchServerHybridRag,
   isServerSyncEnabled,
   type HybridSearchResult,
   togglePinned,
   type MemoryCategory,
   type MemoryItem,
+  type VaultSyncState,
 } from "./memory-store";
 
 type CategoryFilter = MemoryCategory | "All";
 
 const RETRIEVAL_BUDGET = DEFAULT_TOKEN_BUDGET;
+
+/** UI states for the vault sync banner. `off` is the local kill switch, not a server answer. */
+type SyncUiState = VaultSyncState | "off" | "syncing" | "idle";
+
+interface SyncUiStatus {
+  state: SyncUiState;
+  message: string;
+}
+
+const SYNC_OFF_STATUS: SyncUiStatus = {
+  state: "off",
+  message: "Server sync is off — memories are saved in this browser only.",
+};
+
+const SYNC_IN_FLIGHT_STATUS: SyncUiStatus = {
+  state: "syncing",
+  message: "Syncing memories to the server…",
+};
+
+const SYNC_FAILED_STATUS: SyncUiStatus = {
+  state: "sync-failed",
+  message: "Server sync failed — memories are saved in this browser only.",
+};
+
+const SYNC_BANNER_CLASSES: Record<SyncUiState, string> = {
+  synced: "text-success",
+  syncing: "text-muted-foreground",
+  idle: "text-muted-foreground",
+  off: "text-warning",
+  "local-only": "text-warning",
+  "sync-disabled": "text-warning",
+  "rate-limited": "text-warning",
+  "persistence-unavailable": "text-warning",
+  "sync-failed": "text-warning",
+};
 
 export function MemoryVault() {
   const [memories, setMemories] = useState<MemoryItem[]>(() => loadMemories());
@@ -47,6 +83,7 @@ export function MemoryVault() {
   const [hybridMode, setHybridMode] = useState(false);
   const [hybridResults, setHybridResults] = useState<HybridSearchResult[]>([]);
   const syncQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const [syncStatus, setSyncStatus] = useState<SyncUiStatus>({ state: "idle", message: "" });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [retrievalQuery, setRetrievalQuery] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -54,11 +91,33 @@ export function MemoryVault() {
   const [newCategory, setNewCategory] = useState<MemoryCategory>("Architecture");
   const [newContent, setNewContent] = useState("");
 
+  // Before the first sync resolves, the kill switch decides what to show: off means
+  // local-only by configuration, on means a sync is already in flight.
+  const visibleSyncStatus: SyncUiStatus =
+    syncStatus.state === "idle"
+      ? isServerSyncEnabled()
+        ? SYNC_IN_FLIGHT_STATUS
+        : SYNC_OFF_STATUS
+      : syncStatus;
+
+  const markSyncing = () => {
+    if (isServerSyncEnabled()) setSyncStatus(SYNC_IN_FLIGHT_STATUS);
+  };
+
   useEffect(() => {
     saveMemories(memories);
     if (!isServerSyncEnabled()) return;
-    syncQueue.current = syncQueue.current.catch(() => {}).then(() => syncVaultToServerRag(memories));
-    void syncQueue.current.catch(() => {});
+    const run = syncQueue.current
+      .catch(() => {})
+      .then(() => syncVaultToServerRagWithStatus(memories));
+    syncQueue.current = run;
+    void run
+      .then((status) => {
+        setSyncStatus({ state: status.state, message: status.message });
+      })
+      .catch(() => {
+        setSyncStatus(SYNC_FAILED_STATUS);
+      });
   }, [memories]);
 
   useEffect(() => {
@@ -123,15 +182,18 @@ export function MemoryVault() {
   );
 
   const handleTogglePin = (id: string) => {
+    markSyncing();
     setMemories((previous) => togglePinned(previous, id));
   };
 
   const handleDelete = (id: string) => {
+    markSyncing();
     setMemories((previous) => removeMemory(previous, id));
     if (selectedId === id) setSelectedId(null);
   };
 
   const handleReset = () => {
+    markSyncing();
     const fresh = resetMemories();
     setMemories(fresh);
     setSelectedId(null);
@@ -144,6 +206,7 @@ export function MemoryVault() {
     const title = newTitle.trim();
     const content = newContent.trim();
     if (!title || !content) return;
+    markSyncing();
     const next = addMemory(memories, { title, category: newCategory, content });
     setMemories(next);
     setSelectedId(next[next.length - 1].id);
@@ -175,6 +238,24 @@ export function MemoryVault() {
               <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
                 Pinned entries are retrieved as context on every request.
               </p>
+              {visibleSyncStatus.state === "idle" ? null : (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  data-testid="vault-sync-status"
+                  data-state={visibleSyncStatus.state}
+                  className={`mt-2 flex max-w-2xl items-start gap-1.5 text-xs ${SYNC_BANNER_CLASSES[visibleSyncStatus.state]}`}
+                >
+                  {visibleSyncStatus.state === "synced" ? (
+                    <CircleCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                  ) : visibleSyncStatus.state === "syncing" ? (
+                    <Loader2 aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 animate-spin" />
+                  ) : (
+                    <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                  )}
+                  <span>{visibleSyncStatus.message}</span>
+                </p>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-6">
               <div aria-label="Active Context Budget" className="flex min-w-56 flex-col gap-1.5">

@@ -413,21 +413,208 @@ export function isServerSyncEnabled(): boolean {
 }
 
 /**
+ * Outcome states for a vault → server sync attempt.
+ *
+ * - `synced` is reserved for responses that confirmed durable database persistence
+ *   (`res.ok === true` and the JSON `persisted` field, when present, is not `false`).
+ * - `local-only` means the server accepted the payload but only kept it in process
+ *   memory because durable persistence (Supabase) is not configured.
+ * - `sync-disabled` / `rate-limited` / `persistence-unavailable` map the HTTP 403 /
+ *   429 / 503 contracts; `sync-failed` covers every other failure.
+ */
+export type VaultSyncState =
+  | "synced"
+  | "local-only"
+  | "sync-disabled"
+  | "rate-limited"
+  | "persistence-unavailable"
+  | "sync-failed";
+
+export interface VaultSyncStatus {
+  /** Coarse, UI-ready state of the sync attempt. */
+  state: VaultSyncState;
+  /** True ONLY when the server confirmed durable database persistence. */
+  durable: boolean;
+  /** Documents the server acknowledged for this snapshot (0 unless it acknowledged any). */
+  indexedCount: number;
+  /** Chunks the server acknowledged for this snapshot (0 unless it acknowledged any). */
+  chunkCount: number;
+  /** Human readable description of exactly what happened — never overstates durability. */
+  message: string;
+  /** HTTP status of the sync response when one was received. */
+  httpStatus?: number;
+}
+
+/**
+ * Return shape of the legacy {@link syncVaultToServerRag} wrapper. Durable success keeps
+ * the historical `{ indexedCount, chunkCount }` shape; every non-durable outcome adds
+ * `durable: false` plus the state and message so callers can never mistake a local-only
+ * or rejected sync for a durable one.
+ */
+export interface VaultSyncOutcome {
+  indexedCount: number;
+  chunkCount: number;
+  /** Present and `false` whenever durable persistence was NOT confirmed. */
+  durable?: false;
+  /** Non-durable state of the attempt; absent on durable success. */
+  state?: Exclude<VaultSyncState, "synced">;
+  /** Human readable explanation; absent on durable success. */
+  message?: string;
+}
+
+function toCount(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+function nonDurable(
+  state: Exclude<VaultSyncState, "synced">,
+  message: string,
+  options?: { indexedCount?: number; chunkCount?: number; httpStatus?: number },
+): VaultSyncStatus {
+  const status: VaultSyncStatus = {
+    state,
+    durable: false,
+    indexedCount: options?.indexedCount ?? 0,
+    chunkCount: options?.chunkCount ?? 0,
+    message,
+  };
+  if (options?.httpStatus !== undefined) status.httpStatus = options.httpStatus;
+  return status;
+}
+
+/**
+ * Full-snapshot replacement sync that reports the TRUTH about durability. Never throws:
+ * network failures, 403 (RAG_SERVER_SYNC_DISABLED), 429 (rate limit), 503
+ * (PERSISTENCE_UNAVAILABLE) and `persisted: false` responses all resolve to a non-durable
+ * status so the UI can tell the user exactly where their memories actually live. Local
+ * browser memory is never mutated by this function.
+ */
+export async function syncVaultToServerRagWithStatus(
+  entries: MemoryEntry[] = loadMemories(),
+): Promise<VaultSyncStatus> {
+  const documents = entries
+    .filter((entry) => entry.title.trim() && entry.content.trim())
+    .map(({ id, title, category, content }) => ({ id, title, category, content }));
+
+  let response: Response;
+  try {
+    response = await fetch("/api/rag/index", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ documents }),
+    });
+  } catch {
+    return nonDurable(
+      "sync-failed",
+      "Vault indexing failed: the server could not be reached. Memories remain saved in this browser only.",
+    );
+  }
+
+  const httpStatus = typeof response.status === "number" ? response.status : 0;
+  let data: Record<string, unknown> | null = null;
+  try {
+    const parsed: unknown = await response.json();
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      data = parsed as Record<string, unknown>;
+    }
+  } catch {
+    data = null;
+  }
+
+  const detail =
+    typeof data?.error === "string" && data.error.trim() ? `: ${data.error.trim()}` : "";
+
+  if (!response.ok) {
+    if (httpStatus === 403) {
+      return nonDurable(
+        "sync-disabled",
+        `Server sync is disabled by configuration (RAG_SERVER_SYNC_DISABLED${detail}). Memories remain saved in this browser only.`,
+        { httpStatus },
+      );
+    }
+    if (httpStatus === 429) {
+      return nonDurable(
+        "rate-limited",
+        `Server sync rate limited (429${detail}). Memories remain saved in this browser; the sync will retry shortly.`,
+        { httpStatus },
+      );
+    }
+    if (httpStatus === 503) {
+      return nonDurable(
+        "persistence-unavailable",
+        `Durable persistence unavailable (PERSISTENCE_UNAVAILABLE${detail}). Memories remain saved in this browser only.`,
+        { httpStatus },
+      );
+    }
+    return nonDurable(
+      "sync-failed",
+      `Vault indexing failed (HTTP ${httpStatus}${detail}). Memories remain saved in this browser only.`,
+      { httpStatus },
+    );
+  }
+
+  if (data === null) {
+    return nonDurable(
+      "sync-failed",
+      "Vault indexing failed: the server response could not be understood, so durability is unconfirmed. Memories remain saved in this browser only.",
+      { httpStatus: httpStatus || undefined },
+    );
+  }
+
+  // Only a 2xx response whose `persisted` field is not explicitly false counts as durable.
+  if (data.persisted === false) {
+    return nonDurable(
+      "local-only",
+      "Local-only sync: durable database persistence is not configured, so these memories are saved in this browser only.",
+      {
+        indexedCount: toCount(data.documentsIndexed),
+        chunkCount: toCount(data.chunksIndexed),
+        httpStatus,
+      },
+    );
+  }
+
+  return {
+    state: "synced",
+    durable: true,
+    indexedCount: toCount(data.documentsIndexed),
+    chunkCount: toCount(data.chunksIndexed),
+    message: "Memories durably synced to the server database.",
+    httpStatus,
+  };
+}
+
+/**
  * Sends a full snapshot for this owner. The server treats it as a replacement: documents absent
  * from the snapshot are deleted server-side. With an empty snapshot this clears this owner's
  * server index (best effort). Server routes are gated by KAVORA_MEMORY_SERVER_SYNC.
+ *
+ * Durable success returns the historical `{ indexedCount, chunkCount }` shape. Non-durable
+ * outcomes (200 with `persisted: false`, 403, 429, 503) resolve with `durable: false` and the
+ * matching state instead of claiming success; only transport/unexpected failures still reject,
+ * and an empty snapshot keeps its best-effort zero-count contract.
  */
-export async function syncVaultToServerRag(entries: MemoryEntry[] = loadMemories()): Promise<{ indexedCount: number; chunkCount: number }> {
-  const documents = entries.filter((entry) => entry.title.trim() && entry.content.trim()).map(({ id, title, category, content }) => ({ id, title, category, content }));
-  try {
-    const response = await fetch("/api/rag/index", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ documents }) });
-    if (!response.ok) throw new Error("Vault indexing failed");
-    const data = await response.json() as { documentsIndexed: number; chunksIndexed: number };
-    return { indexedCount: data.documentsIndexed ?? 0, chunkCount: data.chunksIndexed ?? 0 };
-  } catch (error) {
-    if (documents.length === 0) return { indexedCount: 0, chunkCount: 0 };
-    throw error instanceof Error ? error : new Error("Vault indexing failed");
+export async function syncVaultToServerRag(
+  entries: MemoryEntry[] = loadMemories(),
+): Promise<VaultSyncOutcome> {
+  const hasDocuments = entries.some((entry) => entry.title.trim() && entry.content.trim());
+  const status = await syncVaultToServerRagWithStatus(entries);
+  if (status.state === "synced") {
+    return { indexedCount: status.indexedCount, chunkCount: status.chunkCount };
   }
+  if (!hasDocuments) {
+    return { indexedCount: 0, chunkCount: 0 };
+  }
+  if (status.state === "sync-failed") {
+    throw new Error("Vault indexing failed");
+  }
+  return {
+    indexedCount: status.indexedCount,
+    chunkCount: status.chunkCount,
+    durable: false,
+    state: status.state,
+    message: status.message,
+  };
 }
 
 /** Deletes the given document ids from the server index for the current owner. */
@@ -435,8 +622,21 @@ export async function deleteServerDocuments(ids: readonly string[]): Promise<boo
   if (!isServerSyncEnabled()) return false;
   const clean = ids.filter((id) => typeof id === "string" && id.trim());
   if (!clean.length) return true;
-  const response = await fetch("/api/rag/index", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: clean }) });
-  return response.ok;
+  try {
+    const response = await fetch("/api/rag/index", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: clean }) });
+    if (!response.ok) return false;
+    try {
+      const data: unknown = await response.json();
+      if (data && typeof data === "object" && !Array.isArray(data) && (data as Record<string, unknown>).persisted === false) {
+        return false;
+      }
+    } catch {
+      // Body is optional for success; a readable success status is enough.
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function searchServerHybridRag(query: string, topK = 5): Promise<HybridSearchResult[]> {
