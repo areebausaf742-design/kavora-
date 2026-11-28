@@ -223,14 +223,18 @@ export function Sidebar({
             onClick={openSettings}
           >
             Settings
-            <kbd className="ml-auto rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-xs text-text-muted">⌘,</kbd>
+            <kbd className="ml-auto rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-xs text-text-muted">
+              ⌘,
+            </kbd>
           </Button>
           <Button
             className="flex items-center justify-between gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs text-text-muted hover:bg-elevated hover:text-text"
             onClick={openShortcuts}
           >
             Shortcuts
-            <kbd className="ml-auto rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-xs text-text-muted">⌘/</kbd>
+            <kbd className="ml-auto rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-xs text-text-muted">
+              ⌘/
+            </kbd>
           </Button>
         </div>
         <div className="flex items-center gap-2">

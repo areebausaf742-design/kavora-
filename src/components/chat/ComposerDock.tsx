@@ -1,6 +1,17 @@
 'use client';
 import { useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronDown, FileCode2, Globe, Paperclip, Sparkles, Square, X, Zap } from 'lucide-react';
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  FileCode2,
+  Globe,
+  Paperclip,
+  Sparkles,
+  Square,
+  X,
+  Zap,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, DropdownMenu, Input, MenuItem, Tooltip } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
@@ -172,34 +183,45 @@ export function ComposerDock({
           </div>
         </div>
       </form>
-      <div className="capability-grid grid grid-cols-1 sm:grid-cols-2" aria-label="Kavora capabilities">
+      <div
+        className="capability-grid grid grid-cols-1 sm:grid-cols-2"
+        aria-label="Kavora capabilities"
+      >
         {[
           {
             title: 'Live Intelligence & Research',
-            description: 'Synthesize distributed consensus protocols with live Wikipedia & citation grounding',
+            description:
+              'Synthesize distributed consensus protocols with live Wikipedia & citation grounding',
             badge: 'Web + RAG',
-            prompt: 'Synthesize distributed consensus protocols with live Wikipedia research and citation grounding.',
+            prompt:
+              'Synthesize distributed consensus protocols with live Wikipedia research and citation grounding.',
             icon: Globe,
           },
           {
             title: 'Code Security & Complexity Audit',
-            description: 'Audit a TypeScript & SQL payment service for injection risks and cyclomatic complexity',
+            description:
+              'Audit a TypeScript & SQL payment service for injection risks and cyclomatic complexity',
             badge: 'AST Analyzer',
-            prompt: 'Audit a TypeScript and SQL payment service for injection risks and cyclomatic complexity.',
+            prompt:
+              'Audit a TypeScript and SQL payment service for injection risks and cyclomatic complexity.',
             icon: FileCode2,
           },
           {
             title: 'Exact Math & SLO Modeling',
-            description: "Calculate Little's Law concurrency and p95/p99 latency budgets for 12,000 req/s",
+            description:
+              "Calculate Little's Law concurrency and p95/p99 latency budgets for 12,000 req/s",
             badge: 'Math Solver',
-            prompt: "Calculate Little's Law concurrency and p95/p99 latency budgets for 12,000 requests per second.",
+            prompt:
+              "Calculate Little's Law concurrency and p95/p99 latency budgets for 12,000 requests per second.",
             icon: Zap,
           },
           {
             title: 'System Architecture & Artifacts',
-            description: 'Design a multi-region event-driven microservices blueprint with TypeScript schemas',
+            description:
+              'Design a multi-region event-driven microservices blueprint with TypeScript schemas',
             badge: 'Artifact Studio',
-            prompt: 'Design a multi-region event-driven microservices blueprint with TypeScript schemas.',
+            prompt:
+              'Design a multi-region event-driven microservices blueprint with TypeScript schemas.',
             icon: Sparkles,
           },
         ].map(({ title, description, prompt, icon: Icon }) => (
@@ -221,16 +243,30 @@ export function ComposerDock({
         ))}
       </div>
       <style jsx global>{`
-        .welcome { position: relative; }
-        .welcome-mark, .welcome > .eyebrow { display: none !important; }
-        .welcome > .starter-prompts { max-height: 0; overflow: hidden; opacity: 0; margin: 0; }
-        .welcome h2 { padding-top: var(--s7); }
+        .welcome {
+          position: relative;
+        }
+        .welcome-mark,
+        .welcome > .eyebrow {
+          display: none !important;
+        }
+        .welcome > .starter-prompts {
+          max-height: 0;
+          overflow: hidden;
+          opacity: 0;
+          margin: 0;
+        }
+        .welcome h2 {
+          padding-top: var(--s7);
+        }
         .welcome .capability-grid {
           display: grid;
           gap: var(--s3);
           margin-top: var(--s4);
         }
-        .dock-anchor .capability-grid { display: none; }
+        .dock-anchor .capability-grid {
+          display: none;
+        }
       `}</style>
       <p className="composer-caption">
         Responses stream from Kavora when connected · Conversations stay on this device.

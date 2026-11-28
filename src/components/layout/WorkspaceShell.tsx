@@ -317,10 +317,6 @@ export function WorkspaceShell() {
             </>
           ) : (
             <div className="welcome">
-              <span className="welcome-mark" aria-hidden="true">
-                K
-              </span>
-              <p className="eyebrow">A LITTLE CLARITY. A WORLD OF POSSIBILITY.</p>
               <h2>What are we building today?</h2>
               {composer}
               <div className="starter-prompts" aria-label="Starter prompts">

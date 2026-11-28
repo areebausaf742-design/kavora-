@@ -213,7 +213,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const activeProvider = providerState.activeProvider;
   const cleanMode = providerState.cleanMode;
   const isLiveMode = Boolean(activeProvider) || telemetry?.mode === 'live';
-  const modeLabel: 'LIVE AI' | 'LOCAL DEMO' = isLiveMode ? 'LIVE AI' : 'LOCAL DEMO';
+  const modeLabel: 'LIVE AI' | 'Kavora AI' = isLiveMode ? 'LIVE AI' : 'Kavora AI';
 
   useEffect(() => {
     onArtifactRef.current = options.onArtifact;
