@@ -9,6 +9,11 @@ export function CommandPalette({
   newThread,
   toggle,
   setTheme,
+  onExportMarkdown,
+  onExportJson,
+  onImportSession,
+  openSettings,
+  openShortcuts,
 }: {
   open: boolean;
   close: () => void;
@@ -17,12 +22,22 @@ export function CommandPalette({
   newThread: () => void;
   toggle: () => void;
   setTheme: (theme: string) => void;
+  onExportMarkdown: () => void;
+  onExportJson: () => void;
+  onImportSession: () => void;
+  openSettings: () => void;
+  openShortcuts: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const actions = [
     { id: 'new', title: 'New thread', run: newThread },
     { id: 'toggle', title: 'Toggle sidebar', run: toggle },
+    { id: 'export-md', title: 'Export active thread as Markdown (.md)', run: onExportMarkdown },
+    { id: 'export-json', title: 'Export active thread as JSON (.json)', run: onExportJson },
+    { id: 'import', title: 'Import JSON Session', run: onImportSession },
+    { id: 'settings', title: 'Settings', run: openSettings },
+    { id: 'shortcuts', title: 'Keyboard shortcuts', run: openShortcuts },
     ...['Dark', 'Light', 'System'].map((theme) => ({
       id: theme,
       title: `Switch to ${theme} theme`,

@@ -23,7 +23,11 @@ export function MessageTurn({
   const [draft, setDraft] = useState(message.content);
   if (message.role === 'user')
     return (
-      <article className="message-turn user-turn" aria-label="Your message">
+      <article
+        className="message-turn user-turn"
+        id={`turn-${message.id}`}
+        aria-label="Your message"
+      >
         {editing ? (
           <form
             className="edit-message"
@@ -74,7 +78,11 @@ export function MessageTurn({
       </article>
     );
   return (
-    <article className="message-turn assistant-turn" aria-label="Kavora response">
+    <article
+      className="message-turn assistant-turn"
+      id={`turn-${message.id}`}
+      aria-label="Kavora response"
+    >
       <div className="response-byline">
         <span className="response-mark" aria-hidden="true">
           K

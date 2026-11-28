@@ -1,8 +1,41 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createDemoReply, initialConversations, initialThreads } from '@/lib/mock-threads';
-import { parseWorkspace, STORAGE_KEY } from '@/lib/workspace-storage';
-import type { Message, WorkspaceSnapshot } from '@/types/workspace';
+import { estimateMessagesTokens, estimateTokens } from '@/lib/token-estimator';
+import { DEFAULT_SETTINGS, parseWorkspace, STORAGE_KEY } from '@/lib/workspace-storage';
+import type { ChatMessage, ChatStreamEvent } from '@/lib/ai/types';
+import type {
+  Artifact,
+  Message,
+  StreamTelemetry,
+  WorkspaceSettings,
+  WorkspaceSnapshot,
+} from '@/types/workspace';
+
+/**
+ * Which transport carries a generation:
+ * - 'auto': use the live /api/chat SSE stream, falling back to local
+ *   synthesis when fetch is unavailable, the browser is offline, or the
+ *   code runs in a unit-test environment without a running server.
+ * - 'sse': always attempt the live stream (still falls back on failure).
+ * - 'local': always use the local streaming synthesizer.
+ */
+export type StreamTransport = 'auto' | 'sse' | 'local';
+
+export interface UseWorkspaceOptions {
+  transport?: StreamTransport;
+  /** Called when a live stream emits a generated artifact (opens the Workbench). */
+  onArtifact?: (artifact: Artifact) => void;
+}
+
+interface StartGenerationArgs {
+  threadId: string;
+  prompt: string;
+  extended: boolean;
+  base: Message[];
+  modelId: string;
+  systemInstructions: string;
+}
 
 const initialState = (): WorkspaceSnapshot => ({
   version: 1,
@@ -10,14 +43,106 @@ const initialState = (): WorkspaceSnapshot => ({
   conversations: initialConversations,
   activeId: '1',
   modelId: 'pro',
+  settings: { ...DEFAULT_SETTINGS },
 });
-export function useWorkspace() {
+
+/** True when the runtime looks like a unit test (vitest/jest) environment. */
+function isUnitTestEnvironment(): boolean {
+  try {
+    if (typeof process === 'undefined' || !process.env) return false;
+    return process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/** Decide, synchronously, whether to attempt the live SSE transport. */
+function shouldUseSse(transport: StreamTransport): boolean {
+  if (transport === 'local') return false;
+  if (typeof fetch !== 'function') return false;
+  if (transport === 'sse') return true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  if (isUnitTestEnvironment()) return false;
+  return true;
+}
+
+/**
+ * Consume a `text/event-stream` body, dispatching each `data:` frame as a
+ * parsed ChatStreamEvent. Frames are split on blank lines per the SSE spec.
+ */
+async function readSseStream(
+  response: Response,
+  signal: AbortSignal,
+  onEvent: (event: ChatStreamEvent) => void,
+): Promise<void> {
+  if (!response.body) throw new Error('The chat stream has no body.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const dispatchFrame = (frame: string) => {
+    const data: string[] = [];
+    for (const line of frame.split('\n')) {
+      if (!line || line.startsWith(':')) continue;
+      const separator = line.indexOf(':');
+      const field = separator < 0 ? line : line.slice(0, separator);
+      const value = separator < 0 ? '' : line.slice(separator + 1).replace(/^ /, '');
+      if (field === 'data') data.push(value);
+    }
+    if (data.length === 0) return;
+    try {
+      onEvent(JSON.parse(data.join('\n')) as ChatStreamEvent);
+    } catch {
+      // Ignore malformed frames and keep consuming the stream.
+    }
+  };
+
+  const pump = (flush: boolean) => {
+    buffer = buffer.replace(/\r\n/g, '\n');
+    let separator = buffer.indexOf('\n\n');
+    while (separator >= 0) {
+      const frame = buffer.slice(0, separator);
+      buffer = buffer.slice(separator + 2);
+      if (frame.trim()) dispatchFrame(frame);
+      separator = buffer.indexOf('\n\n');
+    }
+    if (flush && buffer.trim()) {
+      dispatchFrame(buffer);
+      buffer = '';
+    }
+  };
+
+  try {
+    while (true) {
+      if (signal.aborted) throw new Error('The chat stream was aborted.');
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      pump(false);
+    }
+    buffer += decoder.decode();
+    pump(true);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export function useWorkspace(options: UseWorkspaceOptions = {}) {
+  const transport: StreamTransport = options.transport ?? 'auto';
   const [state, setState] = useState<WorkspaceSnapshot>(initialState);
   const [ready, setReady] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  const [telemetry, setTelemetry] = useState<StreamTelemetry | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const job = useRef<{ threadId: string; messageId: string } | null>(null);
+  const onArtifactRef = useRef(options.onArtifact);
+
+  useEffect(() => {
+    onArtifactRef.current = options.onArtifact;
+  });
+
   useEffect(() => {
     let disposed = false;
     // Hydrate after mount so server and first client render remain identical.
@@ -38,8 +163,10 @@ export function useWorkspace() {
     return () => {
       disposed = true;
       if (timer.current) clearInterval(timer.current);
+      abortRef.current?.abort();
     };
   }, []);
+
   useEffect(() => {
     if (!ready) return;
     const persist = () => {
@@ -61,9 +188,34 @@ export function useWorkspace() {
       document.removeEventListener('visibilitychange', onHidden);
     };
   }, [state, ready]);
+
+  const clearJob = () => {
+    job.current = null;
+    setStreaming(false);
+  };
+
+  const patchMessage = (
+    threadId: string,
+    messageId: string,
+    patch: (message: Message) => Message,
+  ) => {
+    setState((s) => ({
+      ...s,
+      conversations: {
+        ...s.conversations,
+        [threadId]: (s.conversations[threadId] ?? []).map((m) =>
+          m.id === messageId ? patch(m) : m,
+        ),
+      },
+    }));
+  };
+
   const stop = useCallback(() => {
     if (timer.current) clearInterval(timer.current);
     timer.current = null;
+    const activeAbort = abortRef.current;
+    abortRef.current = null;
+    activeAbort?.abort();
     const current = job.current;
     if (current)
       setState((s) => ({
@@ -71,15 +223,18 @@ export function useWorkspace() {
         conversations: {
           ...s.conversations,
           [current.threadId]: (s.conversations[current.threadId] ?? []).map((m) =>
-            m.id === current.messageId ? { ...m, status: 'stopped' } : m,
+            m.id === current.messageId ? { ...m, status: 'stopped' as const } : m,
           ),
         },
       }));
     job.current = null;
     setStreaming(false);
   }, []);
-  const streamReply = (threadId: string, prompt: string, extended: boolean, base: Message[]) => {
-    const reply = { ...createDemoReply(prompt, extended), id: crypto.randomUUID() };
+
+  /** Local streaming synthesis — the offline / test / no-fetch fallback. */
+  const runLocalStream = (threadId: string, prompt: string, extended: boolean, base: Message[]) => {
+    const startedAt = Date.now();
+    const reply: Message = { ...createDemoReply(prompt, extended), id: crypto.randomUUID() };
     const tokens = reply.content.match(/\S+\s*/g) ?? [];
     let position = 0;
     job.current = { threadId, messageId: reply.id };
@@ -104,7 +259,7 @@ export function useWorkspace() {
                   ...reply,
                   content: tokens.slice(0, position).join(''),
                   artifact: complete ? reply.artifact : undefined,
-                  status: complete ? 'complete' : 'streaming',
+                  status: complete ? ('complete' as const) : ('streaming' as const),
                 }
               : m,
           ),
@@ -115,15 +270,171 @@ export function useWorkspace() {
         timer.current = null;
         job.current = null;
         setStreaming(false);
+        setTelemetry({
+          promptTokens: estimateMessagesTokens(base),
+          completionTokens: estimateTokens(reply.content),
+          totalTokens: estimateMessagesTokens(base) + estimateTokens(reply.content),
+          latencyMs: Math.max(0, Date.now() - startedAt),
+          mode: 'synthesizer',
+        });
       }
     }, 24);
   };
+
+  /** Live POST /api/chat SSE streaming with a clean local fallback. */
+  const runSseStream = async ({
+    threadId,
+    prompt,
+    extended,
+    base,
+    modelId,
+    systemInstructions,
+  }: StartGenerationArgs) => {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const startedAt = Date.now();
+    const replyId = crypto.randomUUID();
+    job.current = { threadId, messageId: replyId };
+    setStreaming(true);
+    setState((s) => ({
+      ...s,
+      conversations: {
+        ...s.conversations,
+        [threadId]: [
+          ...base,
+          { id: replyId, role: 'assistant' as const, content: '', status: 'streaming' as const },
+        ],
+      },
+    }));
+
+    let receivedText = false;
+    let openedArtifact = false;
+    let accumulatedText = '';
+    // Collected through the event callback; read back after the stream ends.
+    const metas: StreamTelemetry[] = [];
+
+    const history: ChatMessage[] = [
+      ...(systemInstructions.trim()
+        ? [{ role: 'system' as const, content: systemInstructions.trim() }]
+        : []),
+      ...base
+        .filter((message) => message.content.trim())
+        .map((message) => ({ role: message.role, content: message.content })),
+    ];
+
+    const finish = () => {
+      patchMessage(threadId, replyId, (m) => ({ ...m, status: 'complete' }));
+      clearJob();
+      const meta = metas[0];
+      if (meta) {
+        setTelemetry(meta);
+        return;
+      }
+      const promptTokens = estimateMessagesTokens(base);
+      const completionTokens = estimateTokens(accumulatedText);
+      setTelemetry({
+        promptTokens,
+        completionTokens,
+        totalTokens: promptTokens + completionTokens,
+        latencyMs: Math.max(0, Date.now() - startedAt),
+        mode: 'synthesizer',
+      });
+    };
+
+    try {
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify({
+          messages: history,
+          modelId,
+          extendedThinking: extended,
+        }),
+        signal: controller.signal,
+      });
+
+      const contentType = response.headers.get('content-type') ?? '';
+      if (!response.ok || !response.body || !contentType.includes('text/event-stream')) {
+        throw new Error('The chat stream is unavailable.');
+      }
+
+      await readSseStream(response, controller.signal, (event) => {
+        if (controller.signal.aborted) return;
+        switch (event.type) {
+          case 'reasoning':
+            patchMessage(threadId, replyId, (m) => ({
+              ...m,
+              thoughts: [...(m.thoughts ?? []), event.step],
+            }));
+            break;
+          case 'delta':
+            receivedText = true;
+            accumulatedText += event.content;
+            patchMessage(threadId, replyId, (m) => ({ ...m, content: m.content + event.content }));
+            break;
+          case 'artifact': {
+            const artifact: Artifact = {
+              id: event.artifact.id,
+              title: event.artifact.title,
+              language: event.artifact.language,
+              code: event.artifact.code,
+            };
+            patchMessage(threadId, replyId, (m) => ({ ...m, artifact }));
+            if (!openedArtifact) {
+              openedArtifact = true;
+              onArtifactRef.current?.(artifact);
+            }
+            break;
+          }
+          case 'meta':
+            metas.push({ ...event.usage });
+            setTelemetry(event.usage);
+            break;
+          case 'done':
+            break;
+        }
+      });
+
+      if (controller.signal.aborted) return;
+      finish();
+    } catch {
+      if (controller.signal.aborted) return;
+      if (receivedText) {
+        // The stream broke mid-response: keep the partial answer.
+        finish();
+        return;
+      }
+      // Could not reach /api/chat — fall back to local streaming synthesis.
+      if (abortRef.current === controller) abortRef.current = null;
+      job.current = null;
+      setState((s) => ({
+        ...s,
+        conversations: {
+          ...s.conversations,
+          [threadId]: (s.conversations[threadId] ?? []).filter((m) => m.id !== replyId),
+        },
+      }));
+      runLocalStream(threadId, prompt, extended, base);
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+    }
+  };
+
+  const startGeneration = (args: StartGenerationArgs) => {
+    if (shouldUseSse(transport)) void runSseStream(args);
+    else runLocalStream(args.threadId, args.prompt, args.extended, args.base);
+  };
+
   const send = (content: string, extended: boolean) => {
     if (!content.trim() || job.current || content.length > 20000) return false;
+    const prompt = content.trim();
     const threadId = state.activeId ?? crypto.randomUUID();
     const base = [
       ...(state.conversations[threadId] ?? []),
-      { id: crypto.randomUUID(), role: 'user' as const, content: content.trim() },
+      { id: crypto.randomUUID(), role: 'user' as const, content: prompt },
     ];
     setState((s) => ({
       ...s,
@@ -134,14 +445,14 @@ export function useWorkspace() {
               ? {
                   ...t,
                   updatedAt: new Date().toISOString(),
-                  title: t.title === 'Untitled thread' ? content.trim().slice(0, 48) : t.title,
+                  title: t.title === 'Untitled thread' ? prompt.slice(0, 48) : t.title,
                 }
               : t,
           )
         : [
             {
               id: threadId,
-              title: content.trim().slice(0, 48),
+              title: prompt.slice(0, 48),
               group: 'Today',
               updatedAt: new Date().toISOString(),
               modelId: s.modelId,
@@ -149,10 +460,18 @@ export function useWorkspace() {
             ...s.threads,
           ],
     }));
-    streamReply(threadId, content, extended, base);
+    startGeneration({
+      threadId,
+      prompt,
+      extended,
+      base,
+      modelId: state.modelId,
+      systemInstructions: state.settings.systemInstructions,
+    });
     return true;
   };
-  const revise = (messageId: string, content?: string) => {
+
+  const revise = (messageId: string, content?: string, extended?: boolean) => {
     if (!state.activeId || job.current) return;
     const messages = state.conversations[state.activeId] ?? [];
     const index = messages.findIndex((m) => m.id === messageId);
@@ -160,8 +479,16 @@ export function useWorkspace() {
     if (userIndex < 0 || messages[userIndex]?.role !== 'user') return;
     const base = messages.slice(0, userIndex + 1);
     if (content !== undefined) base[userIndex] = { ...base[userIndex], content };
-    streamReply(state.activeId, base[userIndex].content, true, base);
+    startGeneration({
+      threadId: state.activeId,
+      prompt: base[userIndex].content,
+      extended: extended ?? state.settings.defaultExtendedThinking,
+      base,
+      modelId: state.modelId,
+      systemInstructions: state.settings.systemInstructions,
+    });
   };
+
   const branch = (messageId: string) => {
     if (!state.activeId) return;
     const messages = state.conversations[state.activeId] ?? [];
@@ -189,6 +516,7 @@ export function useWorkspace() {
       },
     }));
   };
+
   const newThread = useCallback(() => {
     const id = crypto.randomUUID();
     setState((s) => ({
@@ -207,17 +535,26 @@ export function useWorkspace() {
       conversations: { ...s.conversations, [id]: [] },
     }));
   }, []);
+
+  const updateSettings = useCallback((patch: Partial<WorkspaceSettings>) => {
+    setState((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
+  }, []);
+
   const reset = () => {
     stop();
     setState(initialState());
     setStorageError(false);
+    setTelemetry(null);
   };
+
   return {
     state,
     setState,
     ready,
     storageError,
     streaming,
+    telemetry,
+    updateSettings,
     send,
     stop,
     revise,

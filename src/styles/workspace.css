@@ -969,3 +969,141 @@ button:disabled {
     transition: none;
   }
 }
+
+/* Token telemetry + latency chip (TopBar) */
+.topbar-telemetry {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.token-telemetry,
+.latency-chip {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+.latency-chip {
+  border-radius: var(--pill-radius);
+  background: var(--surface);
+  padding: var(--s1) var(--s2);
+}
+
+/* Right-edge prompt minimap */
+.prompt-minimap {
+  position: absolute;
+  top: 50%;
+  right: var(--s2);
+  transform: translateY(-50%);
+  z-index: var(--z-sticky);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--s2);
+}
+.minimap-tick {
+  width: var(--space-5);
+  height: var(--space-1);
+  padding: 0;
+  border-radius: var(--pill-radius);
+  background: var(--border);
+  transition:
+    background var(--duration-fast) var(--ease),
+    width var(--duration-fast) var(--ease);
+}
+.minimap-tick:hover,
+.minimap-tick:focus-visible {
+  background: var(--accent);
+  width: var(--space-6);
+}
+
+/* Settings dialog */
+.settings-dialog {
+  display: grid;
+  gap: var(--s4);
+  max-height: 80vh;
+  overflow: auto;
+}
+.settings-section {
+  display: grid;
+  gap: var(--s3);
+  text-align: left;
+}
+.settings-row {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: var(--s4);
+}
+.settings-label {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+.settings-hint {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  line-height: var(--line-height-body);
+}
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.settings-actions .action {
+  width: auto;
+}
+.danger-action {
+  color: var(--danger);
+  justify-content: flex-start;
+}
+
+/* Shortcuts dialog */
+.shortcuts-dialog {
+  max-height: 80vh;
+  overflow: auto;
+}
+.shortcut-group + .shortcut-group {
+  margin-top: var(--s4);
+}
+.shortcut-group .group-label {
+  margin: 0 0 var(--s2);
+}
+.shortcut-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s2);
+}
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.shortcut-copy {
+  display: grid;
+  gap: var(--s1);
+  text-align: left;
+  min-width: 0;
+}
+.shortcut-row kbd {
+  flex-shrink: 0;
+  font-family: var(--font-code);
+}
+
+@media (max-width: 767px) {
+  .prompt-minimap {
+    display: none;
+  }
+  .topbar-telemetry {
+    display: none;
+  }
+}

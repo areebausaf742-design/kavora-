@@ -1,6 +1,15 @@
-import { Check, ChevronDown, PanelLeftOpen, Plus } from 'lucide-react';
+import { Check, ChevronDown, Download, PanelLeftOpen, Plus } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, Tooltip } from '@/components/ui';
+import type { ExportFormat } from '@/lib/session-io';
 import { models } from '@/lib/mock-threads';
+import { estimateMessagesTokens, formatTelemetryLabel } from '@/lib/token-estimator';
+import type { Message, StreamTelemetry } from '@/types/workspace';
+
+function formatLatency(latencyMs: number): string {
+  if (latencyMs < 1000) return `${Math.round(latencyMs)} ms`;
+  return `${(latencyMs / 1000).toFixed(1)} s`;
+}
+
 export function TopBar({
   collapsed,
   modelId,
@@ -8,6 +17,10 @@ export function TopBar({
   selectModel,
   newThread,
   search,
+  messages,
+  telemetry,
+  onExport,
+  onImport,
 }: {
   collapsed: boolean;
   modelId: string;
@@ -15,7 +28,12 @@ export function TopBar({
   selectModel: (id: string) => void;
   newThread: () => void;
   search: () => void;
+  messages: Message[];
+  telemetry: StreamTelemetry | null;
+  onExport: (format: ExportFormat) => void;
+  onImport: () => void;
 }) {
+  const contextTokens = estimateMessagesTokens(messages);
   return (
     <header className="topbar" aria-label="Workspace controls">
       <div className="topbar-side">
@@ -47,16 +65,37 @@ export function TopBar({
           ))}
         </DropdownMenu>
       </div>
-      <Button className="icon mobile-only" aria-label="New thread" onClick={newThread}>
-        <Plus />
-      </Button>
-      <Button
-        className="icon quiet desktop-only"
-        aria-label="Open command palette"
-        onClick={search}
-      >
-        <kbd>⌘K</kbd>
-      </Button>
+      <div className="topbar-telemetry" aria-label="Context token telemetry">
+        <span className="token-telemetry">{formatTelemetryLabel(contextTokens)}</span>
+        {telemetry && (
+          <span className="latency-chip" aria-label="Last response telemetry">
+            {telemetry.mode === 'live' ? 'live' : 'local'} · {formatLatency(telemetry.latencyMs)}
+          </span>
+        )}
+      </div>
+      <div className="topbar-side">
+        <DropdownMenu
+          trigger={
+            <Button className="icon" aria-label="Export thread">
+              <Download />
+            </Button>
+          }
+        >
+          <MenuItem onSelect={() => onExport('markdown')}>Export as Markdown (.md)</MenuItem>
+          <MenuItem onSelect={() => onExport('json')}>Export as JSON (.json)</MenuItem>
+          <MenuItem onSelect={onImport}>Import JSON Session</MenuItem>
+        </DropdownMenu>
+        <Button
+          className="icon quiet desktop-only"
+          aria-label="Open command palette"
+          onClick={search}
+        >
+          <kbd>⌘K</kbd>
+        </Button>
+        <Button className="icon mobile-only" aria-label="New thread" onClick={newThread}>
+          <Plus />
+        </Button>
+      </div>
     </header>
   );
 }

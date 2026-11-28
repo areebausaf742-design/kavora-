@@ -1,5 +1,6 @@
 import { MoreHorizontal, PanelLeftClose, Plus, Search, SunMoon } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, ScrollArea, Tooltip } from '@/components/ui';
+import type { ExportFormat } from '@/lib/session-io';
 import type { Thread } from '@/types/workspace';
 export function ThemeToggle({ setTheme }: { setTheme: (theme: string) => void }) {
   return (
@@ -30,6 +31,9 @@ export function Sidebar({
   remove,
   reset,
   setTheme,
+  exportThread,
+  openSettings,
+  openShortcuts,
 }: {
   threads: Thread[];
   activeId: string | null;
@@ -42,6 +46,9 @@ export function Sidebar({
   remove: (id: string) => void;
   reset: () => void;
   setTheme: (theme: string) => void;
+  exportThread: (thread: Thread, format: ExportFormat) => void;
+  openSettings: () => void;
+  openShortcuts: () => void;
 }) {
   return (
     <nav className="sidebar" aria-label="Threads">
@@ -93,6 +100,12 @@ export function Sidebar({
                       {t.group === 'Pinned' ? 'Unpin' : 'Pin'}
                     </MenuItem>
                     <MenuItem onSelect={() => rename(t)}>Rename</MenuItem>
+                    <MenuItem onSelect={() => exportThread(t, 'markdown')}>
+                      Export as Markdown (.md)
+                    </MenuItem>
+                    <MenuItem onSelect={() => exportThread(t, 'json')}>
+                      Export as JSON (.json)
+                    </MenuItem>
                     <MenuItem onSelect={() => remove(t.id)}>Delete</MenuItem>
                   </DropdownMenu>
                 </div>
@@ -103,6 +116,12 @@ export function Sidebar({
       </ScrollArea>
       <div className="footer">
         <ThemeToggle setTheme={setTheme} />
+        <Button className="quiet" onClick={openSettings}>
+          Settings<kbd>⌘,</kbd>
+        </Button>
+        <Button className="quiet" onClick={openShortcuts}>
+          Shortcuts<kbd>⌘/</kbd>
+        </Button>
         <Button className="quiet" onClick={reset}>
           Reset demo threads
         </Button>

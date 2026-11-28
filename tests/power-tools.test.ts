@@ -403,9 +403,9 @@ describe('session export', () => {
 
 describe('keyboard shortcuts', () => {
   it('exposes a complete registry for the help modal', () => {
-    expect(SHORTCUT_REGISTRY).toHaveLength(5);
+    expect(SHORTCUT_REGISTRY).toHaveLength(8);
     const ids = SHORTCUT_REGISTRY.map((entry) => entry.id);
-    expect(new Set(ids).size).toBe(5);
+    expect(new Set(ids).size).toBe(8);
     for (const entry of SHORTCUT_REGISTRY) {
       expect(entry.title.length).toBeGreaterThan(0);
       expect(entry.description.length).toBeGreaterThan(0);
@@ -417,6 +417,8 @@ describe('keyboard shortcuts', () => {
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+B');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+N');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+.');
+    expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+/');
+    expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+,');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+Shift+Backspace');
   });
 
@@ -427,8 +429,13 @@ describe('keyboard shortcuts', () => {
     expect(matchesShortcut(keyEvent({ key: 'b', metaKey: true }), 'toggle-sidebar')).toBe(true);
     expect(matchesShortcut(keyEvent({ key: 'b', ctrlKey: true }), 'toggle-sidebar')).toBe(true);
     expect(matchesShortcut(keyEvent({ key: 'n', metaKey: true }), 'new-chat')).toBe(true);
-    expect(matchesShortcut(keyEvent({ key: '.', metaKey: true }), 'toggle-extended')).toBe(true);
-    expect(matchesShortcut(keyEvent({ key: '.', ctrlKey: true }), 'toggle-extended')).toBe(true);
+    expect(matchesShortcut(keyEvent({ key: '.', metaKey: true }), 'toggle-workbench')).toBe(true);
+    expect(matchesShortcut(keyEvent({ key: '.', ctrlKey: true }), 'toggle-workbench')).toBe(true);
+    expect(matchesShortcut(keyEvent({ key: '/', metaKey: true }), 'shortcuts-dialog')).toBe(true);
+    expect(matchesShortcut(keyEvent({ key: ',', ctrlKey: true }), 'settings-dialog')).toBe(true);
+    expect(
+      matchesShortcut(keyEvent({ key: 'E', metaKey: true, shiftKey: true }), 'toggle-extended'),
+    ).toBe(true);
   });
 
   it('requires the modifier and rejects extra modifiers for single-key shortcuts', () => {
@@ -473,7 +480,7 @@ describe('keyboard shortcuts', () => {
       shouldHandleShortcut(keyEvent({ key: 'n', metaKey: true, target: input }), 'new-chat'),
     ).toBe(false);
     expect(
-      shouldHandleShortcut(keyEvent({ key: '.', metaKey: true, target: input }), 'toggle-extended'),
+      shouldHandleShortcut(keyEvent({ key: '.', metaKey: true, target: input }), 'toggle-workbench'),
     ).toBe(false);
     expect(
       shouldHandleShortcut(keyEvent({ key: 'k', metaKey: true, target: input }), 'command-palette'),
@@ -506,7 +513,9 @@ describe('keyboard shortcuts', () => {
     expect(findMatchingShortcut(keyEvent({ key: 'k', metaKey: true }))).toBe('command-palette');
     expect(findMatchingShortcut(keyEvent({ key: 'b', ctrlKey: true }))).toBe('toggle-sidebar');
     expect(findMatchingShortcut(keyEvent({ key: 'n', metaKey: true }))).toBe('new-chat');
-    expect(findMatchingShortcut(keyEvent({ key: '.', metaKey: true }))).toBe('toggle-extended');
+    expect(findMatchingShortcut(keyEvent({ key: '.', metaKey: true }))).toBe('toggle-workbench');
+    expect(findMatchingShortcut(keyEvent({ key: '/', metaKey: true }))).toBe('shortcuts-dialog');
+    expect(findMatchingShortcut(keyEvent({ key: ',', metaKey: true }))).toBe('settings-dialog');
     expect(
       findMatchingShortcut(keyEvent({ key: 'Backspace', metaKey: true, shiftKey: true })),
     ).toBe('stop-generation');
