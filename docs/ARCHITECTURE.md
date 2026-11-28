@@ -22,3 +22,22 @@ Kavora is a Next.js App Router project with TypeScript (strict) and Tailwind CSS
 - `src/config` — application configuration
 - `tests` — Vitest tests
 - `docs` — project documentation
+
+## Conversation workspace
+
+The home page is a local-only conversation demo. `src/hooks/use-workspace.ts` manages
+thread operations, simulated word-by-word responses, cancellation, edits, regeneration,
+and branching. Rich fixtures and deterministic reply templates live in `src/lib/mock-threads.ts`.
+No AI requests are made. “Thought process” traces are explicitly illustrative summaries.
+
+Versioned snapshots use `kavora.workspace.v1` in localStorage. `src/lib/workspace-storage.ts`
+validates restored data and marks interrupted streams as stopped. Writes are debounced;
+page hide / background events flush the latest snapshot. A storage failure leaves the
+in-memory session usable and displays a warning. Reset demo threads restores all fixtures.
+Attached text files stay local; they become part of the user message on send. This is not
+encrypted storage: do not attach secrets or sensitive information to the demo.
+
+`src/components/chat` contains the editorial message canvas, safe Markdown renderer,
+read-only code artifacts, responsive workbench, and composer. All visual constants live
+in `src/styles/tokens.css` and `src/styles/workspace.css`. The `/design` route demonstrates
+the same monochrome-first palette and retains semantic colors for statuses.

@@ -1,0 +1,103 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
+import { STORAGE_KEY, parseWorkspace } from '@/lib/workspace-storage';
+
+beforeAll(() => {
+  window.matchMedia = vi
+    .fn()
+    .mockImplementation(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+  window.HTMLElement.prototype.scrollIntoView = vi.fn();
+  window.PointerEvent = MouseEvent as typeof PointerEvent;
+  window.HTMLElement.prototype.hasPointerCapture = () => false;
+  window.HTMLElement.prototype.setPointerCapture = vi.fn();
+  window.HTMLElement.prototype.releasePointerCapture = vi.fn();
+});
+beforeEach(() => localStorage.clear());
+afterEach(() => vi.useRealTimers());
+const startThread = () => fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
+
+describe('editorial conversation workspace', () => {
+  it('sends a message, streams a local response and supports stopping', async () => {
+    render(<WorkspaceShell />);
+    startThread();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Kavora' }), {
+      target: { value: 'Help me build a roadmap' },
+    });
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(screen.getByLabelText('Your message')).toHaveTextContent('Help me build a roadmap');
+    expect(screen.getByRole('button', { name: 'Stop response' })).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(120));
+    expect(screen.getByLabelText('Kavora response')).toHaveTextContent('Begin with a clear');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop response' }));
+    expect(screen.getByText('Response stopped. Regenerate to try again.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+  });
+  it('expands and collapses the illustrative Thought Process trace', () => {
+    render(<WorkspaceShell />);
+    const summary = screen.getByText(/Thought for 1.2s/);
+    const details = summary.closest('details')!;
+    expect(details.open).toBe(false);
+    fireEvent.click(summary);
+    expect(details.open).toBe(true);
+    expect(screen.getByText('Illustrative demo summary, not live model reasoning.')).toBeVisible();
+    fireEvent.click(summary);
+    expect(details.open).toBe(false);
+  });
+  it('opens and closes the Artifact Panel from a code block', () => {
+    render(<WorkspaceShell />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Artifact Panel' }));
+    expect(screen.getByRole('complementary', { name: 'Artifact Panel' })).toHaveTextContent(
+      'launch-plan.ts',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Close Artifact Panel' }));
+    expect(screen.queryByRole('complementary', { name: 'Artifact Panel' })).not.toBeInTheDocument();
+  });
+  it('shows four starter pills in an empty thread and sends the selected prompt', () => {
+    render(<WorkspaceShell />);
+    startThread();
+    expect(
+      screen.getByRole('heading', { name: 'What are we building today?' }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Starter prompts').querySelectorAll('button')).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: 'Shape an idea' }));
+    expect(screen.getByLabelText('Your message')).toHaveTextContent(
+      'Help me turn a rough product idea into a focused plan.',
+    );
+  });
+  it('persists conversations and the selected thread across remounts', async () => {
+    const first = render(<WorkspaceShell />);
+    startThread();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Kavora' }), {
+      target: { value: 'Remember this local draft' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop response' }));
+    await waitFor(() =>
+      expect(localStorage.getItem(STORAGE_KEY)).toContain('Remember this local draft'),
+    );
+    first.unmount();
+    render(<WorkspaceShell />);
+    expect(await screen.findByLabelText('Your message')).toHaveTextContent(
+      'Remember this local draft',
+    );
+  });
+  it('finishes streaming and exposes an artifact', () => {
+    render(<WorkspaceShell />);
+    startThread();
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Build something' }));
+    act(() => vi.advanceTimersByTime(15000));
+    expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open in Artifact Panel' })).toBeInTheDocument();
+  });
+  it('rejects invalid persisted workspace data', () => {
+    expect(parseWorkspace('{broken')).toBeNull();
+    expect(parseWorkspace(JSON.stringify({ version: 1, threads: [{}] }))).toBeNull();
+  });
+});

@@ -1,18 +1,27 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { useTheme } from 'next-themes';
-import { Toaster, toast } from 'sonner';
+import { toast } from 'sonner';
 import { Button, Dialog, Input } from '@/components/ui';
-import { initialThreads, models } from '@/lib/mock-threads';
-import type { Thread } from '@/types/workspace';
+import { starterPrompts } from '@/lib/mock-threads';
+import { useWorkspace } from '@/hooks/use-workspace';
+import { ComposerDock } from '@/components/chat/ComposerDock';
+import { MessageList } from '@/components/chat/MessageList';
+import { WorkbenchPanel } from '@/components/chat/WorkbenchPanel';
+import type { Artifact, Thread } from '@/types/workspace';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { CommandPalette } from './CommandPalette';
 import { OfflineBanner } from './OfflineBanner';
 export function WorkspaceShell() {
-  const [threads, setThreads] = useState(initialThreads);
-  const [activeId, setActiveId] = useState<string | null>('1');
-  const [modelId, setModelId] = useState('pro');
+  const engine = useWorkspace();
+  const { state, setState, streaming, send, stop, revise, branch, storageError } = engine;
+  const { threads, activeId, modelId } = state;
+  const setThreads = (update: Thread[] | ((threads: Thread[]) => Thread[])) =>
+    setState((s) => ({ ...s, threads: typeof update === 'function' ? update(s.threads) : update }));
+  const setActiveId = (id: string | null) => setState((s) => ({ ...s, activeId: id }));
+  const setModelId = (id: string) => setState((s) => ({ ...s, modelId: id }));
+  const [artifact, setArtifact] = useState<Artifact | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -22,21 +31,12 @@ export function WorkspaceShell() {
     if (window.innerWidth < 768) setDrawer((v) => !v);
     else setCollapsed((v) => !v);
   }, []);
+  const createThread = engine.newThread;
   const newThread = useCallback(() => {
-    const id = crypto.randomUUID();
-    setThreads((ts) => [
-      {
-        id,
-        title: 'Untitled thread',
-        group: 'Today',
-        modelId,
-        updatedAt: new Date().toISOString(),
-      },
-      ...ts,
-    ]);
-    setActiveId(id);
+    createThread();
     setDrawer(false);
-  }, [modelId]);
+    setArtifact(null);
+  }, [createThread]);
   const { setTheme } = useTheme();
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
@@ -52,6 +52,7 @@ export function WorkspaceShell() {
     return () => window.removeEventListener('keydown', keydown);
   }, [toggle, newThread]);
   const select = (id: string) => {
+    setArtifact(null);
     setActiveId(id);
     setModelId(threads.find((t) => t.id === id)?.modelId ?? 'kavora');
     setDrawer(false);
@@ -79,17 +80,40 @@ export function WorkspaceShell() {
         setTitle(thread.title);
       }}
       remove={(id) => {
-        setThreads((ts) => ts.filter((t) => t.id !== id));
+        stop();
+        setArtifact(null);
+        setState((s) => {
+          const conversations = { ...s.conversations };
+          delete conversations[id];
+          return { ...s, threads: s.threads.filter((t) => t.id !== id), conversations };
+        });
         if (activeId === id) setActiveId(null);
         toast.success('Thread deleted');
       }}
       reset={() => {
-        setThreads(initialThreads);
-        setActiveId('1');
-        setModelId('pro');
+        engine.reset();
+        setArtifact(null);
         toast.success('Demo threads reset');
       }}
       setTheme={setTheme}
+    />
+  );
+  const messages = state.conversations[activeId ?? ''] ?? [];
+  const selectModel = (id: string) => {
+    setState((s) => ({
+      ...s,
+      modelId: id,
+      threads: s.threads.map((t) => (t.id === s.activeId ? { ...t, modelId: id } : t)),
+    }));
+  };
+  const composer = (
+    <ComposerDock
+      key={activeId}
+      modelId={modelId}
+      selectModel={selectModel}
+      streaming={streaming}
+      onSend={send}
+      onStop={stop}
     />
   );
   return (
@@ -110,26 +134,60 @@ export function WorkspaceShell() {
           collapsed={collapsed}
           toggle={toggle}
           modelId={modelId}
-          selectModel={(id) => {
-            setModelId(id);
-            setThreads((ts) => ts.map((t) => (t.id === activeId ? { ...t, modelId: id } : t)));
-          }}
+          selectModel={selectModel}
           newThread={newThread}
           search={() => setPalette(true)}
         />
-        <main className="main-stage">
-          <div>
-            <div className="stage-label">YOUR WORKSPACE</div>
-            <h1 className="stage-title">
-              {threads.find((t) => t.id === activeId)?.title ?? 'Start a new thread'}
-            </h1>
-            <span className="badge">
-              {models.find((m) => m.id === modelId)?.name} ·{' '}
-              {models.find((m) => m.id === modelId)?.badge}
-            </span>
-          </div>
+        <main className={`chat-main ${messages.length ? 'has-messages' : 'is-empty'}`}>
+          <h1 className="sr-only">
+            {threads.find((t) => t.id === activeId)?.title ?? 'Start a new thread'}
+          </h1>
+          {storageError && (
+            <p className="storage-notice" role="status">
+              Local storage is unavailable or unreadable. Keep this tab open to retain your changes.
+            </p>
+          )}
+          {messages.length > 0 ? (
+            <>
+              <MessageList
+                key={activeId}
+                messages={messages}
+                busy={streaming}
+                onOpen={setArtifact}
+                onRevise={revise}
+                onBranch={(id) => {
+                  branch(id);
+                  setArtifact(null);
+                }}
+              />
+              <div className="dock-anchor">{composer}</div>
+            </>
+          ) : (
+            <div className="welcome">
+              <span className="welcome-mark" aria-hidden="true">
+                K
+              </span>
+              <p className="eyebrow">A LITTLE CLARITY. A WORLD OF POSSIBILITY.</p>
+              <h2>What are we building today?</h2>
+              {composer}
+              <div className="starter-prompts" aria-label="Starter prompts">
+                {starterPrompts.map((item) => (
+                  <Button
+                    key={item.label}
+                    className="starter-pill"
+                    disabled={streaming}
+                    onClick={() => send(item.prompt, true)}
+                  >
+                    {item.label}
+                    <span aria-hidden="true">↗</span>
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
         </main>
       </div>
+      {artifact && <WorkbenchPanel artifact={artifact} onClose={() => setArtifact(null)} />}
       {palette && (
         <CommandPalette
           open
@@ -174,7 +232,6 @@ export function WorkspaceShell() {
           </Button>
         </form>
       </Dialog>
-      <Toaster />
     </div>
   );
 }

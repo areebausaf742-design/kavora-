@@ -28,18 +28,23 @@ export function Dialog({
   title,
   children,
   drawer = false,
+  contentClassName = '',
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   children: ReactNode;
   drawer?: boolean;
+  contentClassName?: string;
 }) {
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>
         <D.Overlay className="overlay" />
-        <D.Content aria-describedby={undefined} className={drawer ? 'dialog drawer' : 'dialog'}>
+        <D.Content
+          aria-describedby={undefined}
+          className={`${drawer ? 'dialog drawer' : 'dialog'} ${contentClassName}`}
+        >
           <D.Title className={drawer ? 'sr-only' : 'dialog-title'}>{title}</D.Title>
           <D.Close asChild>
             <Button className="icon dialog-close" aria-label="Close dialog">

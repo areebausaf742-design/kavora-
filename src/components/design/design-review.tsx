@@ -236,7 +236,7 @@ function ComponentExamples() {
 export function DesignReview() {
   return (
     <main className="min-h-screen bg-background text-foreground">
-      <header className="sticky top-0 z-[var(--z-sticky)] border-b border-border bg-background">
+      <header className="sticky top-0 z-[var(--z-sticky)] bg-background">
         <div className="mx-auto flex max-w-[var(--page-max-width)] flex-wrap items-center justify-between gap-4 px-5 py-4 md:px-8">
           <a className="flex items-center gap-3 text-sm font-semibold tracking-tight" href="#top" aria-label="Kavora design foundation home">
             <span aria-hidden="true" className="grid size-8 place-items-center rounded-[var(--radius-md)] bg-accent text-sm font-bold text-primary-foreground">K</span>
@@ -244,7 +244,7 @@ export function DesignReview() {
           </a>
           <div className="flex items-center gap-3">
             <ThemeToggle />
-            <span className="hidden items-center gap-2 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground sm:inline-flex"><span aria-hidden="true" className="size-2 rounded-full bg-success" /> v1.0</span>
+            <span className="hidden items-center gap-2 rounded-full border border-border px-3 py-1 text-xs text-muted-foreground sm:inline-flex"><span aria-hidden="true" className="size-2 rounded-full bg-accent" /> v1.0</span>
           </div>
         </div>
       </header>
@@ -263,7 +263,7 @@ export function DesignReview() {
 
         <Separator />
 
-        <Section title="Color" description="Semantic tokens adapt across dark and light themes. Surfaces stay quiet; emerald is reserved for clear action and status.">
+        <Section title="Color" description="Semantic tokens adapt across dark and light themes. Warm Obsidian and Editorial Alabaster. Quiet stone surfaces frame high-contrast monochrome actions; color is reserved for semantic status.">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             {palette.map((color) => <Swatch key={color.token} {...color} />)}
           </div>

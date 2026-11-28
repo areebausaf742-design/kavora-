@@ -17,7 +17,7 @@ export function TopBar({
   search: () => void;
 }) {
   return (
-    <header className="topbar">
+    <header className="topbar" aria-label="Workspace controls">
       <div className="topbar-side">
         <Tooltip label="Toggle sidebar · ⌘B">
           <Button
@@ -55,7 +55,7 @@ export function TopBar({
         aria-label="Open command palette"
         onClick={search}
       >
-        ⌘K
+        <kbd>⌘K</kbd>
       </Button>
     </header>
   );
