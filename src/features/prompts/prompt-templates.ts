@@ -1,0 +1,287 @@
+import type { ModelId } from "@/lib/ai/types";
+
+export interface PromptTemplate {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  recommendedModel: ModelId;
+  template: string;
+  variables: string[];
+}
+
+export const TEMPLATE_CATEGORIES: string[] = [
+  "Engineering",
+  "Architecture",
+  "Code Review",
+  "Research",
+];
+
+export const PROMPT_TEMPLATES: PromptTemplate[] = [
+  {
+    id: "feature-implementation",
+    title: "Production Feature Implementation",
+    description:
+      "Design and implement a production feature with clear steps and tradeoffs.",
+    category: "Engineering",
+    recommendedModel: "kavora-pro",
+    variables: ["feature_name", "tech_stack", "data_model"],
+    template: [
+      "Role: You are a senior software engineer specializing in production systems.",
+      "",
+      "Objective: Design and implement the feature {{feature_name}} using {{tech_stack}} with the data model {{data_model}}.",
+      "",
+      "Context: The feature serves the intended audience and goal described in the Objective. Use the provided background and variable values exactly as given. Prefer concrete details over assumptions.",
+      "",
+      "Constraints:",
+      "- You must stay within the scope described in the Objective.",
+      "- Never add unsupported claims or filler.",
+      "- Avoid breaking existing behavior.",
+      "- Only use the specified tech stack and data model.",
+      "- Limit the plan to at most 5 phases.",
+      "- Keep the response concise, accurate, and actionable.",
+      "",
+      "Output Schema:",
+      "- Return a structured response using clear headings.",
+      "- Provide a numbered list for implementation steps.",
+      "- Include a table comparing tradeoffs when relevant.",
+      "- Example output: a short plan with steps, risks, and next actions.",
+      "- End with a short summary and next actions.",
+      "- Format code blocks with the correct language when relevant.",
+    ].join("\n"),
+  },
+  {
+    id: "debug-root-cause",
+    title: "Debug and Root Cause Analysis",
+    description:
+      "Diagnose a failure with evidence, hypotheses, and a verified fix.",
+    category: "Engineering",
+    recommendedModel: "kavora-pro",
+    variables: ["error_message", "code_snippet", "environment"],
+    template: [
+      "Role: You are a senior software engineer specializing in debugging.",
+      "",
+      "Objective: Diagnose the failure with error {{error_message}} in code {{code_snippet}} running in {{environment}}.",
+      "",
+      "Context: The failure affects the intended audience and goal described in the Objective. Use the provided background and variable values exactly as given. Prefer concrete details over assumptions.",
+      "",
+      "Constraints:",
+      "- You must stay within the scope described in the Objective.",
+      "- Never guess without evidence.",
+      "- Avoid changing more than 3 files without justification.",
+      "- Only use information provided in the prompt and context.",
+      "- Keep the response concise, accurate, and actionable.",
+      "",
+      "Output Schema:",
+      "- Return a structured response using clear headings.",
+      "- Provide a numbered list for investigation steps.",
+      "- Include a table comparing hypotheses when relevant.",
+      "- Example output: root cause, evidence, fix, and verification steps.",
+      "- End with a short summary and next actions.",
+      "- Format code blocks with the correct language when relevant.",
+    ].join("\n"),
+  },
+  {
+    id: "system-design",
+    title: "System Design Blueprint",
+    description:
+      "Blueprint a scalable system with components, data flow, and risks.",
+    category: "Architecture",
+    recommendedModel: "kavora-pro",
+    variables: ["product_name", "scale_target", "tech_stack"],
+    template: [
+      "Role: You are a product architect specializing in scalable systems.",
+      "",
+      "Objective: Design a system blueprint for {{product_name}} that meets the scale target {{scale_target}} using {{tech_stack}}.",
+      "",
+      "Context: The system serves the intended audience and goal described in the Objective. Use the provided background and variable values exactly as given. Prefer concrete details over assumptions.",
+      "",
+      "Constraints:",
+      "- You must stay within the scope described in the Objective.",
+      "- Never add unsupported claims or filler.",
+      "- Avoid overengineering for the stated scale target.",
+      "- Only use the specified tech stack.",
+      "- Limit the design to at most 6 core components.",
+      "- Keep the response concise, accurate, and actionable.",
+      "",
+      "Output Schema:",
+      "- Return a structured response using clear headings.",
+      "- Provide a numbered list for design steps.",
+      "- Include a table comparing architecture options when relevant.",
+      "- Example output: components, data flow, risks, and rollout plan.",
+      "- End with a short summary and next actions.",
+      "- Format code blocks with the correct language when relevant.",
+    ].join("\n"),
+  },
+  {
+    id: "product-roadmap",
+    title: "Product Roadmap and Tradeoffs",
+    description:
+      "Plan a focused roadmap with milestones, owners, and tradeoffs.",
+    category: "Architecture",
+    recommendedModel: "kavora",
+    variables: ["product_goal", "timeline", "team_size"],
+    template: [
+      "Role: You are a product architect specializing in roadmaps.",
+      "",
+      "Objective: Create a roadmap for the goal {{product_goal}} within the timeline {{timeline}} with a team of {{team_size}}.",
+      "",
+      "Context: The roadmap serves the intended audience and goal described in the Objective. Use the provided background and variable values exactly as given. Prefer concrete details over assumptions.",
+      "",
+      "Constraints:",
+      "- You must stay within the scope described in the Objective.",
+      "- Never add unsupported claims or filler.",
+      "- Avoid committing to more than 4 milestones without justification.",
+      "- Only use information provided in the prompt and context.",
+      "- Keep the response concise, accurate, and actionable.",
+      "",
+      "Output Schema:",
+      "- Return a structured response using clear headings.",
+      "- Provide a numbered list for roadmap steps.",
+      "- Include a table comparing tradeoffs when relevant.",
+      "- Example output: milestones, owners, risks, and success metrics.",
+      "- End with a short summary and next actions.",
+      "- Format code blocks with the correct language when relevant.",
+    ].join("\n"),
+  },
+  {
+    id: "security-audit",
+    title: "Security and Reliability Audit",
+    description:
+      "Audit code for security risks, reliability gaps, and fixes.",
+    category: "Code Review",
+    recommendedModel: "kavora-pro",
+    variables: ["code_snippet", "language", "risk_area"],
+    template: [
+      "Role: You are a principal code reviewer specializing in security.",
+      "",
+      "Objective: Audit the code {{code_snippet}} written in {{language}} for the risk area {{risk_area}}.",
+      "",
+      "Context: The audit serves the intended audience and goal described in the Objective. Use the provided background and variable values exactly as given. Prefer concrete details over assumptions.",
+      "",
+      "Constraints:",
+      "- You must stay within the scope described in the Objective.",
+      "- Never add unsupported claims or filler.",
+      "- Avoid flagging more than 5 risks without evidence.",
+      "- Only use information provided in the prompt and context.",
+      "- Keep the response concise, accurate, and actionable.",
+      "",
+      "Output Schema:",
+      "- Return a structured response using clear headings.",
+      "- Provide a numbered list for findings by severity.",
+      "- Include a table comparing risks when relevant.",
+      "- Example output: findings, severity, fixes, and verification steps.",
+      "- End with a short summary and next actions.",
+      "- Format code blocks with the correct language when relevant.",
+    ].join("\n"),
+  },
+  {
+    id: "refactor-plan",
+    title: "Legacy Module Refactor Plan",
+    description:
+      "Plan a safe refactor with steps, tests, and rollback guidance.",
+    category: "Code Review",
+    recommendedModel: "kavora",
+    variables: ["module_name", "pain_points", "target_outcome"],
+    template: [
+      "Role: You are a principal code reviewer specializing in refactoring.",
+      "",
+      "Objective: Create a refactor plan for the module {{module_name}} addressing {{pain_points}} to achieve {{target_outcome}}.",
+      "",
+      "Context: The refactor serves the intended audience and goal described in the Objective. Use the provided background and variable values exactly as given. Prefer concrete details over assumptions.",
+      "",
+      "Constraints:",
+      "- You must stay within the scope described in the Objective.",
+      "- Never add unsupported claims or filler.",
+      "- Avoid changing more than 4 files in a single step.",
+      "- Only use information provided in the prompt and context.",
+      "- Keep the response concise, accurate, and actionable.",
+      "",
+      "Output Schema:",
+      "- Return a structured response using clear headings.",
+      "- Provide a numbered list for refactor steps.",
+      "- Include a table comparing options when relevant.",
+      "- Example output: steps, tests, risks, and rollback guidance.",
+      "- End with a short summary and next actions.",
+      "- Format code blocks with the correct language when relevant.",
+    ].join("\n"),
+  },
+  {
+    id: "competitive-brief",
+    title: "Competitive Landscape Brief",
+    description:
+      "Summarize competitors with evidence, gaps, and recommendations.",
+    category: "Research",
+    recommendedModel: "kavora",
+    variables: ["market_segment", "competitors", "research_question"],
+    template: [
+      "Role: You are a research analyst specializing in market research.",
+      "",
+      "Objective: Brief the competitive landscape for the segment {{market_segment}} covering {{competitors}} to answer {{research_question}}.",
+      "",
+      "Context: The brief serves the intended audience and goal described in the Objective. Use the provided background and variable values exactly as given. Prefer concrete details over assumptions.",
+      "",
+      "Constraints:",
+      "- You must stay within the scope described in the Objective.",
+      "- Never add unsupported claims or filler.",
+      "- Avoid covering more than 5 competitors without justification.",
+      "- Only use information provided in the prompt and context.",
+      "- Keep the response concise, accurate, and actionable.",
+      "",
+      "Output Schema:",
+      "- Return a structured response using clear headings.",
+      "- Provide a numbered list for key findings.",
+      "- Include a table comparing competitors when relevant.",
+      "- Example output: findings, gaps, and recommendations with sources.",
+      "- End with a short summary and next actions.",
+      "- Format code blocks with the correct language when relevant.",
+    ].join("\n"),
+  },
+  {
+    id: "decision-memo",
+    title: "Evidence Synthesis and Decision Memo",
+    description:
+      "Synthesize evidence into a decision memo with options and risks.",
+    category: "Research",
+    recommendedModel: "kavora-light",
+    variables: ["topic", "sources", "decision_needed"],
+    template: [
+      "Role: You are a research analyst specializing in decision support.",
+      "",
+      "Objective: Synthesize evidence on {{topic}} from {{sources}} to support the decision {{decision_needed}}.",
+      "",
+      "Context: The memo serves the intended audience and goal described in the Objective. Use the provided background and variable values exactly as given. Prefer concrete details over assumptions.",
+      "",
+      "Constraints:",
+      "- You must stay within the scope described in the Objective.",
+      "- Never add unsupported claims or filler.",
+      "- Avoid recommending more than 3 options without evidence.",
+      "- Only use information provided in the prompt and context.",
+      "- Keep the response concise, accurate, and actionable.",
+      "",
+      "Output Schema:",
+      "- Return a structured response using clear headings.",
+      "- Provide a numbered list for options and risks.",
+      "- Include a table comparing options when relevant.",
+      "- Example output: evidence, options, recommendation, and next steps.",
+      "- End with a short summary and next actions.",
+      "- Format code blocks with the correct language when relevant.",
+    ].join("\n"),
+  },
+];
+
+export function getTemplatesByCategory(category: string): PromptTemplate[] {
+  if (category === "All") return PROMPT_TEMPLATES;
+  return PROMPT_TEMPLATES.filter((t) => t.category === category);
+}
+
+export function searchTemplates(query: string): PromptTemplate[] {
+  const q = typeof query === "string" ? query.trim().toLowerCase() : "";
+  if (!q) return PROMPT_TEMPLATES;
+  return PROMPT_TEMPLATES.filter(
+    (t) =>
+      t.title.toLowerCase().includes(q) ||
+      t.description.toLowerCase().includes(q) ||
+      t.category.toLowerCase().includes(q),
+  );
+}
