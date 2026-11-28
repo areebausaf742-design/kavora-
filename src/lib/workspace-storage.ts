@@ -5,6 +5,7 @@ import type {
   WorkspaceSettings,
   WorkspaceSnapshot,
 } from '@/types/workspace';
+import { initialConversations, initialThreads } from '@/lib/mock-threads';
 export const STORAGE_KEY = 'kavora.workspace.v1';
 
 /** Upper bound for custom system instructions kept in local storage. */
@@ -28,6 +29,82 @@ export function createDefaultSnapshot(): WorkspaceSnapshot {
     modelId: 'kavora',
     settings: { ...DEFAULT_SETTINGS },
   };
+}
+
+/** Stable id of the single empty thread a fresh browser session starts with. */
+export const FRESH_THREAD_ID = 'new-thread';
+
+/** Built-in fake threads that must never appear to real browser users. */
+export const DEMO_THREAD_IDS = new Set<string>([
+  'thread-1',
+  'thread-2',
+  'thread-3',
+  'thread-4',
+  'thread-5',
+  'thread-welcome',
+  'thread-architecture',
+  'thread-design-tokens',
+  'thread-sprint-plan',
+  ...initialThreads.map((thread) => thread.id),
+]);
+
+export const DEMO_THREAD_TITLES = new Set<string>([
+  'Product launch roadmap',
+  'Writing that sounds like me',
+  'Write a typed roadmap for a small team',
+  'Plan a calmer workweek',
+  'Production API architecture review',
+  ...initialThreads.map((thread) => thread.title),
+]);
+
+/** True outside Vitest/Jest, i.e. in a real browser or Next.js server runtime. */
+export function isBrowserRuntime(): boolean {
+  try {
+    if (typeof process === 'undefined' || !process.env) return true;
+    return process.env.NODE_ENV !== 'test' && !process.env.VITEST;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * A thread is demo filler when its id or title is a built-in demo and the user
+ * has not messaged in it (messages still equal the seeded fixtures, or are empty).
+ */
+function isUneditedDemoThread(thread: Thread, messages: Message[]): boolean {
+  const isDemo = DEMO_THREAD_IDS.has(thread.id) || DEMO_THREAD_TITLES.has(thread.title);
+  if (!isDemo) return false;
+  const seeded = initialConversations[thread.id] ?? [];
+  return messages.length === 0 || JSON.stringify(messages) === JSON.stringify(seeded);
+}
+
+function createFreshThread(modelId: string): Thread {
+  return {
+    id: FRESH_THREAD_ID,
+    title: 'New thread',
+    group: 'Today',
+    modelId,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Remove unedited demo threads from a snapshot. If no real thread remains, the
+ * result holds exactly one clean, empty "New thread" so the sidebar starts quiet.
+ */
+export function stripDemoThreadsForBrowser(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
+  const threads = snapshot.threads.filter(
+    (thread) => !isUneditedDemoThread(thread, snapshot.conversations[thread.id] ?? []),
+  );
+  const fresh = threads.length === 0 ? createFreshThread(snapshot.modelId) : null;
+  const kept = fresh ? [fresh] : threads;
+  const conversations = Object.fromEntries(
+    kept.map(({ id }) => [id, fresh ? [] : (snapshot.conversations[id] ?? [])]),
+  );
+  const activeId = kept.some(({ id }) => id === snapshot.activeId)
+    ? snapshot.activeId
+    : (kept[0]?.id ?? null);
+  return { ...snapshot, threads: kept, conversations, activeId };
 }
 
 const text = (value: unknown): value is string =>

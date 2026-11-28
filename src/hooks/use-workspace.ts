@@ -15,7 +15,13 @@ import {
 } from '@/features/providers/provider-store';
 import { createDemoReply, initialConversations, initialThreads } from '@/lib/mock-threads';
 import { estimateMessagesTokens, estimateTokens } from '@/lib/token-estimator';
-import { DEFAULT_SETTINGS, parseWorkspace, STORAGE_KEY } from '@/lib/workspace-storage';
+import {
+  DEFAULT_SETTINGS,
+  isBrowserRuntime,
+  parseWorkspace,
+  STORAGE_KEY,
+  stripDemoThreadsForBrowser,
+} from '@/lib/workspace-storage';
 import type { ChatMessage, ChatStreamEvent } from '@/lib/ai/types';
 import type {
   Artifact,
@@ -53,7 +59,7 @@ interface StartGenerationArgs {
 const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
 const DEMO_THREAD_IDS = new Set(initialThreads.map((thread) => thread.id));
 
-const initialState = (): WorkspaceSnapshot => ({
+const seededState = (): WorkspaceSnapshot => ({
   version: 1,
   threads: initialThreads,
   conversations: initialConversations,
@@ -70,6 +76,10 @@ const emptyState = (): WorkspaceSnapshot => ({
   modelId: 'pro',
   settings: { ...DEFAULT_SETTINGS },
 });
+
+/** Browser sessions never seed demo threads; tests keep the seeded fixtures. */
+const initialState = (): WorkspaceSnapshot =>
+  isBrowserRuntime() ? stripDemoThreadsForBrowser(emptyState()) : seededState();
 
 function stripDemoThreads(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
   const threads = snapshot.threads.filter((thread) => !DEMO_THREAD_IDS.has(thread.id));
@@ -231,12 +241,15 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         if (saved) {
           const parsed = parseWorkspace(saved);
           if (parsed) {
-            setState(latestProvider.cleanMode ? stripDemoThreads(parsed) : parsed);
+            const base = latestProvider.cleanMode ? stripDemoThreads(parsed) : parsed;
+            setState(isBrowserRuntime() ? stripDemoThreadsForBrowser(base) : base);
           } else {
             setStorageError(true);
           }
         } else if (latestProvider.cleanMode) {
           setState(emptyState());
+        } else if (isBrowserRuntime()) {
+          setState(stripDemoThreadsForBrowser(emptyState()));
         }
       } catch {
         setStorageError(true);
