@@ -31,6 +31,8 @@ export function ComposerDock({
   const [draft, setDraft] = useState(initialDraft);
   const [context, setContext] = useState<{ name: string; text: string } | null>(null);
   const [promptIndex, setPromptIndex] = useState(0);
+  const promptRef = useRef(0);
+  const [leavingIndex, setLeavingIndex] = useState<number | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const isDraftEmpty = draft.length === 0;
@@ -38,7 +40,11 @@ export function ComposerDock({
   useEffect(() => {
     if (!isDraftEmpty) return;
     const timer = window.setInterval(() => {
-      setPromptIndex((current) => (current + 1) % DYNAMIC_PROMPTS.length);
+      const previous = promptRef.current;
+      const next = (previous + 1) % DYNAMIC_PROMPTS.length;
+      promptRef.current = next;
+      setLeavingIndex(previous);
+      setPromptIndex(next);
     }, 3200);
     return () => window.clearInterval(timer);
   }, [isDraftEmpty]);
@@ -65,6 +71,7 @@ export function ComposerDock({
       className="composer-wrap kavora-composer-aura"
       data-aura-phase={promptIndex}
       data-typing={isDraftEmpty ? 'false' : 'true'}
+      data-streaming={streaming ? 'true' : 'false'}
     >
       <form
         className="composer-dock kavora-composer-inner"
@@ -80,8 +87,22 @@ export function ComposerDock({
           <div className="composer-input-mirror" aria-hidden="true">
             {draft + '\n'}
           </div>
+          {isDraftEmpty && leavingIndex !== null && leavingIndex !== promptIndex && (
+            <span
+              key={`out-${leavingIndex}`}
+              className="kavora-placeholder-fade is-leaving"
+              aria-hidden="true"
+              onAnimationEnd={() => setLeavingIndex(null)}
+            >
+              {DYNAMIC_PROMPTS[leavingIndex]}
+            </span>
+          )}
           {isDraftEmpty && (
-            <span key={promptIndex} className="kavora-placeholder-fade" aria-hidden="true">
+            <span
+              key={`in-${promptIndex}`}
+              className="kavora-placeholder-fade"
+              aria-hidden="true"
+            >
               {DYNAMIC_PROMPTS[promptIndex]}
             </span>
           )}
