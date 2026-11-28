@@ -46,6 +46,7 @@ export function WorkspaceShell() {
   const [editing, setEditing] = useState<Thread | null>(null);
   const [title, setTitle] = useState('');
   const [extended, setExtended] = useState(settings.defaultExtendedThinking);
+  const [webSearch, setWebSearch] = useState(false);
   const [trackedDefault, setTrackedDefault] = useState(settings.defaultExtendedThinking);
   const importInput = useRef<HTMLInputElement>(null);
 
@@ -249,6 +250,8 @@ export function WorkspaceShell() {
       onStop={stop}
       extended={extended}
       onExtendedChange={setExtended}
+      webSearch={webSearch}
+      onWebSearchChange={setWebSearch}
     />
   );
   return (

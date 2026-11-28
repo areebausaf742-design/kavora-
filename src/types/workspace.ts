@@ -1,3 +1,5 @@
+import type { SearchState } from '@/types/web-search';
+
 export type Thread = {
   id: string;
   title: string;
@@ -20,6 +22,10 @@ export type Message = {
   thoughts?: string[];
   artifact?: Artifact;
   status?: 'complete' | 'streaming' | 'stopped';
+  /** User turns: the Web Search mode the turn was sent with (restored on edit/retry). */
+  webSearch?: boolean;
+  /** Assistant turns: web-search progress, retrieved sources, and any failure. */
+  search?: SearchState;
 };
 
 /** User-owned workspace preferences edited through the Settings dialog. */
