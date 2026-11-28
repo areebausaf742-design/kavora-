@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST as indexPost } from '@/app/api/rag/index/route';
 import { POST as queryPost } from '@/app/api/rag/query/route';
 import * as rateLimit from '@/lib/ai/rate-limit';
-import { HybridRetriever } from '@/server/rag/hybrid-retriever';
+import { HybridRetriever, RAG_DOCUMENT_LIMITS } from '@/server/rag/hybrid-retriever';
 
 const OWNER_SECRET = 'rag-audit2-test-secret-that-is-long-enough';
 const SUPABASE_URL = 'https://rag-audit2.example';
@@ -46,6 +46,48 @@ describe('RAG audit security and persistence regressions', () => {
     expect(last?.status).toBe(429);
     expect(last?.headers.get('x-ratelimit-limit')).toBe('30');
     expect(last?.headers.get('retry-after')).toBeTruthy();
+  });
+
+  it('enforces the per-owner document quota, per-document content bound, and payload byte cap', async () => {
+    const overQuota = Array.from({ length: RAG_DOCUMENT_LIMITS.documentsPerOwner + 1 }, (_, index) => ({
+      id: `quota-${index}`, title: `Quota ${index}`, content: 'small content',
+    }));
+    const quotaResponse = await indexPost(request('/api/rag/index', { documents: overQuota }, { 'x-real-ip': '198.51.100.20' }));
+    expect(quotaResponse.status).toBe(413);
+    expect(await quotaResponse.json()).toMatchObject({ code: 'RAG_DOCUMENT_QUOTA_EXCEEDED' });
+    const directStore = new HybridRetriever();
+    await expect(directStore.replaceForOwnerAndPersist('quota-owner', overQuota)).rejects.toMatchObject({ code: 'RAG_DOCUMENT_QUOTA_EXCEEDED' });
+    await expect(directStore.indexAndPersist(overQuota, { ownerId: 'quota-owner' })).rejects.toMatchObject({ code: 'RAG_DOCUMENT_QUOTA_EXCEEDED' });
+
+    const contentResponse = await indexPost(request('/api/rag/index', {
+      documents: [{ id: 'large-content', title: 'Large', content: 'x'.repeat(RAG_DOCUMENT_LIMITS.contentCharsPerDocument + 1) }],
+    }, { 'x-real-ip': '198.51.100.21' }));
+    expect(contentResponse.status).toBe(413);
+    expect(await contentResponse.json()).toMatchObject({ code: 'RAG_DOCUMENT_TOO_LARGE' });
+
+    const oversizedBody = JSON.stringify({ documents: [], padding: 'x'.repeat(RAG_DOCUMENT_LIMITS.requestBytes) });
+    const payloadResponse = await indexPost(new Request('http://localhost/api/rag/index', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.22' },
+      body: oversizedBody,
+    }));
+    expect(payloadResponse.status).toBe(413);
+    expect(await payloadResponse.json()).toMatchObject({ code: 'RAG_PAYLOAD_TOO_LARGE' });
+  });
+
+  it('ignores null, empty, and foreign owner rows during owner-scoped hydration and querying', async () => {
+    configureSupabase();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([
+      { id: 'legacy-null:private', title: 'Legacy null', content: 'quasar secret', tags: [], owner_id: null },
+      { id: 'legacy-empty:private', title: 'Legacy empty', content: 'quasar secret', tags: [], owner_id: '' },
+      { id: 'other-owner:private', title: 'Foreign owner', content: 'quasar secret', tags: [], owner_id: 'other-owner' },
+      { id: 'target-owner:owned', title: 'Owned', content: 'quasar safe', tags: [], owner_id: 'target-owner' },
+    ])));
+    const store = new HybridRetriever();
+    await store.ensureHydrated('target-owner');
+    const result = store.query('quasar', { ownerId: 'target-owner' });
+    expect(result.chunks.map((chunk) => chunk.title)).toEqual(['Owned']);
+    expect(result.chunks.every((chunk) => chunk.ownerId === 'target-owner')).toBe(true);
   });
 
   it('runs rate limiting before rejecting index and query requests when sync is disabled', async () => {
