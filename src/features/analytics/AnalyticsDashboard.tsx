@@ -541,7 +541,60 @@ function SessionLedger({ report }: { report: TelemetryReport }) {
   );
 }
 
+export interface ServerTelemetrySummary {
+  latencyMs: { p50: number; p95: number; p99: number };
+  circuits: Record<string, { state: string }>;
+  tokens: { prompt: number; completion: number };
+}
+export function summarizeServerTelemetry(value: unknown): ServerTelemetrySummary | null {
+  if (!value || typeof value !== 'object') return null;
+  const data = value as ServerTelemetrySummary;
+  if (
+    !data.latencyMs ||
+    !data.tokens ||
+    !data.circuits ||
+    typeof data.circuits !== 'object' ||
+    Array.isArray(data.circuits)
+  )
+    return null;
+  if (
+    ![
+      data.latencyMs.p50,
+      data.latencyMs.p95,
+      data.latencyMs.p99,
+      data.tokens.prompt,
+      data.tokens.completion,
+    ].every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0)
+  )
+    return null;
+  if (
+    !Object.values(data.circuits).every(
+      (c) => c && ['CLOSED', 'OPEN', 'HALF_OPEN'].includes(c.state),
+    )
+  )
+    return null;
+  return { latencyMs: data.latencyMs, tokens: data.tokens, circuits: data.circuits };
+}
+
 export function AnalyticsDashboard() {
+  const [serverTelemetry, setServerTelemetry] = useState<ServerTelemetrySummary | null>(null);
+  useEffect(() => {
+    if (typeof fetch !== 'function') return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch('/api/telemetry', {
+          signal: controller.signal,
+          cache: 'no-store',
+        });
+        const summary = response.ok ? summarizeServerTelemetry(await response.json()) : null;
+        if (!controller.signal.aborted) setServerTelemetry(summary);
+      } catch {
+        /* Existing workspace analytics remain available offline. */
+      }
+    })();
+    return () => controller.abort();
+  }, []);
   const [range, setRange] = useState<TimeRange>('7d');
   const [exportNotice, setExportNotice] = useState('');
   const { frame, refresh } = useObservation();
@@ -694,6 +747,38 @@ export function AnalyticsDashboard() {
         </div>
       </header>
       <main className={`${SHELL} space-y-4 pb-10`}>
+        <section aria-label="Server orchestrator telemetry" className={`${PANEL} space-y-2 p-5`}>
+          <h2 className="text-sm font-semibold text-foreground">
+            Server Orchestrator Telemetry (p50 / p95 / p99 &amp; Circuit Breakers)
+          </h2>
+          {serverTelemetry ? (
+            <>
+              <p className="font-mono text-xs text-muted-foreground">
+                p50 {number.format(serverTelemetry.latencyMs.p50)} ms / p95{' '}
+                {number.format(serverTelemetry.latencyMs.p95)} ms / p99{' '}
+                {number.format(serverTelemetry.latencyMs.p99)} ms
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Prompt tokens: {serverTelemetry.tokens.prompt} · Completion tokens:{' '}
+                {serverTelemetry.tokens.completion}
+              </p>
+              <ul className="flex flex-wrap gap-3 text-xs text-foreground">
+                {Object.entries(serverTelemetry.circuits).map(([provider, circuit]) => (
+                  <li key={provider}>
+                    {provider}: {circuit.state}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-xs text-muted-foreground">
+                Process-local snapshot · bounded execution history
+              </p>
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Server telemetry unavailable or loading. Workspace analytics remain available.
+            </p>
+          )}
+        </section>
         {unreadable ? (
           <section role="alert" className={`${PANEL} space-y-3 p-6`}>
             <h2 className="font-semibold">Workspace storage is unreadable</h2>
