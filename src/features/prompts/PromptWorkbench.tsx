@@ -102,31 +102,25 @@ export function PromptWorkbench() {
 
   return (
     <main className="min-h-screen bg-background text-foreground">
-      <header className="border-b border-border bg-background">
-        <div className="mx-auto flex w-full max-w-[var(--page-max-width)] flex-col gap-4 px-5 py-4 md:px-8">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+      <header className="border-b border-border/60 bg-background">
+        <div className="mx-auto flex w-full max-w-[var(--page-max-width)] flex-col gap-4 px-5 py-5 md:px-8">
+          <div className="flex items-center">
             <Link
               href="/"
-              className="text-sm font-medium text-muted-foreground hover:text-foreground"
+              aria-label="Back to workspace"
+              className="text-xs text-muted-foreground transition hover:text-foreground"
             >
-              Back to workspace
+              ← Workspace
             </Link>
-            <span className="text-xs text-muted-foreground">
-              Prompt Workbench
-            </span>
           </div>
-          <div className="flex flex-col gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight">
-              Prompt Optimizer and Template Workbench
-            </h1>
-            <p className="max-w-[var(--reading-width)] text-sm text-muted-foreground">
-              Grade, optimize, and launch high-precision Kavora prompts with
-              reusable variables.
-            </p>
-          </div>
+
+          <h1 className="text-xl font-semibold tracking-tight">
+            Prompt Workbench
+          </h1>
+
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <div
-              className="flex flex-wrap gap-2"
+              className="flex flex-wrap gap-1.5"
               role="group"
               aria-label="Template categories"
             >
@@ -135,7 +129,7 @@ export function PromptWorkbench() {
                   key={category}
                   type="button"
                   size="sm"
-                  variant={activeCategory === category ? "secondary" : "outline"}
+                  variant={activeCategory === category ? "secondary" : "ghost"}
                   aria-pressed={activeCategory === category}
                   onClick={() => setActiveCategory(category)}
                 >
@@ -143,83 +137,92 @@ export function PromptWorkbench() {
                 </Button>
               ))}
             </div>
-            <div className="flex w-full max-w-[var(--reading-width)] items-center gap-2">
+            <div className="relative w-full md:w-72">
               <Search
                 aria-hidden="true"
-                className="size-4 shrink-0 text-muted-foreground"
+                className="pointer-events-none absolute inset-y-0 left-3 my-auto size-4 text-muted-foreground"
               />
               <Input
                 aria-label="Search templates"
                 placeholder="Search templates"
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
+                className="pl-9"
               />
             </div>
           </div>
         </div>
       </header>
 
-      <div className="mx-auto flex w-full max-w-[var(--page-max-width)] flex-col gap-6 px-5 py-6 md:px-8 lg:grid lg:grid-cols-2 lg:gap-6">
+      <div className="mx-auto flex w-full max-w-[var(--page-max-width)] flex-col gap-8 px-5 py-8 md:px-8 lg:grid lg:grid-cols-2 lg:gap-8 lg:items-start">
         <section
           aria-label="Template library and prompt editor"
-          className="flex flex-col gap-6"
+          className="flex flex-col gap-7"
         >
           <div className="flex flex-col gap-3">
-            <h2 className="text-lg font-semibold tracking-tight">
-              Template library
+            <h2 className="text-xs font-medium text-muted-foreground">
+              Templates
             </h2>
-            <p className="text-sm text-muted-foreground">
-              Select a flagship template to load it into the editor.
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-2.5 sm:grid-cols-2">
               {filteredTemplates.map((template) => (
                 <button
                   key={template.id}
                   type="button"
                   onClick={() => handleSelectTemplate(template)}
-                  className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-border bg-surface p-4 text-left hover:bg-elevated"
+                  className="flex flex-col gap-1.5 rounded-[var(--radius-md)] border border-border/60 bg-surface p-3.5 text-left transition hover:bg-elevated"
                 >
-                  <span className="text-sm font-medium">{template.title}</span>
-                  <span className="text-xs text-muted-foreground">
+                  <span className="text-sm font-medium text-foreground">
+                    {template.title}
+                  </span>
+                  <span className="line-clamp-2 text-xs text-muted-foreground">
                     {template.description}
                   </span>
-                  <span className="text-xs text-muted-foreground">
+                  <span className="pt-0.5 text-xs text-muted-foreground">
                     {template.category} · {template.recommendedModel}
                   </span>
                 </button>
               ))}
             </div>
             {filteredTemplates.length === 0 && (
-              <p className="text-sm text-muted-foreground">
+              <p className="py-4 text-sm text-muted-foreground">
                 No templates match your search.
               </p>
             )}
           </div>
 
-          <Separator />
+          <Separator className="bg-border/60" />
 
-          <div className="flex flex-col gap-3">
-            <Label htmlFor="prompt-editor">Prompt editor</Label>
+          <div className="flex flex-col gap-2.5">
+            <Label
+              htmlFor="prompt-editor"
+              className="text-xs text-muted-foreground"
+            >
+              Prompt editor
+            </Label>
             <Textarea
               id="prompt-editor"
               aria-label="Prompt editor"
-              placeholder="Write a prompt or select a template. Use double braces for variables, for example topic."
+              placeholder="Write a prompt or select a template. Use double braces for variables, e.g. {{topic}}."
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
               rows={10}
+              className="border-border/60"
             />
-            <p className="text-xs text-muted-foreground">
-              Variables use double braces. Fields appear automatically as you
-              type.
-            </p>
           </div>
 
           {variables.length > 0 && (
             <div className="flex flex-col gap-3">
-              <h3 className="text-sm font-medium">Template variables</h3>
+              <h3 className="text-xs font-medium text-muted-foreground">
+                Variables
+              </h3>
               {variables.map((name) => (
-                <div key={name} className="flex flex-col gap-2">
-                  <Label htmlFor={`variable-${name}`}>{name}</Label>
+                <div key={name} className="flex flex-col gap-1.5">
+                  <Label
+                    htmlFor={`variable-${name}`}
+                    className="font-mono text-xs text-muted-foreground"
+                  >
+                    {name}
+                  </Label>
                   <Input
                     id={`variable-${name}`}
                     aria-label={`Value for ${name}`}
@@ -228,15 +231,18 @@ export function PromptWorkbench() {
                     onChange={(event) =>
                       handleVariableChange(name, event.target.value)
                     }
+                    className="border-border/60"
                   />
                 </div>
               ))}
             </div>
           )}
 
-          <div className="flex flex-col gap-3">
-            <h3 className="text-sm font-medium">Interpolated preview</h3>
-            <pre className="whitespace-pre-wrap rounded-[var(--radius-md)] border border-border bg-elevated p-4 text-sm">
+          <div className="flex flex-col gap-2.5">
+            <h3 className="text-xs font-medium text-muted-foreground">
+              Interpolated preview
+            </h3>
+            <pre className="whitespace-pre-wrap rounded-[var(--radius-md)] border border-border/60 bg-surface p-4 text-sm leading-relaxed text-foreground">
               {interpolated || "Your interpolated prompt will appear here."}
             </pre>
           </div>
@@ -246,37 +252,37 @@ export function PromptWorkbench() {
           aria-label="Prompt quality"
           className="flex flex-col gap-6"
         >
-          <div className="flex flex-col gap-4 rounded-[var(--radius-lg)] border border-border bg-surface p-5">
-            <div className="flex items-end justify-between gap-4">
+          <div className="flex flex-col gap-5 rounded-[var(--radius-lg)] border border-border/60 bg-surface p-6">
+            <div className="flex items-baseline justify-between gap-4">
               <div className="flex flex-col gap-1">
-                <h2 className="text-lg font-semibold tracking-tight">
+                <h2 className="text-sm font-medium text-foreground">
                   Prompt Quality Score
                 </h2>
-                <p className="text-sm text-muted-foreground">{report.grade}</p>
+                <p className="text-xs text-muted-foreground">{report.grade}</p>
               </div>
               <p
                 data-testid="prompt-quality-score"
-                className="tabular-nums text-4xl font-semibold tracking-tight"
+                className="tabular-nums text-3xl font-semibold tracking-tight"
               >
                 {report.overallScore}
               </p>
             </div>
 
-            <Separator />
+            <Separator className="bg-border/60" />
 
             <div className="flex flex-col gap-4">
               {report.dimensions.map((dimension) => (
-                <div key={dimension.id} className="flex flex-col gap-2">
+                <div key={dimension.id} className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-sm font-medium">
+                    <span className="text-xs text-muted-foreground">
                       {dimension.label}
                     </span>
-                    <span className="tabular-nums text-sm text-muted-foreground">
+                    <span className="tabular-nums text-xs text-foreground">
                       {dimension.score}
                     </span>
                   </div>
                   <div
-                    className="h-2 w-full overflow-hidden rounded-full bg-muted"
+                    className="h-1.5 w-full overflow-hidden rounded-full bg-elevated"
                     role="progressbar"
                     aria-label={`${dimension.label} score`}
                     aria-valuenow={dimension.score}
@@ -293,9 +299,11 @@ export function PromptWorkbench() {
             </div>
 
             {report.suggestions.length > 0 && (
-              <div className="flex flex-col gap-2">
-                <h3 className="text-sm font-medium">Suggestions</h3>
-                <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-muted-foreground">
+              <div className="flex flex-col gap-2 border-t border-border/60 pt-4">
+                <h3 className="text-xs font-medium text-muted-foreground">
+                  Suggestions
+                </h3>
+                <ul className="flex list-disc flex-col gap-1.5 pl-4 text-xs leading-relaxed text-muted-foreground">
                   {report.suggestions.map((suggestion, index) => (
                     <li key={index}>{suggestion}</li>
                   ))}
@@ -303,9 +311,9 @@ export function PromptWorkbench() {
               </div>
             )}
 
-            <Separator />
+            <Separator className="bg-border/60" />
 
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-2.5">
               <Button
                 type="button"
                 onClick={handleOptimize}
@@ -314,12 +322,13 @@ export function PromptWorkbench() {
                 <Sparkles aria-hidden="true" className="size-4" />
                 Optimize Prompt
               </Button>
-              <div className="flex flex-col gap-3 sm:flex-row">
+              <div className="flex flex-col gap-2.5 sm:flex-row">
                 <Button
                   type="button"
                   variant="secondary"
                   onClick={handleCopy}
                   disabled={!prompt.trim()}
+                  className="flex-1"
                 >
                   {copied ? (
                     <Check aria-hidden="true" className="size-4" />
@@ -330,27 +339,15 @@ export function PromptWorkbench() {
                 </Button>
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="ghost"
                   onClick={handleLaunch}
                   disabled={!prompt.trim()}
+                  className="flex-1 border border-border/60"
                 >
                   Launch in Workspace
                 </Button>
               </div>
-              <p className="text-xs text-muted-foreground">
-                Copy copies the interpolated prompt. Launch saves it locally
-                and opens the workspace.
-              </p>
             </div>
-          </div>
-
-          <div className="flex flex-col gap-2 rounded-[var(--radius-lg)] border border-border bg-surface p-5">
-            <h3 className="text-sm font-medium">How scoring works</h3>
-            <p className="text-sm text-muted-foreground">
-              Clarity rewards specific action and outcomes. Context Depth
-              rewards background and audience. Constraints rewards explicit
-              limits. Output Format rewards structured schemas and examples.
-            </p>
           </div>
         </section>
       </div>

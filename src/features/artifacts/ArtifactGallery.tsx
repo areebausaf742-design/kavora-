@@ -6,9 +6,7 @@ import {
   Check,
   Copy,
   Download,
-  FileCode2,
   GitCompareArrows,
-  Layers,
   Plus,
   Search,
 } from 'lucide-react';
@@ -43,17 +41,6 @@ import {
 
 type ViewMode = 'source' | 'diff' | 'spec';
 
-const NAV_LINKS = [
-  { href: '/', label: 'Workspace' },
-  { href: '/compare', label: 'Arena' },
-  { href: '/prompts', label: 'Prompts' },
-  { href: '/memory', label: 'Memory' },
-  { href: '/workflows', label: 'Workflows' },
-  { href: '/analytics', label: 'Analytics' },
-] as const;
-
-const CURRENT_PATH: string = '/artifacts';
-
 const subscribeToThreadArtifacts = () => () => {};
 const getServerThreadSnapshot = (): readonly ArtifactItem[] => EMPTY_ARTIFACT_SNAPSHOT;
 
@@ -72,7 +59,7 @@ function lineBadge(value: number): string {
 function SourceView({ artifact }: { artifact: ArtifactItem }) {
   const lines = artifact.code.split('\n');
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto rounded-[var(--radius-md)] border border-border/60 bg-background py-3">
       <pre aria-label={`${artifact.title} source`} className="min-w-full font-mono text-xs leading-relaxed">
         <code className="block">
           {lines.map((line, index) => (
@@ -94,24 +81,18 @@ function DiffView({ artifact }: { artifact: ArtifactItem }) {
   const marker: Record<string, string> = { added: '+', removed: '-', unchanged: ' ' };
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="rounded-[var(--radius-sm)] border border-border bg-elevated px-2 py-1 tabular-nums text-success">
-          +{diff.addedLines} added
-        </span>
-        <span className="rounded-[var(--radius-sm)] border border-border bg-elevated px-2 py-1 tabular-nums text-danger">
-          −{diff.removedLines} removed
-        </span>
-        <span className="rounded-[var(--radius-sm)] border border-border bg-elevated px-2 py-1 tabular-nums text-muted-foreground">
-          {diff.unchangedLines} unchanged
-        </span>
-        <span className="text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+        <span className="tabular-nums text-success">+{diff.addedLines} added</span>
+        <span className="tabular-nums text-danger">−{diff.removedLines} removed</span>
+        <span className="tabular-nums">{diff.unchangedLines} unchanged</span>
+        <span className="tabular-nums">
           v{diff.previousVersion} → v{diff.currentVersion}
         </span>
       </div>
-      <div className="overflow-x-auto rounded-[var(--radius-md)] border border-border bg-background">
+      <div className="overflow-x-auto rounded-[var(--radius-md)] border border-border/60 bg-background">
         <pre
           aria-label={`${artifact.title} version diff`}
-          className="min-w-full py-2 font-mono text-xs leading-relaxed"
+          className="min-w-full py-3 font-mono text-xs leading-relaxed"
         >
           <code className="block">
             {diff.lines.map((line, index) => (
@@ -165,25 +146,21 @@ function SpecView({ artifact }: { artifact: ArtifactItem }) {
     { label: 'Updated', value: artifact.updatedAt },
   ];
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
         <h3 className="text-sm font-medium">Specification summary</h3>
         <p className="max-w-[var(--reading-width)] text-sm text-muted-foreground">
           {artifact.summary}
         </p>
       </div>
-      <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <dl className="grid gap-4 border-y border-border/60 py-4 sm:grid-cols-2 lg:grid-cols-3">
         {rows.map((row) => (
-          <div
-            key={row.label}
-            className="flex flex-col gap-1 rounded-[var(--radius-md)] border border-border bg-background p-3"
-          >
+          <div key={row.label} className="flex flex-col gap-1">
             <dt className="text-xs text-muted-foreground">{row.label}</dt>
             <dd className="truncate text-sm font-medium">{row.value}</dd>
           </div>
         ))}
       </dl>
-      <Separator />
       <div className="flex flex-col gap-2">
         <h3 className="text-sm font-medium">Revision posture</h3>
         <p className="text-sm text-muted-foreground">
@@ -192,7 +169,7 @@ function SpecView({ artifact }: { artifact: ArtifactItem }) {
             : 'This is the first recorded revision, so there is no prior delta to compare.'}
         </p>
         <p className="tabular-nums text-xs text-muted-foreground">
-          {diff.currentLineCount} current lines · {artifact.tokenCount.toLocaleString('en-US')} estimated tokens · {artifact.source === 'thread' ? 'captured from a workspace thread' : 'flagship library entry'}
+          {diff.currentLineCount} current lines · {artifact.tokenCount.toLocaleString('en-US')} estimated tokens · {artifact.source === 'thread' ? 'captured from a workspace thread' : 'library entry'}
         </p>
       </div>
     </div>
@@ -299,44 +276,29 @@ export function ArtifactGallery() {
 
   return (
     <main className="min-h-screen bg-background text-foreground">
-      <header className="border-b border-border bg-background">
-        <div className="mx-auto flex w-full max-w-[var(--page-max-width)] flex-col gap-4 px-5 py-4 md:px-8">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-sm font-semibold tracking-tight">Kavora</span>
-            <nav aria-label="Kavora surfaces" className="flex flex-wrap items-center gap-1">
-              {NAV_LINKS.map((link) => (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  aria-current={link.href === CURRENT_PATH ? 'page' : undefined}
-                  className="rounded-[var(--radius-sm)] px-2 py-1 text-sm text-muted-foreground hover:bg-elevated hover:text-foreground aria-[current=page]:bg-elevated aria-[current=page]:text-foreground"
-                >
-                  {link.label}
-                </Link>
-              ))}
-            </nav>
+      <header className="border-b border-border/60 bg-background">
+        <div className="mx-auto flex w-full max-w-[var(--page-max-width)] flex-col gap-4 px-5 py-5 md:px-8">
+          <div className="flex items-center">
+            <Link
+              href="/"
+              className="text-xs text-muted-foreground transition hover:text-foreground"
+            >
+              ← Workspace
+            </Link>
           </div>
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <FileCode2 aria-hidden="true" className="size-4" />
-              <span>Code &amp; Architecture Library</span>
-            </div>
-            <h1 className="text-2xl font-semibold tracking-tight">
-              Kavora Artifacts · Code &amp; Specification Workbench
-            </h1>
-            <p className="max-w-[var(--reading-width)] text-sm text-muted-foreground">
-              Inspect flagship code, architecture specs, and schemas, then compare revisions
-              line by line before promoting a new artifact revision.
-            </p>
-          </div>
+
+          <h1 className="text-xl font-semibold tracking-tight">
+            Kavora Artifacts · Code &amp; Specification Workbench
+          </h1>
+
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Artifact categories">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Artifact categories">
               {ARTIFACT_CATEGORIES.map((category) => (
                 <Button
                   key={category}
                   type="button"
                   size="sm"
-                  variant={activeCategory === category ? 'secondary' : 'outline'}
+                  variant={activeCategory === category ? 'secondary' : 'ghost'}
                   aria-pressed={activeCategory === category}
                   onClick={() => setActiveCategory(category)}
                 >
@@ -344,33 +306,37 @@ export function ArtifactGallery() {
                 </Button>
               ))}
             </div>
-            <div className="flex w-full max-w-[var(--reading-width)] items-center gap-2">
-              <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            <div className="relative w-full md:w-72">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-3 my-auto size-4 text-muted-foreground"
+              />
               <Input
                 aria-label="Search artifacts"
-                placeholder="Search artifacts, languages, or revisions"
+                placeholder="Search artifacts"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
+                className="pl-9"
               />
             </div>
           </div>
         </div>
       </header>
 
-      <div className="mx-auto grid w-full max-w-[var(--page-max-width)] gap-6 px-5 py-6 md:px-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:items-start">
-        <section aria-label="Artifact library" className="flex flex-col gap-3">
+      <div className="mx-auto grid w-full max-w-[var(--page-max-width)] gap-8 px-5 py-8 md:px-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:items-start">
+        <section aria-label="Artifact library" className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold tracking-tight">Artifact library</h2>
+            <h2 className="text-xs font-medium text-muted-foreground">Artifact library</h2>
             <span className="tabular-nums text-xs text-muted-foreground">
               {filtered.length} of {artifacts.length}
             </span>
           </div>
           {filtered.length === 0 ? (
-            <p className="rounded-[var(--radius-md)] border border-border bg-surface p-4 text-sm text-muted-foreground">
+            <p className="py-6 text-sm text-muted-foreground">
               No artifacts match the current category and search.
             </p>
           ) : (
-            <ul className="flex flex-col gap-3">
+            <ul className="divide-y divide-border/60 border-y border-border/60">
               {filtered.map((artifact) => {
                 const isSelected = selected?.id === artifact.id;
                 return (
@@ -385,33 +351,32 @@ export function ArtifactGallery() {
                       }}
                       className={
                         isSelected
-                          ? 'flex w-full flex-col gap-2 rounded-[var(--radius-md)] border border-accent bg-elevated p-4 text-left'
-                          : 'flex w-full flex-col gap-2 rounded-[var(--radius-md)] border border-border bg-surface p-4 text-left hover:bg-elevated'
+                          ? 'flex w-full flex-col gap-1.5 bg-elevated px-3.5 py-3.5 text-left transition'
+                          : 'flex w-full flex-col gap-1.5 px-3.5 py-3.5 text-left transition hover:bg-elevated/60'
                       }
                     >
-                      <span className="flex items-start justify-between gap-3">
-                        <span className="text-sm font-medium">{artifact.title}</span>
-                        <span className="shrink-0 rounded-[var(--radius-sm)] border border-border bg-background px-2 py-1 tabular-nums text-xs text-muted-foreground">
+                      <span className="flex items-baseline justify-between gap-3">
+                        <span className="text-sm font-medium text-foreground">{artifact.title}</span>
+                        <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                           v{artifact.version}
                         </span>
                       </span>
                       <span className="line-clamp-2 text-xs text-muted-foreground">
                         {artifact.summary}
                       </span>
-                      <span className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-[var(--radius-sm)] border border-border bg-background px-2 py-1 text-xs">
-                          {artifact.language}
-                        </span>
-                        <span className="tabular-nums text-xs text-muted-foreground">
-                          {lineBadge(artifact.lineCount)}
-                        </span>
-                        <span className="tabular-nums rounded-[var(--radius-sm)] border border-border bg-background px-2 py-1 text-xs text-muted-foreground">
+                      <span className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-muted-foreground">
+                        <span>{artifact.language}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">{lineBadge(artifact.lineCount)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">
                           {formatCompactTokens(artifact.tokenCount)} tokens
                         </span>
                         {artifact.source === 'thread' ? (
-                          <span className="rounded-[var(--radius-sm)] bg-accent px-2 py-1 text-xs text-primary-foreground">
-                            Thread
-                          </span>
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-foreground">Thread</span>
+                          </>
                         ) : null}
                       </span>
                     </button>
@@ -424,17 +389,14 @@ export function ArtifactGallery() {
 
         <section
           aria-label="Code and diff inspector"
-          className="flex min-h-[var(--space-24)] flex-col gap-4 rounded-[var(--radius-lg)] border border-border bg-surface p-5"
+          className="flex min-h-[var(--space-24)] flex-col gap-5 rounded-[var(--radius-lg)] border border-border/60 bg-surface p-6"
         >
           {selected ? (
             <>
-              <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="flex min-w-0 flex-col gap-1">
-                  <p className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <Layers aria-hidden="true" className="size-4" />
-                    {selected.category}
-                  </p>
-                  <h2 className="truncate text-xl font-semibold tracking-tight">
+                  <p className="text-xs text-muted-foreground">{selected.category}</p>
+                  <h2 className="truncate text-lg font-semibold tracking-tight">
                     {selected.title}
                   </h2>
                   <p className="tabular-nums text-xs text-muted-foreground">
@@ -444,7 +406,7 @@ export function ArtifactGallery() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button type="button" variant="outline" size="sm" onClick={handleCopy}>
+                  <Button type="button" variant="ghost" size="sm" onClick={handleCopy}>
                     {copied ? (
                       <Check aria-hidden="true" className="size-4" />
                     ) : (
@@ -452,7 +414,7 @@ export function ArtifactGallery() {
                     )}
                     {copied ? 'Copied' : 'Copy Code'}
                   </Button>
-                  <Button type="button" variant="outline" size="sm" onClick={handleDownload}>
+                  <Button type="button" variant="ghost" size="sm" onClick={handleDownload}>
                     <Download aria-hidden="true" className="size-4" />
                     Download File
                   </Button>
@@ -463,12 +425,10 @@ export function ArtifactGallery() {
                 </div>
               </div>
 
-              <Separator />
-
               <div
                 role="group"
                 aria-label="Inspector view mode"
-                className="flex w-full flex-wrap gap-1 rounded-[var(--radius-md)] border border-border bg-background p-1"
+                className="flex w-full flex-wrap gap-1 border-y border-border/60 py-2"
               >
                 {views.map((view) => (
                   <Button
@@ -478,7 +438,6 @@ export function ArtifactGallery() {
                     variant={viewMode === view.id ? 'secondary' : 'ghost'}
                     aria-pressed={viewMode === view.id}
                     onClick={() => setViewMode(view.id)}
-                    className="flex-1"
                   >
                     {view.id === 'diff' ? (
                       <GitCompareArrows aria-hidden="true" className="size-4" />
@@ -494,7 +453,7 @@ export function ArtifactGallery() {
                 {viewMode === 'spec' ? <SpecView artifact={selected} /> : null}
               </div>
 
-              <Separator />
+              <Separator className="bg-border/60" />
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span className="tabular-nums">
