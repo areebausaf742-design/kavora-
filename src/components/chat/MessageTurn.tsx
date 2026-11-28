@@ -86,6 +86,14 @@ export function MessageTurn({
       <div className="response-byline">
         <span className="demo-label">Kavora AI</span>
       </div>
+      {message.status === 'streaming' && (
+        <div className="kavora-thinking-row">
+          <span className="kavora-thinking-orb" aria-hidden="true" />
+          <span className="kavora-thinking-shimmer font-medium tracking-tight">
+            Kavora is thinking...
+          </span>
+        </div>
+      )}
       {message.thoughts && (
         <details className="thought-process">
           <summary>

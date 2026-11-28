@@ -1,9 +1,18 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Paperclip, Sparkles, Square, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, Input, Tooltip } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
+
+const DYNAMIC_PROMPTS = [
+  'Ask Kavora anything...',
+  'Design a zero-downtime database migration...',
+  'Audit my TypeScript code for hidden race conditions...',
+  'Explain transformer attention math in plain English...',
+  'Draft a high-converting product launch strategy...',
+] as const;
+
 export function ComposerDock({
   streaming,
   onSend,
@@ -21,8 +30,18 @@ export function ComposerDock({
 }) {
   const [draft, setDraft] = useState(initialDraft);
   const [context, setContext] = useState<{ name: string; text: string } | null>(null);
+  const [promptIndex, setPromptIndex] = useState(0);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const isDraftEmpty = draft.length === 0;
+
+  useEffect(() => {
+    if (!isDraftEmpty) return;
+    const timer = window.setInterval(() => {
+      setPromptIndex((current) => (current + 1) % DYNAMIC_PROMPTS.length);
+    }, 3200);
+    return () => window.clearInterval(timer);
+  }, [isDraftEmpty]);
 
   const send = () => {
     const text = [
@@ -42,9 +61,13 @@ export function ComposerDock({
     }
   };
   return (
-    <div className="composer-wrap">
+    <div
+      className="composer-wrap kavora-composer-aura"
+      data-aura-phase={promptIndex}
+      data-typing={isDraftEmpty ? 'false' : 'true'}
+    >
       <form
-        className="composer-dock"
+        className="composer-dock kavora-composer-inner"
         onSubmit={(e) => {
           e.preventDefault();
           send();
@@ -57,11 +80,16 @@ export function ComposerDock({
           <div className="composer-input-mirror" aria-hidden="true">
             {draft + '\n'}
           </div>
+          {isDraftEmpty && (
+            <span key={promptIndex} className="kavora-placeholder-fade" aria-hidden="true">
+              {DYNAMIC_PROMPTS[promptIndex]}
+            </span>
+          )}
           <Textarea
             ref={textarea}
             id="composer-message"
             className="composer-input"
-            placeholder="Ask Kavora anything..."
+            placeholder={DYNAMIC_PROMPTS[promptIndex]}
             maxLength={10000}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
