@@ -4,6 +4,8 @@ import { ArrowUp, Paperclip, Search, Sparkles, Square, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, Input, Tooltip } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
+import { VoiceButton } from '@/features/voice/VoiceButton';
+import type { LiveTranscript } from '@/features/voice/live-protocol';
 
 const DYNAMIC_PROMPTS = [
   'Ask Kavora anything...',
@@ -87,6 +89,7 @@ const ComposerToolbar = memo(function ComposerToolbar({
   onToggleWebSearch,
   onAttachClick,
   onStop,
+  onVoiceTranscript,
 }: {
   streaming: boolean;
   extended: boolean;
@@ -97,6 +100,7 @@ const ComposerToolbar = memo(function ComposerToolbar({
   onToggleWebSearch: () => void;
   onAttachClick: () => void;
   onStop: () => void;
+  onVoiceTranscript: (transcript: LiveTranscript) => void;
 }) {
   return (
     <div className="composer-toolbar">
@@ -133,6 +137,7 @@ const ComposerToolbar = memo(function ComposerToolbar({
             </span>
           </>
         )}
+        <VoiceButton onFinalTranscript={onVoiceTranscript} disabled={streaming} />
         <Tooltip label="Attach a text file · stays on this device">
           <Button className="icon" aria-label="Attach context" onClick={onAttachClick}>
             <Paperclip />
@@ -168,6 +173,7 @@ export const ComposerDock = memo(function ComposerDock({
   onExtendedChange,
   webSearch = false,
   onWebSearchChange,
+  onVoiceTranscript,
 }: {
   streaming: boolean;
   onSend: (text: string, extended: boolean, webSearch: boolean) => boolean;
@@ -177,9 +183,16 @@ export const ComposerDock = memo(function ComposerDock({
   onExtendedChange: (extended: boolean) => void;
   webSearch?: boolean;
   onWebSearchChange?: (webSearch: boolean) => void;
+  /**
+   * Receives the final transcript of every finished voice turn. The workspace
+   * shell can append it to the active thread; the dock always shows it locally
+   * so a voice answer is never lost.
+   */
+  onVoiceTranscript?: (text: string) => void;
 }) {
   const [draft, setDraft] = useState(initialDraft);
   const [context, setContext] = useState<{ name: string; text: string } | null>(null);
+  const [voiceTranscript, setVoiceTranscript] = useState<string | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const isComposingRef = useRef(false);
@@ -192,6 +205,7 @@ export const ComposerDock = memo(function ComposerDock({
   const onSendRef = useRef(onSend);
   const onExtendedChangeRef = useRef(onExtendedChange);
   const onWebSearchChangeRef = useRef(onWebSearchChange);
+  const onVoiceTranscriptRef = useRef(onVoiceTranscript);
 
   useEffect(() => {
     draftRef.current = draft;
@@ -202,6 +216,7 @@ export const ComposerDock = memo(function ComposerDock({
     onSendRef.current = onSend;
     onExtendedChangeRef.current = onExtendedChange;
     onWebSearchChangeRef.current = onWebSearchChange;
+    onVoiceTranscriptRef.current = onVoiceTranscript;
   });
 
   const isDraftEmpty = draft.length === 0;
@@ -244,6 +259,15 @@ export const ComposerDock = memo(function ComposerDock({
 
   const handleRemoveContext = useCallback(() => {
     setContext(null);
+  }, []);
+
+  // A finished voice turn surfaces its final transcript here, and to the host
+  // workspace when it can append to the active thread.
+  const handleVoiceTranscript = useCallback((transcript: LiveTranscript) => {
+    const text = transcript.text.trim();
+    if (!text) return;
+    setVoiceTranscript(text);
+    onVoiceTranscriptRef.current?.(text);
   }, []);
 
   return (
@@ -328,8 +352,19 @@ export const ComposerDock = memo(function ComposerDock({
           onToggleWebSearch={handleToggleWebSearch}
           onAttachClick={handleAttachClick}
           onStop={onStop}
+          onVoiceTranscript={handleVoiceTranscript}
         />
       </form>
+      {voiceTranscript && (
+        <p
+          className="voice-transcript mx-3 mt-2 text-xs text-[var(--text-muted)]"
+          role="log"
+          aria-live="polite"
+          data-voice="final-transcript"
+        >
+          {voiceTranscript}
+        </p>
+      )}
     </div>
   );
 });
