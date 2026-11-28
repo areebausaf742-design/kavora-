@@ -60,7 +60,7 @@ function hasByokKey(request: Request, payload: unknown): boolean {
   return false;
 }
 
-export async function POST(request: Request): Promise<Response> {
+async function executePost(request: Request): Promise<Response> {
   const clientKey = getClientKey(request);
 
   // 413 before parsing: declared size first, then the rate limiter.
@@ -96,7 +96,15 @@ export async function POST(request: Request): Promise<Response> {
       maxLiveSteps: MAX_LIVE_WORKFLOW_STEPS,
     });
 
-    return Response.json(await runWorkflow(workflow, { signal: request.signal }), {
+    const result = await runWorkflow(workflow, { signal: request.signal });
+    // A client can render this dependency graph without parsing prompts or output.
+    const graph = {
+      nodes: workflow.steps.map(({ id, provider }) => ({ id, provider })),
+      edges: workflow.steps.flatMap(({ id, dependsOn }) =>
+        dependsOn.map((source) => ({ source, target: id })),
+      ),
+    };
+    return Response.json({ ...result, graph }, {
       headers: { 'Cache-Control': 'no-store' },
     });
   } catch (error) {
@@ -119,5 +127,18 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
   } finally {
     workflowConcurrencyGuard.release(clientKey);
+  }
+}
+
+export async function POST(request: Request): Promise<Response> {
+  try {
+    const response = await executePost(request);
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
+  } catch {
+    return Response.json(
+      { error: 'Workflow execution failed' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
+    );
   }
 }

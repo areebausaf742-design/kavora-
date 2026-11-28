@@ -212,7 +212,7 @@ export function WorkflowStudio() {
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="border-b border-border/60">
-        <div className="mx-auto w-full max-w-[var(--page-max-width)] px-6 py-6">
+        <div className="mx-auto w-full max-w-[var(--page-max-width)] px-4 py-6 sm:px-6">
           <Link
             href="/"
             aria-label="← Workspace"
@@ -255,7 +255,7 @@ export function WorkflowStudio() {
                   disabled={running}
                   onClick={() => selectTemplate(item.id)}
                   title={item.tagline}
-                  className={`text-sm transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                  className={`min-h-[44px] text-sm transition disabled:cursor-not-allowed disabled:opacity-60 ${
                     selected
                       ? 'text-foreground'
                       : 'text-muted-foreground hover:text-foreground'
@@ -270,7 +270,7 @@ export function WorkflowStudio() {
         </div>
       </header>
 
-      <main className="mx-auto grid w-full max-w-[var(--page-max-width)] grid-cols-1 gap-8 px-6 py-6 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+      <main className="mx-auto grid w-full max-w-[var(--page-max-width)] grid-cols-1 gap-8 px-4 py-6 sm:px-6 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
         {/* Left pane — visual step pipeline chain */}
         <section
           aria-label="Step pipeline chain"
@@ -344,7 +344,7 @@ export function WorkflowStudio() {
                           setActiveIndex(step.index);
                           setView('step');
                         }}
-                        className="min-w-0 flex-1 text-left"
+                        className="min-h-[44px] min-w-0 flex-1 text-left"
                       >
                         <span className="block text-xs text-muted-foreground">
                           Step {step.index}
@@ -380,7 +380,7 @@ export function WorkflowStudio() {
                     </div>
 
                     <details className="group mt-3">
-                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 text-xs text-muted-foreground">
                         <span>Step instructions</span>
                         <span className="group-open:hidden">Edit</span>
                         <span className="hidden group-open:inline">Close</span>
@@ -408,7 +408,7 @@ export function WorkflowStudio() {
             <p className="min-w-0 text-xs text-muted-foreground">
               Sequential DAG · each step inherits every prior output.
             </p>
-            <Button type="button" onClick={runPipeline} disabled={running} className="gap-2 px-5">
+            <Button type="button" onClick={runPipeline} disabled={running} className="min-h-[44px] gap-2 px-5">
               {running ? (
                 <Loader2 aria-hidden="true" className="size-4 animate-spin" />
               ) : (
@@ -450,7 +450,7 @@ export function WorkflowStudio() {
                 role="tab"
                 aria-selected={view === 'step'}
                 onClick={() => setView('step')}
-                className={`rounded-[var(--radius-sm)] px-2.5 py-1 text-xs transition ${view === 'step' ? 'bg-elevated text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                className={`min-h-[44px] rounded-[var(--radius-sm)] px-2.5 py-1 text-xs transition ${view === 'step' ? 'bg-elevated text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
               >
                 Step output
               </button>
@@ -459,7 +459,7 @@ export function WorkflowStudio() {
                 role="tab"
                 aria-selected={view === 'deliverable'}
                 onClick={() => setView('deliverable')}
-                className={`rounded-[var(--radius-sm)] px-2.5 py-1 text-xs transition ${view === 'deliverable' ? 'bg-elevated text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                className={`min-h-[44px] rounded-[var(--radius-sm)] px-2.5 py-1 text-xs transition ${view === 'deliverable' ? 'bg-elevated text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
               >
                 Deliverable
               </button>
@@ -493,7 +493,7 @@ export function WorkflowStudio() {
                 {view === 'deliverable' ? 'Unified artifact' : 'Markdown'}
               </span>
             </div>
-            <div className="max-h-[60vh] overflow-y-auto px-4 py-4">
+            <div className="max-h-[60vh] min-w-0 overflow-x-auto overflow-y-auto px-4 py-4">
               {view === 'deliverable' ? (
                 deliverable ? (
                   <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-6 text-foreground">
@@ -530,7 +530,7 @@ export function WorkflowStudio() {
                 size="sm"
                 onClick={copyMarkdown}
                 disabled={!deliverable}
-                className="gap-2"
+                className="min-h-[44px] gap-2"
               >
                 {copied ? (
                   <Check aria-hidden="true" className="size-3.5" />
@@ -545,7 +545,7 @@ export function WorkflowStudio() {
                 size="sm"
                 onClick={sendToWorkspace}
                 disabled={!deliverable}
-                className="gap-2"
+                className="min-h-[44px] gap-2"
               >
                 <Send aria-hidden="true" className="size-3.5" />
                 Send to Main Workspace
