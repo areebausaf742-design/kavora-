@@ -6,6 +6,15 @@ import { Button, Input, Tooltip } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
 import { VoiceButton } from '@/features/voice/VoiceButton';
 import type { LiveTranscript } from '@/features/voice/live-protocol';
+import {
+  ComposerColorToolbar,
+  enhancePrompt,
+  FAST_MODE_SUFFIX,
+  getComposerGlow,
+  VISUAL_EXPLAIN_SUFFIX,
+  type ComposerColorMode,
+  type QuickVisualStarter,
+} from './ComposerColorToolbar';
 
 const DYNAMIC_PROMPTS = [
   'Ask Kavora anything...',
@@ -193,6 +202,12 @@ export const ComposerDock = memo(function ComposerDock({
   const [draft, setDraft] = useState(initialDraft);
   const [context, setContext] = useState<{ name: string; text: string } | null>(null);
   const [voiceTranscript, setVoiceTranscript] = useState<string | null>(null);
+  const [visualMode, setVisualMode] = useState(false);
+  const [fastMode, setFastMode] = useState(false);
+  const [enhancedState, setEnhancedState] = useState<{
+    original: string;
+    enhanced: string;
+  } | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const isComposingRef = useRef(false);
@@ -206,6 +221,9 @@ export const ComposerDock = memo(function ComposerDock({
   const onExtendedChangeRef = useRef(onExtendedChange);
   const onWebSearchChangeRef = useRef(onWebSearchChange);
   const onVoiceTranscriptRef = useRef(onVoiceTranscript);
+  const visualModeRef = useRef(visualMode);
+  const fastModeRef = useRef(fastMode);
+  const enhancedStateRef = useRef(enhancedState);
 
   useEffect(() => {
     draftRef.current = draft;
@@ -217,6 +235,9 @@ export const ComposerDock = memo(function ComposerDock({
     onExtendedChangeRef.current = onExtendedChange;
     onWebSearchChangeRef.current = onWebSearchChange;
     onVoiceTranscriptRef.current = onVoiceTranscript;
+    visualModeRef.current = visualMode;
+    fastModeRef.current = fastMode;
+    enhancedStateRef.current = enhancedState;
   });
 
   const isDraftEmpty = draft.length === 0;
@@ -226,31 +247,92 @@ export const ComposerDock = memo(function ComposerDock({
       ? `${draft.slice(0, MAX_MIRROR_LENGTH)}\n`
       : `${draft}\n`;
 
+  // Single-select color mode derived from the existing extended/webSearch
+  // props plus the local visual/fast toggles. Priority: visual > web > deep
+  // > fast > chat, so the glow always reflects exactly one active mode.
+  const mode: ComposerColorMode = visualMode
+    ? 'visual'
+    : webSearch
+      ? 'web'
+      : extended
+        ? 'deep'
+        : fastMode
+          ? 'fast'
+          : 'chat';
+  const isEnhanced = enhancedState !== null && draft === enhancedState.enhanced;
+
   const send = useCallback(() => {
     const activeContext = contextRef.current;
+    const modeSuffix = visualModeRef.current
+      ? VISUAL_EXPLAIN_SUFFIX
+      : fastModeRef.current
+        ? FAST_MODE_SUFFIX
+        : '';
     const text = [
       draftRef.current.trim(),
       activeContext ? `Attached context (${activeContext.name}):\n${activeContext.text}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
-    if (text.length > MAX_TOTAL_SEND_LENGTH) {
+    const finalText = text && modeSuffix ? `${text}${modeSuffix}` : text;
+    if (finalText.length > MAX_TOTAL_SEND_LENGTH) {
       toast.error('Shorten the message or remove some context before sending.');
       return;
     }
-    if (text && onSendRef.current(text, extendedRef.current, webSearchRef.current)) {
+    if (finalText && onSendRef.current(finalText, extendedRef.current, webSearchRef.current)) {
       setDraft('');
       setContext(null);
+      setEnhancedState(null);
       textarea.current?.focus();
     }
   }, []);
 
   const handleToggleExtended = useCallback(() => {
+    setVisualMode(false);
+    setFastMode(false);
     onExtendedChangeRef.current(!extendedRef.current);
   }, []);
 
   const handleToggleWebSearch = useCallback(() => {
+    setVisualMode(false);
+    setFastMode(false);
     onWebSearchChangeRef.current?.(!webSearchRef.current);
+  }, []);
+
+  const handleModeChange = useCallback((next: ComposerColorMode) => {
+    setVisualMode(next === 'visual');
+    setFastMode(next === 'fast');
+    onExtendedChangeRef.current(next === 'deep');
+    onWebSearchChangeRef.current?.(next === 'web');
+  }, []);
+
+  const handleEnhance = useCallback(() => {
+    const current = draftRef.current;
+    if (!current.trim()) return;
+    const enhanced = enhancePrompt(current);
+    if (enhanced === current) return;
+    setEnhancedState({ original: current, enhanced });
+    setDraft(enhanced);
+    textarea.current?.focus();
+  }, []);
+
+  const handleUndoEnhance = useCallback(() => {
+    const previous = enhancedStateRef.current;
+    if (previous) {
+      setDraft(previous.original);
+      setEnhancedState(null);
+    }
+    textarea.current?.focus();
+  }, []);
+
+  const handleSelectStarter = useCallback((starter: QuickVisualStarter) => {
+    setVisualMode(starter.mode === 'visual');
+    setFastMode(starter.mode === 'fast');
+    onExtendedChangeRef.current(starter.mode === 'deep');
+    onWebSearchChangeRef.current?.(starter.mode === 'web');
+    setEnhancedState(null);
+    setDraft(starter.prompt);
+    textarea.current?.focus();
   }, []);
 
   const handleAttachClick = useCallback(() => {
@@ -275,9 +357,12 @@ export const ComposerDock = memo(function ComposerDock({
       className="composer-wrap kavora-composer-aura"
       data-typing={isDraftEmpty ? 'false' : 'true'}
       data-streaming={streaming ? 'true' : 'false'}
+      data-composer-mode={mode}
     >
       <form
         className="composer-dock kavora-composer-inner"
+        data-composer-mode={mode}
+        style={getComposerGlow(mode)}
         onSubmit={(e) => {
           e.preventDefault();
           send();
@@ -286,6 +371,17 @@ export const ComposerDock = memo(function ComposerDock({
         <label className="sr-only" htmlFor="composer-message">
           Message Kavora
         </label>
+        <ComposerColorToolbar
+          mode={mode}
+          onModeChange={handleModeChange}
+          draft={draft}
+          isEnhanced={isEnhanced}
+          onEnhance={handleEnhance}
+          onUndoEnhance={handleUndoEnhance}
+          onSelectStarter={handleSelectStarter}
+          disabled={streaming}
+          canWebSearch={Boolean(onWebSearchChange)}
+        />
         <div className="composer-input-grow">
           <div className="composer-input-mirror" aria-hidden="true">
             {mirrorText}
