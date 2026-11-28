@@ -1,3 +1,103 @@
+@import './../styles/tokens.css';
 @import 'tailwindcss';
-@import '../styles/tokens.css';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
 @import '../styles/workspace.css';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: var(--font-ui);
+  --font-heading: var(--font-ui);
+  --spacing: var(--space-1);
+  --font-mono: var(--font-code);
+  --animate-pulse: pulse var(--duration-skeleton) var(--ease-standard) infinite;
+  --animate-spin: spin var(--duration-spin) linear infinite;
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--text);
+  --color-popover: var(--elevated);
+  --color-popover-foreground: var(--text);
+  --color-primary: var(--accent);
+  --color-primary-hover: var(--accent-hover);
+  --color-primary-foreground: var(--accent-contrast);
+  --color-secondary: var(--elevated);
+  --color-secondary-foreground: var(--text);
+  --color-muted: var(--elevated);
+  --color-muted-foreground: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-contrast);
+  --color-destructive: var(--danger);
+  --color-border: var(--border);
+  --color-input: var(--border);
+  --color-ring: var(--accent);
+  --text-xs: var(--font-size-xs);
+  --text-xs--line-height: var(--line-height-body);
+  --text-sm: var(--font-size-sm);
+  --text-sm--line-height: var(--line-height-body);
+  --text-base: var(--font-size-base);
+  --text-base--line-height: var(--line-height-body);
+  --text-lg: var(--font-size-lg);
+  --text-lg--line-height: var(--line-height-heading);
+  --text-xl: var(--font-size-xl);
+  --text-xl--line-height: var(--line-height-heading);
+  --text-2xl: var(--font-size-2xl);
+  --text-2xl--line-height: var(--line-height-heading);
+  --text-3xl: var(--font-size-3xl);
+  --text-3xl--line-height: var(--line-height-heading);
+  --text-4xl: var(--font-size-4xl);
+  --text-4xl--line-height: var(--line-height-heading);
+  --tracking-tight: var(--letter-spacing-tight);
+  --spacing-1: var(--space-1);
+  --spacing-2: var(--space-2);
+  --spacing-3: var(--space-3);
+  --spacing-4: var(--space-4);
+  --spacing-5: var(--space-5);
+  --spacing-6: var(--space-6);
+  --spacing-8: var(--space-8);
+  --spacing-10: var(--space-10);
+  --spacing-11: var(--space-11);
+  --spacing-12: var(--space-12);
+  --spacing-16: var(--space-16);
+  --spacing-20: var(--space-20);
+  --spacing-24: var(--space-24);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    @apply font-sans;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-size: var(--font-size-base);
+    line-height: var(--line-height-body);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    line-height: var(--line-height-heading);
+  }
+}
+
+@media (max-width: 40rem) {
+  [data-slot='button'],
+  [data-slot='input'],
+  [data-slot='textarea'],
+  select {
+    min-width: var(--control-target);
+    min-height: var(--control-target);
+  }
+}

@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import { useTheme } from 'next-themes';
 import { Toaster, toast } from 'sonner';
 import { Button, Dialog, Input } from '@/components/ui';
 import { initialThreads, models } from '@/lib/mock-threads';
@@ -18,7 +19,7 @@ export function WorkspaceShell() {
   const [editing, setEditing] = useState<Thread | null>(null);
   const [title, setTitle] = useState('');
   const toggle = useCallback(() => {
-    if (window.matchMedia('(max-width: 767px)').matches) setDrawer((v) => !v);
+    if (window.innerWidth < 768) setDrawer((v) => !v);
     else setCollapsed((v) => !v);
   }, []);
   const newThread = useCallback(() => {
@@ -36,9 +37,7 @@ export function WorkspaceShell() {
     setActiveId(id);
     setDrawer(false);
   }, [modelId]);
-  const setTheme = (theme: string) => {
-    document.documentElement.dataset.theme = theme;
-  };
+  const { setTheme } = useTheme();
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
