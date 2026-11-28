@@ -2,7 +2,8 @@
 export const MAX_SOURCE_URL_LENGTH = 2048;
 
 /** Query parameters that only carry tracking state and never change the page. */
-const TRACKING_PARAM = /^(utm_[a-z]+|fbclid|gclid|mc_cid|mc_eid|ref|ref_src)$/i;
+const TRACKING_PARAM =
+  /^(utm_[a-z0-9_]+|fbclid|gclid|dclid|msclkid|twclid|igshid|yclid|mc_cid|mc_eid|_hsenc|_hsmi|mkt_tok|oly_anon_id|oly_enc_id|vero_id|ref|ref_src|spm)$/i;
 
 /**
  * Normalize an untrusted provider URL. Only absolute http(s) URLs without
@@ -38,18 +39,26 @@ export function domainFromUrl(url: string): string {
 
 /**
  * Key used to collapse equivalent URLs: scheme-insensitive, case-insensitive
- * host, `www.` removed, trailing slashes removed, tracking parameters dropped,
- * and remaining query parameters sorted.
+ * host, `www.` removed, default ports stripped, trailing slashes removed,
+ * tracking parameters dropped, and remaining query parameters sorted.
  */
 export function canonicalUrlKey(url: string): string {
-  const parsed = new URL(url);
-  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
-  const path = parsed.pathname.replace(/\/+$/, '') || '/';
-  const params = [...parsed.searchParams.entries()]
-    .filter(([name]) => !TRACKING_PARAM.test(name))
-    .sort(([a, aValue], [b, bValue]) =>
-      a === b ? aValue.localeCompare(bValue) : a.localeCompare(b),
-    );
-  const query = new URLSearchParams(params).toString();
-  return `${host}${parsed.port ? `:${parsed.port}` : ''}${path}${query ? `?${query}` : ''}`;
+  try {
+    const parsed = new URL(url.trim());
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const isDefaultPort =
+      (parsed.protocol === 'https:' && parsed.port === '443') ||
+      (parsed.protocol === 'http:' && parsed.port === '80');
+    const port = parsed.port && !isDefaultPort ? `:${parsed.port}` : '';
+    const path = parsed.pathname.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/';
+    const params = [...parsed.searchParams.entries()]
+      .filter(([name]) => !TRACKING_PARAM.test(name))
+      .sort(([a, aValue], [b, bValue]) =>
+        a === b ? aValue.localeCompare(bValue) : a.localeCompare(b),
+      );
+    const query = new URLSearchParams(params).toString();
+    return `${host}${port}${path}${query ? `?${query}` : ''}`;
+  } catch {
+    return url.trim().toLowerCase();
+  }
 }

@@ -10,15 +10,28 @@ export interface ProviderHit {
   url: unknown;
   snippet: unknown;
   pageDate: unknown;
+  score?: unknown;
+}
+
+/** A provider image hit before URL and text normalization. */
+export interface ProviderImageHit {
+  url: unknown;
+  title?: unknown;
+  description?: unknown;
+  sourceUrl?: unknown;
 }
 
 export type ProviderSearchResult =
-  { ok: true; hits: ProviderHit[] } | { ok: false; code: WebSearchErrorCode };
+  | { ok: true; hits: ProviderHit[]; images: ProviderImageHit[] }
+  | { ok: false; code: WebSearchErrorCode };
 
 export interface TavilySearchOptions {
   apiKey: string;
   count: number;
   timeoutMs: number;
+  includeImages?: boolean;
+  searchDepth?: 'basic' | 'advanced';
+  topic?: 'general' | 'news';
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }
@@ -36,10 +49,28 @@ function codeForStatus(status: number): WebSearchErrorCode {
   return 'provider_error';
 }
 
+function parseProviderImages(rawImages: unknown): ProviderImageHit[] {
+  if (!Array.isArray(rawImages)) return [];
+  return rawImages.flatMap((item): ProviderImageHit[] => {
+    if (typeof item === 'string') {
+      return [{ url: item }];
+    }
+    if (!isRecord(item)) return [];
+    return [
+      {
+        url: item.url ?? item.image_url ?? item.src,
+        title: item.title ?? item.alt,
+        description: item.description ?? item.caption,
+        sourceUrl: item.sourceUrl ?? item.source_url ?? item.page_url,
+      },
+    ];
+  });
+}
+
 /**
- * Call the Tavily Search API and return raw hits. Network, timeout, and
- * status failures map onto Kavora's error codes; the response body is never
- * forwarded to the browser.
+ * Call the Tavily Search API and return raw hits plus optional visual hits.
+ * Network, timeout, and status failures map onto Kavora's error codes; the
+ * response body is never forwarded to the browser.
  */
 export async function searchTavily(
   query: string,
@@ -48,6 +79,7 @@ export async function searchTavily(
   const fetcher = options.fetchImpl ?? globalThis.fetch;
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  const includeImages = options.includeImages ?? true;
 
   let response: Response;
   try {
@@ -60,12 +92,13 @@ export async function searchTavily(
       },
       body: JSON.stringify({
         query,
-        search_depth: 'basic',
-        topic: 'general',
+        search_depth: options.searchDepth ?? 'basic',
+        topic: options.topic ?? 'general',
         max_results: options.count,
         include_answer: false,
         include_raw_content: false,
-        include_images: false,
+        include_images: includeImages,
+        include_image_descriptions: includeImages,
       }),
       cache: 'no-store',
       signal,
@@ -100,8 +133,11 @@ export async function searchTavily(
         url: item.url,
         snippet: item.content,
         pageDate: item.published_date,
+        ...(item.score !== undefined ? { score: item.score } : {}),
       },
     ];
   });
-  return { ok: true, hits };
+
+  const images = includeImages && isRecord(payload) ? parseProviderImages(payload.images) : [];
+  return { ok: true, hits, images };
 }
