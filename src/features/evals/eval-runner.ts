@@ -1,3 +1,4 @@
+import { getActiveProviderRequestHeaders } from '@/features/compare/compare-engine';
 /**
  * Kavora Eval & Guardrail Studio — deterministic AI evaluation and assertion engine.
  *
@@ -1311,7 +1312,7 @@ function computeDeterministicLatencyMs(evalCase: EvalCase, completionTokens: num
 /**
  * Execute a single EvalCase deterministically and evaluate all of its assertions.
  */
-export function runEvalCase(evalCase: EvalCase): EvalCaseResult {
+export function runEvalCase(evalCase: EvalCase, live?: EvalSubject): EvalCaseResult {
   const output =
     evalCase.candidateOutput !== undefined && evalCase.candidateOutput.length > 0
       ? evalCase.candidateOutput
@@ -1327,7 +1328,7 @@ export function runEvalCase(evalCase: EvalCase): EvalCaseResult {
   const totalTokens = promptTokens + completionTokens;
   const latencyMs = computeDeterministicLatencyMs(evalCase, completionTokens);
 
-  const subject: EvalSubject = {
+  const subject: EvalSubject = live ?? {
     output,
     promptTokens,
     completionTokens,
@@ -1345,7 +1346,7 @@ export function runEvalCase(evalCase: EvalCase): EvalCaseResult {
   const tokenEfficiencyScore = computeCaseTokenEfficiency({
     assertionsPassed,
     totalAssertions: assertionResults.length,
-    totalTokens,
+    totalTokens: subject.totalTokens,
     tokenBudget: resolveCaseTokenBudget(evalCase.assertions),
   });
 
@@ -1358,18 +1359,14 @@ export function runEvalCase(evalCase: EvalCase): EvalCaseResult {
     description: evalCase.description,
     prompt: evalCase.prompt,
     targetModel: evalCase.targetModel,
-    output,
-    reasoningSteps,
-    promptTokens,
-    completionTokens,
-    totalTokens,
-    latencyMs,
     passed,
     assertionsPassed,
     assertionsFailed,
     assertionResults,
     tokenEfficiencyScore,
     isCustom: Boolean(evalCase.isCustom),
+    ...subject,
+    reasoningSteps: [...subject.reasoningSteps],
   };
 }
 
@@ -1493,4 +1490,41 @@ export function buildEvalReport(run: EvalSuiteRun): EvalReport {
     suites: run.suites,
     cases: run.results,
   };
+}
+
+
+/** Opt-in live grading; offline failures never fabricate live metrics. */
+export async function runLiveEvalCase(testCase: EvalCase, systemPrompt: string): Promise<EvalCaseResult> {
+  const headers = getActiveProviderRequestHeaders(testCase.targetModel);
+  if (!headers.has('x-kavora-provider') || typeof fetch !== 'function') return runEvalCase(testCase);
+  headers.set('Content-Type', 'application/json');
+  try {
+    const startedAt = performance.now();
+    const response = await fetch('/api/chat', { method: 'POST', headers,
+      body: JSON.stringify({ messages: [{ role: 'user', content: testCase.prompt }], modelId: testCase.targetModel, extendedThinking: true, systemInstructions: systemPrompt }), signal: AbortSignal.timeout(120000) });
+    if (!response.ok || !response.body) throw new Error('Chat unavailable');
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = '', output = '', done = false, live = false;
+    let usage: { promptTokens: number; completionTokens: number } | undefined;
+    const reasoningSteps: string[] = [];
+    try {
+      while (true) {
+        const chunk = await reader.read(); if (chunk.done) break;
+        pending += chunk.value;
+        if (pending.length + output.length > 524288) throw new Error('Eval output too large');
+        const frames = pending.replace(/\r\n/g, '\n').split('\n\n'); pending = frames.pop() ?? '';
+        for (const frame of frames) {
+          const data = frame.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trim()).join('\n');
+          if (!data) continue;
+          const event = JSON.parse(data);
+          if (event.type === 'delta') output += event.content;
+          if (event.type === 'reasoning') reasoningSteps.push(event.step);
+          if (event.type === 'meta') { usage = event.usage; live = event.usage?.mode === 'live'; }
+          if (event.type === 'done') done = true;
+        }
+      }
+    } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+    if (!done || !live || !output.trim() || !usage || ![usage.promptTokens, usage.completionTokens].every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error('Incomplete live eval');
+    return runEvalCase(testCase, { output, reasoningSteps, ...usage, totalTokens: usage.promptTokens + usage.completionTokens, latencyMs: performance.now() - startedAt });
+  } catch { return runEvalCase(testCase); }
 }

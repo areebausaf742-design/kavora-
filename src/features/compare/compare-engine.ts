@@ -1,3 +1,6 @@
+import { streamProvider as streamLiveProviderResponse, providers, isProvider, isApiKey, type Provider } from '@/lib/ai/provider-client';
+import { activeProviderHeaders, readProviderState, toProviderTier } from '@/features/providers/provider-store';
+import { validateChatRequest, type ValidatedChatRequest } from '@/lib/ai/validation';
 import { createChatStream } from '@/lib/ai/engine';
 import { estimateTokens } from '@/lib/token-estimator';
 import type { ChatStreamEvent, ModelId } from '@/lib/ai/types';
@@ -19,6 +22,8 @@ export interface ComparisonResult {
   completionTokens: number;
   tokensPerSecond: number;
   scorecard: Scorecard;
+  mode?: 'live' | 'offline';
+  tokenUsage?: 'estimated';
 }
 
 export interface ComparisonRun {
@@ -151,10 +156,47 @@ function decodeEventFrame(frame: string): ChatStreamEvent | undefined {
   }
 }
 
-async function runOne(prompt: string, modelId: ComparisonModelId, signal?: AbortSignal): Promise<ComparisonResult> {
+export function getActiveProviderRequestHeaders(modelId: ComparisonModelId = 'kavora'): Headers {
+  try { return activeProviderHeaders(readProviderState(window.localStorage), toProviderTier(modelId)); }
+  catch { return new Headers(); }
+}
+
+export function comparisonProviderConfig(payload: unknown, headers = new Headers()): ValidatedChatRequest['providerConfig'] {
+  const body = payload as Record<string, unknown>;
+  const providerConfig = body.providerConfig ?? (body.provider !== undefined ? {
+    provider: body.provider, apiKey: body.apiKey, upstreamModel: body.upstreamModel ?? body.model,
+  } : undefined);
+  const validation = validateChatRequest({ messages: [{ role: 'user', content: 'Compare' }], modelId: 'kavora', extendedThinking: false, providerConfig }, headers);
+  if (!validation.success) throw new Error('Invalid provider configuration.');
+  return validation.data.providerConfig;
+}
+
+async function runLive(prompt: string, modelId: ComparisonModelId, config: ValidatedChatRequest['providerConfig'], signal?: AbortSignal): Promise<ComparisonResult | undefined> {
+  const provider = config?.provider ?? (Object.keys(providers) as Provider[]).find(p => isApiKey(process.env[providers[p].env]));
+  if (!isProvider(provider)) return undefined;
+  const apiKey = config?.apiKey ?? process.env[providers[provider].env];
+  if (!isApiKey(apiKey)) return undefined;
+  const model = config?.upstreamModel ?? providers[provider].models[['kavora', 'kavora-pro', 'kavora-light'].indexOf(modelId)];
+  const startedAt = performance.now();
+  let response = '';
+  for await (const chunk of streamLiveProviderResponse({ provider, apiKey, model }, [{ role: 'user', content: prompt }], signal)) {
+    signal?.throwIfAborted(); response += chunk;
+    if (response.length > 262144) throw new Error('Provider output exceeds comparison limit.');
+  }
+  signal?.throwIfAborted();
+  if (!response.trim()) throw new Error('Provider returned an empty comparison.');
+  const latencyMs = Math.max(performance.now() - startedAt, 0.01);
+  const result = makeResult(modelId, response, estimateTokens(prompt), latencyMs, []);
+  return { ...result, mode: 'live', tokenUsage: 'estimated', tokensPerSecond: Number((result.completionTokens * 1000 / latencyMs).toFixed(1)) };
+}
+
+async function runOne(prompt: string, modelId: ComparisonModelId, signal?: AbortSignal, config?: ValidatedChatRequest['providerConfig']): Promise<ComparisonResult> {
+  signal?.throwIfAborted();
+  const live = await runLive(prompt, modelId, config, signal);
+  if (live) return live;
   const startedAt = Date.now();
   const stream = createChatStream(
-    { messages: [{ role: 'user', content: prompt }], modelId, extendedThinking: true },
+    { messages: [{ role: 'user', content: prompt }], modelId, extendedThinking: true, providerConfig: config },
     { signal },
   );
   const reader = stream.getReader();
@@ -189,7 +231,8 @@ async function runOne(prompt: string, modelId: ComparisonModelId, signal?: Abort
 
   if (!response) response = 'I could not complete this response. Please try again with a more focused prompt.';
   if (reasoningSteps.length === 0) reasoningSteps.push('Frame the request, identify constraints, and prepare a concise answer.');
-  return makeResult(modelId, response, promptTokens, latencyMs || Date.now() - startedAt, reasoningSteps);
+  signal?.throwIfAborted();
+  return { ...makeResult(modelId, response, promptTokens, latencyMs || Date.now() - startedAt, reasoningSteps), mode: 'offline', tokenUsage: 'estimated' };
 }
 
 export function validateComparisonInput(value: unknown): { prompt: string; models: ComparisonModelId[] } | undefined {
@@ -203,12 +246,21 @@ export function validateComparisonInput(value: unknown): { prompt: string; model
   return { prompt: body.prompt.trim(), models: body.models };
 }
 
+export async function requestComparison(prompt: string, models: ComparisonModelId[], signal?: AbortSignal, config?: ValidatedChatRequest['providerConfig']): Promise<ComparisonRun> {
+  const headers = getActiveProviderRequestHeaders(); headers.set('Content-Type', 'application/json');
+  const response = await fetch('/api/compare', { method: 'POST', headers, signal, body: JSON.stringify({ prompt, models, providerConfig: config }) });
+  if (!response.ok) throw new Error('Comparison request failed.');
+  return response.json();
+}
+
 export async function compareModels(
   prompt: string,
   models: ComparisonModelId[],
   signal?: AbortSignal,
+  config?: ValidatedChatRequest['providerConfig'],
 ): Promise<ComparisonRun> {
-  const results = await Promise.all(models.map((modelId) => runOne(prompt, modelId, signal)));
+
+  const results = await Promise.all(models.map((modelId) => runOne(prompt, modelId, signal, config)));
   const totalTokens = results.reduce((total, result) => total + result.promptTokens + result.completionTokens, 0);
   const averageTokensPerSecond = results.reduce((total, result) => total + result.tokensPerSecond, 0) / Math.max(results.length, 1);
   return {
