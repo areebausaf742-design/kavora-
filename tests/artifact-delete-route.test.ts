@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DELETE, GET } from '../route';
+import { DELETE, GET } from '@/app/api/artifacts/[id]/route';
 import { getOwner } from '@/server/identity/owner';
 import { resetDatabase } from '@/server/db/repository';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';

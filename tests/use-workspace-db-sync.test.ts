@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { useWorkspace } from '../use-workspace';
+import { useWorkspace } from '@/hooks/use-workspace';
 import { STORAGE_KEY } from '@/lib/workspace-storage';
 import type { WorkspaceSnapshot } from '@/types/workspace';
 
@@ -237,6 +237,95 @@ describe('owner-scoped workspace sync', () => {
     );
   });
 
+  it('flushes pending thread writes on pagehide and unmount in mutation order', async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(empty()));
+    let finishCreate!: (response: Response) => void;
+    const creating = new Promise<Response>((resolve) => {
+      finishCreate = resolve;
+    });
+    let creates = 0;
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.startsWith('/api/threads?') || path.startsWith('/api/artifacts?'))
+        return reply({ items: [], nextCursor: null });
+      if (path === '/api/threads' && init?.method === 'POST') {
+        creates++;
+        return creates === 1
+          ? creating
+          : reply({ thread: { id: 'second-server', version: 1 }, messages: [] }, 201);
+      }
+      if (path === '/api/threads/first-server' && init?.method === 'DELETE')
+        return reply({ deleted: true });
+      throw new Error(`Unexpected fetch ${path}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const workspace = renderHook(() => useWorkspace({ sync: true }));
+    await waitFor(() => expect(workspace.result.current.ready).toBe(true));
+    // Let the initial remote hydration finish without waiting for the debounce.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    act(() =>
+      workspace.result.current.setState((s) => ({
+        ...s,
+        threads: [thread('first-local')],
+        conversations: { 'first-local': [] },
+        activeId: 'first-local',
+      })),
+    );
+    act(() => window.dispatchEvent(new Event('pagehide')));
+    expect(
+      fetcher.mock.calls.some(
+        ([path, init]) =>
+          path === '/api/threads' && init?.method === 'POST' && init.keepalive === true,
+      ),
+    ).toBe(true);
+    // The delete must wait for the pending POST to return its server-assigned ID.
+    act(() =>
+      workspace.result.current.setState((s) => ({
+        ...s,
+        threads: [],
+        conversations: {},
+        activeId: null,
+      })),
+    );
+    act(() => window.dispatchEvent(new Event('pagehide')));
+    expect(
+      fetcher.mock.calls.some(
+        ([path, init]) => path === '/api/threads/first-server' && init?.method === 'DELETE',
+      ),
+    ).toBe(false);
+    await act(async () => {
+      finishCreate(reply({ thread: { id: 'first-server', version: 1 }, messages: [] }, 201));
+    });
+    await waitFor(() =>
+      expect(
+        fetcher.mock.calls.some(
+          ([path, init]) =>
+            path === '/api/threads/first-server' &&
+            init?.method === 'DELETE' &&
+            init.keepalive === true,
+        ),
+      ).toBe(true),
+    );
+
+    act(() =>
+      workspace.result.current.setState((s) => ({
+        ...s,
+        threads: [thread('second-local')],
+        conversations: { 'second-local': [] },
+        activeId: 'second-local',
+      })),
+    );
+    workspace.unmount(); // no timer/visibility event: unmount itself flushes
+    await waitFor(() => expect(creates).toBe(2));
+    expect(
+      fetcher.mock.calls
+        .filter(([path, init]) => path === '/api/threads' && init?.method === 'POST')
+        .at(-1)?.[1]?.keepalive,
+    ).toBe(true);
+  });
+
   it('deletes a removed artifact remotely and retries an offline tombstone without rehydrating it', async () => {
     let remoteArtifactExists = true;
     let unavailable = true;
@@ -303,10 +392,14 @@ describe('owner-scoped workspace sync', () => {
         },
       })),
     );
+    act(() => window.dispatchEvent(new Event('pagehide')));
     await waitFor(() =>
       expect(
         fetcher.mock.calls.some(
-          ([path, init]) => path === '/api/artifacts/remote-artifact' && init?.method === 'DELETE',
+          ([path, init]) =>
+            path === '/api/artifacts/remote-artifact' &&
+            init?.method === 'DELETE' &&
+            init.keepalive === true,
         ),
       ).toBe(true),
     );
