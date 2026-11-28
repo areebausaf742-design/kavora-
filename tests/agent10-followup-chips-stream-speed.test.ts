@@ -1,4 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { FollowUpChips } from '@/components/chat/FollowUpChips';
@@ -7,6 +9,20 @@ import {
   generateSmartFollowUps,
   VISUAL_STARTER_PROMPTS,
 } from '@/lib/ai/follow-ups';
+
+/** Matches any Unicode pictographic emoji (and its text/VS16 variants). */
+const EMOJI_PATTERN = /[\p{Emoji_Presentation}\p{Extended_Pictographic}\u{FE0F}]/u;
+/** Forbidden cartoon gradient hues — the palette is architectural instead. */
+const FORBIDDEN_COLOR_PATTERN = /\b(?:purple|violet|fuchsia|indigo)\b|#[\da-f]{3,8}\b/i;
+
+const FOLLOW_UP_SOURCES = [
+  'src/lib/ai/follow-ups.ts',
+  'src/components/chat/FollowUpChips.tsx',
+] as const;
+
+function readSource(relativePath: string): string {
+  return readFileSync(join(process.cwd(), relativePath), 'utf8');
+}
 
 describe('smart follow-ups and smooth stream batching', () => {
   it('creates visual, comparison, deep-dive, and practical Jupiter follow-ups', () => {
@@ -26,6 +42,17 @@ describe('smart follow-ups and smooth stream batching', () => {
     expect(suggestions[0]?.color).toBe('amber');
     expect(suggestions[1]?.prompt).toMatch(/Jupiter.*Saturn.*table/i);
     expect(suggestions[2]?.prompt).toMatch(/spacecraft missions.*Jupiter/i);
+    // Markers are lucide vector icon identifiers, never Unicode emojis.
+    expect(suggestions.map(({ icon }) => icon)).toEqual([
+      'image',
+      'compare',
+      'compass',
+      'layers',
+    ]);
+    for (const suggestion of suggestions) {
+      expect(EMOJI_PATTERN.test(suggestion.prompt)).toBe(false);
+      expect(EMOJI_PATTERN.test(suggestion.icon ?? '')).toBe(false);
+    }
   });
 
   it('uses the exchange context to create useful coding and research follow-ups', () => {
@@ -112,5 +139,66 @@ describe('smart follow-ups and smooth stream batching', () => {
     fireEvent.click(starterCard);
     expect(onSelect).toHaveBeenLastCalledWith(starter.prompt);
     expect(starterCard).toHaveAccessibleDescription(starter.prompt);
+  });
+});
+
+describe('high-craft visual contract (no emojis, no purple)', () => {
+  it('exposes only vector icon identifiers and cobalt blue on the starters', () => {
+    expect(VISUAL_STARTER_PROMPTS).toHaveLength(5);
+    expect(VISUAL_STARTER_PROMPTS.map(({ icon }) => icon)).toEqual([
+      'orbit',
+      'dna',
+      'scroll',
+      'globe',
+      'binary',
+    ]);
+    // Compare uses refined cobalt blue instead of violet.
+    expect(VISUAL_STARTER_PROMPTS.find(({ domain }) => domain === 'coding')?.color).toBe(
+      'blue',
+    );
+    for (const starter of VISUAL_STARTER_PROMPTS) {
+      expect(EMOJI_PATTERN.test(starter.icon)).toBe(false);
+      expect(EMOJI_PATTERN.test(starter.label)).toBe(false);
+      expect(EMOJI_PATTERN.test(starter.prompt)).toBe(false);
+    }
+  });
+
+  it('renders follow-up pills and starter cards with zero Unicode emojis', () => {
+    const suggestions = generateSmartFollowUps('What is Jupiter?', 'A gas giant planet.');
+    const { container } = render(
+      createElement(FollowUpChips, {
+        suggestions,
+        starterPrompts: VISUAL_STARTER_PROMPTS,
+        onSelect: vi.fn(),
+      }),
+    );
+
+    expect(EMOJI_PATTERN.test(container.textContent ?? '')).toBe(false);
+    // Every marker is a crisp lucide SVG glyph rather than a pictograph.
+    expect(container.querySelectorAll('svg.lucide').length).toBeGreaterThanOrEqual(
+      suggestions.length + VISUAL_STARTER_PROMPTS.length,
+    );
+    expect(container.querySelector('svg.lucide-image')).toBeInTheDocument();
+    expect(container.querySelector('svg.lucide-git-compare')).toBeInTheDocument();
+    expect(container.querySelector('svg.lucide-orbit')).toBeInTheDocument();
+    expect(container.querySelector('svg.lucide-arrow-up-right')).toBeInTheDocument();
+  });
+
+  it('keeps every rendered class and the sources free of purple/violet/fuchsia/indigo', () => {
+    const suggestions = generateSmartFollowUps('What is Jupiter?', 'A gas giant planet.');
+    const { container } = render(
+      createElement(FollowUpChips, {
+        suggestions,
+        starterPrompts: VISUAL_STARTER_PROMPTS,
+        onSelect: vi.fn(),
+      }),
+    );
+
+    for (const element of Array.from(container.querySelectorAll<HTMLElement>('*'))) {
+      expect(FORBIDDEN_COLOR_PATTERN.test(element.className), element.className).toBe(false);
+    }
+    for (const file of FOLLOW_UP_SOURCES) {
+      expect(FORBIDDEN_COLOR_PATTERN.test(readSource(file)), file).toBe(false);
+    }
   });
 });

@@ -1,5 +1,7 @@
 import { createElement } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi, type Mock } from 'vitest';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import {
@@ -12,6 +14,20 @@ import {
   type ComposerColorMode,
   type QuickVisualStarter,
 } from '@/components/chat/ComposerColorToolbar';
+
+/** Matches any Unicode pictographic emoji (and its text/VS16 variants). */
+const EMOJI_PATTERN = /[\p{Emoji_Presentation}\p{Extended_Pictographic}\u{FE0F}]/u;
+/** Forbidden cartoon gradient hues — the palette is architectural instead. */
+const FORBIDDEN_COLOR_PATTERN = /\b(?:purple|violet|fuchsia|indigo)\b|#[\da-f]{3,8}\b/i;
+
+const CHATBAR_SOURCES = [
+  'src/components/chat/ComposerColorToolbar.tsx',
+  'src/components/chat/ComposerDock.tsx',
+] as const;
+
+function readSource(relativePath: string): string {
+  return readFileSync(join(process.cwd(), relativePath), 'utf8');
+}
 
 const JUPITER_ENHANCED =
   'Explain what Jupiter is in detail with verified photos, key planetary facts in a table, atmosphere/moons breakdown, and easy-to-understand analogies.';
@@ -31,7 +47,7 @@ function renderToolbar(overrides: Partial<{
   const onEnhance = overrides.onEnhance ?? vi.fn();
   const onUndoEnhance = overrides.onUndoEnhance ?? vi.fn();
   const onSelectStarter = overrides.onSelectStarter ?? vi.fn();
-  render(
+  const { container } = render(
     createElement(ComposerColorToolbar, {
       mode: overrides.mode ?? 'chat',
       onModeChange,
@@ -44,7 +60,7 @@ function renderToolbar(overrides: Partial<{
       canWebSearch: overrides.canWebSearch ?? true,
     }),
   );
-  return { onModeChange, onEnhance, onUndoEnhance, onSelectStarter };
+  return { container, onModeChange, onEnhance, onUndoEnhance, onSelectStarter };
 }
 
 function renderDock(overrides: {
@@ -129,7 +145,8 @@ describe('getComposerGlow color coding', () => {
     expect(glows.chat).toContain('34, 211, 238');
     expect(glows.web).toContain('52, 211, 153');
     expect(glows.visual).toContain('245, 158, 11');
-    expect(glows.deep).toContain('167, 139, 250');
+    // Deep Analysis is refined cobalt blue — never violet or purple.
+    expect(glows.deep).toContain('59, 130, 246');
     expect(glows.fast).toContain('56, 189, 248');
   });
 
@@ -143,17 +160,27 @@ describe('getComposerGlow color coding', () => {
 });
 
 describe('ComposerColorToolbar rendering', () => {
-  it('renders all four colorful mode pills with icons and labels', () => {
-    renderToolbar();
+  it('renders all four mode pills with lucide vector icons and labels', () => {
+    const { container } = renderToolbar();
     expect(screen.getByTestId('composer-color-toolbar')).toBeInTheDocument();
     expect(screen.getByTestId('mode-pill-visual')).toHaveTextContent('Visual Explain');
     expect(screen.getByTestId('mode-pill-web')).toHaveTextContent('Live Web Search');
-    expect(screen.getByTestId('mode-pill-deep')).toHaveTextContent('Deep Reasoning');
+    expect(screen.getByTestId('mode-pill-deep')).toHaveTextContent('Deep Analysis');
     expect(screen.getByTestId('mode-pill-fast')).toHaveTextContent('Fast');
-    expect(screen.getByTestId('mode-pill-visual')).toHaveTextContent('📸');
-    expect(screen.getByTestId('mode-pill-web')).toHaveTextContent('🌐');
-    expect(screen.getByTestId('mode-pill-deep')).toHaveTextContent('🧠');
-    expect(screen.getByTestId('mode-pill-fast')).toHaveTextContent('⚡');
+    // Every pill is marked by a crisp lucide SVG glyph, never a Unicode emoji.
+    expect(container.querySelector('svg.lucide-image')).toBeInTheDocument();
+    expect(container.querySelector('svg.lucide-globe')).toBeInTheDocument();
+    expect(container.querySelector('svg.lucide-compass')).toBeInTheDocument();
+    expect(container.querySelector('svg.lucide-zap')).toBeInTheDocument();
+    expect(container.querySelector('svg.lucide-sliders-horizontal')).toBeInTheDocument();
+  });
+
+  it('renders quick visual starters with lucide vector icons', () => {
+    const { container } = renderToolbar();
+    expect(container.querySelector('svg.lucide-orbit')).toBeInTheDocument();
+    expect(container.querySelector('svg.lucide-atom')).toBeInTheDocument();
+    expect(container.querySelector('svg.lucide-dna')).toBeInTheDocument();
+    expect(container.querySelector('svg.lucide-git-compare')).toBeInTheDocument();
   });
 
   it('marks the active mode pill with aria-pressed and a gradient ring', () => {
@@ -295,7 +322,7 @@ describe('ComposerColorToolbar interactions', () => {
       }),
     );
     expect(screen.getByTestId('enhance-prompt-button')).not.toBeDisabled();
-    expect(screen.getByTestId('enhance-prompt-button')).toHaveTextContent('Enhance Prompt');
+    expect(screen.getByTestId('enhance-prompt-button')).toHaveTextContent('Refine Prompt');
 
     rerender(
       createElement(ComposerColorToolbar, {
@@ -311,7 +338,7 @@ describe('ComposerColorToolbar interactions', () => {
       }),
     );
     expect(screen.queryByTestId('enhance-prompt-button')).not.toBeInTheDocument();
-    expect(screen.getByTestId('undo-enhance-button')).toHaveTextContent('Undo Enhance');
+    expect(screen.getByTestId('undo-enhance-button')).toHaveTextContent('Undo Refine');
   });
 
   it('calls onEnhance and onUndoEnhance from the power-tool buttons', () => {
@@ -350,12 +377,13 @@ describe('ComposerDock colorful integration', () => {
     expect(wrap).toHaveAttribute('data-composer-mode', 'deep');
     const form = container.querySelector('.composer-dock') as HTMLElement;
     expect(form).toHaveAttribute('data-composer-mode', 'deep');
-    expect(form.style.borderColor).toContain('167, 139, 250');
+    // Deep Analysis glows refined cobalt blue, never violet or purple.
+    expect(form.style.borderColor).toContain('59, 130, 246');
     // The accent ring/blur are driven by design tokens so component sources
     // stay free of raw dimensional values.
     expect(form.style.boxShadow).toContain('var(--space-1)');
     expect(form.style.boxShadow).toContain('var(--space-8)');
-    expect(form.style.boxShadow).toContain('rgba(167, 139, 250');
+    expect(form.style.boxShadow).toContain('rgba(59, 130, 246');
   });
 
   it('enhances "what is jupiter" in 1 click and undoes with 1 click', () => {
@@ -438,5 +466,149 @@ describe('ComposerDock colorful integration', () => {
     fireEvent.change(textarea, { target: { value: 'Plain question' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     expect(onSend).toHaveBeenCalledWith('Plain question', false, false);
+  });
+});
+
+describe('high-craft visual contract (no emojis, no purple)', () => {
+  it('renders the toolbar and dock with zero Unicode pictographic emojis', () => {
+    renderToolbar();
+    const toolbarText = document.body.textContent ?? '';
+    expect(EMOJI_PATTERN.test(toolbarText)).toBe(false);
+
+    const dock = renderDock();
+    const dockText = dock.container.textContent ?? '';
+    expect(EMOJI_PATTERN.test(dockText)).toBe(false);
+  });
+
+  it('keeps Unicode pictographic emojis out of the chatbar sources', () => {
+    for (const file of CHATBAR_SOURCES) {
+      expect(EMOJI_PATTERN.test(readSource(file)), file).toBe(false);
+    }
+  });
+
+  it('keeps every rendered class and the sources free of purple/violet/fuchsia/indigo', () => {
+    const dock = renderDock();
+    for (const element of Array.from(dock.container.querySelectorAll<HTMLElement>('*'))) {
+      expect(FORBIDDEN_COLOR_PATTERN.test(element.className), element.className).toBe(false);
+      expect(FORBIDDEN_COLOR_PATTERN.test(element.getAttribute('style') ?? '')).toBe(false);
+    }
+    for (const file of CHATBAR_SOURCES) {
+      expect(FORBIDDEN_COLOR_PATTERN.test(readSource(file)), file).toBe(false);
+    }
+  });
+
+  it('uses a refined cobalt blue accent for the Deep Analysis pill', () => {
+    renderToolbar({ mode: 'deep' });
+    const deep = screen.getByTestId('mode-pill-deep');
+    expect(deep.className).toContain('from-blue-500');
+    expect(deep.className).toContain('ring-blue-400');
+    expect(FORBIDDEN_COLOR_PATTERN.test(deep.className)).toBe(false);
+  });
+
+  it('uses a refined cyan/slate accent for the Fast pill', () => {
+    renderToolbar({ mode: 'fast' });
+    const fast = screen.getByTestId('mode-pill-fast');
+    expect(fast.className).toContain('from-cyan-500');
+    expect(fast.className).toContain('to-slate-500');
+    expect(FORBIDDEN_COLOR_PATTERN.test(fast.className)).toBe(false);
+  });
+
+  it('uses refined amber, emerald, cobalt, and cyan gradients when active', () => {
+    const { rerender } = render(
+      createElement(ComposerColorToolbar, {
+        mode: 'visual',
+        onModeChange: vi.fn(),
+        draft: '',
+        isEnhanced: false,
+        onEnhance: vi.fn(),
+        onUndoEnhance: vi.fn(),
+        onSelectStarter: vi.fn(),
+        disabled: false,
+        canWebSearch: true,
+      }),
+    );
+
+    const activeGradients: Record<Exclude<ComposerColorMode, 'chat'>, string> = {
+      visual: 'from-amber-500',
+      web: 'from-emerald-500',
+      deep: 'from-blue-500',
+      fast: 'from-cyan-500',
+    };
+    const testIds: Record<Exclude<ComposerColorMode, 'chat'>, string> = {
+      visual: 'mode-pill-visual',
+      web: 'mode-pill-web',
+      deep: 'mode-pill-deep',
+      fast: 'mode-pill-fast',
+    };
+
+    for (const mode of ['visual', 'web', 'deep', 'fast'] as const) {
+      rerender(
+        createElement(ComposerColorToolbar, {
+          mode,
+          onModeChange: vi.fn(),
+          draft: '',
+          isEnhanced: false,
+          onEnhance: vi.fn(),
+          onUndoEnhance: vi.fn(),
+          onSelectStarter: vi.fn(),
+          disabled: false,
+          canWebSearch: true,
+        }),
+      );
+      const pill = screen.getByTestId(testIds[mode]);
+      expect(pill.className).toContain(activeGradients[mode]);
+      expect(pill.className).toContain('ring-2');
+      expect(FORBIDDEN_COLOR_PATTERN.test(pill.className)).toBe(false);
+    }
+  });
+
+  it('keeps every inactive pill free of forbidden hues', () => {
+    const { container } = renderToolbar({ mode: 'visual' });
+    const pills = Array.from(container.querySelectorAll<HTMLElement>('[data-mode]'));
+    expect(pills.map((pill) => pill.dataset.mode)).toEqual(['visual', 'web', 'deep', 'fast']);
+    for (const pill of pills) {
+      expect(FORBIDDEN_COLOR_PATTERN.test(pill.className)).toBe(false);
+    }
+    // Inactive pills still carry their own refined accent tint.
+    expect(screen.getByTestId('mode-pill-web').className).toContain('border-emerald-500/40');
+    expect(screen.getByTestId('mode-pill-deep').className).toContain('border-blue-500/40');
+    expect(screen.getByTestId('mode-pill-fast').className).toContain('border-cyan-500/40');
+  });
+
+  it('marks the refine and undo power tools with lucide vector icons', () => {
+    const { container } = render(
+      createElement(ComposerColorToolbar, {
+        mode: 'chat',
+        onModeChange: vi.fn(),
+        draft: 'what is jupiter',
+        isEnhanced: false,
+        onEnhance: vi.fn(),
+        onUndoEnhance: vi.fn(),
+        onSelectStarter: vi.fn(),
+        disabled: false,
+        canWebSearch: true,
+      }),
+    );
+    expect(container.querySelector('svg.lucide-sliders-horizontal')).toBeInTheDocument();
+    expect(screen.getByTestId('enhance-prompt-button')).toHaveTextContent('Refine Prompt');
+  });
+
+  it('marks the undo power tool with a lucide vector icon', () => {
+    const { container } = render(
+      createElement(ComposerColorToolbar, {
+        mode: 'chat',
+        onModeChange: vi.fn(),
+        draft: 'Explain what Jupiter is in detail with verified photos.',
+        isEnhanced: true,
+        onEnhance: vi.fn(),
+        onUndoEnhance: vi.fn(),
+        onSelectStarter: vi.fn(),
+        disabled: false,
+        canWebSearch: true,
+      }),
+    );
+    expect(container.querySelector('svg.lucide-rotate-ccw')).toBeInTheDocument();
+    expect(screen.getByTestId('undo-enhance-button')).toHaveTextContent('Undo Refine');
+    expect(screen.queryByTestId('enhance-prompt-button')).not.toBeInTheDocument();
   });
 });
