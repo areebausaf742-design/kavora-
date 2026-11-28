@@ -1,6 +1,6 @@
 # Kavora
 
-Kavora: a professional AI assistant
+Kavora is a professional AI workspace for live chat, web search, and side-by-side model comparisons.
 
 ## Requirements
 
@@ -13,6 +13,14 @@ Kavora: a professional AI assistant
 npm install
 npm run dev
 ```
+
+## Live chat and provider keys
+
+Chat uses the server's live `/api/chat` stream. Configure a provider in Provider Hub or
+with a server environment key; otherwise Kavora tries a built-in keyless cloud model.
+Browser-entered API keys are session-only by default. **Remember key on this device**
+opts in to unencrypted browser storage, and **Delete saved key** removes the browser copy.
+See [Architecture](docs/ARCHITECTURE.md) for what chat and search send to upstream services.
 
 ## Web Search (optional)
 

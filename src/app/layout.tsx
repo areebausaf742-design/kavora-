@@ -14,7 +14,8 @@ export const metadata: Metadata = {
     default: 'Kavora',
     template: '%s | Kavora',
   },
-  description: 'Kavora design foundation.',
+  description:
+    'A professional AI workspace for live chat, web search, and side-by-side model comparisons with your choice of provider.',
 };
 
 export const viewport: Viewport = {

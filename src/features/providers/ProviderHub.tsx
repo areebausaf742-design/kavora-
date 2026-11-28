@@ -13,6 +13,7 @@ import {
 } from '@/lib/ai/provider-client';
 import {
   defaultState,
+  PROVIDER_STORAGE_KEY,
   modelFor,
   providerIds,
   readProviderState,
@@ -51,6 +52,7 @@ function ProviderCard({
   const [result, setResult] = useState<Verification>();
   const { name, models } = providers[provider];
   const apiKey = state.keys[provider] ?? '';
+  const rememberKey = state.rememberKeys?.[provider] === true;
   const model = modelFor(state, provider, tier);
   const active = state.activeProvider === provider;
 
@@ -117,6 +119,42 @@ function ProviderCard({
           }}
         />
       </label>
+      <div className="grid gap-1.5 text-xs text-muted-foreground">
+        <label className="flex w-fit items-center gap-2">
+          <input
+            type="checkbox"
+            checked={rememberKey}
+            disabled={pending}
+            aria-describedby={`${provider}-remember-key-warning`}
+            onChange={(event) =>
+              save({
+                ...state,
+                rememberKeys: { ...state.rememberKeys, [provider]: event.target.checked },
+              })
+            }
+          />
+          Remember key on this device
+        </label>
+        <p id={`${provider}-remember-key-warning`}>
+          Stored in your browser unencrypted. Anyone with access to this browser profile can read
+          it.
+        </p>
+        <Button
+          type="button"
+          className={`${control} w-fit`}
+          disabled={pending || (!apiKey && !rememberKey)}
+          onClick={() => {
+            setResult(undefined);
+            const keys = { ...state.keys };
+            const rememberKeys = { ...state.rememberKeys };
+            delete keys[provider];
+            delete rememberKeys[provider];
+            save({ ...state, keys, rememberKeys });
+          }}
+        >
+          Delete saved key
+        </Button>
+      </div>
       <div className="grid gap-2">
         <span className="text-xs font-medium text-muted-foreground">Model mapping</span>
         <div role="group" aria-label={`${name} tiers`} className="flex flex-wrap gap-1.5">
@@ -202,7 +240,7 @@ export function ProviderHub() {
   const [error, setError] = useState('');
   useEffect(() => {
     let mounted = true;
-    queueMicrotask(() => {
+    const hydrate = () => {
       if (!mounted) return;
       try {
         setState(readProviderState(localStorage));
@@ -210,9 +248,15 @@ export function ProviderHub() {
       } catch {
         setError('Browser storage is unavailable.');
       }
-    });
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === PROVIDER_STORAGE_KEY || event.key === null) hydrate();
+    };
+    queueMicrotask(hydrate);
+    window.addEventListener('storage', onStorage);
     return () => {
       mounted = false;
+      window.removeEventListener('storage', onStorage);
     };
   }, []);
 
@@ -250,7 +294,8 @@ export function ProviderHub() {
             Bring your own key
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Connect a provider, map models to Kavora tiers, and choose your active brain.
+            Connect a provider, map models to Kavora tiers, and choose your active brain. Keys are
+            kept for this browser tab’s session unless you choose to remember them.
           </p>
         </section>
         <section className="flex flex-wrap items-center justify-between gap-4 border-b border-border/60 pb-6">

@@ -1,9 +1,9 @@
-import { streamProvider as streamLiveProviderResponse, providers, isProvider, isApiKey, type Provider } from '@/lib/ai/provider-client';
-import { activeProviderHeaders, readProviderState, toProviderTier } from '@/features/providers/provider-store';
+import { streamProvider as streamLiveProviderResponse, providers, isProvider, isApiKey, isModel, type Provider } from '@/lib/ai/provider-client';
+import { activeProviderHeaders, defaultState, modelFor, readProviderState, toProviderTier } from '@/features/providers/provider-store';
 import { validateChatRequest, type ValidatedChatRequest } from '@/lib/ai/validation';
 import { createChatStream } from '@/lib/ai/engine';
 import { estimateTokens } from '@/lib/token-estimator';
-import type { ChatStreamEvent, ModelId } from '@/lib/ai/types';
+import { MODEL_IDS, type ChatStreamEvent, type EngineMode, type ModelId } from '@/lib/ai/types';
 
 export type ComparisonModelId = ModelId;
 
@@ -22,7 +22,7 @@ export interface ComparisonResult {
   completionTokens: number;
   tokensPerSecond: number;
   scorecard: Scorecard;
-  mode?: 'live' | 'offline';
+  mode?: EngineMode | 'offline';
   tokenUsage?: 'estimated';
 }
 
@@ -156,19 +156,40 @@ function decodeEventFrame(frame: string): ChatStreamEvent | undefined {
   }
 }
 
+function readActiveProviderState() {
+  try { return readProviderState(window.localStorage); }
+  catch { return defaultState; }
+}
+
 export function getActiveProviderRequestHeaders(modelId: ComparisonModelId = 'kavora'): Headers {
-  try { return activeProviderHeaders(readProviderState(window.localStorage), toProviderTier(modelId)); }
+  try { return activeProviderHeaders(readActiveProviderState(), toProviderTier(modelId)); }
   catch { return new Headers(); }
 }
 
-export function comparisonProviderConfig(payload: unknown, headers = new Headers()): ValidatedChatRequest['providerConfig'] {
+type ComparisonProviderConfig = NonNullable<ValidatedChatRequest['providerConfig']> & {
+  upstreamModels?: Partial<Record<ComparisonModelId, string>>;
+};
+
+export function comparisonProviderConfig(payload: unknown, headers = new Headers()): ComparisonProviderConfig | undefined {
   const body = payload as Record<string, unknown>;
   const providerConfig = body.providerConfig ?? (body.provider !== undefined ? {
     provider: body.provider, apiKey: body.apiKey, upstreamModel: body.upstreamModel ?? body.model,
   } : undefined);
   const validation = validateChatRequest({ messages: [{ role: 'user', content: 'Compare' }], modelId: 'kavora', extendedThinking: false, providerConfig }, headers);
   if (!validation.success) throw new Error('Invalid provider configuration.');
-  return validation.data.providerConfig;
+  const config = validation.data.providerConfig;
+  if (body.upstreamModels === undefined) return config;
+  if (!config || !body.upstreamModels || typeof body.upstreamModels !== 'object' || Array.isArray(body.upstreamModels)) {
+    throw new Error('Invalid comparison model mapping.');
+  }
+  const upstreamModels: ComparisonProviderConfig['upstreamModels'] = {};
+  for (const [slot, model] of Object.entries(body.upstreamModels)) {
+    if (!MODEL_IDS.includes(slot as ComparisonModelId) || !isModel(model)) {
+      throw new Error('Invalid comparison model mapping.');
+    }
+    upstreamModels[slot as ComparisonModelId] = model;
+  }
+  return { ...config, upstreamModels };
 }
 
 async function runLive(prompt: string, modelId: ComparisonModelId, config: ValidatedChatRequest['providerConfig'], signal?: AbortSignal): Promise<ComparisonResult | undefined> {
@@ -176,7 +197,7 @@ async function runLive(prompt: string, modelId: ComparisonModelId, config: Valid
   if (!isProvider(provider)) return undefined;
   const apiKey = config?.apiKey ?? process.env[providers[provider].env];
   if (!isApiKey(apiKey)) return undefined;
-  const model = config?.upstreamModel ?? providers[provider].models[['kavora', 'kavora-pro', 'kavora-light'].indexOf(modelId)];
+  const model = config?.upstreamModel ?? providers[provider].models[MODEL_IDS.indexOf(modelId)];
   const startedAt = performance.now();
   let response = '';
   for await (const chunk of streamLiveProviderResponse({ provider, apiKey, model }, [{ role: 'user', content: prompt }], signal)) {
@@ -205,6 +226,7 @@ async function runOne(prompt: string, modelId: ComparisonModelId, signal?: Abort
   let response = '';
   let promptTokens = estimateTokens(prompt);
   let latencyMs = 0;
+  let mode: EngineMode | undefined;
   const reasoningSteps: string[] = [];
 
   try {
@@ -222,6 +244,7 @@ async function runOne(prompt: string, modelId: ComparisonModelId, signal?: Abort
         if (event.type === 'meta') {
           promptTokens = event.usage.promptTokens;
           latencyMs = event.usage.latencyMs;
+          mode = event.usage.mode;
         }
       }
     }
@@ -232,7 +255,7 @@ async function runOne(prompt: string, modelId: ComparisonModelId, signal?: Abort
   if (!response) response = 'I could not complete this response. Please try again with a more focused prompt.';
   if (reasoningSteps.length === 0) reasoningSteps.push('Frame the request, identify constraints, and prepare a concise answer.');
   signal?.throwIfAborted();
-  return { ...makeResult(modelId, response, promptTokens, latencyMs || Date.now() - startedAt, reasoningSteps), mode: 'offline', tokenUsage: 'estimated' };
+  return { ...makeResult(modelId, response, promptTokens, latencyMs || Date.now() - startedAt, reasoningSteps), mode, tokenUsage: 'estimated' };
 }
 
 export function validateComparisonInput(value: unknown): { prompt: string; models: ComparisonModelId[] } | undefined {
@@ -247,8 +270,26 @@ export function validateComparisonInput(value: unknown): { prompt: string; model
 }
 
 export async function requestComparison(prompt: string, models: ComparisonModelId[], signal?: AbortSignal, config?: ValidatedChatRequest['providerConfig']): Promise<ComparisonRun> {
-  const headers = getActiveProviderRequestHeaders(); headers.set('Content-Type', 'application/json');
-  const response = await fetch('/api/compare', { method: 'POST', headers, signal, body: JSON.stringify({ prompt, models, providerConfig: config }) });
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  const upstreamModels: NonNullable<ComparisonProviderConfig['upstreamModels']> = {};
+  const state = readActiveProviderState();
+  const provider = state.activeProvider;
+  if (provider && (!config || config.provider === provider)) {
+    headers.set('x-kavora-provider', provider);
+    const apiKey = config?.apiKey ?? state.keys[provider]?.trim();
+    if (apiKey) headers.set('x-kavora-api-key', apiKey);
+    for (const [index, model] of models.entries()) {
+      const override = index === 0 ? config?.upstreamModel : undefined;
+      upstreamModels[model] = override ?? modelFor(state, provider, toProviderTier(model));
+    }
+  }
+  const response = await fetch('/api/compare', {
+    method: 'POST', headers, signal,
+    body: JSON.stringify({
+      prompt, models, providerConfig: config,
+      ...(Object.keys(upstreamModels).length > 0 ? { upstreamModels } : {}),
+    }),
+  });
   if (!response.ok) throw new Error('Comparison request failed.');
   return response.json();
 }
@@ -257,10 +298,16 @@ export async function compareModels(
   prompt: string,
   models: ComparisonModelId[],
   signal?: AbortSignal,
-  config?: ValidatedChatRequest['providerConfig'],
+  config?: ComparisonProviderConfig,
 ): Promise<ComparisonRun> {
-
-  const results = await Promise.all(models.map((modelId) => runOne(prompt, modelId, signal, config)));
+  const results = await Promise.all(models.map((modelId, index) => {
+    // Older clients sent one override; honor it only for the first slot.
+    const upstreamModel = config?.upstreamModels
+      ? config.upstreamModels[modelId]
+      : index === 0 ? config?.upstreamModel : undefined;
+    const slotConfig = config && { provider: config.provider, apiKey: config.apiKey, upstreamModel };
+    return runOne(prompt, modelId, signal, slotConfig);
+  }));
   const totalTokens = results.reduce((total, result) => total + result.promptTokens + result.completionTokens, 0);
   const averageTokensPerSecond = results.reduce((total, result) => total + result.tokensPerSecond, 0) / Math.max(results.length, 1);
   return {
