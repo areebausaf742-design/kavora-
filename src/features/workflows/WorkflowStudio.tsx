@@ -3,20 +3,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  ArrowUpRight,
+  ArrowLeft,
   Check,
   Circle,
   CircleCheck,
   Copy,
-  Layers,
   Loader2,
   Play,
   Send,
-  Sparkles,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
-import { Separator } from '@/components/ui/separator';
 import { Textarea } from '@/components/ui/textarea';
 import {
   buildStepPrompt,
@@ -58,23 +55,15 @@ function StatusGlyph({ status }: { status: StepStatus }) {
 }
 
 function statusClassName(status: StepStatus): string {
-  if (status === 'running') return 'border-warning/40 bg-warning/10 text-warning';
-  if (status === 'completed') return 'border-success/40 bg-success/10 text-success';
-  return 'border-border bg-elevated text-muted-foreground';
-}
-
-function modelClassName(modelId: WorkflowStepBlueprint['modelId']): string {
-  if (modelId === 'kavora-pro') return 'border-primary/30 bg-primary/10 text-foreground';
-  if (modelId === 'kavora-light') return 'border-border bg-background text-muted-foreground';
-  return 'border-border bg-elevated text-foreground';
+  if (status === 'running') return 'text-warning';
+  if (status === 'completed') return 'text-success';
+  return 'text-muted-foreground';
 }
 
 function MetricTile({ label, value }: { label: string; value: string }) {
   return (
-    <div className="min-w-0 rounded-[var(--radius-md)] border border-border bg-elevated px-3 py-2">
-      <p className="truncate text-xs uppercase tracking-[var(--tracking-wide)] text-muted-foreground">
-        {label}
-      </p>
+    <div className="min-w-0">
+      <p className="truncate text-xs text-muted-foreground">{label}</p>
       <p className="mt-1 truncate font-mono text-sm tabular-nums text-foreground">{value}</p>
     </div>
   );
@@ -220,38 +209,34 @@ export function WorkflowStudio() {
           priorResults: results,
         })
       : '');
-
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-[var(--page-max-width)] flex-col gap-4 px-5 py-4 md:px-8">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex min-w-0 items-center gap-3">
-              <span
-                aria-hidden="true"
-                className="grid size-9 shrink-0 place-items-center rounded-full border border-border bg-surface text-foreground"
-              >
-                <Layers className="size-4" />
-              </span>
-              <div className="min-w-0">
-                <p className="text-xs uppercase tracking-[var(--tracking-wide)] text-muted-foreground">
-                  Kavora Pipelines
-                </p>
-                <h1 className="truncate text-lg font-semibold tracking-tight">
-                  Kavora Pipelines · Multi-Step Agent Workflows
-                </h1>
-                <p role="status" className="text-xs text-muted-foreground">
-                  Server DAG Engine • Parallel Fan-Out &amp; Circuit Breaker
-                </p>
-              </div>
+      <header className="border-b border-border/60">
+        <div className="mx-auto w-full max-w-[var(--page-max-width)] px-6 py-6">
+          <Link
+            href="/"
+            aria-label="← Workspace"
+            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition hover:text-foreground"
+          >
+            <ArrowLeft aria-hidden="true" className="size-3.5" />
+            Workspace
+          </Link>
+          <div className="mt-6 flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
+            <div className="min-w-0">
+              <h1 className="text-2xl font-semibold tracking-tight">
+                Kavora Pipelines · Multi-Step Agent Workflows
+              </h1>
+              <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+                Each step inherits every prior output and resolves into one deliverable.
+              </p>
             </div>
-            <nav aria-label="Kavora surfaces" className="flex flex-wrap items-center gap-1">
+            <nav aria-label="Kavora surfaces" className="flex flex-wrap items-center gap-x-5 gap-y-2">
               {NAV_LINKS.map((link) => (
                 <Link
                   key={link.href}
                   href={link.href}
                   aria-current={link.href === '/workflows' ? 'page' : undefined}
-                  className="rounded-full border border-transparent px-3 py-1.5 text-sm text-muted-foreground transition hover:border-border hover:bg-elevated hover:text-foreground"
+                  className="text-sm text-muted-foreground transition hover:text-foreground aria-[current=page]:text-foreground"
                 >
                   {link.label}
                 </Link>
@@ -259,10 +244,7 @@ export function WorkflowStudio() {
             </nav>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2" aria-label="Workflow templates">
-            <span className="mr-1 text-xs uppercase tracking-[var(--tracking-wide)] text-muted-foreground">
-              Pipelines
-            </span>
+          <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2" aria-label="Workflow templates">
             {WORKFLOW_TEMPLATES.map((item) => {
               const selected = item.id === templateId;
               return (
@@ -273,13 +255,13 @@ export function WorkflowStudio() {
                   disabled={running}
                   onClick={() => selectTemplate(item.id)}
                   title={item.tagline}
-                  className={`rounded-full border px-3 py-2 text-sm transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                  className={`text-sm transition disabled:cursor-not-allowed disabled:opacity-60 ${
                     selected
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-border bg-surface text-muted-foreground hover:bg-elevated hover:text-foreground'
+                      ? 'text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
-                  <span className="mr-2 text-xs opacity-70">{item.category}</span>
+                  <span className="mr-1.5 text-xs text-muted-foreground">{item.category}</span>
                   {item.title}
                 </button>
               );
@@ -288,35 +270,26 @@ export function WorkflowStudio() {
         </div>
       </header>
 
-      <main className="mx-auto grid w-full max-w-[var(--page-max-width)] grid-cols-1 gap-5 px-5 py-6 md:px-8 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+      <main className="mx-auto grid w-full max-w-[var(--page-max-width)] grid-cols-1 gap-8 px-6 py-6 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
         {/* Left pane — visual step pipeline chain */}
         <section
           aria-label="Step pipeline chain"
-          className="flex min-w-0 flex-col gap-5 rounded-[var(--radius-lg)] border border-border bg-surface p-5"
+          className="flex min-w-0 flex-col gap-5"
         >
-          <div className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="text-xs uppercase tracking-[var(--tracking-wide)] text-muted-foreground">
-                  Pipeline blueprint
-                </p>
-                <h2 className="mt-1 text-xl font-semibold tracking-tight">{template.title}</h2>
+          <div className="flex flex-col gap-2 border-b border-border/60 pb-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-lg font-semibold tracking-tight">{template.title}</h2>
+                <p className="mt-1 text-sm text-muted-foreground">{template.tagline}</p>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-elevated px-3 py-1 text-xs tabular-nums text-muted-foreground">
-                <Sparkles aria-hidden="true" className="size-3.5" />
+              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                 {completedCount}/{steps.length} steps complete
               </span>
             </div>
-            <p className="text-sm text-muted-foreground">{template.tagline}</p>
           </div>
 
-          <Separator />
-
           <div className="flex flex-col gap-2">
-            <Label
-              htmlFor="pipeline-objective"
-              className="text-xs uppercase tracking-[var(--tracking-wide)] text-muted-foreground"
-            >
+            <Label htmlFor="pipeline-objective" className="text-xs text-muted-foreground">
               Operator objective
             </Label>
             <Textarea
@@ -337,7 +310,7 @@ export function WorkflowStudio() {
           {error && (
             <p
               role="alert"
-              className="rounded-[var(--radius-md)] border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-danger"
+              className="rounded-[var(--radius-sm)] border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger"
             >
               {error}
             </p>
@@ -352,16 +325,16 @@ export function WorkflowStudio() {
               return (
                 <li key={step.index} className="flex gap-4">
                   <div className="flex flex-col items-center" aria-hidden="true">
-                    <span className="grid size-10 shrink-0 place-items-center rounded-full border border-border bg-background font-mono text-sm tabular-nums text-foreground">
+                    <span className="pt-1 font-mono text-xs tabular-nums text-muted-foreground">
                       {step.index}
                     </span>
-                    {!last && <span className="mt-2 w-px flex-1 bg-border" />}
+                    {!last && <span className="mt-2 w-px flex-1 bg-border/60" />}
                   </div>
 
                   <div
-                    className={`mb-3 min-w-0 flex-1 rounded-[var(--radius-md)] border bg-background p-4 transition ${
-                      selected ? 'border-primary/60' : 'border-border'
-                    } ${status === 'running' ? 'shadow-[var(--shadow-sm)]' : ''}`}
+                    className={`mb-4 min-w-0 flex-1 border-b border-border/60 pb-4 transition ${
+                      selected ? '' : 'opacity-90'
+                    }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <button
@@ -373,42 +346,41 @@ export function WorkflowStudio() {
                         }}
                         className="min-w-0 flex-1 text-left"
                       >
-                        <span className="block text-xs uppercase tracking-[var(--tracking-wide)] text-muted-foreground">
+                        <span className="block text-xs text-muted-foreground">
                           Step {step.index}
                         </span>
-                        <span className="mt-1 block text-sm font-semibold tracking-tight text-foreground">
+                        <span
+                          className={`mt-1 block text-sm tracking-tight ${
+                            selected ? 'font-semibold text-foreground' : 'font-medium text-foreground/80'
+                          }`}
+                        >
                           {step.title}
                         </span>
                       </button>
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs tabular-nums ${statusClassName(status)}`}
+                        className={`inline-flex items-center gap-1.5 text-xs tabular-nums ${statusClassName(status)}`}
                       >
                         <StatusGlyph status={status} />
                         {statusLabel(status)}
                       </span>
                     </div>
 
-                    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-                      <span
-                        className={`rounded-full border px-2 py-0.5 ${modelClassName(step.modelId)}`}
-                      >
-                        {getWorkflowModelLabel(step.modelId)}
-                      </span>
-                      <span className="rounded-full border border-border bg-elevated px-2 py-0.5 font-mono tabular-nums text-muted-foreground">
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>{getWorkflowModelLabel(step.modelId)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
                         {result ? `${result.durationMs} ms` : '— ms'}
                       </span>
-                      <span className="rounded-full border border-border bg-elevated px-2 py-0.5 font-mono tabular-nums text-muted-foreground">
+                      <span className="font-mono tabular-nums">
                         {result ? `${result.totalTokens} tok` : '— tok'}
                       </span>
                       {result && (
-                        <span className="rounded-full border border-border bg-elevated px-2 py-0.5 tabular-nums text-muted-foreground">
-                          chained from {result.chainedFrom}
-                        </span>
+                        <span className="tabular-nums">chained from {result.chainedFrom}</span>
                       )}
                     </div>
 
-                    <details className="group mt-3 border-t border-border pt-3">
-                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs uppercase tracking-[var(--tracking-wide)] text-muted-foreground">
+                    <details className="group mt-3">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs text-muted-foreground">
                         <span>Step instructions</span>
                         <span className="group-open:hidden">Edit</span>
                         <span className="hidden group-open:inline">Close</span>
@@ -432,7 +404,7 @@ export function WorkflowStudio() {
             })}
           </ol>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
             <p className="min-w-0 text-xs text-muted-foreground">
               Sequential DAG · each step inherits every prior output.
             </p>
@@ -458,21 +430,18 @@ export function WorkflowStudio() {
         {/* Right pane — live inspector + final deliverable */}
         <section
           aria-label="Step output inspector"
-          className="flex min-w-0 flex-col gap-4 rounded-[var(--radius-lg)] border border-border bg-surface p-5"
+          className="flex min-w-0 flex-col gap-5 border-t border-border/60 pt-6 xl:border-t-0 xl:border-l xl:pl-8 xl:pt-0"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-xs uppercase tracking-[var(--tracking-wide)] text-muted-foreground">
-                Live inspector
-              </p>
-              <h2 className="mt-1 truncate text-xl font-semibold tracking-tight">
+              <h2 className="truncate text-lg font-semibold tracking-tight">
                 {view === 'deliverable'
                   ? 'Final Deliverable'
                   : `Step ${activeStep?.index ?? '—'} output`}
               </h2>
             </div>
             <div
-              className="flex items-center gap-1 rounded-full border border-border bg-elevated p-1"
+              className="flex items-center gap-1"
               role="tablist"
               aria-label="Inspector view"
             >
@@ -481,7 +450,7 @@ export function WorkflowStudio() {
                 role="tab"
                 aria-selected={view === 'step'}
                 onClick={() => setView('step')}
-                className={`rounded-full px-3 py-1.5 text-xs transition ${view === 'step' ? 'bg-background text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                className={`rounded-[var(--radius-sm)] px-2.5 py-1 text-xs transition ${view === 'step' ? 'bg-elevated text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
               >
                 Step output
               </button>
@@ -490,14 +459,14 @@ export function WorkflowStudio() {
                 role="tab"
                 aria-selected={view === 'deliverable'}
                 onClick={() => setView('deliverable')}
-                className={`rounded-full px-3 py-1.5 text-xs transition ${view === 'deliverable' ? 'bg-background text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                className={`rounded-[var(--radius-sm)] px-2.5 py-1 text-xs transition ${view === 'deliverable' ? 'bg-elevated text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
               >
                 Deliverable
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 border-y border-border/60 py-4 sm:grid-cols-4">
             <MetricTile label="Steps" value={String(metrics?.stepCount ?? completedCount)} />
             <MetricTile
               label="Tokens"
@@ -513,16 +482,14 @@ export function WorkflowStudio() {
             <MetricTile label="Throughput" value={`${metrics?.tokensPerSecond ?? 0} tok/s`} />
           </div>
 
-          <Separator />
-
-          <div className="min-h-72 flex-1 overflow-hidden rounded-[var(--radius-md)] border border-border bg-background">
-            <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2">
-              <p className="truncate text-xs uppercase tracking-[var(--tracking-wide)] text-muted-foreground">
+          <div className="min-h-72 flex-1 overflow-hidden rounded-[var(--radius-md)] border border-border/60 bg-surface">
+            <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-2">
+              <p className="truncate text-xs text-muted-foreground">
                 {view === 'deliverable'
                   ? `${deliverable?.sections ?? 0} sections · ${deliverable?.tokens ?? 0} tokens`
                   : (activeStep?.title ?? 'No step selected')}
               </p>
-              <span className="shrink-0 rounded-full border border-border bg-elevated px-2 py-0.5 text-xs text-muted-foreground">
+              <span className="shrink-0 text-xs text-muted-foreground">
                 {view === 'deliverable' ? 'Unified artifact' : 'Markdown'}
               </span>
             </div>
@@ -541,7 +508,7 @@ export function WorkflowStudio() {
               ) : (
                 <div className="flex flex-col gap-3">
                   {!activeResult && (
-                    <p className="rounded-[var(--radius-sm)] border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+                    <p className="border-l border-border/60 pl-3 text-xs text-muted-foreground">
                       {results.length > 0
                         ? 'This step has not run in the current pass. Inspect a completed step.'
                         : 'Prompt preview · run the pipeline to stream this step output.'}
@@ -555,7 +522,7 @@ export function WorkflowStudio() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
@@ -583,13 +550,6 @@ export function WorkflowStudio() {
                 <Send aria-hidden="true" className="size-3.5" />
                 Send to Main Workspace
               </Button>
-              <Link
-                href="/"
-                className="inline-flex items-center gap-1 px-1 text-xs text-muted-foreground transition hover:text-foreground"
-              >
-                Open workspace
-                <ArrowUpRight aria-hidden="true" className="size-3.5" />
-              </Link>
             </div>
             <p aria-live="polite" className="text-xs text-muted-foreground">
               {handoff}
@@ -597,22 +557,12 @@ export function WorkflowStudio() {
           </div>
 
           {metrics && (
-            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
-              <span className="rounded-full border border-border bg-elevated px-2 py-0.5">
-                {metrics.stepCount} steps
-              </span>
-              <span className="rounded-full border border-border bg-elevated px-2 py-0.5 font-mono tabular-nums">
-                {metrics.promptTokens} prompt tok
-              </span>
-              <span className="rounded-full border border-border bg-elevated px-2 py-0.5 font-mono tabular-nums">
-                {metrics.completionTokens} completion tok
-              </span>
-              <span className="rounded-full border border-border bg-elevated px-2 py-0.5 font-mono tabular-nums">
-                {metrics.averageDurationMs} ms avg
-              </span>
-              <span className="rounded-full border border-border bg-elevated px-2 py-0.5 font-mono tabular-nums">
-                {metrics.elapsedMs} ms wall clock
-              </span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 pt-3 text-xs text-muted-foreground">
+              <span>{metrics.stepCount} steps</span>
+              <span className="font-mono tabular-nums">{metrics.promptTokens} prompt tok</span>
+              <span className="font-mono tabular-nums">{metrics.completionTokens} completion tok</span>
+              <span className="font-mono tabular-nums">{metrics.averageDurationMs} ms avg</span>
+              <span className="font-mono tabular-nums">{metrics.elapsedMs} ms wall clock</span>
               <span className="min-w-0 truncate">
                 {metrics.modelsUsed.map((modelId) => getWorkflowModelLabel(modelId)).join(' → ')}
               </span>
