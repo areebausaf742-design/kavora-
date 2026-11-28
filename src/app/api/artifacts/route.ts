@@ -9,7 +9,11 @@ import {
   requestTooLargeResponse,
   validationResponse,
 } from '@/server/db/repository';
-import { withRequestOwner } from '@/server/db/request-owner';
+import {
+  checkOwnerArtifactQuota,
+  ownerQuotaExceededResponse,
+  withRequestOwner,
+} from '@/server/db/request-owner';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -61,6 +65,14 @@ export async function POST(request: Request): Promise<Response> {
       if (!parsed.ok) return validationResponse('Invalid artifact payload.', parsed.issues);
 
       const database = await getDatabaseForRequest(ownerId);
+      const isRevision = parsed.value.artifactId !== null;
+      const artifactQuota = checkOwnerArtifactQuota(database, ownerId, {
+        newArtifacts: isRevision ? 0 : 1,
+        newRevisions: 1,
+      });
+      if (!artifactQuota.allowed) {
+        return ownerQuotaExceededResponse(artifactQuota);
+      }
       const result = database.createArtifact(ownerId, parsed.value);
       await persistDatabase(database, ownerId);
       const status = result.revisionOf === null ? 201 : 200;

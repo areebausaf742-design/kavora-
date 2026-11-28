@@ -9,7 +9,12 @@ import {
   requestTooLargeResponse,
   validationResponse,
 } from '@/server/db/repository';
-import { withRequestOwner } from '@/server/db/request-owner';
+import {
+  checkOwnerArtifactQuota,
+  checkOwnerThreadQuota,
+  ownerQuotaExceededResponse,
+  withRequestOwner,
+} from '@/server/db/request-owner';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -65,6 +70,22 @@ export async function POST(request: Request): Promise<Response> {
       }
 
       const database = await getDatabaseForRequest(ownerId);
+      const threadQuota = checkOwnerThreadQuota(database, ownerId, 1);
+      if (!threadQuota.allowed) {
+        return ownerQuotaExceededResponse(threadQuota);
+      }
+      const inlineArtifacts =
+        parsed.value.branchFrom === null
+          ? parsed.value.messages.filter((message) => message.artifact !== null).length
+          : 0;
+      if (inlineArtifacts > 0) {
+        const artifactQuota = checkOwnerArtifactQuota(database, ownerId, {
+          newArtifacts: inlineArtifacts,
+        });
+        if (!artifactQuota.allowed) {
+          return ownerQuotaExceededResponse(artifactQuota);
+        }
+      }
       const result = database.createThread(ownerId, parsed.value);
       await persistDatabase(database, ownerId);
       return Response.json(
