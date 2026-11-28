@@ -9,6 +9,7 @@ import {
 } from '@/features/providers/provider-store';
 import { initialThreads } from '@/lib/mock-threads';
 import type { ExportFormat } from '@/lib/session-io';
+import { isBrowserRuntime, isDemoThread } from '@/lib/workspace-storage';
 import type { Thread } from '@/types/workspace';
 
 export const KAVORA_STUDIOS = [
@@ -76,6 +77,16 @@ export function Sidebar({
   openSettings: () => void;
   openShortcuts: () => void;
 }) {
+  // Real browsers never list seeded demo threads, and the single empty
+  // placeholder a fresh session starts with stays hidden until the user has
+  // more than one thread. The list is therefore 100% empty before any message.
+  const isRealBrowser = isBrowserRuntime();
+  const userThreads = isRealBrowser ? threads.filter((thread) => !isDemoThread(thread)) : threads;
+  const visibleThreads =
+    isRealBrowser && userThreads.length <= 1
+      ? userThreads.filter((thread) => thread.title.trim().toLowerCase() !== 'new thread')
+      : userThreads;
+
   const handleClearDemoThreads = () => {
     if (clearDemoThreads) {
       clearDemoThreads();
@@ -139,9 +150,9 @@ export function Sidebar({
         </section>
       </details>
       <ScrollArea>
-        {threads.length === 0 && <p className="empty">No conversations yet</p>}
+        {visibleThreads.length === 0 && <p className="empty">No conversations yet</p>}
         {(['Pinned', 'Today', 'Previous 7 Days'] as const).map((group) => {
-          const items = threads.filter((t) => t.group === group);
+          const items = visibleThreads.filter((t) => t.group === group);
           return items.length ? (
             <section key={group}>
               <h2 className="group-label">{group}</h2>

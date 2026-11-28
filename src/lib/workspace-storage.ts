@@ -48,20 +48,39 @@ export const DEMO_THREAD_IDS = new Set<string>([
   ...initialThreads.map((thread) => thread.id),
 ]);
 
-export const DEMO_THREAD_TITLES = new Set<string>([
-  'Product launch roadmap',
-  'Writing that sounds like me',
-  'Write a typed roadmap for a small team',
-  'Plan a calmer workweek',
-  'Production API architecture review',
-  ...initialThreads.map((thread) => thread.title),
+export const DEMO_THREAD_TITLES = new Set<string>(
+  [
+    'product launch roadmap',
+    'writing that sounds like me',
+    'write a typed roadmap for a small team',
+    'plan a calmer workweek',
+    'production api architecture review',
+    ...initialThreads.map((thread) => thread.title),
+  ].map((title) => title.trim().toLowerCase()),
+);
+
+const DEMO_THREAD_ID_LIST = new Set<string>([
+  ...DEMO_THREAD_IDS,
+  ...initialThreads.map((thread) => thread.id),
 ]);
+
+/** True when a thread's id or trimmed, case-insensitive title is a demo filler. */
+export function isDemoThread(thread: { id: string; title: string }): boolean {
+  if (!thread) return false;
+  const id = typeof thread.id === 'string' ? thread.id.trim() : '';
+  const title = typeof thread.title === 'string' ? thread.title.trim().toLowerCase() : '';
+  return DEMO_THREAD_ID_LIST.has(id) || (title.length > 0 && DEMO_THREAD_TITLES.has(title));
+}
 
 /** True outside Vitest/Jest, i.e. in a real browser or Next.js server runtime. */
 export function isBrowserRuntime(): boolean {
   try {
-    if (typeof process === 'undefined' || !process.env) return true;
-    return process.env.NODE_ENV !== 'test' && !process.env.VITEST;
+    if ('__vitest_environment__' in globalThis) return false;
+    if (typeof process !== 'undefined' && process.env) {
+      if (process.env.VITEST) return false;
+      if (process.env.NODE_ENV === 'test') return false;
+    }
+    return true;
   } catch {
     return true;
   }
@@ -72,8 +91,7 @@ export function isBrowserRuntime(): boolean {
  * has not messaged in it (messages still equal the seeded fixtures, or are empty).
  */
 function isUneditedDemoThread(thread: Thread, messages: Message[]): boolean {
-  const isDemo = DEMO_THREAD_IDS.has(thread.id) || DEMO_THREAD_TITLES.has(thread.title);
-  if (!isDemo) return false;
+  if (!isDemoThread(thread)) return false;
   const seeded = initialConversations[thread.id] ?? [];
   return messages.length === 0 || JSON.stringify(messages) === JSON.stringify(seeded);
 }
@@ -105,6 +123,32 @@ export function stripDemoThreadsForBrowser(snapshot: WorkspaceSnapshot): Workspa
     ? snapshot.activeId
     : (kept[0]?.id ?? null);
   return { ...snapshot, threads: kept, conversations, activeId };
+}
+
+/**
+ * Purge demo threads from whatever is already persisted. In a real browser the
+ * cleaned snapshot is written straight back to `localStorage`, so a stale seed
+ * from an earlier visit can never reappear. Under Vitest nothing is rewritten,
+ * which keeps the demo fixtures available to the test suites.
+ */
+export function purgeDemoThreadsFromStorage(storage: Storage): WorkspaceSnapshot | null {
+  try {
+    const raw = storage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = parseWorkspace(raw);
+    if (!parsed) return null;
+    const cleaned = stripDemoThreadsForBrowser(parsed);
+    if (cleaned !== parsed && isBrowserRuntime()) {
+      try {
+        storage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
+      } catch {
+        // Quota or private-mode failures must not break hydration.
+      }
+    }
+    return cleaned;
+  } catch {
+    return null;
+  }
 }
 
 const text = (value: unknown): value is string =>

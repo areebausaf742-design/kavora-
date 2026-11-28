@@ -18,7 +18,9 @@ import { estimateMessagesTokens, estimateTokens } from '@/lib/token-estimator';
 import {
   DEFAULT_SETTINGS,
   isBrowserRuntime,
+  isDemoThread,
   parseWorkspace,
+  purgeDemoThreadsFromStorage,
   STORAGE_KEY,
   stripDemoThreadsForBrowser,
 } from '@/lib/workspace-storage';
@@ -57,7 +59,6 @@ interface StartGenerationArgs {
 }
 
 const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
-const DEMO_THREAD_IDS = new Set(initialThreads.map((thread) => thread.id));
 
 const seededState = (): WorkspaceSnapshot => ({
   version: 1,
@@ -82,7 +83,7 @@ const initialState = (): WorkspaceSnapshot =>
   isBrowserRuntime() ? stripDemoThreadsForBrowser(emptyState()) : seededState();
 
 function stripDemoThreads(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
-  const threads = snapshot.threads.filter((thread) => !DEMO_THREAD_IDS.has(thread.id));
+  const threads = snapshot.threads.filter((thread) => !isDemoThread(thread));
   const conversations = Object.fromEntries(
     threads.map(({ id }) => [id, snapshot.conversations[id] ?? []]),
   );
@@ -242,7 +243,14 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           const parsed = parseWorkspace(saved);
           if (parsed) {
             const base = latestProvider.cleanMode ? stripDemoThreads(parsed) : parsed;
-            setState(isBrowserRuntime() ? stripDemoThreadsForBrowser(base) : base);
+            if (isBrowserRuntime()) {
+              // Rewrites localStorage whenever a stale demo seed is found, so
+              // pre-made chats cannot survive a reload in a real browser.
+              const cleaned = purgeDemoThreadsFromStorage(localStorage);
+              setState(stripDemoThreadsForBrowser(cleaned ?? base));
+            } else {
+              setState(base);
+            }
           } else {
             setStorageError(true);
           }
