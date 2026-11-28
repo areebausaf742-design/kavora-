@@ -1,5 +1,20 @@
 import { providers, isProvider, isModel, isApiKey, type Provider } from '@/lib/ai/provider-client';
+import { isServerProvidersEnabled } from '@/lib/ai/rate-limit';
 import { CircuitBreaker, retry, TokenBudgetGuard } from './resilience';
+
+/** Absolute ceiling for steps in one workflow (BYOK callers). */
+export const MAX_WORKFLOW_STEPS = 32;
+/** Lower ceiling for callers without their own key (they may spend server keys). */
+export const MAX_WORKFLOW_STEPS_ANONYMOUS = 8;
+/** Maximum non-local (provider-backed) steps per workflow request. */
+export const MAX_LIVE_WORKFLOW_STEPS = 8;
+
+export interface ValidateWorkflowOptions {
+  /** Total step ceiling; defaults to {@link MAX_WORKFLOW_STEPS}. */
+  maxSteps?: number;
+  /** Non-local step ceiling; defaults to {@link MAX_LIVE_WORKFLOW_STEPS}. */
+  maxLiveSteps?: number;
+}
 
 export interface WorkflowStep {
   id: string;
@@ -16,10 +31,12 @@ export interface Workflow {
   perPipelineTokens: number;
 }
 export class WorkflowValidationError extends Error {}
-export function validateWorkflow(value: unknown): Workflow {
+export function validateWorkflow(value: unknown, options: ValidateWorkflowOptions = {}): Workflow {
+  const maxSteps = options.maxSteps ?? MAX_WORKFLOW_STEPS;
+  const maxLiveSteps = options.maxLiveSteps ?? MAX_LIVE_WORKFLOW_STEPS;
   const fail = (): never => {
     throw new WorkflowValidationError(
-      'Expected 1–32 uniquely named DAG steps with valid dependencies, provider, prompt and token limits',
+      `Expected 1–${maxSteps} uniquely named DAG steps with valid dependencies, provider, prompt and token limits`,
     );
   };
   if (!value || typeof value !== 'object') return fail();
@@ -31,7 +48,7 @@ export function validateWorkflow(value: unknown): Workflow {
     !ceiling(v.perPipelineTokens, 262144) ||
     !Array.isArray(v.steps) ||
     !v.steps.length ||
-    v.steps.length > 32
+    v.steps.length > maxSteps
   )
     return fail();
   if (
@@ -62,16 +79,20 @@ export function validateWorkflow(value: unknown): Workflow {
       id: x.id,
       dependsOn: [...x.dependsOn],
       provider: (x.provider ??
-        (isProvider(process.env.KAVORA_WORKFLOW_PROVIDER)
-          ? process.env.KAVORA_WORKFLOW_PROVIDER
-          : (Object.keys(providers).find((p) => process.env[providers[p as Provider].env]) ??
-            'local'))) as WorkflowStep['provider'],
+        // Kill switch: never default to a server-key provider when disabled.
+        (!isServerProvidersEnabled()
+          ? 'local'
+          : isProvider(process.env.KAVORA_WORKFLOW_PROVIDER)
+            ? process.env.KAVORA_WORKFLOW_PROVIDER
+            : (Object.keys(providers).find((p) => process.env[providers[p as Provider].env]) ??
+              'local'))) as WorkflowStep['provider'],
       ...(x.model ? { model: x.model as string } : {}),
       ...(x.apiKey ? { apiKey: x.apiKey as string } : {}),
       prompt: x.prompt,
       maxTokens: x.maxTokens,
     };
   });
+  if (steps.filter((s) => s.provider !== 'local').length > maxLiveSteps) return fail();
   const ids = new Set(steps.map((s) => s.id));
   if (
     ids.size !== steps.length ||
@@ -168,7 +189,9 @@ async function generateLiveProviderCompletion(
   if (!isProvider(step.provider)) throw new UpstreamError(false);
   const provider = step.provider;
   const config = providers[provider];
-  const apiKey = step.apiKey ?? process.env[config.env];
+  // Kill switch: server env keys are only used when KAVORA_SERVER_PROVIDERS != off.
+  // A step-level apiKey is BYOK and always works.
+  const apiKey = step.apiKey ?? (isServerProvidersEnabled() ? process.env[config.env] : undefined);
   if (!isApiKey(apiKey)) throw new UpstreamError(false);
   const model =
     step.model ??

@@ -1,9 +1,20 @@
 import { createChatStream, isDefaultLiveEnabled } from '@/lib/ai/engine';
-import { resolveBuiltInLiveModel } from '@/lib/ai/provider-client';
-import { checkRateLimit } from '@/lib/ai/rate-limit';
+import { providers, resolveBuiltInLiveModel } from '@/lib/ai/provider-client';
+import {
+  chatRateLimiter,
+  contentLengthExceeds,
+  getClientKey,
+  isServerProvidersEnabled,
+  payloadTooLargeResponse,
+  rateLimitResponse,
+  readJsonBody,
+  withRateLimitHeaders,
+} from '@/lib/ai/rate-limit';
 import { webSearchRateLimiter } from '@/server/search/web-search';
 import { validateChatRequest } from '@/lib/ai/validation';
 import type { ValidationIssue } from '@/lib/ai/types';
+
+export const CHAT_MAX_BODY_BYTES = 512_000;
 
 function jsonError(message: string, errors?: ValidationIssue[]): Response {
   return Response.json(
@@ -18,28 +29,43 @@ function jsonError(message: string, errors?: ValidationIssue[]): Response {
   );
 }
 
-function getClientKey(request: Request): string {
-  const forwardedFor = request.headers.get('x-forwarded-for');
-  const forwardedClient = forwardedFor?.split(',')[0]?.trim();
-  return (
-    forwardedClient ||
-    request.headers.get('x-real-ip')?.trim() ||
-    request.headers.get('cf-connecting-ip')?.trim() ||
-    'anonymous'
-  );
-}
-
-function withRateLimitHeaders(headers: Headers, limit: number, remaining: number, resetAt: number) {
-  headers.set('X-RateLimit-Limit', String(limit));
-  headers.set('X-RateLimit-Remaining', String(remaining));
-  headers.set('X-RateLimit-Reset', String(Math.ceil(resetAt / 1000)));
+/**
+ * When `KAVORA_SERVER_PROVIDERS=off`, block fetches to server provider bases
+ * so the engine cannot spend server keys (it falls back to the local
+ * synthesizer). BYOK and the keyless built-in lane are unaffected. The engine
+ * itself is outside this agent's ownership, so the gate lives here.
+ */
+function serverProviderBlockingFetch(): typeof fetch {
+  const blockedBases = Object.values(providers).map((provider) => provider.base);
+  return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url =
+      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (blockedBases.some((base) => url.startsWith(base))) {
+      throw new Error('Server providers are disabled.');
+    }
+    return globalThis.fetch(input, init);
+  }) as typeof fetch;
 }
 
 export async function POST(request: Request): Promise<Response> {
-  let payload: unknown;
-  try {
-    payload = await request.json();
-  } catch {
+  const clientKey = getClientKey(request);
+
+  // 413 before parsing, then the rate limit, then the bounded read/parse.
+  if (contentLengthExceeds(request, CHAT_MAX_BODY_BYTES)) {
+    return payloadTooLargeResponse();
+  }
+
+  const rateLimit = await chatRateLimiter.checkAsync(clientKey);
+  const headers = new Headers();
+  withRateLimitHeaders(headers, rateLimit);
+
+  if (!rateLimit.allowed) {
+    return rateLimitResponse(rateLimit, 'Too many chat requests. Please try again after the rate-limit window resets.');
+  }
+
+  const parsed = await readJsonBody(request, CHAT_MAX_BODY_BYTES);
+  if (!parsed.ok) {
+    if (parsed.status === 413) return payloadTooLargeResponse();
     return jsonError('Request body must contain valid JSON.', [
       {
         path: '',
@@ -48,47 +74,18 @@ export async function POST(request: Request): Promise<Response> {
       },
     ]);
   }
+  const payload = parsed.value;
 
   const validation = validateChatRequest(payload, request.headers);
   if (!validation.success) {
     return jsonError('Request validation failed.', validation.errors);
   }
 
-  const rateLimit = checkRateLimit(getClientKey(request));
-  const headers = new Headers();
-  withRateLimitHeaders(headers, rateLimit.limit, rateLimit.remaining, rateLimit.resetAt);
-
-  if (!rateLimit.allowed) {
-    headers.set('Retry-After', String(Math.max(1, Math.ceil(rateLimit.retryAfterMs / 1000))));
-    headers.set('Content-Type', 'application/json; charset=utf-8');
-    return Response.json(
-      {
-        error: {
-          code: 'RATE_LIMITED',
-          message: 'Too many chat requests. Please try again after the rate-limit window resets.',
-          resetAt: rateLimit.resetAt,
-        },
-      },
-      { status: 429, headers },
-    );
-  }
-
   if (validation.data.webSearch) {
     // Web searches cost provider quota, so they get their own budget on top of the chat limit.
-    const searchLimit = webSearchRateLimiter.check(getClientKey(request));
+    const searchLimit = await webSearchRateLimiter.checkAsync(clientKey);
     if (!searchLimit.allowed) {
-      headers.set('Retry-After', String(Math.max(1, Math.ceil(searchLimit.retryAfterMs / 1000))));
-      headers.set('Content-Type', 'application/json; charset=utf-8');
-      return Response.json(
-        {
-          error: {
-            code: 'RATE_LIMITED',
-            message: 'Too many web searches. Please wait before searching again.',
-            resetAt: searchLimit.resetAt,
-          },
-        },
-        { status: 429, headers },
-      );
+      return rateLimitResponse(searchLimit, 'Too many web searches. Please wait before searching again.');
     }
   }
 
@@ -103,10 +100,16 @@ export async function POST(request: Request): Promise<Response> {
       : 'off',
   );
 
+  const hasByok = Boolean(
+    validation.data.providerConfig?.apiKey || request.headers.get('x-kavora-api-key')?.trim(),
+  );
+  const fetchImpl =
+    !isServerProvidersEnabled() && !hasByok ? serverProviderBlockingFetch() : undefined;
+
   // Resolution order per turn: BYOK headers/body -> server env keys ->
   // built-in keyless live model -> local ReAct synthesizer fallback.
   return new Response(
-    createChatStream(validation.data, { signal: request.signal, headers: request.headers }),
+    createChatStream(validation.data, { signal: request.signal, headers: request.headers, fetchImpl }),
     {
       status: 200,
       headers,

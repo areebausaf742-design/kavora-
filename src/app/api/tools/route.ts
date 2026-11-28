@@ -3,14 +3,41 @@ import {
   listServerTools,
   SERVER_TOOL_NAMES,
 } from '@/server/tools/tool-registry';
+import {
+  contentLengthExceeds,
+  createRateLimiter,
+  getClientKey,
+  payloadTooLargeResponse,
+  rateLimitResponse,
+  readJsonBody,
+} from '@/lib/ai/rate-limit';
 
 export const dynamic = 'force-dynamic';
+
+export const TOOLS_MAX_BODY_BYTES = 128_000;
+export const toolsRateLimiter = createRateLimiter({
+  limit: 30,
+  windowMs: 60_000,
+  prefix: 'tools',
+});
+
+export function resetToolsGuards(): void {
+  toolsRateLimiter.reset();
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function GET(): Response {
+export function GET(request?: Request): Response {
+  // Synchronous signature is kept for backward compatibility; the sync
+  // (in-memory) check is used here. POST uses the Upstash-aware async path.
+  if (request) {
+    const rateLimit = toolsRateLimiter.check(getClientKey(request));
+    if (!rateLimit.allowed) {
+      return rateLimitResponse(rateLimit, 'Too many tool requests. Please try again later.');
+    }
+  }
   const tools = listServerTools();
   return Response.json(
     {
@@ -26,10 +53,18 @@ export function GET(): Response {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  let payload: unknown;
-  try {
-    payload = await request.json();
-  } catch {
+  if (contentLengthExceeds(request, TOOLS_MAX_BODY_BYTES)) {
+    return payloadTooLargeResponse();
+  }
+
+  const rateLimit = await toolsRateLimiter.checkAsync(getClientKey(request));
+  if (!rateLimit.allowed) {
+    return rateLimitResponse(rateLimit, 'Too many tool requests. Please try again later.');
+  }
+
+  const parsed = await readJsonBody(request, TOOLS_MAX_BODY_BYTES);
+  if (!parsed.ok) {
+    if (parsed.status === 413) return payloadTooLargeResponse();
     return Response.json(
       {
         ok: false,
@@ -44,6 +79,7 @@ export async function POST(request: Request): Promise<Response> {
       },
     );
   }
+  const payload = parsed.value;
 
   if (!isRecord(payload)) {
     return Response.json(

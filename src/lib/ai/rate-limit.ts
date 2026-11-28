@@ -16,14 +16,133 @@ export interface RateLimiterOptions {
   windowMs?: number;
   maxClients?: number;
   now?: () => number;
+  /** Namespace prefix for the distributed (Upstash) key. */
+  prefix?: string;
+  /** Override the fetch implementation (tests). Defaults to global fetch. */
+  fetchImpl?: typeof fetch;
+  /** Override Upstash credentials (tests). Defaults to env vars. */
+  upstashUrl?: string;
+  upstashToken?: string;
 }
 
 export interface RateLimiter {
   check(clientKey: string): RateLimitResult;
+  /**
+   * Distributed-aware check. Uses Upstash Redis REST via fetch when
+   * UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN are configured;
+   * otherwise falls back to the in-memory sliding window (with a one-time
+   * server warning in production). The synchronous `check` is kept for
+   * backward compatibility (Agent 1 / web-search) and always uses memory.
+   */
+  checkAsync(clientKey: string): Promise<RateLimitResult>;
   reset(clientKey?: string): void;
+  resetAsync(clientKey?: string): Promise<void>;
 }
 
 const DEFAULT_MAX_CLIENTS = 10_000;
+
+export interface UpstashConfig {
+  url: string;
+  token: string;
+}
+
+export function getUpstashConfig(overrides?: {
+  url?: string;
+  token?: string;
+}): UpstashConfig | null {
+  const url = (overrides?.url ?? process.env.UPSTASH_REDIS_REST_URL)?.trim();
+  const token = (overrides?.token ?? process.env.UPSTASH_REDIS_REST_TOKEN)?.trim();
+  if (url && token) return { url: url.replace(/\/+$/, ''), token };
+  return null;
+}
+
+let warnedInMemoryFallback = false;
+
+function warnInMemoryFallbackOnce(): void {
+  if (process.env.NODE_ENV !== 'production' || warnedInMemoryFallback) return;
+  warnedInMemoryFallback = true;
+  console.warn(
+    '[kavora] UPSTASH_REDIS_REST_URL/UPSTASH_REDIS_REST_TOKEN not configured; ' +
+      'using in-memory rate limiting (per-process, not shared across instances).',
+  );
+}
+
+/** Reset the one-time fallback warning flag (tests only). */
+export function __resetRateLimitWarningsForTests(): void {
+  warnedInMemoryFallback = false;
+}
+
+const UPSTASH_EVAL_SCRIPT = [
+  "local count = redis.call('INCR', KEYS[1])",
+  "local ttl = redis.call('PTTL', KEYS[1])",
+  "if ttl == -1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) ttl = tonumber(ARGV[1]) end",
+  'return {count, ttl}',
+].join('\n');
+
+async function upstashCheck(
+  config: UpstashConfig,
+  prefix: string,
+  clientKey: string,
+  limit: number,
+  windowMs: number,
+  timestamp: number,
+  fetchImpl: typeof fetch,
+): Promise<RateLimitResult> {
+  const windowStart = Math.floor(timestamp / windowMs) * windowMs;
+  const remainingMs = windowMs - (timestamp - windowStart);
+  const key = `kavora:rl:${prefix}:${encodeURIComponent(clientKey)}:${windowStart}`;
+  const response = await fetchImpl(config.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${config.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(['EVAL', UPSTASH_EVAL_SCRIPT, 1, key, String(remainingMs)]),
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error(`Upstash rate-limit request failed (HTTP ${response.status}).`);
+  const data: unknown = await response.json();
+  // Single-command REST replies look like { result: [count, ttl] };
+  // pipeline replies look like [{ result: [count, ttl] }].
+  const raw = Array.isArray(data) ? (data[0] as { result?: unknown } | undefined)?.result : (data as { result?: unknown })?.result;
+  const pair = Array.isArray(raw) ? raw : [];
+  const count = Number(pair[0]);
+  const ttl = Number(pair[1]);
+  if (!Number.isFinite(count) || !Number.isFinite(ttl)) {
+    throw new Error('Upstash rate-limit response was malformed.');
+  }
+  const allowed = count <= limit;
+  const retryAfterMs = Math.max(0, ttl);
+  return {
+    allowed,
+    limit,
+    remaining: Math.max(0, limit - count),
+    resetAt: timestamp + retryAfterMs,
+    retryAfterMs,
+  };
+}
+
+async function upstashDelete(
+  config: UpstashConfig,
+  prefix: string,
+  clientKey: string,
+  windowMs: number,
+  timestamp: number,
+  fetchImpl: typeof fetch,
+): Promise<void> {
+  const windowStart = Math.floor(timestamp / windowMs) * windowMs;
+  const key = `kavora:rl:${prefix}:${encodeURIComponent(clientKey)}:${windowStart}`;
+  const response = await fetchImpl(config.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${config.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(['DEL', key]),
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error(`Upstash rate-limit reset failed (HTTP ${response.status}).`);
+}
 
 /** Create an in-memory sliding-window limiter; the clock is injectable for tests. */
 export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter {
@@ -31,6 +150,7 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
   const windowMs = options.windowMs ?? DEFAULT_RATE_WINDOW_MS;
   const maxClients = options.maxClients ?? DEFAULT_MAX_CLIENTS;
   const now = options.now ?? Date.now;
+  const prefix = options.prefix ?? 'default';
 
   if (!Number.isInteger(limit) || limit < 1) {
     throw new RangeError('Rate limit must be a positive integer.');
@@ -57,7 +177,7 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
     return activeRequests;
   }
 
-  return {
+  const limiter: RateLimiter = {
     check(clientKey: string): RateLimitResult {
       const key = clientKey.trim() || 'anonymous';
       const timestamp = now();
@@ -92,20 +212,282 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
       };
     },
 
+    async checkAsync(clientKey: string): Promise<RateLimitResult> {
+      const config = getUpstashConfig({
+        url: options.upstashUrl,
+        token: options.upstashToken,
+      });
+      if (!config) {
+        warnInMemoryFallbackOnce();
+        return limiter.check(clientKey);
+      }
+      const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+      if (typeof fetchImpl !== 'function') {
+        warnInMemoryFallbackOnce();
+        return limiter.check(clientKey);
+      }
+      try {
+        return await upstashCheck(config, prefix, clientKey.trim() || 'anonymous', limit, windowMs, now(), fetchImpl);
+      } catch (error) {
+        console.warn(
+          '[kavora] Upstash rate-limit check failed; falling back to in-memory limiter.',
+          error instanceof Error ? error.message : error,
+        );
+        return limiter.check(clientKey);
+      }
+    },
+
     reset(clientKey?: string): void {
       if (clientKey === undefined) requestsByClient.clear();
       else requestsByClient.delete(clientKey);
     },
+
+    async resetAsync(clientKey?: string): Promise<void> {
+      limiter.reset(clientKey);
+      const config = getUpstashConfig({
+        url: options.upstashUrl,
+        token: options.upstashToken,
+      });
+      if (!config) return;
+      const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+      if (typeof fetchImpl !== 'function') return;
+      try {
+        if (clientKey !== undefined) {
+          await upstashDelete(config, prefix, clientKey, windowMs, now(), fetchImpl);
+        }
+        // Clearing every distributed key would require a SCAN; the in-memory
+        // clear above covers the fallback path. Documented limitation.
+      } catch {
+        /* Best-effort: reset must never throw into request handling. */
+      }
+    },
   };
+
+  return limiter;
 }
 
-export const chatRateLimiter = createRateLimiter();
+export const chatRateLimiter = createRateLimiter({ prefix: 'chat' });
 
 export function checkRateLimit(clientKey: string): RateLimitResult {
   return chatRateLimiter.check(clientKey);
 }
 
+/** Async (Upstash-aware) variant of {@link checkRateLimit}. */
+export function checkRateLimitAsync(clientKey: string): Promise<RateLimitResult> {
+  return chatRateLimiter.checkAsync(clientKey);
+}
+
 /** Clear the shared route limiter between tests or administrative resets. */
 export function resetRateLimitStore(clientKey?: string): void {
   chatRateLimiter.reset(clientKey);
+}
+
+// ---------------------------------------------------------------------------
+// Client identity (platform-verified IP)
+// ---------------------------------------------------------------------------
+
+/**
+ * Derive the rate-limit bucket from a platform-verified IP.
+ * Priority: Vercel (`x-vercel-forwarded-for`) -> `x-real-ip` ->
+ * `cf-connecting-ip` -> last entry of `x-forwarded-for`.
+ * The first `x-forwarded-for` entry is client-controlled and spoofable, so it
+ * is never trusted; proxies append to the right, making the last entry the
+ * closest to the platform edge.
+ */
+export function getClientKey(request: Request): string {
+  const vercel = request.headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim();
+  if (vercel) return vercel;
+  const realIp = request.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
+  const cf = request.headers.get('cf-connecting-ip')?.trim();
+  if (cf) return cf;
+  const forwarded = request.headers.get('x-forwarded-for');
+  if (forwarded) {
+    const parts = forwarded
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1]!;
+  }
+  return 'anonymous';
+}
+
+export function isAnonymousClient(clientKey: string): boolean {
+  return clientKey.trim() === '' || clientKey === 'anonymous';
+}
+
+// ---------------------------------------------------------------------------
+// Kill switch: server provider keys
+// ---------------------------------------------------------------------------
+
+/**
+ * `KAVORA_SERVER_PROVIDERS=off` disables all server-side provider keys.
+ * BYOK keys supplied by the caller are unaffected. Any other value (or unset)
+ * keeps server providers enabled.
+ */
+export function isServerProvidersEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env.KAVORA_SERVER_PROVIDERS?.trim().toLowerCase() !== 'off';
+}
+
+export function isServerProvidersDisabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return !isServerProvidersEnabled(env);
+}
+
+// ---------------------------------------------------------------------------
+// Bounded request bodies (413 before JSON parsing)
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_MAX_BODY_BYTES = 256_000;
+
+export type BoundedBodyResult =
+  | { ok: true; text: string }
+  | { ok: false; status: 413; message: string };
+
+export type BoundedJsonResult =
+  | { ok: true; value: unknown }
+  | { ok: false; status: 400 | 413; message: string };
+
+/** Cheap pre-check on the declared Content-Length, before reading any bytes. */
+export function contentLengthExceeds(request: Request, maxBytes: number): boolean {
+  const header = request.headers.get('content-length');
+  if (!header) return false;
+  const declared = Number(header);
+  return Number.isFinite(declared) && declared > maxBytes;
+}
+
+export function payloadTooLargeResponse(message = 'Request body too large.'): Response {
+  return Response.json(
+    { error: { code: 'PAYLOAD_TOO_LARGE', message } },
+    { status: 413, headers: { 'Cache-Control': 'no-store' } },
+  );
+}
+
+/** Read a request body with a hard byte cap; never buffers more than maxBytes+1. */
+export async function readBoundedBody(
+  request: Request,
+  maxBytes: number,
+): Promise<BoundedBodyResult> {
+  if (contentLengthExceeds(request, maxBytes)) {
+    return { ok: false, status: 413, message: 'Request body too large.' };
+  }
+  if (!request.body) return { ok: true, text: '' };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, status: 413, message: 'Request body too large.' };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const decoder = new TextDecoder();
+  const text =
+    chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join('') + decoder.decode();
+  return { ok: true, text };
+}
+
+/** Bounded read + JSON parse. Oversized bodies yield 413 before any parsing. */
+export async function readJsonBody(
+  request: Request,
+  maxBytes: number = DEFAULT_MAX_BODY_BYTES,
+): Promise<BoundedJsonResult> {
+  const body = await readBoundedBody(request, maxBytes);
+  if (!body.ok) return body;
+  if (!body.text.trim()) {
+    return { ok: false, status: 400, message: 'Request body must contain valid JSON.' };
+  }
+  try {
+    return { ok: true, value: JSON.parse(body.text) };
+  } catch {
+    return { ok: false, status: 400, message: 'Request body must contain valid JSON.' };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 429 responses
+// ---------------------------------------------------------------------------
+
+export function withRateLimitHeaders(headers: Headers, result: RateLimitResult): void {
+  headers.set('X-RateLimit-Limit', String(result.limit));
+  headers.set('X-RateLimit-Remaining', String(result.remaining));
+  headers.set('X-RateLimit-Reset', String(Math.ceil(result.resetAt / 1000)));
+}
+
+export function rateLimitResponse(
+  result: RateLimitResult,
+  message = 'Too many requests. Please try again after the rate-limit window resets.',
+): Response {
+  const headers = new Headers();
+  withRateLimitHeaders(headers, result);
+  headers.set('Retry-After', String(Math.max(1, Math.ceil(result.retryAfterMs / 1000))));
+  headers.set('Content-Type', 'application/json; charset=utf-8');
+  return Response.json(
+    { error: { code: 'RATE_LIMITED', message, resetAt: result.resetAt } },
+    { status: 429, headers },
+  );
+}
+
+/** 429 for concurrency caps, where no sliding-window result exists. */
+export function concurrencyLimitResponse(
+  message = 'Too many concurrent requests. Please retry shortly.',
+  retryAfterSeconds = 5,
+): Response {
+  const headers = new Headers();
+  headers.set('Retry-After', String(retryAfterSeconds));
+  headers.set('Content-Type', 'application/json; charset=utf-8');
+  return Response.json(
+    { error: { code: 'RATE_LIMITED', message } },
+    { status: 429, headers },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Per-caller concurrency guard (per-process; the rate limiter is the
+// distributed backstop via Upstash when configured)
+// ---------------------------------------------------------------------------
+
+export class ConcurrencyGuard {
+  private counts = new Map<string, number>();
+
+  constructor(readonly maxPerClient: number) {
+    if (!Number.isInteger(maxPerClient) || maxPerClient < 1) {
+      throw new RangeError('Concurrency cap must be a positive integer.');
+    }
+  }
+
+  tryAcquire(clientKey: string): boolean {
+    const key = clientKey.trim() || 'anonymous';
+    const current = this.counts.get(key) ?? 0;
+    if (current >= this.maxPerClient) return false;
+    this.counts.set(key, current + 1);
+    return true;
+  }
+
+  release(clientKey: string): void {
+    const key = clientKey.trim() || 'anonymous';
+    const current = this.counts.get(key) ?? 0;
+    if (current <= 1) this.counts.delete(key);
+    else this.counts.set(key, current - 1);
+  }
+
+  count(clientKey: string): number {
+    return this.counts.get(clientKey.trim() || 'anonymous') ?? 0;
+  }
+
+  reset(clientKey?: string): void {
+    if (clientKey === undefined) this.counts.clear();
+    else this.counts.delete(clientKey.trim() || 'anonymous');
+  }
 }
