@@ -1,7 +1,64 @@
-import { MoreHorizontal, PanelLeftClose, Plus, Search, SunMoon } from 'lucide-react';
+'use client';
+import Link from 'next/link';
+import {
+  Activity,
+  Brain,
+  Columns2,
+  FileCode2,
+  Globe,
+  Layers,
+  MessageSquare,
+  MoreHorizontal,
+  Palette,
+  PanelLeftClose,
+  Plug,
+  Plus,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  SunMoon,
+  Trash2,
+} from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, ScrollArea, Tooltip } from '@/components/ui';
+import {
+  readProviderState,
+  setCleanMode,
+  WORKSPACE_SYNC_EVENT,
+} from '@/features/providers/provider-store';
+import { initialThreads } from '@/lib/mock-threads';
 import type { ExportFormat } from '@/lib/session-io';
 import type { Thread } from '@/types/workspace';
+
+export const KAVORA_STUDIOS = [
+  { id: 'workspace', label: 'Workspace', href: '/' },
+  { id: 'providers', label: 'Live AI Providers', href: '/providers' },
+  { id: 'research', label: 'Deep Research', href: '/research' },
+  { id: 'evals', label: 'Enterprise Evals', href: '/evals' },
+  { id: 'compare', label: 'Multi-Model Arena', href: '/compare' },
+  { id: 'prompts', label: 'Prompt Optimizer', href: '/prompts' },
+  { id: 'memory', label: 'Memory Vault', href: '/memory' },
+  { id: 'workflows', label: 'Agent Workflows', href: '/workflows' },
+  { id: 'analytics', label: 'Telemetry Observatory', href: '/analytics' },
+  { id: 'artifacts', label: 'Code & Diff Artifacts', href: '/artifacts' },
+  { id: 'design', label: 'Design System', href: '/design' },
+] as const;
+
+type StudioId = (typeof KAVORA_STUDIOS)[number]['id'];
+
+const STUDIO_ICONS: Record<StudioId, typeof MessageSquare> = {
+  workspace: MessageSquare,
+  providers: Plug,
+  research: Globe,
+  evals: ShieldCheck,
+  compare: Columns2,
+  prompts: Sparkles,
+  memory: Brain,
+  workflows: Layers,
+  analytics: Activity,
+  artifacts: FileCode2,
+  design: Palette,
+};
+
 export function ThemeToggle({ setTheme }: { setTheme: (theme: string) => void }) {
   return (
     <DropdownMenu
@@ -30,6 +87,7 @@ export function Sidebar({
   rename,
   remove,
   reset,
+  clearDemoThreads,
   setTheme,
   exportThread,
   openSettings,
@@ -45,11 +103,32 @@ export function Sidebar({
   rename: (thread: Thread) => void;
   remove: (id: string) => void;
   reset: () => void;
+  clearDemoThreads?: () => void;
   setTheme: (theme: string) => void;
   exportThread: (thread: Thread, format: ExportFormat) => void;
   openSettings: () => void;
   openShortcuts: () => void;
 }) {
+  const handleClearDemoThreads = () => {
+    if (clearDemoThreads) {
+      clearDemoThreads();
+      return;
+    }
+    try {
+      setCleanMode(localStorage, readProviderState(localStorage), true);
+    } catch {
+      // Storage may be unavailable; continue removing demo threads in memory.
+    }
+    const syncEvent = new CustomEvent(WORKSPACE_SYNC_EVENT, { cancelable: true });
+    const handledByWorkspace = !window.dispatchEvent(syncEvent);
+    if (!handledByWorkspace) {
+      const demoIds = new Set(initialThreads.map((thread) => thread.id));
+      for (const thread of threads) {
+        if (demoIds.has(thread.id)) remove(thread.id);
+      }
+    }
+  };
+
   return (
     <nav className="sidebar" aria-label="Threads">
       <div className="sidebar-header">
@@ -113,6 +192,25 @@ export function Sidebar({
             </section>
           ) : null;
         })}
+        <section aria-label="Studios" className="mt-4">
+          <h2 className="group-label">Studios</h2>
+          <ul className="flex flex-col gap-0.5">
+            {KAVORA_STUDIOS.map((studio) => {
+              const Icon = STUDIO_ICONS[studio.id];
+              return (
+                <li key={studio.href}>
+                  <Link
+                    href={studio.href}
+                    className="row-button flex w-full items-center gap-2 rounded-full border-0 text-sm text-muted-foreground no-underline transition-colors hover:bg-elevated hover:text-foreground"
+                  >
+                    <Icon aria-hidden="true" className="size-4 shrink-0" />
+                    <span className="truncate">{studio.label}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       </ScrollArea>
       <div className="footer">
         <ThemeToggle setTheme={setTheme} />
@@ -121,6 +219,10 @@ export function Sidebar({
         </Button>
         <Button className="quiet" onClick={openShortcuts}>
           Shortcuts<kbd>⌘/</kbd>
+        </Button>
+        <Button className="quiet flex items-center gap-1.5" onClick={handleClearDemoThreads}>
+          <Trash2 aria-hidden="true" className="size-3.5" />
+          Clear demo threads
         </Button>
         <Button className="quiet" onClick={reset}>
           Reset demo threads

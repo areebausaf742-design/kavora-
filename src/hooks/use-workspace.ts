@@ -1,5 +1,18 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
+import {
+  activeProviderConfig,
+  activeProviderHeaders,
+  defaultState as defaultProviderState,
+  PROVIDER_STORAGE_KEY,
+  readProviderState,
+  saveProviderState,
+  setCleanMode,
+  toProviderTier,
+  WORKSPACE_SYNC_EVENT,
+  type ProviderState,
+} from '@/features/providers/provider-store';
 import { createDemoReply, initialConversations, initialThreads } from '@/lib/mock-threads';
 import { estimateMessagesTokens, estimateTokens } from '@/lib/token-estimator';
 import { DEFAULT_SETTINGS, parseWorkspace, STORAGE_KEY } from '@/lib/workspace-storage';
@@ -37,6 +50,9 @@ interface StartGenerationArgs {
   systemInstructions: string;
 }
 
+const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
+const DEMO_THREAD_IDS = new Set(initialThreads.map((thread) => thread.id));
+
 const initialState = (): WorkspaceSnapshot => ({
   version: 1,
   threads: initialThreads,
@@ -45,6 +61,60 @@ const initialState = (): WorkspaceSnapshot => ({
   modelId: 'pro',
   settings: { ...DEFAULT_SETTINGS },
 });
+
+const emptyState = (): WorkspaceSnapshot => ({
+  version: 1,
+  threads: [],
+  conversations: {},
+  activeId: null,
+  modelId: 'pro',
+  settings: { ...DEFAULT_SETTINGS },
+});
+
+function stripDemoThreads(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
+  const threads = snapshot.threads.filter((thread) => !DEMO_THREAD_IDS.has(thread.id));
+  const conversations = Object.fromEntries(
+    threads.map(({ id }) => [id, snapshot.conversations[id] ?? []]),
+  );
+  const activeId = threads.some(({ id }) => id === snapshot.activeId)
+    ? snapshot.activeId
+    : (threads[0]?.id ?? null);
+  return { ...snapshot, threads, conversations, activeId };
+}
+
+function safeReadProviderState(): ProviderState {
+  try {
+    if (typeof localStorage === 'undefined') return defaultProviderState;
+    return readProviderState(localStorage);
+  } catch {
+    return defaultProviderState;
+  }
+}
+
+function readPinnedMemories(): MemoryItem[] {
+  try {
+    return loadMemories().filter((item) => item.pinned && item.content.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export function buildSystemInstructionsWithMemory(baseInstructions: string): string {
+  const sections: string[] = [];
+  const trimmedBase = baseInstructions.trim();
+  if (trimmedBase) sections.push(trimmedBase);
+  const pinned = readPinnedMemories();
+  if (pinned.length > 0) {
+    const memoryEntries = pinned
+      .map((item) => `[Pinned Memory · ${item.category}] ${item.title}\n${item.content.trim()}`)
+      .join('\n\n');
+    sections.push(`Pinned Knowledge Vault:\n${memoryEntries}`);
+  }
+  const combined = sections.join('\n\n');
+  return combined.length > MAX_SYSTEM_INSTRUCTIONS_PAYLOAD
+    ? combined.slice(0, MAX_SYSTEM_INSTRUCTIONS_PAYLOAD)
+    : combined;
+}
 
 /** True when the runtime looks like a unit test (vitest/jest) environment. */
 function isUnitTestEnvironment(): boolean {
@@ -130,6 +200,7 @@ async function readSseStream(
 export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const transport: StreamTransport = options.transport ?? 'auto';
   const [state, setState] = useState<WorkspaceSnapshot>(initialState);
+  const [providerState, setProviderState] = useState<ProviderState>(defaultProviderState);
   const [ready, setReady] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [streaming, setStreaming] = useState(false);
@@ -139,33 +210,77 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const job = useRef<{ threadId: string; messageId: string } | null>(null);
   const onArtifactRef = useRef(options.onArtifact);
 
+  const activeProvider = providerState.activeProvider;
+  const cleanMode = providerState.cleanMode;
+  const isLiveMode = Boolean(activeProvider) || telemetry?.mode === 'live';
+  const modeLabel: 'LIVE AI' | 'LOCAL DEMO' = isLiveMode ? 'LIVE AI' : 'LOCAL DEMO';
+
   useEffect(() => {
     onArtifactRef.current = options.onArtifact;
   });
 
   useEffect(() => {
     let disposed = false;
-    // Hydrate after mount so server and first client render remain identical.
-    queueMicrotask(() => {
+
+    const hydrateFromStorage = () => {
       if (disposed) return;
+      const latestProvider = safeReadProviderState();
+      setProviderState(latestProvider);
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
         if (saved) {
           const parsed = parseWorkspace(saved);
-          if (parsed) setState(parsed);
-          else setStorageError(true);
+          if (parsed) {
+            setState(latestProvider.cleanMode ? stripDemoThreads(parsed) : parsed);
+          } else {
+            setStorageError(true);
+          }
+        } else if (latestProvider.cleanMode) {
+          setState(emptyState());
         }
       } catch {
         setStorageError(true);
       }
+    };
+
+    // Hydrate after mount so server and first client render remain identical.
+    queueMicrotask(() => {
+      if (disposed) return;
+      hydrateFromStorage();
       setReady(true);
     });
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === PROVIDER_STORAGE_KEY || event.key === STORAGE_KEY || event.key === null) {
+        hydrateFromStorage();
+      }
+    };
+
+    const onWorkspaceSync = (event: Event) => {
+      event.preventDefault();
+      hydrateFromStorage();
+    };
+
+    window.addEventListener('storage', onStorage);
+    window.addEventListener(WORKSPACE_SYNC_EVENT, onWorkspaceSync);
     return () => {
       disposed = true;
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener(WORKSPACE_SYNC_EVENT, onWorkspaceSync);
       if (timer.current) clearInterval(timer.current);
       abortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const labels = document.querySelectorAll('.demo-label');
+    for (const node of labels) {
+      if (node.textContent !== modeLabel) {
+        node.textContent = modeLabel;
+      }
+    }
+  }, [modeLabel, state.activeId, state.conversations, telemetry]);
 
   useEffect(() => {
     if (!ready) return;
@@ -341,17 +456,30 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       });
     };
 
+    const latestProvider = safeReadProviderState();
+    setProviderState(latestProvider);
+    const tier = toProviderTier(modelId);
+    const providerHeaders = activeProviderHeaders(latestProvider, tier);
+    const providerConfig = activeProviderConfig(latestProvider, tier);
+    const requestHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    };
+    providerHeaders.forEach((value, key) => {
+      requestHeaders[key] = value;
+    });
+    const combinedSystemInstructions = buildSystemInstructionsWithMemory(systemInstructions);
+
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream',
-        },
+        headers: requestHeaders,
         body: JSON.stringify({
           messages: history,
           modelId,
           extendedThinking: extended,
+          ...(combinedSystemInstructions ? { systemInstructions: combinedSystemInstructions } : {}),
+          ...(providerConfig ? { providerConfig } : {}),
         }),
         signal: controller.signal,
       });
@@ -540,8 +668,31 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     setState((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
   }, []);
 
+  const clearDemoThreads = useCallback(() => {
+    stop();
+    const currentProvider = safeReadProviderState();
+    try {
+      const updated = setCleanMode(localStorage, currentProvider, true);
+      setProviderState(updated);
+    } catch {
+      setProviderState({ ...currentProvider, cleanMode: true });
+    }
+    setState((s) => stripDemoThreads(s));
+    setTelemetry(null);
+  }, [stop]);
+
   const reset = () => {
     stop();
+    const currentProvider = safeReadProviderState();
+    if (currentProvider.cleanMode) {
+      const nextProvider = { ...currentProvider, cleanMode: false };
+      try {
+        saveProviderState(localStorage, nextProvider);
+      } catch {
+        // Ignore storage write failure when resetting in-memory demo threads.
+      }
+      setProviderState(nextProvider);
+    }
     setState(initialState());
     setStorageError(false);
     setTelemetry(null);
@@ -554,12 +705,17 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     storageError,
     streaming,
     telemetry,
+    activeProvider,
+    cleanMode,
+    isLiveMode,
+    modeLabel,
     updateSettings,
     send,
     stop,
     revise,
     branch,
     newThread,
+    clearDemoThreads,
     reset,
   };
 }
