@@ -1,0 +1,46 @@
+name: CI Security & Production Readiness Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  security-audit:
+    name: Typecheck, Lint, Test & Production Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      # Uses the repository's pinned Node runtime (.nvmrc -> 24.x) required by
+      # package.json engines and jsdom@31 / undici test runtime dependencies.
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: ESLint check
+        run: npm run lint
+
+      - name: Run unit & integration test suite
+        run: npm test
+
+      - name: Production build verification
+        env:
+          KAVORA_OWNER_SECRET: ci-audit-dummy-owner-secret-at-least-32-chars
+          NEXT_PUBLIC_SUPABASE_URL: https://ci-audit-placeholder.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ci-audit-dummy-service-role-key-not-real
+          UPSTASH_REDIS_REST_URL: https://ci-audit-placeholder.upstash.io
+          UPSTASH_REDIS_REST_TOKEN: ci-audit-dummy-upstash-token-not-real
+        run: npm run build
