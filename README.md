@@ -14,6 +14,13 @@ npm install
 npm run dev
 ```
 
+## Web Search (optional)
+
+The composer's **Web Search** toggle answers from current web results. It needs a Brave
+Search API key on the server: copy `.env.example` to `.env.local` and set
+`BRAVE_SEARCH_API_KEY`. Without it, Web Search reports that it is not configured and
+ordinary chat is unaffected.
+
 ## Scripts
 
 - `npm run dev` — start the development server

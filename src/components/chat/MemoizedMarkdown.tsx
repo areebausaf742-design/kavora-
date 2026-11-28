@@ -19,6 +19,10 @@ export const markdownComponents: Components = {
     const { node, ...rest } = props;
     void node;
     const href = typeof rest.href === 'string' ? rest.href : '';
+    if (href.startsWith('#source-')) {
+      // In-page citation pointing at a source card; no new tab.
+      return <a {...rest} className="citation-ref" />;
+    }
     const external = /^https?:\/\//i.test(href);
     return external ? <a {...rest} target="_blank" rel="noopener noreferrer" /> : <a {...rest} />;
   },

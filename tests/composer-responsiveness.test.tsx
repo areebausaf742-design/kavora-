@@ -35,7 +35,7 @@ describe('Composer & streaming UI responsiveness contracts', () => {
     // Plain Enter submits and clears draft.
     fireEvent.keyDown(textarea, { key: 'Enter' });
     expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onSend).toHaveBeenCalledWith('日本語入力中', false);
+    expect(onSend).toHaveBeenCalledWith('日本語入力中', false, false);
     expect((textarea as HTMLTextAreaElement).value).toBe('');
   });
 

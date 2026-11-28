@@ -1,6 +1,6 @@
 'use client';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Paperclip, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Paperclip, Search, Sparkles, Square, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, Input, Tooltip } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
@@ -18,6 +18,7 @@ const MAX_DRAFT_LENGTH = 10000;
 const MAX_MIRROR_LENGTH = 2000;
 const MAX_CONTEXT_FILE_BYTES = 10000;
 const MAX_TOTAL_SEND_LENGTH = 20000;
+const WEB_SEARCH_HINT_ID = 'composer-web-search-hint';
 
 const ComposerPlaceholder = memo(function ComposerPlaceholder({ visible }: { visible: boolean }) {
   const [promptIndex, setPromptIndex] = useState(0);
@@ -79,15 +80,21 @@ const ComposerContextChip = memo(function ComposerContextChip({
 const ComposerToolbar = memo(function ComposerToolbar({
   streaming,
   extended,
+  webSearch,
+  canWebSearch,
   canSend,
   onToggleExtended,
+  onToggleWebSearch,
   onAttachClick,
   onStop,
 }: {
   streaming: boolean;
   extended: boolean;
+  webSearch: boolean;
+  canWebSearch: boolean;
   canSend: boolean;
   onToggleExtended: () => void;
+  onToggleWebSearch: () => void;
   onAttachClick: () => void;
   onStop: () => void;
 }) {
@@ -103,6 +110,29 @@ const ComposerToolbar = memo(function ComposerToolbar({
           <Sparkles aria-hidden="true" />
           <span>Extended Thinking</span>
         </Button>
+        {canWebSearch && (
+          <>
+            <Tooltip label="Search the web for current information before answering">
+              <Button
+                className="composer-pill web-search-toggle"
+                aria-label="Web Search"
+                aria-pressed={webSearch}
+                aria-describedby={WEB_SEARCH_HINT_ID}
+                disabled={streaming}
+                onClick={onToggleWebSearch}
+              >
+                <Search className="web-search-icon" aria-hidden="true" />
+                <span className="web-search-label">Web Search</span>
+                <span className="web-search-state" aria-hidden="true" />
+              </Button>
+            </Tooltip>
+            <span id={WEB_SEARCH_HINT_ID} className="sr-only">
+              {webSearch
+                ? 'Web search is on. Your next message will retrieve current web sources and cite them.'
+                : 'Web search is off. Turn it on to retrieve current web sources for your next message.'}
+            </span>
+          </>
+        )}
         <Tooltip label="Attach a text file · stays on this device">
           <Button className="icon" aria-label="Attach context" onClick={onAttachClick}>
             <Paperclip />
@@ -136,13 +166,17 @@ export const ComposerDock = memo(function ComposerDock({
   initialDraft = '',
   extended,
   onExtendedChange,
+  webSearch = false,
+  onWebSearchChange,
 }: {
   streaming: boolean;
-  onSend: (text: string, extended: boolean) => boolean;
+  onSend: (text: string, extended: boolean, webSearch: boolean) => boolean;
   onStop: () => void;
   initialDraft?: string;
   extended: boolean;
   onExtendedChange: (extended: boolean) => void;
+  webSearch?: boolean;
+  onWebSearchChange?: (webSearch: boolean) => void;
 }) {
   const [draft, setDraft] = useState(initialDraft);
   const [context, setContext] = useState<{ name: string; text: string } | null>(null);
@@ -153,17 +187,21 @@ export const ComposerDock = memo(function ComposerDock({
   const draftRef = useRef(draft);
   const contextRef = useRef(context);
   const extendedRef = useRef(extended);
+  const webSearchRef = useRef(webSearch);
   const streamingRef = useRef(streaming);
   const onSendRef = useRef(onSend);
   const onExtendedChangeRef = useRef(onExtendedChange);
+  const onWebSearchChangeRef = useRef(onWebSearchChange);
 
   useEffect(() => {
     draftRef.current = draft;
     contextRef.current = context;
     extendedRef.current = extended;
+    webSearchRef.current = webSearch;
     streamingRef.current = streaming;
     onSendRef.current = onSend;
     onExtendedChangeRef.current = onExtendedChange;
+    onWebSearchChangeRef.current = onWebSearchChange;
   });
 
   const isDraftEmpty = draft.length === 0;
@@ -185,7 +223,7 @@ export const ComposerDock = memo(function ComposerDock({
       toast.error('Shorten the message or remove some context before sending.');
       return;
     }
-    if (text && onSendRef.current(text, extendedRef.current)) {
+    if (text && onSendRef.current(text, extendedRef.current, webSearchRef.current)) {
       setDraft('');
       setContext(null);
       textarea.current?.focus();
@@ -194,6 +232,10 @@ export const ComposerDock = memo(function ComposerDock({
 
   const handleToggleExtended = useCallback(() => {
     onExtendedChangeRef.current(!extendedRef.current);
+  }, []);
+
+  const handleToggleWebSearch = useCallback(() => {
+    onWebSearchChangeRef.current?.(!webSearchRef.current);
   }, []);
 
   const handleAttachClick = useCallback(() => {
@@ -279,8 +321,11 @@ export const ComposerDock = memo(function ComposerDock({
         <ComposerToolbar
           streaming={streaming}
           extended={extended}
+          webSearch={webSearch}
+          canWebSearch={Boolean(onWebSearchChange)}
           canSend={canSend}
           onToggleExtended={handleToggleExtended}
+          onToggleWebSearch={handleToggleWebSearch}
           onAttachClick={handleAttachClick}
           onStop={onStop}
         />

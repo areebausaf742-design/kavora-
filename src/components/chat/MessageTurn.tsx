@@ -8,12 +8,15 @@ import {
   Pencil,
   RotateCcw,
   PanelRightOpen,
+  Search,
 } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
+import { isRetryableSearchError, searchErrorMessage } from '@/lib/web-search-client';
 import type { Artifact, Message } from '@/types/workspace';
 import { CodeBlock, copyText } from './CodeBlock';
 import { MemoizedMarkdown } from './MemoizedMarkdown';
+import { linkCitations, SearchErrorNotice, SearchStatusLine, SourceList } from './WebSearch';
 
 const COPY_FEEDBACK_MS = 1600;
 
@@ -61,13 +64,16 @@ export const MessageTurn = memo(function MessageTurn({
     copyResetRef.current = setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
   };
 
-  const markdown = useMemo(
-    () =>
-      message.role === 'assistant' && message.artifact
-        ? stripArtifactFence(message.content, message.artifact)
-        : message.content,
-    [message.role, message.content, message.artifact],
-  );
+  const search = message.search;
+  const sources = search?.sources ?? [];
+
+  const markdown = useMemo(() => {
+    if (message.role !== 'assistant') return message.content;
+    const stripped = message.artifact
+      ? stripArtifactFence(message.content, message.artifact)
+      : message.content;
+    return linkCitations(stripped, message.id, sources.length);
+  }, [message.role, message.content, message.artifact, message.id, sources.length]);
 
   if (message.role === 'user')
     return (
@@ -76,6 +82,12 @@ export const MessageTurn = memo(function MessageTurn({
         id={`turn-${message.id}`}
         aria-label="Your message"
       >
+        {message.webSearch && (
+          <p className="user-search-note">
+            <Search aria-hidden="true" />
+            <span>Web search</span>
+          </p>
+        )}
         {editing ? (
           <form
             className="edit-message"
@@ -128,6 +140,8 @@ export const MessageTurn = memo(function MessageTurn({
 
   const streaming = message.status === 'streaming';
   const thinking = streaming && message.content.trim().length === 0;
+  const activeSearch =
+    search?.status === 'searching' || search?.status === 'synthesizing' ? search.status : null;
 
   return (
     <article
@@ -137,7 +151,8 @@ export const MessageTurn = memo(function MessageTurn({
       data-status={message.status}
     >
       <span className="demo-label sr-only">Kavora AI</span>
-      {streaming && (
+      {activeSearch && <SearchStatusLine status={activeSearch} sourceCount={sources.length} />}
+      {streaming && !activeSearch && (
         <div
           className="kavora-thinking-wrap"
           data-active={thinking ? 'true' : 'false'}
@@ -169,7 +184,20 @@ export const MessageTurn = memo(function MessageTurn({
       <div className={streaming ? 'editorial-prose is-streaming' : 'editorial-prose'}>
         <MemoizedMarkdown content={markdown} streaming={streaming} />
       </div>
+      {search?.status === 'error' && search.error && (
+        <SearchErrorNotice
+          error={{
+            code: search.error.code,
+            message: searchErrorMessage(search.error.code, search.error.message),
+          }}
+          busy={busy}
+          onRetry={
+            isRetryableSearchError(search.error.code) ? () => onRevise(message.id) : undefined
+          }
+        />
+      )}
       {message.artifact && <CodeBlock artifact={message.artifact} onOpen={onOpen} />}
+      {sources.length > 0 && <SourceList messageId={message.id} sources={sources} />}
       {message.status === 'stopped' && (
         <p className="response-status">Response stopped. Regenerate to try again.</p>
       )}

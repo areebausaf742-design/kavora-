@@ -15,6 +15,7 @@ import {
   type ProviderState,
 } from '@/features/providers/provider-store';
 import { createDemoReply, initialConversations, initialThreads } from '@/lib/mock-threads';
+import { sanitizeSearchState } from '@/lib/web-search-client';
 import { estimateMessagesTokens, estimateTokens } from '@/lib/token-estimator';
 import {
   DEFAULT_SETTINGS,
@@ -26,6 +27,11 @@ import {
   stripDemoThreadsForBrowser,
 } from '@/lib/workspace-storage';
 import type { ChatMessage, ChatStreamEvent } from '@/lib/ai/types';
+import {
+  WEB_SEARCH_ERROR_MESSAGES,
+  type SearchState,
+  type WebSearchErrorCode,
+} from '@/types/web-search';
 import type {
   Artifact,
   Message,
@@ -66,6 +72,31 @@ interface StartGenerationArgs {
   base: Message[];
   modelId: string;
   systemInstructions: string;
+  /** Answer from live web-search evidence. Search turns always use the server stream. */
+  webSearch?: boolean;
+}
+
+/** A search request the server refused before streaming began. */
+class SearchRequestFailed extends Error {
+  constructor(readonly code: WebSearchErrorCode) {
+    super(WEB_SEARCH_ERROR_MESSAGES[code]);
+  }
+}
+
+async function searchRequestFailureCode(response: Response): Promise<WebSearchErrorCode> {
+  if (response.status === 429) return 'rate_limited';
+  const body: unknown = await response.json().catch(() => null);
+  const code =
+    body &&
+    typeof body === 'object' &&
+    'error' in body &&
+    body.error &&
+    typeof body.error === 'object'
+      ? (body.error as { code?: unknown }).code
+      : undefined;
+  if (code === 'RATE_LIMITED') return 'rate_limited';
+  if (code === 'VALIDATION_ERROR') return 'invalid_query';
+  return 'network_error';
 }
 
 const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
@@ -475,10 +506,27 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       setState((s) => {
         const existing = s.conversations[current.threadId];
         if (!existing) return s;
-        const nextMessages = updateMessageById(existing, current.messageId, (m) => ({
-          ...m,
-          status: 'stopped' as const,
-        }));
+        const nextMessages = updateMessageById(existing, current.messageId, (m) => {
+          // A search cut short by the user is an interruption, not an endless status line.
+          const searchPending =
+            m.search?.status === 'searching' || m.search?.status === 'synthesizing';
+          return {
+            ...m,
+            status: 'stopped' as const,
+            ...(searchPending && m.search
+              ? {
+                  search: {
+                    status: 'error' as const,
+                    ...(m.search.sources ? { sources: m.search.sources } : {}),
+                    error: {
+                      code: 'interrupted' as const,
+                      message: WEB_SEARCH_ERROR_MESSAGES.interrupted,
+                    },
+                  },
+                }
+              : {}),
+          };
+        });
         if (nextMessages === existing) return s;
         return {
           ...s,
@@ -568,6 +616,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       base,
       modelId,
       systemInstructions,
+      webSearch = false,
     }: StartGenerationArgs) => {
       const gen = ++generationRef.current;
       const controller = new AbortController();
@@ -583,7 +632,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           ...s.conversations,
           [threadId]: [
             ...base,
-            { id: replyId, role: 'assistant' as const, content: '', status: 'streaming' as const },
+            {
+              id: replyId,
+              role: 'assistant' as const,
+              content: '',
+              status: 'streaming' as const,
+              ...(webSearch ? { search: { status: 'searching' as const } } : {}),
+            },
           ],
         },
       }));
@@ -698,6 +753,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             messages: history,
             modelId,
             extendedThinking: extended,
+            ...(webSearch ? { webSearch: true } : {}),
             ...(combinedSystemInstructions ? { systemInstructions: combinedSystemInstructions } : {}),
             ...(providerConfig ? { providerConfig } : {}),
           }),
@@ -706,8 +762,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
         if (generationRef.current !== gen || controller.signal.aborted) return;
 
-        // Explicit client/rate-limit rejections (400 / 429) must not fabricate a local answer.
-        if (response.status === 429 || response.status === 400) {
+        // Explicit non-search client/rate-limit rejections (400 / 429) must not fabricate a local answer.
+        if (!webSearch && (response.status === 429 || response.status === 400)) {
           const errorInfo = await readErrorDetails(response);
           if (generationRef.current !== gen || controller.signal.aborted) return;
           setState((s) => ({
@@ -725,6 +781,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
         const contentType = response.headers.get('content-type') ?? '';
         if (!response.ok || !response.body || !contentType.includes('text/event-stream')) {
+          if (webSearch) throw new SearchRequestFailed(await searchRequestFailureCode(response));
           throw new Error('The chat stream is unavailable.');
         }
 
@@ -766,6 +823,27 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 metas.push({ ...event.usage });
                 setTelemetry(event.usage);
                 break;
+              case 'search': {
+                flushPendingDelta();
+                const parsed = sanitizeSearchState(event);
+                if (!parsed) break;
+                // An error without a usable code still gets an honest, retryable message.
+                const next: SearchState =
+                  parsed.status === 'error' && !parsed.error
+                    ? {
+                        ...parsed,
+                        error: {
+                          code: 'provider_error',
+                          message: WEB_SEARCH_ERROR_MESSAGES.provider_error,
+                        },
+                      }
+                    : parsed;
+                patchMessage(threadId, replyId, (m) => ({
+                  ...m,
+                  search: { ...next, sources: next.sources ?? m.search?.sources },
+                }));
+                break;
+              }
               case 'done':
                 flushPendingDelta();
                 break;
@@ -776,7 +854,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
         if (controller.signal.aborted || generationRef.current !== gen) return;
         finish();
-      } catch {
+      } catch (error) {
         flushPendingDelta();
         if (generationRef.current !== gen) return;
         if (controller.signal.aborted) {
@@ -789,6 +867,25 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         }
         if (receivedText) {
           // The stream broke mid-response: keep the partial answer.
+          finish();
+          return;
+        }
+        if (webSearch) {
+          // A search turn must never fall back to an ungrounded local answer.
+          const code: WebSearchErrorCode =
+            error instanceof SearchRequestFailed
+              ? error.code
+              : typeof navigator !== 'undefined' && navigator.onLine === false
+                ? 'offline'
+                : 'network_error';
+          patchMessage(threadId, replyId, (m) => ({
+            ...m,
+            search: {
+              status: 'error',
+              ...(m.search?.sources ? { sources: m.search.sources } : {}),
+              error: { code, message: WEB_SEARCH_ERROR_MESSAGES[code] },
+            },
+          }));
           finish();
           return;
         }
@@ -821,21 +918,26 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
   const startGeneration = useCallback(
     (args: StartGenerationArgs) => {
-      if (shouldUseSse(transportRef.current)) void runSseStream(args);
+      if (args.webSearch || shouldUseSse(transportRef.current)) void runSseStream(args);
       else runLocalStream(args.threadId, args.prompt, args.extended, args.base);
     },
     [runLocalStream, runSseStream],
   );
 
   const send = useCallback(
-    (content: string, extended: boolean) => {
+    (content: string, extended: boolean, webSearch = false) => {
       if (!content.trim() || job.current || content.length > 20000) return false;
       const current = stateRef.current;
       const prompt = content.trim();
       const threadId = current.activeId ?? crypto.randomUUID();
       const base = [
         ...(current.conversations[threadId] ?? []),
-        { id: crypto.randomUUID(), role: 'user' as const, content: prompt },
+        {
+          id: crypto.randomUUID(),
+          role: 'user' as const,
+          content: prompt,
+          ...(webSearch ? { webSearch: true } : {}),
+        },
       ];
       setState((s) => ({
         ...s,
@@ -871,6 +973,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         base,
         modelId: current.modelId,
         systemInstructions: current.settings.systemInstructions,
+        webSearch,
       });
       return true;
     },
@@ -894,6 +997,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         base,
         modelId: current.modelId,
         systemInstructions: current.settings.systemInstructions,
+        // Edits and retries keep the mode the turn was originally sent with.
+        webSearch: base[userIndex]!.webSearch === true,
       });
     },
     [startGeneration],
