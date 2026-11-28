@@ -33,3 +33,14 @@ export async function supabaseSelect<T>(table: string, query = ''): Promise<T[]>
     return Array.isArray(data) ? data as T[] : [];
   } catch { return []; }
 }
+
+export async function supabaseDelete(table: string, id: string): Promise<boolean> {
+  const settings = config();
+  if (!settings || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) return false;
+  try {
+    const response = await fetch(`${settings.url}/rest/v1/${table}?id=eq.${encodeURIComponent(id)}`, {
+      method: 'DELETE', headers: { apikey: settings.key, Authorization: `Bearer ${settings.key}` },
+    });
+    return response.ok;
+  } catch { return false; }
+}
