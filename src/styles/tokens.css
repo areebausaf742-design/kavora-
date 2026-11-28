@@ -61,6 +61,8 @@
     --space-16: 64px;
     --space-20: 80px;
     --space-24: 96px;
+    --font-inter: 'Inter Variable';
+    --font-jetbrains: 'JetBrains Mono Variable';
     --font-ui: var(--font-inter), sans-serif;
     --font-code: var(--font-jetbrains), monospace;
     --background: var(--bg);
@@ -127,7 +129,7 @@
     box-shadow: var(--focus-ring);
   }
 
-  [aria-invalid="true"]:focus-visible {
+  [aria-invalid='true']:focus-visible {
     box-shadow: var(--focus-ring-danger);
   }
 
@@ -151,4 +153,35 @@
       transition-duration: 0.01ms !important;
     }
   }
+}
+
+:root {
+  --sidebar-width: 260px;
+  --header-height: 48px;
+  --hairline: 1px;
+  --icon: 16px;
+  --shell-font-size: 14px;
+  --font-small: 12px;
+  --font-title: 24px;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+  --radius: 8px;
+  --dialog-width: 480px;
+  --palette-height: 360px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --duration: 150ms;
+  --line: 1.5;
+  --focus: 2px;
+  --z-dialog: 50;
+  --z-menu: 60;
+  --raised: var(--elevated);
+  --shell-muted: var(--text-muted);
+  --hover: var(--elevated);
+  --on-accent: var(--accent-contrast);
+  --overlay: rgb(0 0 0 / 0.4);
 }

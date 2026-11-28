@@ -1,7 +1,8 @@
-@import "./../styles/tokens.css";
-@import "tailwindcss";
-@import "tw-animate-css";
-@import "shadcn/tailwind.css";
+@import './../styles/tokens.css';
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+@import '../styles/workspace.css';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -92,9 +93,9 @@
 }
 
 @media (max-width: 40rem) {
-  [data-slot="button"],
-  [data-slot="input"],
-  [data-slot="textarea"],
+  [data-slot='button'],
+  [data-slot='input'],
+  [data-slot='textarea'],
   select {
     min-width: var(--control-target);
     min-height: var(--control-target);

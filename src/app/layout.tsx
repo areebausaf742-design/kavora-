@@ -1,36 +1,34 @@
-import type { Metadata, Viewport } from "next"
-import type { ReactNode } from "react"
-import { Inter, JetBrains_Mono } from "next/font/google"
+import type { Metadata, Viewport } from 'next';
+import type { ReactNode } from 'react';
+import '@fontsource-variable/inter';
+import '@fontsource-variable/jetbrains-mono';
 
-import { TooltipProvider } from "@/components/ui/tooltip"
-import { ThemeProvider } from "@/components/layout/theme-provider"
-import { Toaster } from "@/components/ui/sonner"
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { ThemeProvider } from '@/components/layout/theme-provider';
+import { Toaster } from '@/components/ui/sonner';
 
-import "./globals.css"
-
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" })
-const jetBrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" })
+import './globals.css';
 
 export const metadata: Metadata = {
   title: {
-    default: "Kavora",
-    template: "%s | Kavora",
+    default: 'Kavora',
+    template: '%s | Kavora',
   },
-  description: "Kavora design foundation.",
-}
+  description: 'Kavora design foundation.',
+};
 
 export const viewport: Viewport = {
-  width: "device-width",
+  width: 'device-width',
   initialScale: 1,
   themeColor: [
-    { media: "(prefers-color-scheme: dark)", color: "#0b0d10" },
-    { media: "(prefers-color-scheme: light)", color: "#fafaf8" },
+    { media: '(prefers-color-scheme: dark)', color: '#0b0d10' },
+    { media: '(prefers-color-scheme: light)', color: '#fafaf8' },
   ],
-}
+};
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetBrainsMono.variable}`} suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <body>
         <ThemeProvider>
           <TooltipProvider>
@@ -40,5 +38,5 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         </ThemeProvider>
       </body>
     </html>
-  )
+  );
 }
