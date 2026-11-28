@@ -351,22 +351,36 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const syncEnabled = options.sync ?? !isUnitTestEnvironment();
   const apiRef = useRef<ReturnType<typeof createWorkspaceApiSync> | null>(null);
   const syncedRef = useRef(false);
-  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const syncPendingRef = useRef(false);
-  const queueSync = useCallback(() => {
+  const syncRunningRef = useRef(false);
+  const syncAgainRef = useRef(false);
+  const syncKeepaliveRef = useRef(false);
+  const queueSync = useCallback((keepalive = false) => {
     if (!syncedRef.current || !apiRef.current || typeof fetch !== 'function') return;
-    if (syncPendingRef.current) return;
-    syncPendingRef.current = true;
-    syncQueueRef.current = syncQueueRef.current
-      .catch(() => {})
-      .then(async () => {
-        syncPendingRef.current = false;
+    if (syncRunningRef.current) {
+      syncAgainRef.current = true;
+      syncKeepaliveRef.current ||= keepalive;
+      return;
+    }
+    syncRunningRef.current = true;
+    // Start the first request in this event turn (not a Promise.then microtask).
+    // In-flight writes stay ordered; a pagehide during a write queues the latest
+    // snapshot to run immediately afterward rather than sending a stale one.
+    const run = async () => {
+      let useKeepalive = keepalive;
+      do {
+        syncAgainRef.current = false;
+        useKeepalive ||= syncKeepaliveRef.current;
+        syncKeepaliveRef.current = false;
         try {
-          await apiRef.current?.sync(stateRef.current);
+          await apiRef.current?.sync(stateRef.current, { keepalive: useKeepalive });
         } catch {
-          /* keep local cache for retry */
+          /* keep the local cache and tombstones for the next sync */
         }
-      });
+        useKeepalive = false;
+      } while (syncAgainRef.current);
+      syncRunningRef.current = false;
+    };
+    void run();
   }, []);
   const onArtifactRef = useRef(options.onArtifact);
   const onErrorRef = useRef(options.onError);
@@ -497,21 +511,26 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(stateRef.current));
         dirtyRef.current = false;
-        queueSync();
       } catch {
         setStorageError(true);
       }
+      // Flush even when the local cache was already saved: its remote write may
+      // still be queued or in flight. Persistence failures must not block sync.
+      queueSync(true);
     };
     const onHidden = () => {
-      if (document.visibilityState === 'hidden' && dirtyRef.current) persistNow();
+      if (document.visibilityState === 'hidden') persistNow();
     };
     window.addEventListener('pagehide', persistNow);
     document.addEventListener('visibilitychange', onHidden);
     return () => {
       window.removeEventListener('pagehide', persistNow);
       document.removeEventListener('visibilitychange', onHidden);
+      // Only database-backed sessions need an unmount flush; keep the legacy
+      // test-only/local transport's persistence lifecycle unchanged.
+      if (syncEnabled) persistNow();
     };
-  }, [ready, queueSync]);
+  }, [ready, queueSync, syncEnabled]);
 
   useEffect(() => {
     if (!ready) return;

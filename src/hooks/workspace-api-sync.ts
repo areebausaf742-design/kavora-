@@ -38,17 +38,31 @@ const metadata = (t: Thread) => JSON.stringify([t.title, t.group, t.modelId]);
 const fingerprint = (m: Message) =>
   JSON.stringify([m.role, m.content, m.thoughts ?? [], m.status ?? 'complete']);
 const artifactFingerprint = (a: Artifact) => JSON.stringify([a.title, a.language, a.code]);
-const request = async <T>(url: string, init?: RequestInit): Promise<T> => {
-  const response = await fetch(url, { credentials: 'include', ...init });
+// Browsers cap the aggregate keepalive request body to 64 KiB. Leave room for
+// other requests in flight, and fall back to an ordinary fetch for larger turns.
+const KEEPALIVE_BODY_LIMIT = 60_000;
+const safeKeepalive = (body: string | undefined): boolean =>
+  body === undefined || new TextEncoder().encode(body).byteLength <= KEEPALIVE_BODY_LIMIT;
+const request = async <T>(url: string, init?: RequestInit, keepalive = false): Promise<T> => {
+  const body = typeof init?.body === 'string' ? init.body : undefined;
+  const response = await fetch(url, {
+    credentials: 'include',
+    ...init,
+    ...(keepalive && safeKeepalive(body) ? { keepalive: true } : {}),
+  });
   if (!response.ok) throw new Error(`Workspace database unavailable: ${response.status}`);
   return response.json() as Promise<T>;
 };
-const write = <T>(url: string, method: string, body: unknown): Promise<T> =>
-  request<T>(url, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+const write = <T>(url: string, method: string, body: unknown, keepalive = false): Promise<T> =>
+  request<T>(
+    url,
+    {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    keepalive,
+  );
 const urlFor = (id: string) => `/api/threads/${encodeURIComponent(id)}`;
 const messageInput = (m: Message) => ({
   role: m.role,
@@ -104,13 +118,14 @@ export function createWorkspaceApiSync() {
     }
     save();
   };
-  const flushArtifactDeletions = async () => {
+  const flushArtifactDeletions = async (keepalive: boolean) => {
     for (const id of [...links.deletedArtifacts]) {
       const link = links.artifacts[id];
       if (!link) continue;
       const response = await fetch(`/api/artifacts/${encodeURIComponent(link.remoteId)}`, {
         method: 'DELETE',
         credentials: 'include',
+        ...(keepalive ? { keepalive: true } : {}),
       });
       // A previous successful delete may have lost its response. 404 is the
       // idempotent completion of that pending local tombstone.
@@ -259,15 +274,20 @@ export function createWorkspaceApiSync() {
     };
   }
 
-  async function sync(snapshot: WorkspaceSnapshot): Promise<void> {
+  async function sync(
+    snapshot: WorkspaceSnapshot,
+    { keepalive = true }: { keepalive?: boolean } = {},
+  ): Promise<void> {
     markRemovedArtifacts(snapshot);
-    // Flush tombstones first, before any thread mutation can detach references.
-    // If 503/429/offline, links and tombstones remain for the next sync.
-    await flushArtifactDeletions();
+    // Avoid an empty await: on pagehide the first fetch must start in the
+    // current task, before the browser can freeze the page's microtask queue.
+    if (links.deletedArtifacts.some((id) => links.artifacts[id])) {
+      await flushArtifactDeletions(keepalive);
+    }
     const present = new Set(snapshot.threads.map((t) => t.id));
     for (const [id, link] of Object.entries(links.threads)) {
       if (present.has(id)) continue;
-      await request(urlFor(link.remoteId), { method: 'DELETE' });
+      await request(urlFor(link.remoteId), { method: 'DELETE' }, keepalive);
       delete links.threads[id];
       save();
     }
@@ -290,6 +310,7 @@ export function createWorkspaceApiSync() {
             modelId: thread.modelId,
             messages: inputs.slice(0, 50),
           },
+          keepalive,
         );
         link = {
           remoteId: created.thread.id,
@@ -315,6 +336,7 @@ export function createWorkspaceApiSync() {
             modelId: thread.modelId,
             messages: inputs.slice(0, 50),
           },
+          keepalive,
         );
         const oldId = link.remoteId;
         link = {
@@ -327,7 +349,7 @@ export function createWorkspaceApiSync() {
         links.threads[thread.id] = link;
         save();
         try {
-          await request(urlFor(oldId), { method: 'DELETE' });
+          await request(urlFor(oldId), { method: 'DELETE' }, keepalive);
         } catch {
           /* replacement is durable */
         }
@@ -337,6 +359,7 @@ export function createWorkspaceApiSync() {
           urlFor(link.remoteId),
           'PATCH',
           { expectedVersion: link.version, messages: inputs.slice(offset, offset + 50) },
+          keepalive,
         );
         link.version = appended.thread.version;
         link.messages = fingerprints.slice(0, offset + 50);
@@ -344,12 +367,17 @@ export function createWorkspaceApiSync() {
         save();
       }
       if (link.metadata !== metadata(thread)) {
-        const updated = await write<{ thread: RemoteThread }>(urlFor(link.remoteId), 'PATCH', {
-          expectedVersion: link.version,
-          title: thread.title,
-          group: thread.group,
-          modelId: thread.modelId,
-        });
+        const updated = await write<{ thread: RemoteThread }>(
+          urlFor(link.remoteId),
+          'PATCH',
+          {
+            expectedVersion: link.version,
+            title: thread.title,
+            group: thread.group,
+            modelId: thread.modelId,
+          },
+          keepalive,
+        );
         link.version = updated.thread.version;
         link.metadata = metadata(thread);
         save();
@@ -369,16 +397,21 @@ export function createWorkspaceApiSync() {
         links.deletedArtifacts = links.deletedArtifacts.filter((id) => id !== a.id);
         continue;
       }
-      const result = await write<{ artifact: RemoteArtifact }>('/api/artifacts', 'POST', {
-        ...(link
-          ? { artifactId: link.remoteId, expectedRevision: link.revision }
-          : { title: a.title }),
-        title: a.title,
-        language: a.language,
-        code: a.code,
-        threadId: links.threads[threadId]?.remoteId,
-        messageId: links.threads[threadId]?.messageIds?.[index],
-      });
+      const result = await write<{ artifact: RemoteArtifact }>(
+        '/api/artifacts',
+        'POST',
+        {
+          ...(link
+            ? { artifactId: link.remoteId, expectedRevision: link.revision }
+            : { title: a.title }),
+          title: a.title,
+          language: a.language,
+          code: a.code,
+          threadId: links.threads[threadId]?.remoteId,
+          messageId: links.threads[threadId]?.messageIds?.[index],
+        },
+        keepalive,
+      );
       links.artifacts[a.id] = {
         remoteId: result.artifact.id,
         revision: result.artifact.revision,
