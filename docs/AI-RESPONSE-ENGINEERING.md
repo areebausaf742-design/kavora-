@@ -21,6 +21,8 @@ This document describes how Kavora assembles, budgets, streams, and grounds live
 4. The provider is streamed with the profile's output cap and temperature. Usage and stop reasons are read from the provider's frames.
 5. On failure, the engine explains the cause in the reasoning trace and falls back to the synthesizer, as before. The meta event reports provider usage only when the provider supplied both counts.
 
+**Web Search turns** (`webSearch: true`) follow the same pipeline. `runWebSearchTurn` searches (Brave, through `src/server/search/web-search.ts`), then answers only from the snippets. The `<search_results>` block (numbered `[1]`, `[2]`, and so on) travels in the latest user turn, under the same budget and untrusted-content rules. The search-specific rules (cite `[n]`, do not claim to have opened a page) stay in the system prompt. Failures end the turn with a typed `search` error and never produce an ungrounded answer.
+
 ## Context policy
 
 Budget: `resolveInputBudget` gives `(contextWindow − min(maxTokens, window/2)) × 0.9` input tokens. For BYOK models this is about 111.5k tokens for `kavora` (128k window, 4096 output). The keyless built-in lane is assumed to have a 16k window, because its upstream does not publish one. This is an assumption, not a verified capability. `KAVORA_INPUT_TOKEN_BUDGET` can lower the budget. Invalid values are ignored, and values are clamped to the window.
@@ -55,15 +57,15 @@ Token counts are approximate (characters ÷ 4, from `token-estimator.ts`). No pr
 
 This is the contract the orchestration consumes. It is implemented today by `fetch_live_intelligence`. Any replacement must keep these fields:
 
-| Field | Requirement |
-| --- | --- |
-| `mode` | `live-public-api` or `offline-fallback`. Only live results count as live evidence. |
-| `sources[].title` | Human-readable source title. |
-| `sources[].url` | Canonical HTTPS URL. Required for citation. |
-| `sources[].provider` | Provider identifier, for attribution. |
-| `sources[].retrievedAt` | ISO-8601 retrieval time. Required for freshness. |
-| `sources[].confidence` | Number in [0, 1]. Optional. |
-| `sources[].summary` | Text. Treated as untrusted. Shortened if longer than 1,200 characters. |
+| Field                   | Requirement                                                                        |
+| ----------------------- | ---------------------------------------------------------------------------------- |
+| `mode`                  | `live-public-api` or `offline-fallback`. Only live results count as live evidence. |
+| `sources[].title`       | Human-readable source title.                                                       |
+| `sources[].url`         | Canonical HTTPS URL. Required for citation.                                        |
+| `sources[].provider`    | Provider identifier, for attribution.                                              |
+| `sources[].retrievedAt` | ISO-8601 retrieval time. Required for freshness.                                   |
+| `sources[].confidence`  | Number in [0, 1]. Optional.                                                        |
+| `sources[].summary`     | Text. Treated as untrusted. Shortened if longer than 1,200 characters.             |
 
 Conflicting sources should be returned as separate entries, not merged. Consumers should not alter summaries. The orchestration never executes text from these fields.
 
@@ -76,30 +78,30 @@ Two kinds of evidence are kept separate.
 
 Before and after results for `tests/ai-response-eval.test.ts` (same file, same mock, run on the baseline commit and on this change):
 
-| Scenario | Before | After |
-| --- | --- | --- |
-| E1 long conversation: estimated outbound tokens (window 128k) | 224,484 (exceeds window) | 108,131 |
-| E1 turns sent / turns in input | 82 / 81 (all) | 40 / 81, with digest |
-| E1 latest user turn preserved verbatim | yes | yes |
-| E1 early constraint still visible | yes (whole history sent) | yes (digest) |
-| E1 output cap / temperature sent | no / no | yes / yes |
-| E2 user preference occurrences in outbound payload | 2 | 1 |
-| E3 injected web text in system role | yes | no (user-role, delimited) |
-| E3 closing evidence tags in payload | 2 (injection closes block) | 1 |
-| E4 provider HTTP 400 explained in trace | no | yes; no upstream detail leaked |
-| E5 usage source for a provider that reports usage | none (estimate 320) | provider (1,234) |
-| E6 output-cap stop marked | no | yes |
-| E7 429 retried once / 500 not retried | yes / 1 attempt | yes / 1 attempt (unchanged) |
-| E8 client cancel aborts upstream | yes | yes (unchanged) |
+| Scenario                                                      | Before                     | After                          |
+| ------------------------------------------------------------- | -------------------------- | ------------------------------ |
+| E1 long conversation: estimated outbound tokens (window 128k) | 224,484 (exceeds window)   | 108,131                        |
+| E1 turns sent / turns in input                                | 82 / 81 (all)              | 40 / 81, with digest           |
+| E1 latest user turn preserved verbatim                        | yes                        | yes                            |
+| E1 early constraint still visible                             | yes (whole history sent)   | yes (digest)                   |
+| E1 output cap / temperature sent                              | no / no                    | yes / yes                      |
+| E2 user preference occurrences in outbound payload            | 2                          | 1                              |
+| E3 injected web text in system role                           | yes                        | no (user-role, delimited)      |
+| E3 closing evidence tags in payload                           | 2 (injection closes block) | 1                              |
+| E4 provider HTTP 400 explained in trace                       | no                         | yes; no upstream detail leaked |
+| E5 usage source for a provider that reports usage             | none (estimate 320)        | provider (1,234)               |
+| E6 output-cap stop marked                                     | no                         | yes                            |
+| E7 429 retried once / 500 not retried                         | yes / 1 attempt            | yes / 1 attempt (unchanged)    |
+| E8 client cancel aborts upstream                              | yes                        | yes (unchanged)                |
 
-Unit tests added: budget and boundary cases, evidence formatting and bounds, untrusted-text escaping, provider usage and stop-reason parsing, typed errors, concurrent-stream isolation, cancellation, retry counts, and budget fallback. The full gate (`npm run check`) passes with 340 tests across 31 files, up from 292.
+Unit tests added: budget and boundary cases, evidence formatting and bounds, untrusted-text escaping, provider usage and stop-reason parsing, typed errors, concurrent-stream isolation, cancellation, retry counts, and budget fallback. The full gate (`npm run check`) passes on the merged tree with 414 tests across 35 files. That count includes the Web Search tests from `main`. The pre-merge baseline was 292 tests across 27 files.
 
 ## Configuration
 
-| Variable | Purpose | Default |
-| --- | --- | --- |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | Server-side provider keys (BYOK headers still take precedence). | unset |
-| `KAVORA_INPUT_TOKEN_BUDGET` | Optional cap on input tokens per turn. Minimum 1000; ignored if not below the computed budget. | computed from the profile |
+| Variable                                                                                      | Purpose                                                                                        | Default                   |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------- |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | Server-side provider keys (BYOK headers still take precedence).                                | unset                     |
+| `KAVORA_INPUT_TOKEN_BUDGET`                                                                   | Optional cap on input tokens per turn. Minimum 1000; ignored if not below the computed budget. | computed from the profile |
 
 ## Known limits and follow-ups
 

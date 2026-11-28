@@ -1,3 +1,5 @@
+import type { WebSearchErrorCode, WebSource } from '@/types/web-search';
+
 export const MODEL_IDS = ['kavora', 'kavora-pro', 'kavora-light'] as const;
 
 export type ModelId = (typeof MODEL_IDS)[number];
@@ -13,6 +15,8 @@ export interface ChatRequest {
   messages: ChatMessage[];
   modelId: ModelId;
   extendedThinking: boolean;
+  /** When true, the latest user turn is answered from live web-search evidence. */
+  webSearch?: boolean;
 }
 
 export interface ModelProfile {
@@ -32,6 +36,12 @@ export interface ValidationIssue {
 
 export type ChatStreamEvent =
   | { type: 'reasoning'; step: string }
+  | {
+      type: 'search';
+      status: 'searching' | 'synthesizing' | 'complete' | 'error';
+      sources?: WebSource[];
+      error?: { code: WebSearchErrorCode; message: string };
+    }
   | { type: 'delta'; content: string }
   | {
       type: 'artifact';

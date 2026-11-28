@@ -1,6 +1,7 @@
 import { createChatStream, isDefaultLiveEnabled } from '@/lib/ai/engine';
 import { resolveBuiltInLiveModel } from '@/lib/ai/provider-client';
 import { checkRateLimit } from '@/lib/ai/rate-limit';
+import { webSearchRateLimiter } from '@/server/search/web-search';
 import { validateChatRequest } from '@/lib/ai/validation';
 import type { ValidationIssue } from '@/lib/ai/types';
 
@@ -70,6 +71,25 @@ export async function POST(request: Request): Promise<Response> {
       },
       { status: 429, headers },
     );
+  }
+
+  if (validation.data.webSearch) {
+    // Web searches cost provider quota, so they get their own budget on top of the chat limit.
+    const searchLimit = webSearchRateLimiter.check(getClientKey(request));
+    if (!searchLimit.allowed) {
+      headers.set('Retry-After', String(Math.max(1, Math.ceil(searchLimit.retryAfterMs / 1000))));
+      headers.set('Content-Type', 'application/json; charset=utf-8');
+      return Response.json(
+        {
+          error: {
+            code: 'RATE_LIMITED',
+            message: 'Too many web searches. Please wait before searching again.',
+            resetAt: searchLimit.resetAt,
+          },
+        },
+        { status: 429, headers },
+      );
+    }
   }
 
   headers.set('Content-Type', 'text/event-stream; charset=utf-8');
