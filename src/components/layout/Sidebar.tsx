@@ -1,30 +1,9 @@
 'use client';
-import Link from 'next/link';
 import { MoreHorizontal, PanelLeftClose, Plus, Search, SunMoon } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, ScrollArea, Tooltip } from '@/components/ui';
-import {
-  readProviderState,
-  setCleanMode,
-  WORKSPACE_SYNC_EVENT,
-} from '@/features/providers/provider-store';
-import { initialThreads } from '@/lib/mock-threads';
 import type { ExportFormat } from '@/lib/session-io';
 import { isBrowserRuntime, isDemoThread } from '@/lib/workspace-storage';
 import type { Thread } from '@/types/workspace';
-
-export const KAVORA_STUDIOS = [
-  { id: 'workspace', label: 'Workspace', href: '/' },
-  { id: 'providers', label: 'Live AI Providers', href: '/providers' },
-  { id: 'research', label: 'Deep Research', href: '/research' },
-  { id: 'evals', label: 'Enterprise Evals', href: '/evals' },
-  { id: 'compare', label: 'Multi-Model Arena', href: '/compare' },
-  { id: 'prompts', label: 'Prompt Optimizer', href: '/prompts' },
-  { id: 'memory', label: 'Memory Vault', href: '/memory' },
-  { id: 'workflows', label: 'Agent Workflows', href: '/workflows' },
-  { id: 'analytics', label: 'Telemetry Observatory', href: '/analytics' },
-  { id: 'artifacts', label: 'Code & Diff Artifacts', href: '/artifacts' },
-  { id: 'design', label: 'Design System', href: '/design' },
-] as const;
 
 export function ThemeToggle({ setTheme }: { setTheme: (theme: string) => void }) {
   return (
@@ -54,8 +33,6 @@ export function Sidebar({
   pin,
   rename,
   remove,
-  reset,
-  clearDemoThreads,
   setTheme,
   exportThread,
   openSettings,
@@ -70,8 +47,8 @@ export function Sidebar({
   pin: (id: string) => void;
   rename: (thread: Thread) => void;
   remove: (id: string) => void;
-  reset: () => void;
-  clearDemoThreads?: () => void;
+  /** No longer rendered; kept optional so existing callers stay valid. */
+  reset?: () => void;
   setTheme: (theme: string) => void;
   exportThread: (thread: Thread, format: ExportFormat) => void;
   openSettings: () => void;
@@ -86,26 +63,6 @@ export function Sidebar({
     isRealBrowser && userThreads.length <= 1
       ? userThreads.filter((thread) => thread.title.trim().toLowerCase() !== 'new thread')
       : userThreads;
-
-  const handleClearDemoThreads = () => {
-    if (clearDemoThreads) {
-      clearDemoThreads();
-      return;
-    }
-    try {
-      setCleanMode(localStorage, readProviderState(localStorage), true);
-    } catch {
-      // Storage may be unavailable; continue removing demo threads in memory.
-    }
-    const syncEvent = new CustomEvent(WORKSPACE_SYNC_EVENT, { cancelable: true });
-    const handledByWorkspace = !window.dispatchEvent(syncEvent);
-    if (!handledByWorkspace) {
-      const demoIds = new Set(initialThreads.map((thread) => thread.id));
-      for (const thread of threads) {
-        if (demoIds.has(thread.id)) remove(thread.id);
-      }
-    }
-  };
 
   return (
     <nav className="sidebar" aria-label="Threads">
@@ -130,25 +87,6 @@ export function Sidebar({
         <Search />
         Search threads...
       </Button>
-      <details className="px-3 py-2 text-xs text-text-muted">
-        <summary className="cursor-pointer rounded-md px-2 py-1.5 hover:bg-elevated hover:text-text">
-          Explore studios
-        </summary>
-        <section aria-label="Studios" className="mt-1">
-          <ul className="flex flex-col gap-0.5">
-            {KAVORA_STUDIOS.map((studio) => (
-              <li key={studio.href}>
-                <Link
-                  href={studio.href}
-                  className="block truncate rounded-md px-2 py-1.5 no-underline transition-colors hover:bg-elevated hover:text-text"
-                >
-                  {studio.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      </details>
       <ScrollArea>
         {visibleThreads.length === 0 && <p className="empty">No conversations yet</p>}
         {(['Pinned', 'Today', 'Previous 7 Days'] as const).map((group) => {
@@ -196,23 +134,10 @@ export function Sidebar({
           <Button className="quiet whitespace-nowrap" onClick={openSettings}>
             Settings
           </Button>
+          <Button className="quiet whitespace-nowrap" onClick={openShortcuts}>
+            Shortcuts
+          </Button>
         </div>
-        <details className="mt-2 text-xs text-text-muted">
-          <summary className="cursor-pointer rounded-md px-2 py-1.5 hover:bg-elevated hover:text-text">
-            More options
-          </summary>
-          <div className="mt-1 flex flex-col items-start gap-1">
-            <Button className="quiet whitespace-nowrap" onClick={openShortcuts}>
-              Shortcuts
-            </Button>
-            <Button className="quiet whitespace-nowrap" onClick={handleClearDemoThreads}>
-              Clear demo threads
-            </Button>
-            <Button className="quiet whitespace-nowrap" onClick={reset}>
-              Reset demo threads
-            </Button>
-          </div>
-        </details>
       </div>
     </nav>
   );

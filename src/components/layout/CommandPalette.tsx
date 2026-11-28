@@ -1,18 +1,15 @@
 'use client';
 import { useState } from 'react';
-import Link from 'next/link';
 import { Search } from 'lucide-react';
 import { Button, Dialog, Input } from '@/components/ui';
 import type { Thread } from '@/types/workspace';
-import { KAVORA_STUDIOS } from './Sidebar';
 
-type PaletteSection = 'Actions' | 'Studios' | 'Appearance' | 'Threads';
+type PaletteSection = 'Actions' | 'Appearance' | 'Threads';
 
 type PaletteAction = {
   id: string;
   title: string;
   section: PaletteSection;
-  href?: string;
   keywords?: string;
   run: () => void;
 };
@@ -30,7 +27,6 @@ export function CommandPalette({
   onImportSession,
   openSettings,
   openShortcuts,
-  onNavigate,
 }: {
   open: boolean;
   close: () => void;
@@ -44,7 +40,6 @@ export function CommandPalette({
   onImportSession: () => void;
   openSettings: () => void;
   openShortcuts: () => void;
-  onNavigate?: (href: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
@@ -67,23 +62,6 @@ export function CommandPalette({
     { id: 'import', title: 'Import JSON Session', section: 'Actions', run: onImportSession },
     { id: 'settings', title: 'Settings', section: 'Actions', run: openSettings },
     { id: 'shortcuts', title: 'Keyboard shortcuts', section: 'Actions', run: openShortcuts },
-    ...KAVORA_STUDIOS.map((studio) => ({
-      id: `studio-${studio.id}`,
-      title: `Open ${studio.label}`,
-      section: 'Studios' as const,
-      href: studio.href,
-      keywords: `${studio.label} ${studio.href} studio`,
-      run: () => {
-        if (onNavigate) {
-          onNavigate(studio.href);
-          return;
-        }
-        const anchor = document.getElementById(`command-studio-${studio.id}`);
-        if (anchor instanceof HTMLAnchorElement) {
-          anchor.click();
-        }
-      },
-    })),
     ...['Dark', 'Light', 'System'].map((theme) => ({
       id: theme,
       title: `Switch to ${theme} theme`,
@@ -116,10 +94,6 @@ export function CommandPalette({
   });
 
   const run = (action: PaletteAction) => {
-    if (action.href && !onNavigate) {
-      action.run();
-      return;
-    }
     action.run();
     close();
   };
@@ -136,7 +110,7 @@ export function CommandPalette({
         <Input
           autoFocus
           aria-label="Search threads and actions"
-          placeholder="Search threads, studios, and actions..."
+          placeholder="Search threads and actions..."
           value={query}
           role="combobox"
           aria-expanded={true}
@@ -182,35 +156,18 @@ export function CommandPalette({
             >
               {group.section}
             </p>
-            {group.items.map(({ action: a, flatIndex }) =>
-              a.href ? (
-                <Link
-                  role="option"
-                  aria-selected={index === flatIndex}
-                  id={`command-${a.id}`}
-                  key={a.id}
-                  href={a.href}
-                  className="flex w-full items-center rounded-[var(--radius-sm)] px-2.5 py-2 text-left text-sm text-foreground no-underline transition-colors hover:bg-foreground/5 aria-selected:bg-foreground/10"
-                  onClick={() => {
-                    onNavigate?.(a.href!);
-                    close();
-                  }}
-                >
-                  <span className="truncate">{a.title}</span>
-                </Link>
-              ) : (
-                <Button
-                  role="option"
-                  aria-selected={index === flatIndex}
-                  id={`command-${a.id}`}
-                  key={a.id}
-                  className="flex! w-full! items-center! justify-start! rounded-[var(--radius-sm)]! border-0! bg-transparent! px-2.5! py-2! text-left! text-sm! font-normal! text-foreground! transition-colors! hover:bg-foreground/5! aria-selected:bg-foreground/10!"
-                  onClick={() => run(a)}
-                >
-                  <span className="truncate">{a.title}</span>
-                </Button>
-              ),
-            )}
+            {group.items.map(({ action: a, flatIndex }) => (
+              <Button
+                role="option"
+                aria-selected={index === flatIndex}
+                id={`command-${a.id}`}
+                key={a.id}
+                className="flex! w-full! items-center! justify-start! rounded-[var(--radius-sm)]! border-0! bg-transparent! px-2.5! py-2! text-left! text-sm! font-normal! text-foreground! transition-colors! hover:bg-foreground/5! aria-selected:bg-foreground/10!"
+                onClick={() => run(a)}
+              >
+                <span className="truncate">{a.title}</span>
+              </Button>
+            ))}
           </div>
         ))}
         {!actions.length && (
