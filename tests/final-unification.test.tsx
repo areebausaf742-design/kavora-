@@ -9,18 +9,15 @@ import {
 } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandPalette } from '@/components/layout/CommandPalette';
-import { KAVORA_STUDIOS, Sidebar } from '@/components/layout/Sidebar';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { MEMORY_STORAGE_KEY, saveMemories, type MemoryItem } from '@/features/memory/memory-store';
 import {
   defaultState,
   PROVIDER_STORAGE_KEY,
-  readProviderState,
   saveProviderState,
 } from '@/features/providers/provider-store';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { initialThreads } from '@/lib/mock-threads';
-import { STORAGE_KEY } from '@/lib/workspace-storage';
 
 beforeAll(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({
@@ -49,79 +46,46 @@ function sseResponse(events: readonly unknown[]): Response {
   return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
 }
 
-const EXPECTED_STUDIOS: ReadonlyArray<[string, string]> = [
-  ['Workspace', '/'],
-  ['Live AI Providers', '/providers'],
-  ['Deep Research', '/research'],
-  ['Enterprise Evals', '/evals'],
-  ['Multi-Model Arena', '/compare'],
-  ['Prompt Optimizer', '/prompts'],
-  ['Memory Vault', '/memory'],
-  ['Agent Workflows', '/workflows'],
-  ['Telemetry Observatory', '/analytics'],
-  ['Code & Diff Artifacts', '/artifacts'],
-  ['Design System', '/design'],
+const STUDIO_LABELS = [
+  'Workspace',
+  'Live AI Providers',
+  'Deep Research',
+  'Enterprise Evals',
+  'Multi-Model Arena',
+  'Prompt Optimizer',
+  'Memory Vault',
+  'Agent Workflows',
+  'Telemetry Observatory',
+  'Code & Diff Artifacts',
+  'Design System',
 ];
 
-describe('Kavora Studio Launchpad in Sidebar and CommandPalette', () => {
-  it('renders all 11 Kavora Studio links in the Sidebar and clears demo threads in 1 click', async () => {
+describe('clean sidebar and command palette without studio navigation', () => {
+  it('renders only the core sidebar chrome and no studio navigation', () => {
     render(<WorkspaceShell />);
 
-    const studiosSection = screen.getByRole('region', { name: 'Studios' });
-    expect(KAVORA_STUDIOS).toHaveLength(11);
+    const nav = screen.getByRole('navigation', { name: 'Threads' });
+    expect(within(nav).getByRole('button', { name: /New thread/ })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Search threads' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Settings' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Shortcuts' })).toBeInTheDocument();
 
-    for (const [label, href] of EXPECTED_STUDIOS) {
-      const link = within(studiosSection).getByRole('link', { name: label });
-      expect(link).toHaveAttribute('href', href);
+    // The Explore studios disclosure and its 11 route links are gone.
+    expect(screen.queryByText('Explore studios')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Studios' })).not.toBeInTheDocument();
+    expect(within(nav).queryAllByRole('link')).toHaveLength(0);
+    for (const label of STUDIO_LABELS) {
+      expect(within(nav).queryByRole('link', { name: label })).not.toBeInTheDocument();
     }
 
-    // Seeded demo thread is visible initially, then wiped cleanly on 1 click.
-    expect(screen.getByRole('button', { name: 'Product launch roadmap' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Clear demo threads/ }));
-
-    await waitFor(() => {
-      expect(
-        screen.queryByRole('button', { name: 'Product launch roadmap' }),
-      ).not.toBeInTheDocument();
-    });
-    expect(screen.getByText('No conversations yet')).toBeInTheDocument();
-    expect(readProviderState(localStorage).cleanMode).toBe(true);
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toMatchObject({
-      threads: [],
-      activeId: null,
-    });
+    // Demo reset controls are gone from the footer as well.
+    expect(screen.queryByText('More options')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Clear demo threads/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Reset demo threads/ })).not.toBeInTheDocument();
   });
 
-  it('calls custom clearDemoThreads callback when provided to Sidebar directly', () => {
-    const clearSpy = vi.fn();
-    render(
-      <Sidebar
-        threads={initialThreads}
-        activeId="1"
-        toggle={vi.fn()}
-        newThread={vi.fn()}
-        search={vi.fn()}
-        select={vi.fn()}
-        pin={vi.fn()}
-        rename={vi.fn()}
-        remove={vi.fn()}
-        reset={vi.fn()}
-        clearDemoThreads={clearSpy}
-        setTheme={vi.fn()}
-        exportThread={vi.fn()}
-        openSettings={vi.fn()}
-        openShortcuts={vi.fn()}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: /Clear demo threads/ }));
-    expect(clearSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it('exposes matching Studio jump commands in CommandPalette Cmd+K and filters by name or route', () => {
+  it('shows only clean chat actions in the Cmd+K command palette', () => {
     const close = vi.fn();
-    const onNavigate = vi.fn();
-
     render(
       <CommandPalette
         open
@@ -136,25 +100,65 @@ describe('Kavora Studio Launchpad in Sidebar and CommandPalette', () => {
         onImportSession={vi.fn()}
         openSettings={vi.fn()}
         openShortcuts={vi.fn()}
-        onNavigate={onNavigate}
       />,
     );
 
     const results = screen.getByRole('listbox', { name: 'Search results' });
-    for (const [label, href] of EXPECTED_STUDIOS) {
-      const option = within(results).getByRole('option', {
-        name: new RegExp(`Open ${label}`, 'i'),
-      });
-      expect(option).toHaveAttribute('href', href);
+    expect(within(results).getByRole('option', { name: 'New thread' })).toBeInTheDocument();
+    expect(within(results).getByRole('option', { name: 'Toggle sidebar' })).toBeInTheDocument();
+    expect(
+      within(results).getByRole('option', { name: 'Export active thread as Markdown (.md)' }),
+    ).toBeInTheDocument();
+    expect(
+      within(results).getByRole('option', { name: 'Export active thread as JSON (.json)' }),
+    ).toBeInTheDocument();
+    expect(within(results).getByRole('option', { name: 'Settings' })).toBeInTheDocument();
+    expect(within(results).getByRole('option', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+    expect(
+      within(results).getByRole('option', { name: 'Switch to Dark theme' }),
+    ).toBeInTheDocument();
+
+    // No studio jumps and no demo-thread reset anywhere in the palette.
+    expect(screen.queryByRole('group', { name: 'Studios' })).not.toBeInTheDocument();
+    for (const label of STUDIO_LABELS) {
+      expect(
+        within(results).queryByRole('option', { name: new RegExp(`Open ${label}`, 'i') }),
+      ).not.toBeInTheDocument();
     }
+    expect(
+      within(results).queryByRole('option', { name: /Clear demo threads/i }),
+    ).not.toBeInTheDocument();
 
+    // Threads remain searchable and selectable.
     const search = screen.getByRole('combobox', { name: 'Search threads and actions' });
-    fireEvent.change(search, { target: { value: '/evals' } });
-    const evalOption = within(results).getByRole('option', { name: /Open Enterprise Evals/i });
-    expect(evalOption).toHaveAttribute('href', '/evals');
+    fireEvent.change(search, { target: { value: 'mountains' } });
+    const matches = within(results).getAllByRole('option');
+    expect(matches).toHaveLength(1);
+    expect(matches[0]).toHaveTextContent('Weekend in the mountains');
+  });
 
-    fireEvent.keyDown(search, { key: 'Enter' });
-    expect(onNavigate).toHaveBeenCalledWith('/evals');
+  it('runs a palette chat action and closes the dialog', () => {
+    const close = vi.fn();
+    const newThread = vi.fn();
+    render(
+      <CommandPalette
+        open
+        close={close}
+        threads={initialThreads}
+        select={vi.fn()}
+        newThread={newThread}
+        toggle={vi.fn()}
+        setTheme={vi.fn()}
+        onExportMarkdown={vi.fn()}
+        onExportJson={vi.fn()}
+        onImportSession={vi.fn()}
+        openSettings={vi.fn()}
+        openShortcuts={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('option', { name: 'New thread' }));
+    expect(newThread).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
   });
 });
