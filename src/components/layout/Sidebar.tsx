@@ -46,7 +46,7 @@ export function Sidebar({
   return (
     <nav className="sidebar" aria-label="Threads">
       <div className="sidebar-header">
-        <span className="wordmark">
+        <span className="wordmark" aria-label="Kavora workspace">
           <span className="monogram" aria-hidden="true">
             K
           </span>
@@ -58,7 +58,7 @@ export function Sidebar({
           </Button>
         </Tooltip>
       </div>
-      <Button className="action primary" onClick={newThread}>
+      <Button className="action sidebar-new-thread" onClick={newThread}>
         <Plus />
         New thread<kbd>⌘N</kbd>
       </Button>

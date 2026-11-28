@@ -1,15 +1,15 @@
 @layer base {
   :root {
     color-scheme: dark;
-    --bg: #0b0d10;
-    --surface: #12151a;
-    --elevated: #181c22;
-    --border: #232830;
-    --text: #eceef1;
-    --text-muted: #9aa3af;
-    --accent: #10b981;
-    --accent-hover: #34d399;
-    --accent-contrast: #04130d;
+    --bg: #0a0a0a;
+    --surface: #111110;
+    --elevated: #1a1a19;
+    --border: #222220;
+    --text: #f4f3ef;
+    --text-muted: #8e8d87;
+    --accent: #f4f3ef;
+    --accent-hover: #dcdad3;
+    --accent-contrast: #0a0a0a;
     --danger: #f87171;
     --success: #34d399;
     --warning: #fbbf24;
@@ -85,15 +85,15 @@
 
   .light {
     color-scheme: light;
-    --bg: #fafaf8;
-    --surface: #ffffff;
+    --bg: #faf9f5;
+    --surface: #f2f0e8;
     --elevated: #ffffff;
-    --border: #e6e6e1;
-    --text: #14161a;
-    --text-muted: #5b6470;
-    --accent: #047857;
-    --accent-hover: #065f46;
-    --accent-contrast: #ffffff;
+    --border: #e5e2d9;
+    --text: #141413;
+    --text-muted: #615f59;
+    --accent: #141413;
+    --accent-hover: #2c2b29;
+    --accent-contrast: #faf9f5;
     --danger: #b42318;
     --success: #047857;
     --warning: #b45309;
@@ -184,4 +184,15 @@
   --hover: var(--elevated);
   --on-accent: var(--accent-contrast);
   --overlay: rgb(0 0 0 / 0.4);
+}
+
+:root {
+  --composer-shadow: 0 8px 40px rgb(0 0 0 / 0.08), 0 2px 8px rgb(0 0 0 / 0.04);
+  --composer-max-height: 200px;
+  --workbench-width: 420px;
+  --chat-leading: 1.85;
+  --greeting-size: clamp(28px, 4vw, 40px);
+  --chat-title-size: 20px;
+  --pill-radius: 999px;
+  --chat-motion: 220ms;
 }
