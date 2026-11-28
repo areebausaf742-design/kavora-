@@ -495,19 +495,153 @@ export async function verifyConnection(
   };
 }
 
+/** Token usage reported by the upstream provider itself (never estimated here). */
+export interface ProviderUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+}
+
+export interface ProviderStreamOptions {
+  /** Output cap sent upstream (`max_tokens` / `max_output_tokens` / `maxOutputTokens`). */
+  maxOutputTokens?: number;
+  temperature?: number;
+  /** Receives usage figures exactly as the provider reports them, possibly in parts. */
+  onUsage?: (usage: ProviderUsage) => void;
+  /** Receives `length` when the provider stopped because of the output cap. */
+  onFinish?: (reason: 'length' | 'stop' | 'other') => void;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Raised when the upstream answers with a non-2xx status before streaming starts.
+ * Carries only the numeric status: the upstream body may echo request content.
+ */
+export class ProviderHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Provider stream unavailable (HTTP ${status}).`);
+    this.name = 'ProviderHttpError';
+    this.status = status;
+  }
+}
+
+/** Loose shape of upstream stream frames; every field is optional and validated before use. */
+interface UpstreamFrame {
+  type?: string;
+  message?: { usage?: { input_tokens?: unknown } };
+  usage?: {
+    prompt_tokens?: unknown;
+    completion_tokens?: unknown;
+    total_tokens?: unknown;
+    output_tokens?: unknown;
+  };
+  usageMetadata?: {
+    promptTokenCount?: unknown;
+    candidatesTokenCount?: unknown;
+    totalTokenCount?: unknown;
+  };
+  delta?: { stop_reason?: unknown };
+  choices?: Array<{ finish_reason?: unknown }>;
+  candidates?: Array<{ finishReason?: unknown }>;
+}
+
+const finiteCount = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+/** Read usage from one parsed frame, using each provider's documented field names. */
+export function extractProviderUsage(
+  provider: Provider,
+  event: unknown,
+): ProviderUsage | undefined {
+  if (typeof event !== 'object' || event === null) return undefined;
+  const frame = event as UpstreamFrame;
+  if (provider === 'anthropic') {
+    if (frame.type === 'message_start') {
+      const promptTokens = finiteCount(frame.message?.usage?.input_tokens);
+      return promptTokens === undefined ? undefined : { promptTokens };
+    }
+    if (frame.type === 'message_delta') {
+      const completionTokens = finiteCount(frame.usage?.output_tokens);
+      return completionTokens === undefined ? undefined : { completionTokens };
+    }
+    return undefined;
+  }
+  if (provider === 'gemini') {
+    const meta = frame.usageMetadata;
+    if (!meta) return undefined;
+    const usage: ProviderUsage = {
+      promptTokens: finiteCount(meta.promptTokenCount),
+      completionTokens: finiteCount(meta.candidatesTokenCount),
+      totalTokens: finiteCount(meta.totalTokenCount),
+    };
+    return usage.promptTokens === undefined &&
+      usage.completionTokens === undefined &&
+      usage.totalTokens === undefined
+      ? undefined
+      : usage;
+  }
+  const usage = frame.usage;
+  if (!usage || typeof usage !== 'object') return undefined;
+  const result: ProviderUsage = {
+    promptTokens: finiteCount(usage.prompt_tokens),
+    completionTokens: finiteCount(usage.completion_tokens),
+    totalTokens: finiteCount(usage.total_tokens),
+  };
+  return result.promptTokens === undefined &&
+    result.completionTokens === undefined &&
+    result.totalTokens === undefined
+    ? undefined
+    : result;
+}
+
+/** Normalize each provider's stop reason to `length`, `stop`, or `other`. */
+export function extractFinishReason(
+  provider: Provider,
+  event: unknown,
+): 'length' | 'stop' | 'other' | undefined {
+  if (typeof event !== 'object' || event === null) return undefined;
+  const frame = event as UpstreamFrame;
+  let raw: unknown;
+  if (provider === 'anthropic') {
+    if (frame.type === 'message_delta') raw = frame.delta?.stop_reason;
+  } else if (provider === 'gemini') {
+    raw = frame.candidates?.[0]?.finishReason;
+  } else {
+    raw = frame.choices?.[0]?.finish_reason;
+  }
+  if (typeof raw !== 'string' || raw.length === 0) return undefined;
+  const lower = raw.toLowerCase();
+  if (lower === 'length' || lower === 'max_tokens') return 'length';
+  if (lower === 'stop' || lower === 'end_turn' || lower === 'stop_sequence') return 'stop';
+  return 'other';
+}
+
 export async function* streamProvider(
   connection: Connection,
   messages: Message[],
   signal?: AbortSignal,
+  options: ProviderStreamOptions = {},
 ): AsyncGenerator<string> {
   const { provider, model } = connection;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const system = messages
     .filter((m) => m.role === 'system')
     .map((m) => m.content)
     .join('\n');
   const turns = messages.filter((m) => m.role !== 'system');
+  const maxOutputTokens = options.maxOutputTokens;
+  const temperature = options.temperature;
+  const sampling = temperature === undefined ? {} : { temperature };
   let path = '/chat/completions';
-  let body: object = { model, messages, stream: true };
+  let body: object = {
+    model,
+    messages,
+    stream: true,
+    ...(maxOutputTokens === undefined ? {} : { max_tokens: maxOutputTokens }),
+    ...sampling,
+  };
   if (provider === 'anthropic') {
     path = '/messages';
     body = {
@@ -515,7 +649,9 @@ export async function* streamProvider(
       messages: turns,
       ...(system ? { system } : {}),
       stream: true,
-      max_tokens: 4096,
+      // Anthropic requires an explicit output cap; 4096 is the historical default.
+      max_tokens: maxOutputTokens ?? 4096,
+      ...sampling,
     };
   } else if (provider === 'gemini') {
     path = `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
@@ -525,13 +661,21 @@ export async function* streamProvider(
         parts: [{ text: m.content }],
       })),
       ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+      ...(maxOutputTokens === undefined && temperature === undefined
+        ? {}
+        : {
+            generationConfig: {
+              ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+              ...(temperature === undefined ? {} : { temperature }),
+            },
+          }),
     };
   }
   // Per-chunk idle watchdog (15s without a chunk aborts; 90s ceiling overall),
   // replacing the previous flat whole-stream timeout that cut long answers off.
   const watchdog = createStreamWatchdog(signal, STREAM_IDLE_TIMEOUT_MS, STREAM_TOTAL_CEILING_MS);
   try {
-    const response = await fetchUpstreamWithRetry(fetch, `${providers[provider].base}${path}`, {
+    const response = await fetchUpstreamWithRetry(fetchImpl, `${providers[provider].base}${path}`, {
       method: 'POST',
       headers: { ...auth(connection), 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -542,7 +686,7 @@ export async function* streamProvider(
     });
     if (!response.ok || !response.body) {
       await response.body?.cancel();
-      throw new Error(`Provider stream unavailable (HTTP ${response.status}).`);
+      throw new ProviderHttpError(response.status);
     }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = '';
@@ -565,6 +709,10 @@ export async function* streamProvider(
           const event = JSON.parse(payload);
           if (event.error || event.type === 'error')
             throw new Error('Provider interrupted the stream.');
+          const usage = extractProviderUsage(provider, event);
+          if (usage) options.onUsage?.(usage);
+          const finish = extractFinishReason(provider, event);
+          if (finish) options.onFinish?.(finish);
           const text =
             provider === 'gemini'
               ? event.candidates?.[0]?.content?.parts
