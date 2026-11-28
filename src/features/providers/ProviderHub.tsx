@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Activity, ArrowUpRight, KeyRound, Layers3, Plug, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button, Input } from '@/components/ui';
 import {
@@ -33,8 +33,9 @@ const navigation = [
   ['Analytics', '/analytics'],
   ['Artifacts', '/artifacts'],
 ];
+
 const control =
-  'rounded-lg border border-border bg-elevated px-3 py-2 text-sm text-text hover:bg-surface disabled:opacity-50';
+  'rounded-[var(--radius-sm)]! border! border-border/60! bg-elevated! px-3! py-1.5! text-xs! font-medium! text-foreground! transition-colors! hover:bg-background! disabled:opacity-50!';
 
 function ProviderCard({
   provider,
@@ -52,11 +53,6 @@ function ProviderCard({
   const apiKey = state.keys[provider] ?? '';
   const model = modelFor(state, provider, tier);
   const active = state.activeProvider === provider;
-  const status = result?.valid
-    ? result.mode === 'server-env'
-      ? 'Server Env'
-      : 'Connected · Live'
-    : 'Not Configured';
 
   async function verify() {
     setPending(true);
@@ -94,25 +90,20 @@ function ProviderCard({
   return (
     <article
       aria-label={name}
-      className="flex flex-col gap-5 rounded-2xl border border-border bg-surface p-6"
+      className="flex flex-col gap-4 rounded-[var(--radius-md)] border border-border/60 bg-surface p-5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="rounded-xl border border-border bg-elevated p-2">
-            <Plug size={18} aria-hidden />
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-base font-semibold text-foreground">{name}</h2>
+        {result?.valid && (
+          <span className="text-xs font-medium text-success">
+            {result.mode === 'server-env' ? 'Server Env' : 'Connected · Live'}
           </span>
-          <h2 className="text-lg font-semibold">{name}</h2>
-        </div>
-        <span className="rounded-full border border-border bg-elevated px-3 py-1 text-xs text-text-muted">
-          {status}
-        </span>
+        )}
       </div>
-      <label className="grid gap-2 text-sm">
-        <span className="flex items-center gap-2">
-          <KeyRound size={14} aria-hidden /> {name} API key
-        </span>
+      <label className="grid gap-1.5 text-sm">
+        <span className="text-xs font-medium text-muted-foreground">{name} API key</span>
         <Input
-          className={`${control} w-full`}
+          className="w-full! rounded-[var(--radius-sm)]! border! border-border/60! bg-background! px-3! py-2! text-sm! text-foreground! placeholder:text-muted-foreground! disabled:opacity-50!"
           value={apiKey}
           type="password"
           autoComplete="off"
@@ -127,15 +118,17 @@ function ProviderCard({
         />
       </label>
       <div className="grid gap-2">
-        <div className="flex items-center gap-2 text-sm">
-          <Layers3 size={14} aria-hidden /> Model mapping
-        </div>
-        <div role="group" aria-label={`${name} tiers`} className="flex flex-wrap gap-2">
+        <span className="text-xs font-medium text-muted-foreground">Model mapping</span>
+        <div role="group" aria-label={`${name} tiers`} className="flex flex-wrap gap-1.5">
           {tierIds.map((id) => (
             <Button
               key={id}
               disabled={pending}
-              className={`${control} aria-pressed:font-semibold`}
+              className={`rounded-[var(--radius-sm)]! border! px-2.5! py-1! text-xs! transition-colors! ${
+                tier === id
+                  ? 'border-border/60! bg-elevated! font-medium! text-foreground!'
+                  : 'border-transparent! bg-transparent! text-muted-foreground! hover:bg-elevated/60! hover:text-foreground!'
+              }`}
               aria-pressed={tier === id}
               onClick={() => {
                 setTier(id);
@@ -149,13 +142,17 @@ function ProviderCard({
         <div
           role="group"
           aria-label={`${name} models for ${tiers[tier]}`}
-          className="flex flex-wrap gap-2"
+          className="flex flex-wrap gap-1.5"
         >
           {models.map((id) => (
             <Button
               key={id}
               disabled={pending}
-              className={`rounded-full border border-border px-3 py-1 text-xs ${model === id ? 'bg-elevated font-semibold text-text' : 'text-text-muted hover:bg-elevated'}`}
+              className={`rounded-[var(--radius-sm)]! border! px-2.5! py-1! font-mono! text-xs! transition-colors! ${
+                model === id
+                  ? 'border-border/60! bg-elevated! font-medium! text-foreground!'
+                  : 'border-border/40! bg-transparent! text-muted-foreground! hover:bg-elevated/60! hover:text-foreground!'
+              }`}
               aria-pressed={model === id}
               onClick={() => {
                 setResult(undefined);
@@ -173,12 +170,16 @@ function ProviderCard({
           ))}
         </div>
       </div>
-      <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border pt-4">
+      <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border/60 pt-4">
         <Button className={control} disabled={pending} onClick={verify}>
           {pending ? 'Verifying…' : 'Verify Connection'}
         </Button>
         <Button
-          className={control}
+          className={
+            active
+              ? 'rounded-[var(--radius-sm)]! border! border-transparent! bg-primary! px-3! py-1.5! text-xs! font-medium! text-primary-foreground! transition-colors! hover:bg-primary-hover!'
+              : control
+          }
           aria-pressed={active}
           onClick={() => save({ ...state, activeProvider: active ? null : provider })}
         >
@@ -186,7 +187,7 @@ function ProviderCard({
         </Button>
       </div>
       {result && (
-        <p role="status" className="text-sm text-text-muted">
+        <p role="status" className="text-xs text-muted-foreground">
           {result.message}
           {result.valid && result.mode === 'live-cloud' ? ` · ${result.latencyMs} ms` : ''}
         </p>
@@ -227,62 +228,55 @@ export function ProviderHub() {
   }
 
   return (
-    <div className="min-h-screen bg-bg text-text">
-      <header className="border-b border-border bg-surface">
+    <div className="min-h-screen bg-background text-foreground">
+      <header className="border-b border-border/60 bg-background">
         <nav
           aria-label="Kavora navigation"
-          className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-5 gap-y-3 px-6 py-4 text-sm"
+          className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-5 gap-y-2 px-6 py-3.5 text-sm"
         >
-          <Link
-            href="/providers"
-            aria-current="page"
-            className="flex items-center gap-2 font-semibold"
-          >
-            <Activity size={18} aria-hidden /> Provider Hub
+          <Link href="/providers" aria-current="page" className="font-semibold text-foreground">
+            Provider Hub
           </Link>
           {navigation.map(([label, href]) => (
-            <Link key={href} href={href} className="text-text-muted hover:text-text">
+            <Link key={href} href={href} className="text-muted-foreground hover:text-foreground">
               {label}
             </Link>
           ))}
         </nav>
       </header>
-      <main className="mx-auto flex max-w-7xl flex-col gap-8 px-6 py-10">
-        <section className="rounded-2xl border border-border bg-surface p-8">
-          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-border bg-elevated px-3 py-1 text-xs text-text-muted">
-            <Activity size={14} aria-hidden /> LIVE AI · CONNECTOR STUDIO
-          </div>
-          <h1 className="text-3xl font-semibold tracking-tight sm:text-5xl">Bring your own key</h1>
-          <p className="mt-3 max-w-2xl text-text-muted">
-            Connect a provider, map models to the Kavora tiers, and choose your active brain. Keys
-            are masked on screen, stored unencrypted in this browser, and sent directly to the
-            selected provider for verification.
+      <main className="mx-auto flex max-w-7xl flex-col gap-6 px-6 py-8">
+        <section className="border-b border-border/60 pb-6">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+            Bring your own key
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Connect a provider, map models to Kavora tiers, and choose your active brain.
           </p>
         </section>
-        <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-elevated p-6">
-          <div className="max-w-2xl">
-            <h2 className="flex items-center gap-2 font-semibold">
-              <ShieldCheck size={18} aria-hidden /> Clean Workspace Mode
-            </h2>
-            <p id="clean-help" className="mt-2 text-sm text-text-muted">
-              Remove saved demo threads without deleting your own. This saves your Real AI Only
-              preference; Workspace chat does not yet use provider settings.
+        <section className="flex flex-wrap items-center justify-between gap-4 border-b border-border/60 pb-6">
+          <div>
+            <h2 className="text-sm font-medium text-foreground">Clean Workspace Mode</h2>
+            <p id="clean-help" className="mt-0.5 text-xs text-muted-foreground">
+              Hide saved demo threads without deleting your own conversations.
             </p>
           </div>
           <Button
             role="switch"
-            className={control}
+            className={`rounded-[var(--radius-sm)]! border! px-3! py-1.5! text-xs! font-medium! transition-colors! ${
+              state.cleanMode
+                ? 'border-transparent! bg-primary! text-primary-foreground!'
+                : 'border-border/60! bg-surface! text-foreground! hover:bg-elevated!'
+            }`}
             disabled={!ready}
             aria-checked={state.cleanMode}
             aria-describedby="clean-help"
             onClick={() => update(() => setCleanMode(localStorage, state, !state.cleanMode))}
           >
-            Disable Demo Threads / Real AI Only Mode{' '}
-            <span aria-hidden>· {state.cleanMode ? 'On' : 'Off'}</span>
+            Real AI Only Mode · {state.cleanMode ? 'On' : 'Off'}
           </Button>
         </section>
         {error && (
-          <p role="alert" className="text-sm text-text">
+          <p role="alert" className="text-sm text-danger">
             {error}
           </p>
         )}
@@ -307,7 +301,7 @@ export function ProviderHub() {
         </section>
         <Link
           href="/"
-          className="flex w-fit items-center gap-2 text-sm text-text-muted hover:text-text"
+          className="flex w-fit items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
         >
           Back to Workspace <ArrowUpRight size={14} aria-hidden />
         </Link>
