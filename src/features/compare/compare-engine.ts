@@ -18,12 +18,18 @@ export interface ComparisonResult {
   response: string;
   reasoningSteps: string[];
   latencyMs: number;
+  /** Time this slot actually spent (ms), including any wait that ended in a timeout. */
+  durationMs: number;
   promptTokens: number;
   completionTokens: number;
   tokensPerSecond: number;
   scorecard: Scorecard;
   mode?: EngineMode | 'offline';
   tokenUsage?: 'estimated';
+  /** Safe, user-facing reason a slot produced no answer (never upstream detail). */
+  error?: string;
+  /** True when the slot was cut off by its own time budget instead of failing. */
+  timedOut?: boolean;
 }
 
 export interface ComparisonRun {
@@ -34,7 +40,47 @@ export interface ComparisonRun {
     totalLatencyMs: number;
     totalTokens: number;
     averageTokensPerSecond: number;
+    /** Wall-clock time for the whole fan-out (slots run concurrently). */
+    wallClockMs: number;
+    /** Slots that finished on their own (did not time out or fail). */
+    completedSlots: number;
+    timedOutSlots: number;
   };
+}
+
+export interface CompareRunOptions {
+  /** Per-slot ceiling. One slow provider must never hold the other slots. */
+  slotTimeoutMs?: number;
+}
+
+/**
+ * A single comparison slot may take this long before it is abandoned and the
+ * remaining slots are returned. Kept below typical platform request ceilings so
+ * the comparison always resolves with usable (partial) output.
+ */
+export const COMPARE_SLOT_TIMEOUT_MS = 12_000;
+
+/**
+ * High-signal answer contract shared by every compared model. Structured output
+ * makes side-by-side cards scannable and keeps quality differences visible
+ * instead of rewarding verbosity.
+ */
+export const COMPARISON_SYSTEM_PROMPT = [
+  'You are one contender in a multi-model comparison. Answer the same user prompt independently and make the differences between models easy to judge.',
+  'Use this structure, adapting it to the question and skipping any section that genuinely does not apply:',
+  '1. "## Verdict" — the direct answer in one or two sentences.',
+  '2. "## Key points" — three to five bullets, each a concrete claim with the reason it holds.',
+  '3. "## Trade-offs" or "## Comparison" — when options are involved, prefer a compact Markdown table with a header row (for example: Option | Strength | Risk). Keep it narrow enough to scroll on a phone.',
+  '4. "## Next step" — one specific action plus how to verify it worked.',
+  'Rules: keep prose tight and skimmable; no filler, no restating the prompt, no invented sources. Preserve any format the user asked for. Put code in fenced blocks with a language tag and keep snippets minimal. If the answer benefits from a diagram or chart, include one Markdown image with descriptive alt text. Mark uncertainty explicitly instead of guessing, and never claim to have run or verified anything you did not.',
+].join('\n');
+
+/** Typed, user-safe timeout error for one comparison slot. */
+export class ComparisonSlotTimeoutError extends Error {
+  constructor(readonly timeoutMs: number) {
+    super(`Comparison slot exceeded its ${timeoutMs} ms budget.`);
+    this.name = 'ComparisonSlotTimeoutError';
+  }
 }
 
 export interface BenchmarkScenario {
@@ -76,11 +122,13 @@ function makeResult(
   reasoningSteps: string[],
 ): ComparisonResult {
   const completionTokens = estimateTokens(response);
+  const durationMs = Math.max(0, Math.round(latencyMs));
   return {
     modelId,
     response,
     reasoningSteps,
     latencyMs,
+    durationMs,
     promptTokens,
     completionTokens,
     tokensPerSecond: Number((completionTokens / Math.max(latencyMs / 1000, 0.1)).toFixed(1)),
@@ -207,24 +255,36 @@ async function runLive(prompt: string, modelId: ComparisonModelId, config: Valid
   signal?.throwIfAborted();
   if (!response.trim()) throw new Error('Provider returned an empty comparison.');
   const latencyMs = Math.max(performance.now() - startedAt, 0.01);
-  const result = makeResult(modelId, response, estimateTokens(prompt), latencyMs, []);
+  const result = makeResult(
+    modelId,
+    response,
+    estimateTokens(COMPARISON_SYSTEM_PROMPT) + estimateTokens(prompt),
+    latencyMs,
+    [],
+  );
   return { ...result, mode: 'live', tokenUsage: 'estimated', tokensPerSecond: Number((result.completionTokens * 1000 / latencyMs).toFixed(1)) };
 }
 
 async function runOne(prompt: string, modelId: ComparisonModelId, signal?: AbortSignal, config?: ValidatedChatRequest['providerConfig']): Promise<ComparisonResult> {
   signal?.throwIfAborted();
+  const startedAt = performance.now();
   const live = await runLive(prompt, modelId, config, signal);
   if (live) return live;
-  const startedAt = Date.now();
   const stream = createChatStream(
-    { messages: [{ role: 'user', content: prompt }], modelId, extendedThinking: true, providerConfig: config },
+    {
+      messages: [{ role: 'user', content: prompt }],
+      modelId,
+      extendedThinking: true,
+      systemInstructions: COMPARISON_SYSTEM_PROMPT,
+      providerConfig: config,
+    },
     { signal },
   );
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let pending = '';
   let response = '';
-  let promptTokens = estimateTokens(prompt);
+  let reportedPromptTokens = 0;
   let latencyMs = 0;
   let mode: EngineMode | undefined;
   const reasoningSteps: string[] = [];
@@ -242,7 +302,7 @@ async function runOne(prompt: string, modelId: ComparisonModelId, signal?: Abort
         if (event.type === 'delta') response += event.content;
         if (event.type === 'reasoning') reasoningSteps.push(event.step);
         if (event.type === 'meta') {
-          promptTokens = event.usage.promptTokens;
+          reportedPromptTokens = event.usage.promptTokens;
           latencyMs = event.usage.latencyMs;
           mode = event.usage.mode;
         }
@@ -255,7 +315,84 @@ async function runOne(prompt: string, modelId: ComparisonModelId, signal?: Abort
   if (!response) response = 'I could not complete this response. Please try again with a more focused prompt.';
   if (reasoningSteps.length === 0) reasoningSteps.push('Frame the request, identify constraints, and prepare a concise answer.');
   signal?.throwIfAborted();
-  return { ...makeResult(modelId, response, promptTokens, latencyMs || Date.now() - startedAt, reasoningSteps), mode, tokenUsage: 'estimated' };
+  const promptTokens = reportedPromptTokens > 0
+    ? reportedPromptTokens
+    : estimateTokens(COMPARISON_SYSTEM_PROMPT) + estimateTokens(prompt);
+  const elapsed = latencyMs || performance.now() - startedAt;
+  return { ...makeResult(modelId, response, promptTokens, elapsed, reasoningSteps), mode, tokenUsage: 'estimated' };
+}
+
+/** User-safe fallback text for a slot that never produced an answer in budget. */
+function unavailableResult(
+  modelId: ComparisonModelId,
+  prompt: string,
+  elapsedMs: number,
+  timedOut: boolean,
+): ComparisonResult {
+  // Keep the copy free of upstream detail (and of raw numbers) so a failure
+  // can never echo provider internals into the comparison payload.
+  const reason = timedOut
+    ? 'This model did not answer within its time budget, so the other models were returned without waiting for it.'
+    : 'This model could not complete a response. Re-run the comparison to try it again.';
+  return {
+    ...makeResult(modelId, reason, estimateTokens(prompt), Math.max(elapsedMs, 0.01), []),
+    mode: 'offline',
+    error: reason,
+    ...(timedOut ? { timedOut: true } : {}),
+  };
+}
+
+/**
+ * Run one comparison slot under its own abort budget, so a slow or stalled
+ * upstream only ever abandons that slot. The slot's own abort controller is
+ * chained to the caller signal, and any failure is converted into a typed
+ * result instead of rejecting the whole fan-out.
+ */
+async function runSlot(
+  prompt: string,
+  modelId: ComparisonModelId,
+  callerSignal: AbortSignal | undefined,
+  config: ValidatedChatRequest['providerConfig'],
+  timeoutMs: number,
+): Promise<ComparisonResult> {
+  const controller = new AbortController();
+  const startedAt = performance.now();
+  let timedOut = false;
+  let slotTimer: ReturnType<typeof setTimeout> | undefined;
+  const onCallerAbort = () => controller.abort(callerSignal?.reason);
+  if (callerSignal?.aborted) onCallerAbort();
+  else callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+
+  const budget = new Promise<never>((_, reject) => {
+    slotTimer = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new ComparisonSlotTimeoutError(timeoutMs));
+      reject(new ComparisonSlotTimeoutError(timeoutMs));
+    }, timeoutMs);
+  });
+  // The running slot must never surface as an unhandled rejection once the
+  // budget has already settled this promise.
+  const guardedSlot = runOne(prompt, modelId, controller.signal, config).catch((error: unknown) => {
+    throw error instanceof ComparisonSlotTimeoutError
+      ? error
+      : new Error(timedOut ? 'Comparison slot timed out.' : 'Comparison slot failed.');
+  });
+
+  try {
+    return await Promise.race([guardedSlot, budget]);
+  } catch (error) {
+    if (callerSignal?.aborted) throw error;
+    return unavailableResult(
+      modelId,
+      prompt,
+      performance.now() - startedAt,
+      timedOut || error instanceof ComparisonSlotTimeoutError,
+    );
+  } finally {
+    if (slotTimer !== undefined) clearTimeout(slotTimer);
+    callerSignal?.removeEventListener('abort', onCallerAbort);
+    if (!controller.signal.aborted) controller.abort(new ComparisonSlotTimeoutError(timeoutMs));
+  }
 }
 
 export function validateComparisonInput(value: unknown): { prompt: string; models: ComparisonModelId[] } | undefined {
@@ -299,15 +436,28 @@ export async function compareModels(
   models: ComparisonModelId[],
   signal?: AbortSignal,
   config?: ComparisonProviderConfig,
+  options: CompareRunOptions = {},
 ): Promise<ComparisonRun> {
+  const slotTimeoutMs = normalizeSlotTimeout(options.slotTimeoutMs);
+  const startedAt = performance.now();
+  // Every slot starts immediately and owns its abort budget: Promise.all keeps
+  // the fan-out concurrent and `runSlot` never rejects, so one slow provider
+  // cannot delay or cancel the remaining models.
   const results = await Promise.all(models.map((modelId, index) => {
     // Older clients sent one override; honor it only for the first slot.
     const upstreamModel = config?.upstreamModels
       ? config.upstreamModels[modelId]
       : index === 0 ? config?.upstreamModel : undefined;
     const slotConfig = config && { provider: config.provider, apiKey: config.apiKey, upstreamModel };
-    return runOne(prompt, modelId, signal, slotConfig);
+    return runSlot(prompt, modelId, signal, slotConfig, slotTimeoutMs);
   }));
+  const wallClockMs = Math.round(performance.now() - startedAt);
+  // A hard failure in *every* slot (no timeout involved) means the comparison
+  // produced nothing usable: fail the request so the caller can retry, while a
+  // partial or timed-out result set is still a successful comparison.
+  if (results.length > 0 && results.every((result) => result.error && !result.timedOut)) {
+    throw new Error('Comparison could not be completed.');
+  }
   const totalTokens = results.reduce((total, result) => total + result.promptTokens + result.completionTokens, 0);
   const averageTokensPerSecond = results.reduce((total, result) => total + result.tokensPerSecond, 0) / Math.max(results.length, 1);
   return {
@@ -318,8 +468,17 @@ export async function compareModels(
       totalLatencyMs: Math.max(...results.map((result) => result.latencyMs), 0),
       totalTokens,
       averageTokensPerSecond: Number(averageTokensPerSecond.toFixed(1)),
+      wallClockMs,
+      completedSlots: results.filter((result) => !result.error).length,
+      timedOutSlots: results.filter((result) => result.timedOut).length,
     },
   };
+}
+
+/** Clamp a caller-supplied slot budget into a sane, do-not-hang range. */
+export function normalizeSlotTimeout(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return COMPARE_SLOT_TIMEOUT_MS;
+  return Math.min(Math.max(Math.round(value), 250), 60_000);
 }
 
 export function getModelLabel(modelId: ComparisonModelId): string {
