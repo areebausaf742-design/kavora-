@@ -7,12 +7,16 @@ import {
   PATCH as patchThread,
 } from '@/app/api/threads/[id]/route';
 import { GET as listThreads, POST as createThread } from '@/app/api/threads/route';
-import { resetDatabase } from '@/server/db/repository';
+import { getDatabase, resetDatabase } from '@/server/db/repository';
 import {
   DB_READ_IP_RATE_LIMIT,
   DB_READ_OWNER_RATE_LIMIT,
   DB_WRITE_IP_RATE_LIMIT,
   DB_WRITE_OWNER_RATE_LIMIT,
+  MAX_ARTIFACTS_PER_OWNER,
+  MAX_ARTIFACT_REVISIONS_PER_OWNER,
+  MAX_THREADS_PER_OWNER,
+  checkOwnerArtifactQuota,
   dbReadIpRateLimiter,
   dbReadOwnerRateLimiter,
   dbWriteIpRateLimiter,
@@ -617,6 +621,370 @@ describe('normal requests within quota', () => {
       routeParams(threadId),
     );
     expect(deleted.status).toBe(200);
+    expect(deleted.headers.get('Cache-Control')).toBe('no-store');
     expect((await deleted.json()) as { deleted: boolean }).toMatchObject({ deleted: true });
+  });
+});
+
+describe('Cache-Control: no-store hardening', () => {
+  it('enforces Cache-Control: no-store on all successful GET/POST/PATCH/DELETE thread and artifact responses', async () => {
+    const ip = '203.0.113.101';
+
+    const created = await createThread(
+      makeRequest('/api/threads', { method: 'POST', ip, body: { title: 'No-store thread' } }),
+    );
+    expect(created.status).toBe(201);
+    expect(created.headers.get('Cache-Control')).toBe('no-store');
+    const cookie = extractCookiePair(created);
+    const threadId = ((await created.json()) as { thread: { id: string } }).thread.id;
+
+    const listedThreads = await listThreads(makeRequest('/api/threads', { ip, cookie }));
+    expect(listedThreads.status).toBe(200);
+    expect(listedThreads.headers.get('Cache-Control')).toBe('no-store');
+
+    const threadDetail = await getThread(
+      makeRequest(`/api/threads/${threadId}`, { ip, cookie }),
+      routeParams(threadId),
+    );
+    expect(threadDetail.status).toBe(200);
+    expect(threadDetail.headers.get('Cache-Control')).toBe('no-store');
+
+    const patchedThread = await patchThread(
+      makeRequest(`/api/threads/${threadId}`, {
+        method: 'PATCH',
+        ip,
+        cookie,
+        body: { title: 'No-store thread renamed' },
+      }),
+      routeParams(threadId),
+    );
+    expect(patchedThread.status).toBe(200);
+    expect(patchedThread.headers.get('Cache-Control')).toBe('no-store');
+
+    const createdArtifact = await createArtifact(
+      makeRequest('/api/artifacts', {
+        method: 'POST',
+        ip,
+        cookie,
+        body: { title: 'private.ts', code: 'export const secret = 1;', threadId },
+      }),
+    );
+    expect(createdArtifact.status).toBe(201);
+    expect(createdArtifact.headers.get('Cache-Control')).toBe('no-store');
+
+    const listedArtifacts = await listArtifacts(makeRequest('/api/artifacts', { ip, cookie }));
+    expect(listedArtifacts.status).toBe(200);
+    expect(listedArtifacts.headers.get('Cache-Control')).toBe('no-store');
+
+    const deletedThread = await deleteThread(
+      makeRequest(`/api/threads/${threadId}`, { method: 'DELETE', ip, cookie }),
+      routeParams(threadId),
+    );
+    expect(deletedThread.status).toBe(200);
+    expect(deletedThread.headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  it('overrides missing or cacheable Cache-Control headers inside withRequestOwner', async () => {
+    const ip = '203.0.113.102';
+
+    const noHeaderRes = await withRequestOwner(
+      makeRequest('/api/threads', { ip }),
+      async () => Response.json({ ok: true }),
+      { operation: 'read' },
+    );
+    expect(noHeaderRes.status).toBe(200);
+    expect(noHeaderRes.headers.get('Cache-Control')).toBe('no-store');
+
+    const publicHeaderRes = await withRequestOwner(
+      makeRequest('/api/threads', { ip }),
+      async () =>
+        Response.json(
+          { ok: true },
+          { headers: { 'Cache-Control': 'public, max-age=3600, s-maxage=86400' } },
+        ),
+      { operation: 'read' },
+    );
+    expect(publicHeaderRes.status).toBe(200);
+    expect(publicHeaderRes.headers.get('Cache-Control')).toBe('no-store');
+
+    const errorRes = await withRequestOwner(
+      makeRequest('/api/threads', { ip }),
+      async () => {
+        throw new Error('boom');
+      },
+      { operation: 'read' },
+    );
+    expect(errorRes.status).toBe(500);
+    expect(errorRes.headers.get('Cache-Control')).toBe('no-store');
+  });
+});
+
+describe('per-owner record quotas', () => {
+  it('enforces MAX_THREADS_PER_OWNER on POST /api/threads while allowing updates, deletes, and other owners', async () => {
+    const ip = '203.0.113.120';
+    const first = await createThread(
+      makeRequest('/api/threads', { method: 'POST', ip, body: { title: 'Seed thread 0' } }),
+    );
+    expect(first.status).toBe(201);
+    const cookie = extractCookiePair(first);
+    const ownerId = ownerIdFromCookie(cookie);
+    const firstThreadId = ((await first.json()) as { thread: { id: string } }).thread.id;
+
+    // Seed remaining threads up to the exact per-owner thread ceiling.
+    const database = getDatabase();
+    const seededThreads = [];
+    for (let i = 1; i < MAX_THREADS_PER_OWNER; i += 1) {
+      seededThreads.push({
+        id: `quota-thread-${i}`,
+        ownerId,
+        title: `Thread ${i}`,
+        group: 'Today',
+        modelId: 'kavora',
+        version: 1,
+        createdAt: '2026-11-28T00:00:00.000Z',
+        updatedAt: '2026-11-28T00:00:00.000Z',
+        branchedFrom: null,
+      });
+    }
+    const existing = database.exportRepositoryRecords();
+    database.loadRepositoryRecords(
+      {
+        threads: [...existing.threads, ...seededThreads],
+        messages: existing.messages,
+        artifacts: existing.artifacts,
+      },
+      ownerId,
+    );
+
+    // Creating a new thread over quota is rejected with 409 QUOTA_EXCEEDED and no-store.
+    const blockedCreate = await createThread(
+      makeRequest('/api/threads', {
+        method: 'POST',
+        ip,
+        cookie,
+        body: { title: 'Thread over quota' },
+      }),
+    );
+    expect(blockedCreate.status).toBe(409);
+    expect(blockedCreate.headers.get('Cache-Control')).toBe('no-store');
+    expect((await blockedCreate.json()) as object).toMatchObject({
+      error: {
+        code: 'QUOTA_EXCEEDED',
+        details: {
+          resource: 'threads',
+          limit: MAX_THREADS_PER_OWNER,
+          current: MAX_THREADS_PER_OWNER,
+        },
+      },
+    });
+
+    // Branching a thread also creates a new thread and is rejected when at quota.
+    const blockedBranch = await createThread(
+      makeRequest('/api/threads', {
+        method: 'POST',
+        ip,
+        cookie,
+        body: { branchFrom: { threadId: firstThreadId } },
+      }),
+    );
+    expect(blockedBranch.status).toBe(409);
+    expect(blockedBranch.headers.get('Cache-Control')).toBe('no-store');
+
+    // Updating an existing thread ID still succeeds at the thread quota ceiling.
+    const allowedPatch = await patchThread(
+      makeRequest(`/api/threads/${firstThreadId}`, {
+        method: 'PATCH',
+        ip,
+        cookie,
+        body: { title: 'Updated existing thread at quota' },
+      }),
+      routeParams(firstThreadId),
+    );
+    expect(allowedPatch.status).toBe(200);
+    expect(allowedPatch.headers.get('Cache-Control')).toBe('no-store');
+
+    // Another owner has an independent quota and can still create threads.
+    const otherOwnerCreate = await createThread(
+      makeRequest('/api/threads', {
+        method: 'POST',
+        ip: '203.0.113.121',
+        body: { title: 'Other owner thread' },
+      }),
+    );
+    expect(otherOwnerCreate.status).toBe(201);
+
+    // Deleting an existing thread frees a slot so creation succeeds again.
+    const deleted = await deleteThread(
+      makeRequest(`/api/threads/${firstThreadId}`, { method: 'DELETE', ip, cookie }),
+      routeParams(firstThreadId),
+    );
+    expect(deleted.status).toBe(200);
+
+    const createdAfterDelete = await createThread(
+      makeRequest('/api/threads', {
+        method: 'POST',
+        ip,
+        cookie,
+        body: { title: 'Replacement thread within quota' },
+      }),
+    );
+    expect(createdAfterDelete.status).toBe(201);
+    expect(createdAfterDelete.headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  it('enforces MAX_ARTIFACTS_PER_OWNER for new artifacts while allowing revisions to existing IDs', async () => {
+    const ip = '203.0.113.130';
+    const seedThread = await createThread(
+      makeRequest('/api/threads', { method: 'POST', ip, body: { title: 'Artifact quota host' } }),
+    );
+    expect(seedThread.status).toBe(201);
+    const cookie = extractCookiePair(seedThread);
+    const ownerId = ownerIdFromCookie(cookie);
+    const threadId = ((await seedThread.json()) as { thread: { id: string } }).thread.id;
+
+    const firstArtifactRes = await createArtifact(
+      makeRequest('/api/artifacts', {
+        method: 'POST',
+        ip,
+        cookie,
+        body: { title: 'artifact-0.ts', code: 'export const v = 0;' },
+      }),
+    );
+    expect(firstArtifactRes.status).toBe(201);
+    const firstArtifactId = ((await firstArtifactRes.json()) as { artifact: { id: string } })
+      .artifact.id;
+
+    // Fill the owner's remaining distinct artifact slots up to MAX_ARTIFACTS_PER_OWNER.
+    const database = getDatabase();
+    const seededArtifacts = [];
+    for (let i = 1; i < MAX_ARTIFACTS_PER_OWNER; i += 1) {
+      seededArtifacts.push({
+        id: `quota-artifact-${i}`,
+        ownerId,
+        lineageId: `quota-lineage-${i}`,
+        previousArtifactId: null,
+        threadId: null,
+        messageId: null,
+        title: `artifact-${i}.ts`,
+        language: 'typescript',
+        category: 'TypeScript',
+        summary: '',
+        code: `export const n = ${i};`,
+        previousCode: null,
+        revision: 1,
+        version: 'v1',
+        createdAt: '2026-11-28T00:00:00.000Z',
+        updatedAt: '2026-11-28T00:00:00.000Z',
+      });
+    }
+    const existing = database.exportRepositoryRecords();
+    database.loadRepositoryRecords(
+      {
+        threads: existing.threads,
+        messages: existing.messages,
+        artifacts: [...existing.artifacts, ...seededArtifacts],
+      },
+      ownerId,
+    );
+
+    // Creating a brand-new artifact over quota is rejected with 409 QUOTA_EXCEEDED.
+    const blockedArtifact = await createArtifact(
+      makeRequest('/api/artifacts', {
+        method: 'POST',
+        ip,
+        cookie,
+        body: { title: 'over-quota.ts', code: 'export const overflow = true;' },
+      }),
+    );
+    expect(blockedArtifact.status).toBe(409);
+    expect(blockedArtifact.headers.get('Cache-Control')).toBe('no-store');
+    expect((await blockedArtifact.json()) as object).toMatchObject({
+      error: {
+        code: 'QUOTA_EXCEEDED',
+        details: {
+          resource: 'artifacts',
+          limit: MAX_ARTIFACTS_PER_OWNER,
+          current: MAX_ARTIFACTS_PER_OWNER,
+        },
+      },
+    });
+
+    // Inline artifacts embedded in POST /api/threads or PATCH /api/threads/[id] are also blocked.
+    const blockedThreadWithArtifact = await createThread(
+      makeRequest('/api/threads', {
+        method: 'POST',
+        ip,
+        cookie,
+        body: {
+          title: 'Thread carrying inline artifact',
+          messages: [
+            {
+              role: 'assistant',
+              content: 'Here is code.',
+              artifact: { title: 'inline.ts', code: 'export const x = 1;' },
+            },
+          ],
+        },
+      }),
+    );
+    expect(blockedThreadWithArtifact.status).toBe(409);
+    expect(blockedThreadWithArtifact.headers.get('Cache-Control')).toBe('no-store');
+
+    const blockedPatchWithArtifact = await patchThread(
+      makeRequest(`/api/threads/${threadId}`, {
+        method: 'PATCH',
+        ip,
+        cookie,
+        body: {
+          message: {
+            role: 'assistant',
+            content: 'Here is more code.',
+            artifact: { title: 'inline-patch.ts', code: 'export const y = 2;' },
+          },
+        },
+      }),
+      routeParams(threadId),
+    );
+    expect(blockedPatchWithArtifact.status).toBe(409);
+    expect(blockedPatchWithArtifact.headers.get('Cache-Control')).toBe('no-store');
+
+    // Updating/revising an existing artifact ID is still permitted at the distinct-artifact ceiling.
+    const revisedExisting = await createArtifact(
+      makeRequest('/api/artifacts', {
+        method: 'POST',
+        ip,
+        cookie,
+        body: { artifactId: firstArtifactId, code: 'export const v = 2;' },
+      }),
+    );
+    expect(revisedExisting.status).toBe(200);
+    expect(revisedExisting.headers.get('Cache-Control')).toBe('no-store');
+    expect(
+      ((await revisedExisting.json()) as { artifact: { revision: number } }).artifact.revision,
+    ).toBe(2);
+
+    // Another owner is unaffected and can still create new artifacts.
+    const otherOwnerArtifact = await createArtifact(
+      makeRequest('/api/artifacts', {
+        method: 'POST',
+        ip: '203.0.113.131',
+        body: { title: 'independent.ts', code: 'export const ok = true;' },
+      }),
+    );
+    expect(otherOwnerArtifact.status).toBe(201);
+
+    // Total revision cap still bounds runaway revisions of existing artifacts.
+    const overRevisionCap = checkOwnerArtifactQuota(database, ownerId, {
+      newArtifacts: 0,
+      newRevisions: 1,
+      maxRevisions: MAX_ARTIFACTS_PER_OWNER + 1,
+    });
+    expect(overRevisionCap).toMatchObject({
+      allowed: false,
+      resource: 'artifact_revisions',
+      limit: MAX_ARTIFACTS_PER_OWNER + 1,
+      current: MAX_ARTIFACTS_PER_OWNER + 1,
+    });
+    expect(MAX_ARTIFACT_REVISIONS_PER_OWNER).toBeGreaterThan(MAX_ARTIFACTS_PER_OWNER);
   });
 });

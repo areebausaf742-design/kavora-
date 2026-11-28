@@ -6,7 +6,7 @@ import {
   type RateLimiter,
   type RateLimitResult,
 } from '@/lib/ai/rate-limit';
-import { toErrorResponse } from '@/server/db/repository';
+import { NO_STORE_HEADERS, toErrorResponse, type ServerDatabase } from '@/server/db/repository';
 import { getOwner, withOwnerCookie } from '@/server/identity/owner';
 
 export type DbRateLimitOperation = 'read' | 'write';
@@ -29,6 +29,23 @@ export const DB_READ_OWNER_RATE_LIMIT = 90;
 export const DB_WRITE_IP_RATE_LIMIT = 30;
 /** Per-owner write quota across thread/artifact mutations (aligned with chat 30/min). */
 export const DB_WRITE_OWNER_RATE_LIMIT = 30;
+
+/** Maximum stored threads allowed per owner across the thread APIs. */
+export const MAX_THREADS_PER_OWNER = 200;
+/** Maximum distinct stored artifacts (lineages) allowed per owner across the artifact APIs. */
+export const MAX_ARTIFACTS_PER_OWNER = 200;
+/** Maximum total stored artifact revisions (including history) allowed per owner. */
+export const MAX_ARTIFACT_REVISIONS_PER_OWNER = 1_000;
+
+export type OwnerQuotaResource = 'threads' | 'artifacts' | 'artifact_revisions';
+
+export interface OwnerRecordQuotaCheck {
+  allowed: boolean;
+  resource: OwnerQuotaResource;
+  current: number;
+  limit: number;
+  requested: number;
+}
 
 export const dbReadIpRateLimiter = createRateLimiter({
   prefix: 'db-read-ip',
@@ -62,6 +79,120 @@ export function resetDbRateLimiters(key?: string): void {
   dbWriteOwnerRateLimiter.reset(key);
 }
 
+/** Count threads, distinct artifact lineages, and total artifact revisions for one owner. */
+export function countOwnerRecords(
+  database: Pick<ServerDatabase, 'exportRepositoryRecords'>,
+  ownerId: string,
+): { threads: number; artifacts: number; artifactRevisions: number } {
+  const records = database.exportRepositoryRecords();
+  let threads = 0;
+  for (const thread of records.threads) {
+    if (thread.ownerId === ownerId) threads += 1;
+  }
+
+  const lineages = new Set<string>();
+  let artifactRevisions = 0;
+  for (const artifact of records.artifacts) {
+    if (artifact.ownerId === ownerId) {
+      artifactRevisions += 1;
+      lineages.add(artifact.lineageId);
+    }
+  }
+
+  return { threads, artifacts: lineages.size, artifactRevisions };
+}
+
+/** Check whether creating `additionalThreads` would stay within the owner's thread quota. */
+export function checkOwnerThreadQuota(
+  database: Pick<ServerDatabase, 'exportRepositoryRecords'>,
+  ownerId: string,
+  additionalThreads = 1,
+  limit = MAX_THREADS_PER_OWNER,
+): OwnerRecordQuotaCheck {
+  const { threads } = countOwnerRecords(database, ownerId);
+  return {
+    allowed: threads + additionalThreads <= limit,
+    resource: 'threads',
+    current: threads,
+    limit,
+    requested: additionalThreads,
+  };
+}
+
+/**
+ * Check whether creating new artifacts or appending revisions stays within the
+ * owner's artifact and total-revision quotas. Revising an existing artifact ID
+ * passes `newArtifacts: 0, newRevisions: 1` so existing artifacts can still be
+ * updated when at the distinct-artifact ceiling (while total revisions remain bounded).
+ */
+export function checkOwnerArtifactQuota(
+  database: Pick<ServerDatabase, 'exportRepositoryRecords'>,
+  ownerId: string,
+  options: {
+    newArtifacts: number;
+    newRevisions?: number;
+    maxArtifacts?: number;
+    maxRevisions?: number;
+  },
+): OwnerRecordQuotaCheck {
+  const maxArtifacts = options.maxArtifacts ?? MAX_ARTIFACTS_PER_OWNER;
+  const maxRevisions = options.maxRevisions ?? MAX_ARTIFACT_REVISIONS_PER_OWNER;
+  const newArtifacts = options.newArtifacts;
+  const newRevisions = options.newRevisions ?? newArtifacts;
+  const { artifacts, artifactRevisions } = countOwnerRecords(database, ownerId);
+
+  if (newArtifacts > 0 && artifacts + newArtifacts > maxArtifacts) {
+    return {
+      allowed: false,
+      resource: 'artifacts',
+      current: artifacts,
+      limit: maxArtifacts,
+      requested: newArtifacts,
+    };
+  }
+  if (newRevisions > 0 && artifactRevisions + newRevisions > maxRevisions) {
+    return {
+      allowed: false,
+      resource: 'artifact_revisions',
+      current: artifactRevisions,
+      limit: maxRevisions,
+      requested: newRevisions,
+    };
+  }
+  return {
+    allowed: true,
+    resource: newArtifacts > 0 ? 'artifacts' : 'artifact_revisions',
+    current: newArtifacts > 0 ? artifacts : artifactRevisions,
+    limit: newArtifacts > 0 ? maxArtifacts : maxRevisions,
+    requested: newArtifacts > 0 ? newArtifacts : newRevisions,
+  };
+}
+
+/** Build a standard HTTP 409 response when an owner's stored record quota is exceeded. */
+export function ownerQuotaExceededResponse(check: OwnerRecordQuotaCheck): Response {
+  const message =
+    check.resource === 'threads'
+      ? `Thread quota exceeded: each workspace may store at most ${check.limit} threads. Delete an existing thread before creating another.`
+      : check.resource === 'artifacts'
+        ? `Artifact quota exceeded: each workspace may store at most ${check.limit} artifacts. Delete an existing artifact or revise an existing artifact ID.`
+        : `Artifact revision quota exceeded: each workspace may store at most ${check.limit} total artifact revisions.`;
+
+  return Response.json(
+    {
+      error: {
+        code: 'QUOTA_EXCEEDED',
+        message,
+        details: {
+          resource: check.resource,
+          limit: check.limit,
+          current: check.current,
+        },
+      },
+    },
+    { status: 409, headers: NO_STORE_HEADERS },
+  );
+}
+
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export function resolveRateLimitOperation(method: string): DbRateLimitOperation {
@@ -87,9 +218,15 @@ function selectEffectiveRateLimit(
   return ownerLimit.limit <= ipLimit.limit ? ownerLimit : ipLimit;
 }
 
-function attachRateLimitHeaders(response: Response, result: RateLimitResult): Response {
+/**
+ * Attach rate-limit headers and unconditionally enforce `Cache-Control: no-store`
+ * so owner-scoped thread and artifact responses are never cached by shared proxies
+ * or CDNs regardless of what the inner handler returned.
+ */
+function finalizeResponse(response: Response, result: RateLimitResult): Response {
   const headers = new Headers(response.headers);
   withRateLimitHeaders(headers, result);
+  headers.set('Cache-Control', 'no-store');
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -110,7 +247,8 @@ function buildRateLimitResponse(result: RateLimitResult, message: string): Respo
 
 /**
  * Run a thread or artifact route with distributed IP- and owner-scoped rate
- * limiting and the request's signed server-issued owner identity.
+ * limiting, strict `Cache-Control: no-store` headers, and the request's signed
+ * server-issued owner identity.
  *
  * Enforcement order:
  * 1. Primary distributed IP rate limit (`getClientKey` -> `limiter.checkAsync`)
@@ -120,7 +258,8 @@ function buildRateLimitResponse(result: RateLimitResult, message: string): Respo
  * 3. Secondary distributed per-owner rate limit (`owner.ownerId` ->
  *    `limiter.checkAsync`) runs before database access so a single owner
  *    rotating IPs is also constrained.
- * 4. Execute the route handler and attach rate-limit and owner-cookie headers.
+ * 4. Execute the route handler and attach `Cache-Control: no-store`,
+ *    rate-limit, and owner-cookie headers to every response.
  */
 export async function withRequestOwner(
   request: Request,
@@ -147,7 +286,7 @@ export async function withRequestOwner(
   try {
     owner = await getOwner(request);
   } catch (error) {
-    return attachRateLimitHeaders(toErrorResponse(error), ipLimit);
+    return finalizeResponse(toErrorResponse(error), ipLimit);
   }
 
   // 3. Secondary per-owner distributed rate limit before DB access.
@@ -169,8 +308,8 @@ export async function withRequestOwner(
   // 4. Execute route handler.
   try {
     const response = await handler(owner.ownerId);
-    return withOwnerCookie(attachRateLimitHeaders(response, effectiveLimit), owner);
+    return withOwnerCookie(finalizeResponse(response, effectiveLimit), owner);
   } catch (error) {
-    return withOwnerCookie(attachRateLimitHeaders(toErrorResponse(error), effectiveLimit), owner);
+    return withOwnerCookie(finalizeResponse(toErrorResponse(error), effectiveLimit), owner);
   }
 }
