@@ -1,12 +1,15 @@
 import {
+  MAX_ARTIFACT_REQUEST_BYTES,
   NO_STORE_HEADERS,
-  getDatabase,
+  getDatabaseForRequest,
   parseArtifactQuery,
   parseCreateArtifactInput,
-  readRequestJson,
-  toErrorResponse,
+  persistDatabase,
+  readLimitedRequestJson,
+  requestTooLargeResponse,
   validationResponse,
 } from '@/server/db/repository';
+import { withRequestOwner } from '@/server/db/request-owner';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -20,37 +23,41 @@ export const dynamic = 'force-dynamic';
  * `?limit=` and the opaque `?cursor=` returned as `nextCursor`.
  */
 export async function GET(request: Request): Promise<Response> {
-  const params = new URL(request.url).searchParams;
-  const parsed = parseArtifactQuery(params);
-  if (!parsed.ok) {
-    return validationResponse('Invalid artifact query parameters.', parsed.issues);
-  }
-  try {
-    const page = getDatabase().listArtifacts(parsed.value);
+  return withRequestOwner(request, async (ownerId) => {
+    const params = new URL(request.url).searchParams;
+    const parsed = parseArtifactQuery(params);
+    if (!parsed.ok) {
+      return validationResponse('Invalid artifact query parameters.', parsed.issues);
+    }
+    const database = await getDatabaseForRequest(ownerId);
+    const page = database.listArtifacts(ownerId, parsed.value);
     return Response.json({ ...page, query: parsed.value }, { headers: NO_STORE_HEADERS });
-  } catch (error) {
-    return toErrorResponse(error);
-  }
+  });
 }
 
 /**
  * POST /api/artifacts
  *
  * Stores a new code/spec artifact (v1) or, when `artifactId` names an existing
- * revision, appends the next revision (v1 -> v2) while keeping the previous
- * code as `previousCode` for server-side diffing. New artifacts return 201;
- * revisions return 200. Unknown ids and malformed payloads return 404 / 400.
+ * revision owned by this request, appends the next revision. New artifacts
+ * return 201; revisions return 200. Unknown or foreign ids return 404.
  */
 export async function POST(request: Request): Promise<Response> {
-  const body = await readRequestJson(request);
-  if (!body.ok) return validationResponse('Request body must contain valid JSON.', body.issues);
-  const parsed = parseCreateArtifactInput(body.value);
-  if (!parsed.ok) return validationResponse('Invalid artifact payload.', parsed.issues);
-  try {
-    const result = getDatabase().createArtifact(parsed.value);
+  return withRequestOwner(request, async (ownerId) => {
+    const body = await readLimitedRequestJson(request, MAX_ARTIFACT_REQUEST_BYTES);
+    if (!body.ok) {
+      if ('tooLarge' in body && body.tooLarge) {
+        return requestTooLargeResponse(MAX_ARTIFACT_REQUEST_BYTES);
+      }
+      return validationResponse('Request body must contain valid JSON.', body.issues);
+    }
+    const parsed = parseCreateArtifactInput(body.value);
+    if (!parsed.ok) return validationResponse('Invalid artifact payload.', parsed.issues);
+
+    const database = await getDatabaseForRequest(ownerId);
+    const result = database.createArtifact(ownerId, parsed.value);
+    await persistDatabase(database, ownerId);
     const status = result.revisionOf === null ? 201 : 200;
     return Response.json(result, { status, headers: NO_STORE_HEADERS });
-  } catch (error) {
-    return toErrorResponse(error);
-  }
+  });
 }

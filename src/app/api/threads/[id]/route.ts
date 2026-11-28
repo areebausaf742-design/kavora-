@@ -1,12 +1,15 @@
 import {
+  MAX_THREAD_REQUEST_BYTES,
   NO_STORE_HEADERS,
-  getDatabase,
+  getDatabaseForRequest,
   parseIfMatchHeader,
   parseUpdateThreadInput,
-  readRequestJson,
-  toErrorResponse,
+  persistDatabase,
+  readLimitedRequestJson,
+  requestTooLargeResponse,
   validationResponse,
 } from '@/server/db/repository';
+import { withRequestOwner } from '@/server/db/request-owner';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -37,22 +40,21 @@ function missingIdResponse(): Response {
  *
  * Returns the thread metadata, its full ordered message history, and the
  * latest artifact revision of every artifact attached to the thread. Unknown
- * ids return 404.
+ * or another owner's ids return 404.
  */
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: ThreadRouteParams },
 ): Promise<Response> {
-  const threadId = await resolveThreadId(context);
-  if (!threadId) return missingIdResponse();
-  try {
-    const detail = getDatabase().getThreadDetail(threadId);
+  return withRequestOwner(request, async (ownerId) => {
+    const threadId = await resolveThreadId(context);
+    if (!threadId) return missingIdResponse();
+    const database = await getDatabaseForRequest(ownerId);
+    const detail = database.getThreadDetail(ownerId, threadId);
     return Response.json(detail, {
       headers: { ...NO_STORE_HEADERS, ETag: `"${detail.thread.version}"` },
     });
-  } catch (error) {
-    return toErrorResponse(error);
-  }
+  });
 }
 
 /**
@@ -67,26 +69,34 @@ export async function PATCH(
   request: Request,
   context: { params: ThreadRouteParams },
 ): Promise<Response> {
-  const threadId = await resolveThreadId(context);
-  if (!threadId) return missingIdResponse();
-  const body = await readRequestJson(request);
-  if (!body.ok) return validationResponse('Request body must contain valid JSON.', body.issues);
-  const parsed = parseUpdateThreadInput(body.value);
-  if (!parsed.ok) return validationResponse('Invalid thread update payload.', parsed.issues);
+  return withRequestOwner(request, async (ownerId) => {
+    const threadId = await resolveThreadId(context);
+    if (!threadId) return missingIdResponse();
+    const body = await readLimitedRequestJson(request, MAX_THREAD_REQUEST_BYTES);
+    if (!body.ok) {
+      if ('tooLarge' in body && body.tooLarge) {
+        return requestTooLargeResponse(MAX_THREAD_REQUEST_BYTES);
+      }
+      return validationResponse('Request body must contain valid JSON.', body.issues);
+    }
+    const parsed = parseUpdateThreadInput(body.value);
+    if (!parsed.ok) return validationResponse('Invalid thread update payload.', parsed.issues);
 
-  const ifMatch = parseIfMatchHeader(request);
-  if (ifMatch.invalid) {
-    return validationResponse('If-Match must be a thread version number.', [
-      { path: 'If-Match', code: 'invalid_value', message: 'If-Match must be a thread version.' },
-    ]);
-  }
-  const expectedVersion = parsed.value.expectedVersion ?? ifMatch.value;
-  try {
-    const result = getDatabase().updateThread(threadId, { ...parsed.value, expectedVersion });
+    const ifMatch = parseIfMatchHeader(request);
+    if (ifMatch.invalid) {
+      return validationResponse('If-Match must be a thread version number.', [
+        { path: 'If-Match', code: 'invalid_value', message: 'If-Match must be a thread version.' },
+      ]);
+    }
+    const expectedVersion = parsed.value.expectedVersion ?? ifMatch.value;
+    const database = await getDatabaseForRequest(ownerId);
+    const result = database.updateThread(ownerId, threadId, {
+      ...parsed.value,
+      expectedVersion,
+    });
+    await persistDatabase(database, ownerId);
     return Response.json(result, { headers: NO_STORE_HEADERS });
-  } catch (error) {
-    return toErrorResponse(error);
-  }
+  });
 }
 
 /**
@@ -94,18 +104,18 @@ export async function PATCH(
  *
  * Deletes the thread and every message it owns. Artifacts are preserved for
  * the artifact library and detached from the removed rows. Returns 404 when
- * the thread does not exist.
+ * the thread does not exist or belongs to another owner.
  */
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: ThreadRouteParams },
 ): Promise<Response> {
-  const threadId = await resolveThreadId(context);
-  if (!threadId) return missingIdResponse();
-  try {
-    const result = getDatabase().deleteThread(threadId);
+  return withRequestOwner(request, async (ownerId) => {
+    const threadId = await resolveThreadId(context);
+    if (!threadId) return missingIdResponse();
+    const database = await getDatabaseForRequest(ownerId);
+    const result = database.deleteThread(ownerId, threadId);
+    await persistDatabase(database, ownerId);
     return Response.json(result, { headers: NO_STORE_HEADERS });
-  } catch (error) {
-    return toErrorResponse(error);
-  }
+  });
 }

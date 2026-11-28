@@ -8,13 +8,11 @@
  * failed request never leaves partial rows behind.
  *
  * Storage
- * - State lives in memory and is indexed for full-text search on every commit.
- * - When a persist path is configured (the default `/tmp/kavora-db.json`
- *   outside tests), each committed transaction is written ahead of the HTTP
- *   response as a single JSON document using an atomic temp-file rename.
- *   `/tmp` is the only broadly writable location on serverless runtimes, so
- *   this keeps a single instance durable across requests and cold starts
- *   without pretending to be a shared multi-instance database.
+ * - Request routes use the owner-scoped PostgREST adapter when Supabase is
+ *   configured; persistent write failures are returned to the caller.
+ * - In-memory storage is reserved for tests and local development without
+ *   Supabase. Local JSON persistence is opt-in with `KAVORA_DB_PATH`; it is
+ *   never treated as a production or serverless durability mechanism.
  *
  * Concurrency
  * - Threads and messages carry a monotonic `version` counter; artifacts carry
@@ -36,13 +34,22 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
+import {
+  isPostgrestConfigured,
+  loadPostgrestRepositoryRecords,
+  PostgrestStorageError,
+  replacePostgrestRepositoryRecords,
+} from '@/server/db/postgrest';
 
 /* -------------------------------------------------------------------------- */
 /* Limits and enumerations                                                    */
 /* -------------------------------------------------------------------------- */
 
-export const REPOSITORY_SCHEMA_VERSION = 1;
+export const REPOSITORY_SCHEMA_VERSION = 2;
+/** @deprecated Legacy path constant; no longer used as a persistence default. */
 export const DEFAULT_PERSIST_PATH = '/tmp/kavora-db.json';
+export const MAX_THREAD_REQUEST_BYTES = 16 * 1024 * 1024;
+export const MAX_ARTIFACT_REQUEST_BYTES = 512 * 1024;
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;
 export const MAX_TITLE_LENGTH = 200;
@@ -115,6 +122,7 @@ const ARTIFACT_CATEGORY_LOOKUP = new Map<string, ArtifactCategory>(
 /** A conversation thread row. `version` is the optimistic-concurrency token. */
 export interface ServerThread {
   id: string;
+  ownerId: string;
   title: string;
   group: ThreadGroup;
   modelId: ServerModelId;
@@ -128,6 +136,7 @@ export interface ServerThread {
 /** One ordered conversation turn. */
 export interface ServerMessage {
   id: string;
+  ownerId: string;
   threadId: string;
   role: ServerMessageRole;
   content: string;
@@ -148,6 +157,7 @@ export interface ServerMessage {
  */
 export interface ServerArtifact {
   id: string;
+  ownerId: string;
   lineageId: string;
   previousArtifactId: string | null;
   threadId: string | null;
@@ -189,7 +199,7 @@ export interface WalEntry {
 /* API projections                                                            */
 /* -------------------------------------------------------------------------- */
 
-export interface ThreadSummary extends ServerThread {
+export interface ThreadSummary extends Omit<ServerThread, 'ownerId'> {
   messageCount: number;
   artifactCount: number;
   matchScore?: number;
@@ -204,16 +214,19 @@ export interface ThreadPage {
   limit: number;
 }
 
+export type PublicServerMessage = Omit<ServerMessage, 'ownerId'>;
+export type PublicServerArtifact = Omit<ServerArtifact, 'ownerId'>;
+
 export interface ThreadDetail {
   thread: ThreadSummary;
-  messages: ServerMessage[];
+  messages: PublicServerMessage[];
   artifacts: ArtifactSummary[];
 }
 
 export interface ThreadWriteResult {
   thread: ThreadSummary;
-  messages: ServerMessage[];
-  artifacts: ServerArtifact[];
+  messages: PublicServerMessage[];
+  artifacts: PublicServerArtifact[];
 }
 
 export interface DeleteThreadResult {
@@ -231,7 +244,7 @@ export interface LineDiff {
   currentLineCount: number;
 }
 
-export interface ArtifactSummary extends Omit<ServerArtifact, 'previousCode'> {
+export interface ArtifactSummary extends Omit<ServerArtifact, 'previousCode' | 'ownerId'> {
   lineCount: number;
   hasPreviousRevision: boolean;
   matchScore?: number;
@@ -247,7 +260,7 @@ export interface ArtifactPage {
 }
 
 export interface ArtifactWriteResult {
-  artifact: ServerArtifact;
+  artifact: PublicServerArtifact;
   lineCount: number;
   revisionOf: string | null;
   diff: LineDiff | null;
@@ -281,7 +294,7 @@ export interface ValidationIssue {
 
 export type ValidationResult<T> = { ok: true; value: T } | { ok: false; issues: ValidationIssue[] };
 
-export type RepositoryErrorStatus = 400 | 404 | 409 | 422 | 500;
+export type RepositoryErrorStatus = 400 | 404 | 409 | 422 | 500 | 503;
 
 /** Error raised by the repository with an HTTP-ready status and code. */
 export class RepositoryError extends Error {
@@ -1009,6 +1022,7 @@ interface SearchHit {
  */
 class InvertedIndex {
   private readonly documents = new Map<string, Map<string, number>>();
+  private readonly ownerByDocument = new Map<string, string>();
   private readonly postings = new Map<string, Set<string>>();
 
   get size(): number {
@@ -1017,16 +1031,18 @@ class InvertedIndex {
 
   clear(): void {
     this.documents.clear();
+    this.ownerByDocument.clear();
     this.postings.clear();
   }
 
-  setDocument(id: string, text: string): void {
+  setDocument(id: string, text: string, ownerId: string): void {
     this.deleteDocument(id);
     const frequencies = new Map<string, number>();
     for (const token of tokenizeText(text)) {
       frequencies.set(token, (frequencies.get(token) ?? 0) + 1);
     }
     this.documents.set(id, frequencies);
+    this.ownerByDocument.set(id, ownerId);
     for (const token of frequencies.keys()) {
       let posting = this.postings.get(token);
       if (!posting) {
@@ -1047,19 +1063,25 @@ class InvertedIndex {
       if (posting.size === 0) this.postings.delete(token);
     }
     this.documents.delete(id);
+    this.ownerByDocument.delete(id);
   }
 
-  search(query: string): Map<string, SearchHit> {
+  search(query: string, ownerId: string): Map<string, SearchHit> {
     const terms = [...new Set(tokenizeText(query))];
     const hits = new Map<string, SearchHit>();
     if (terms.length === 0) return hits;
-    const documentCount = Math.max(1, this.documents.size);
+    const ownedDocuments = [...this.documents.keys()].filter(
+      (id) => this.ownerByDocument.get(id) === ownerId,
+    );
+    const documentCount = Math.max(1, ownedDocuments.length);
     const matched = new Map<string, number>();
     for (const term of terms) {
       const posting = this.postings.get(term);
       if (!posting) continue;
-      const inverseDocumentFrequency = Math.log(1 + documentCount / posting.size);
-      for (const id of posting) {
+      const ownedPosting = [...posting].filter((id) => this.ownerByDocument.get(id) === ownerId);
+      if (ownedPosting.length === 0) continue;
+      const inverseDocumentFrequency = Math.log(1 + documentCount / ownedPosting.length);
+      for (const id of ownedPosting) {
         const frequency = this.documents.get(id)?.get(term) ?? 0;
         const hit = hits.get(id) ?? { id, score: 0, matchedTerms: 0 };
         hit.score += (1 + Math.log(frequency)) * inverseDocumentFrequency;
@@ -1215,6 +1237,8 @@ function isServerThread(value: unknown): value is ServerThread {
   if (!isRecord(value)) return false;
   return (
     typeof value.id === 'string' &&
+    typeof value.ownerId === 'string' &&
+    value.ownerId.length > 0 &&
     typeof value.title === 'string' &&
     THREAD_GROUPS.includes(value.group as ThreadGroup) &&
     SERVER_MODEL_IDS.includes(value.modelId as ServerModelId) &&
@@ -1235,6 +1259,8 @@ function isServerMessage(value: unknown): value is ServerMessage {
   if (!isRecord(value)) return false;
   return (
     typeof value.id === 'string' &&
+    typeof value.ownerId === 'string' &&
+    value.ownerId.length > 0 &&
     typeof value.threadId === 'string' &&
     MESSAGE_ROLES.includes(value.role as ServerMessageRole) &&
     typeof value.content === 'string' &&
@@ -1256,6 +1282,8 @@ function isServerArtifact(value: unknown): value is ServerArtifact {
   if (!isRecord(value)) return false;
   return (
     typeof value.id === 'string' &&
+    typeof value.ownerId === 'string' &&
+    value.ownerId.length > 0 &&
     typeof value.lineageId === 'string' &&
     (value.previousArtifactId === null || typeof value.previousArtifactId === 'string') &&
     (value.threadId === null || typeof value.threadId === 'string') &&
@@ -1321,6 +1349,7 @@ function isDatabaseState(value: unknown): value is DatabaseState {
     threads.push(thread);
   }
   const threadIds = new Set(threads.map((thread) => thread.id));
+  const threadsById = new Map(threads.map((thread) => [thread.id, thread]));
   const messages: ServerMessage[] = [];
   for (const message of Object.values(value.messages)) {
     if (!isServerMessage(message)) return false;
@@ -1332,24 +1361,43 @@ function isDatabaseState(value: unknown): value is DatabaseState {
     if (!isServerArtifact(artifact)) return false;
     artifacts.push(artifact);
   }
-  const artifactIds = new Set(artifacts.map((artifact) => artifact.id));
+  const artifactsById = new Map(artifacts.map((artifact) => [artifact.id, artifact]));
 
   for (const message of messages) {
-    if (!threadIds.has(message.threadId)) return false;
-    if (message.artifactId !== null && !artifactIds.has(message.artifactId)) return false;
+    const thread = threadsById.get(message.threadId);
+    if (!thread || thread.ownerId !== message.ownerId) return false;
+    if (message.artifactId !== null) {
+      const artifact = artifactsById.get(message.artifactId);
+      if (!artifact || artifact.ownerId !== message.ownerId) return false;
+    }
   }
   for (const artifact of artifacts) {
-    if (artifact.threadId !== null && !threadIds.has(artifact.threadId)) return false;
-    if (artifact.messageId !== null && !messagesById.has(artifact.messageId)) return false;
-    if (artifact.previousArtifactId !== null && !artifactIds.has(artifact.previousArtifactId)) {
-      return false;
+    if (artifact.threadId !== null) {
+      const thread = threadsById.get(artifact.threadId);
+      if (!thread || thread.ownerId !== artifact.ownerId) return false;
+    }
+    if (artifact.messageId !== null) {
+      const message = messagesById.get(artifact.messageId);
+      if (!message || message.ownerId !== artifact.ownerId) return false;
+    }
+    if (artifact.previousArtifactId !== null) {
+      const previous = artifactsById.get(artifact.previousArtifactId);
+      if (!previous || previous.ownerId !== artifact.ownerId) return false;
     }
   }
   const orderEntries = Object.entries(value.messageOrder);
   if (orderEntries.length !== threadIds.size) return false;
   for (const [threadId, order] of orderEntries) {
-    if (!threadIds.has(threadId) || !Array.isArray(order)) return false;
-    if (!order.every((id) => typeof id === 'string' && messagesById.has(id))) return false;
+    const thread = threadsById.get(threadId);
+    if (!thread || !Array.isArray(order)) return false;
+    if (
+      !order.every((id) => {
+        const message = typeof id === 'string' ? messagesById.get(id) : undefined;
+        return message?.threadId === threadId && message.ownerId === thread.ownerId;
+      })
+    ) {
+      return false;
+    }
     if (new Set(order).size !== order.length) return false;
   }
   const auditLog: AuditLogEntry[] = [];
@@ -1403,13 +1451,31 @@ function createEmptyState(timestamp: string): DatabaseState {
 
 function defaultPersistPath(): string | null {
   if (process.env.KAVORA_DB_DISABLE_PERSISTENCE === '1') return null;
-  if (process.env.NODE_ENV === 'test') return null;
-  return process.env.KAVORA_DB_PATH ?? DEFAULT_PERSIST_PATH;
+  if (process.env.NODE_ENV !== 'development') return null;
+  const configuredPath = process.env.KAVORA_DB_PATH?.trim();
+  return configuredPath ? configuredPath : null;
 }
 
 function cloneState(state: DatabaseState): DatabaseState {
   if (typeof structuredClone === 'function') return structuredClone(state);
   return JSON.parse(JSON.stringify(state)) as DatabaseState;
+}
+
+const LOCAL_REPOSITORY_OWNER_ID = 'local-owner-for-tests-and-dev';
+
+function resolveOwnerId(ownerId: string | undefined): string {
+  if (ownerId !== undefined) {
+    const normalized = ownerId.trim();
+    if (normalized.length > 0 && normalized.length <= MAX_ID_LENGTH) return normalized;
+  }
+  if (process.env.NODE_ENV !== 'production') return LOCAL_REPOSITORY_OWNER_ID;
+  throw new RepositoryError(503, 'OWNER_REQUIRED', 'An owner identity is required.');
+}
+
+function withoutOwner<T extends { ownerId: string }>(record: T): Omit<T, 'ownerId'> {
+  const { ownerId: ignoredOwnerId, ...publicRecord } = record;
+  void ignoredOwnerId;
+  return publicRecord;
 }
 
 export class ServerDatabase {
@@ -1436,16 +1502,21 @@ export class ServerDatabase {
 
   /** Clear all rows and remove any persisted document. */
   reset(): void {
-    this.state = createEmptyState(this.nowIso());
-    this.lastPersistenceError = null;
-    this.reindex();
     if (this.persistPath && existsSync(this.persistPath)) {
       try {
         unlinkSync(this.persistPath);
       } catch (error) {
         this.lastPersistenceError = describeFsError(error);
+        throw new RepositoryError(
+          503,
+          'PERSISTENCE_FAILED',
+          'The database could not update persistent storage.',
+        );
       }
     }
+    this.state = createEmptyState(this.nowIso());
+    this.lastPersistenceError = null;
+    this.reindex();
   }
 
   stats(): DatabaseStats {
@@ -1465,10 +1536,113 @@ export class ServerDatabase {
     };
   }
 
+  /** Load validated rows from PostgREST and rebuild derived indexes locally. */
+  loadRepositoryRecords(
+    records: {
+      threads: unknown[];
+      messages: unknown[];
+      artifacts: unknown[];
+    },
+    ownerId: string,
+  ): void {
+    if (
+      !Array.isArray(records.threads) ||
+      !Array.isArray(records.messages) ||
+      !Array.isArray(records.artifacts)
+    ) {
+      throw new RepositoryError(
+        503,
+        'PERSISTENCE_UNAVAILABLE',
+        'Persistent storage is unavailable.',
+      );
+    }
+
+    const timestamp = this.nowIso();
+    const state = createEmptyState(timestamp);
+    state.threads = Object.create(null) as Record<string, ServerThread>;
+    state.messages = Object.create(null) as Record<string, ServerMessage>;
+    state.messageOrder = Object.create(null) as Record<string, string[]>;
+    state.artifacts = Object.create(null) as Record<string, ServerArtifact>;
+
+    for (const value of records.threads) {
+      if (!isServerThread(value) || value.ownerId !== ownerId || state.threads[value.id]) {
+        throw new RepositoryError(
+          503,
+          'PERSISTENCE_UNAVAILABLE',
+          'Persistent storage is unavailable.',
+        );
+      }
+      state.threads[value.id] = value;
+      state.messageOrder[value.id] = [];
+    }
+    for (const value of records.messages) {
+      if (!isServerMessage(value) || value.ownerId !== ownerId || state.messages[value.id]) {
+        throw new RepositoryError(
+          503,
+          'PERSISTENCE_UNAVAILABLE',
+          'Persistent storage is unavailable.',
+        );
+      }
+      state.messages[value.id] = value;
+      state.messageOrder[value.threadId]?.push(value.id);
+    }
+    for (const value of records.artifacts) {
+      if (!isServerArtifact(value) || value.ownerId !== ownerId || state.artifacts[value.id]) {
+        throw new RepositoryError(
+          503,
+          'PERSISTENCE_UNAVAILABLE',
+          'Persistent storage is unavailable.',
+        );
+      }
+      state.artifacts[value.id] = value;
+    }
+    for (const order of Object.values(state.messageOrder)) {
+      order.sort((left, right) => {
+        const a = state.messages[left];
+        const b = state.messages[right];
+        return a.sequence - b.sequence || a.id.localeCompare(b.id);
+      });
+    }
+    if (!isDatabaseState(state)) {
+      throw new RepositoryError(
+        503,
+        'PERSISTENCE_UNAVAILABLE',
+        'Persistent storage is unavailable.',
+      );
+    }
+    this.state = state;
+    this.lastPersistenceError = null;
+    this.reindex();
+  }
+
+  /** Return the persisted domain rows; audit and search indexes are derived. */
+  exportRepositoryRecords(): {
+    threads: ServerThread[];
+    messages: ServerMessage[];
+    artifacts: ServerArtifact[];
+  } {
+    return {
+      threads: Object.values(this.state.threads),
+      messages: Object.values(this.state.messages),
+      artifacts: Object.values(this.state.artifacts),
+    };
+  }
+
   /* ------------------------------- threads -------------------------------- */
 
-  createThread(input: CreateThreadInput): ThreadWriteResult {
-    if (Object.keys(this.state.threads).length >= MAX_THREADS) {
+  createThread(input: CreateThreadInput): ThreadWriteResult;
+  createThread(ownerId: string, input: CreateThreadInput): ThreadWriteResult;
+  createThread(
+    ownerOrInput: string | CreateThreadInput,
+    maybeInput?: CreateThreadInput,
+  ): ThreadWriteResult {
+    const ownerId = resolveOwnerId(typeof ownerOrInput === 'string' ? ownerOrInput : undefined);
+    const input = typeof ownerOrInput === 'string' ? maybeInput : ownerOrInput;
+    if (!input) throw new RepositoryError(400, 'INVALID_INPUT', 'Thread input is required.');
+    if (
+      Object.values(this.state.threads).filter((thread) => thread.ownerId === ownerId).length >=
+      MAX_THREADS
+    ) {
       throw new RepositoryError(400, 'CAPACITY_EXCEEDED', 'The thread limit has been reached.');
     }
     return this.transaction((draft) => {
@@ -1482,11 +1656,19 @@ export class ServerDatabase {
       this.clockOverride = timestamp;
 
       if (input.branchFrom) {
+        // Hide cross-owner source ids as not found before validating message ids.
+        this.requireThread(input.branchFrom.threadId, ownerId);
         // Validate the branch point before any row is written so a bad request
-        // leaves the transaction completely empty.
-        const sourceMessages = this.messagesFor(input.branchFrom.threadId);
+        // leaves the transaction completely empty. An existing message owned
+        // by someone else is indistinguishable from a missing id to this owner.
+        const branchMessageId = input.branchFrom.fromMessageId;
+        const branchMessage = branchMessageId ? this.state.messages[branchMessageId] : null;
+        if (branchMessage && branchMessage.ownerId !== ownerId) {
+          throw new RepositoryError(404, 'MESSAGE_NOT_FOUND', 'The message was not found.');
+        }
+        const sourceMessages = this.messagesFor(input.branchFrom.threadId, ownerId);
         const cut = this.branchCutIndex(sourceMessages, input.branchFrom.fromMessageId);
-        thread = this.buildBranchThread(input, timestamp);
+        thread = this.buildBranchThread(input, timestamp, ownerId);
         this.state.threads[thread.id] = thread;
         this.state.messageOrder[thread.id] = [];
         this.appendAudit(
@@ -1509,7 +1691,7 @@ export class ServerDatabase {
           artifact: null,
           artifactId: message.artifactId,
         }));
-        const appended = this.appendMessagesToThread(thread, copied);
+        const appended = this.appendMessagesToThread(thread, copied, ownerId);
         messages = appended.messages;
         artifacts = appended.artifacts;
       } else {
@@ -1518,6 +1700,7 @@ export class ServerDatabase {
         }
         thread = {
           id: randomUUID(),
+          ownerId,
           title: input.title,
           group: input.group ?? 'Today',
           modelId: input.modelId ?? 'kavora',
@@ -1540,7 +1723,7 @@ export class ServerDatabase {
           thread.version,
         );
         if (input.messages.length > 0) {
-          const appended = this.appendMessagesToThread(thread, input.messages);
+          const appended = this.appendMessagesToThread(thread, input.messages, ownerId);
           messages = appended.messages;
           artifacts = appended.artifacts;
         }
@@ -1549,40 +1732,63 @@ export class ServerDatabase {
       this.recordOperation('thread.create', thread.id, thread.id);
       return {
         thread: this.summarizeThread(thread),
-        messages,
-        artifacts,
+        messages: messages.map(withoutOwner),
+        artifacts: artifacts.map(withoutOwner),
       };
     });
   }
 
-  listThreads(query: NormalizedThreadQuery): ThreadPage {
+  listThreads(query: NormalizedThreadQuery): ThreadPage;
+  listThreads(ownerId: string, query: NormalizedThreadQuery): ThreadPage;
+  listThreads(
+    ownerOrQuery: string | NormalizedThreadQuery,
+    maybeQuery?: NormalizedThreadQuery,
+  ): ThreadPage {
+    const ownerId = resolveOwnerId(typeof ownerOrQuery === 'string' ? ownerOrQuery : undefined);
+    const query = typeof ownerOrQuery === 'string' ? maybeQuery : ownerOrQuery;
+    if (!query) throw new RepositoryError(400, 'INVALID_QUERY', 'Thread query is required.');
     const terms = tokenizeText(query.q);
-    const hits = terms.length > 0 ? this.threadIndex.search(query.q) : null;
-    let threads = Object.values(this.state.threads);
+    const hits = terms.length > 0 ? this.threadIndex.search(query.q, ownerId) : null;
+    let threads = Object.values(this.state.threads).filter((thread) => thread.ownerId === ownerId);
     if (query.group) threads = threads.filter((thread) => thread.group === query.group);
     if (hits) threads = threads.filter((thread) => hits.has(thread.id));
     const summaries = threads.map((thread) =>
       this.summarizeThread(thread, hits?.get(thread.id), terms),
     );
-    const signature = `threads|${query.q}|${query.group ?? ''}`;
+    const signature = `threads|${ownerId}|${query.q}|${query.group ?? ''}`;
     const page = paginate(summaries, query.limit, query.cursor, signature);
     return { ...page, limit: query.limit };
   }
 
-  getThreadDetail(threadId: string): ThreadDetail {
-    const thread = this.requireThread(threadId);
-    const messages = this.messagesFor(threadId);
-    const artifacts = this.artifactsForThread(threadId);
+  getThreadDetail(threadId: string): ThreadDetail;
+  getThreadDetail(ownerId: string, threadId: string): ThreadDetail;
+  getThreadDetail(ownerOrThreadId: string, maybeThreadId?: string): ThreadDetail {
+    const ownerId = resolveOwnerId(maybeThreadId === undefined ? undefined : ownerOrThreadId);
+    const threadId = maybeThreadId ?? ownerOrThreadId;
+    const thread = this.requireThread(threadId, ownerId);
+    const messages = this.messagesFor(threadId, ownerId);
+    const artifacts = this.artifactsForThread(threadId, ownerId);
     return {
       thread: this.summarizeThread(thread),
-      messages,
+      messages: messages.map(withoutOwner),
       artifacts: artifacts.map((artifact) => this.summarizeArtifact(artifact)),
     };
   }
 
-  updateThread(threadId: string, patch: UpdateThreadInput): ThreadWriteResult {
+  updateThread(threadId: string, patch: UpdateThreadInput): ThreadWriteResult;
+  updateThread(ownerId: string, threadId: string, patch: UpdateThreadInput): ThreadWriteResult;
+  updateThread(
+    ownerOrThreadId: string,
+    threadIdOrPatch: string | UpdateThreadInput,
+    maybePatch?: UpdateThreadInput,
+  ): ThreadWriteResult {
+    const hasOwner = maybePatch !== undefined;
+    const ownerId = resolveOwnerId(hasOwner ? ownerOrThreadId : undefined);
+    const threadId = hasOwner ? (threadIdOrPatch as string) : ownerOrThreadId;
+    const patch = hasOwner ? maybePatch : (threadIdOrPatch as UpdateThreadInput);
+    if (!patch) throw new RepositoryError(400, 'INVALID_INPUT', 'Thread patch is required.');
     return this.transaction((draft) => {
-      const thread = this.requireThread(threadId);
+      const thread = this.requireThread(threadId, ownerId);
       if (patch.expectedVersion !== null && patch.expectedVersion !== thread.version) {
         throw new RepositoryError(
           409,
@@ -1611,7 +1817,7 @@ export class ServerDatabase {
         // Pin the clock so the thread header and its new turns agree even if the
         // transaction spans more than one millisecond.
         this.clockOverride = appendedAt;
-        const currentCount = this.messagesFor(threadId).length;
+        const currentCount = this.messagesFor(threadId, ownerId).length;
         if (currentCount + patch.messages.length > MAX_MESSAGES_PER_THREAD) {
           throw new RepositoryError(
             400,
@@ -1619,7 +1825,7 @@ export class ServerDatabase {
             `A thread may contain at most ${MAX_MESSAGES_PER_THREAD} messages.`,
           );
         }
-        const appended = this.appendMessagesToThread(thread, patch.messages);
+        const appended = this.appendMessagesToThread(thread, patch.messages, ownerId);
         messages = appended.messages;
         artifacts = appended.artifacts;
         changedFields.push('messages');
@@ -1644,17 +1850,21 @@ export class ServerDatabase {
       this.recordOperation('thread.update', thread.id, thread.id);
       return {
         thread: this.summarizeThread(thread),
-        messages,
-        artifacts,
+        messages: messages.map(withoutOwner),
+        artifacts: artifacts.map(withoutOwner),
       };
     });
   }
 
-  deleteThread(threadId: string): DeleteThreadResult {
+  deleteThread(threadId: string): DeleteThreadResult;
+  deleteThread(ownerId: string, threadId: string): DeleteThreadResult;
+  deleteThread(ownerOrThreadId: string, maybeThreadId?: string): DeleteThreadResult {
+    const ownerId = resolveOwnerId(maybeThreadId === undefined ? undefined : ownerOrThreadId);
+    const threadId = maybeThreadId ?? ownerOrThreadId;
     return this.transaction((draft) => {
-      const thread = this.requireThread(threadId);
+      const thread = this.requireThread(threadId, ownerId);
       draft.changed = true;
-      const messages = this.messagesFor(threadId);
+      const messages = this.messagesFor(threadId, ownerId);
       for (const message of messages) {
         delete this.state.messages[message.id];
       }
@@ -1663,9 +1873,10 @@ export class ServerDatabase {
       let artifactsDetached = 0;
       for (const artifact of Object.values(this.state.artifacts)) {
         if (
-          artifact.threadId === threadId ||
-          (artifact.messageId !== null &&
-            messages.some((message) => message.id === artifact.messageId))
+          artifact.ownerId === ownerId &&
+          (artifact.threadId === threadId ||
+            (artifact.messageId !== null &&
+              messages.some((message) => message.id === artifact.messageId)))
         ) {
           artifact.threadId = null;
           artifact.messageId = null;
@@ -1697,14 +1908,45 @@ export class ServerDatabase {
   /** Create a new thread that copies messages up to and including the branch point. */
   branchThread(
     threadId: string,
-    options: {
+    options?: {
+      fromMessageId?: string | null;
+      title?: string | null;
+      group?: ThreadGroup | null;
+      modelId?: ServerModelId | null;
+    },
+  ): ThreadWriteResult;
+  branchThread(
+    ownerId: string,
+    threadId: string,
+    options?: {
+      fromMessageId?: string | null;
+      title?: string | null;
+      group?: ThreadGroup | null;
+      modelId?: ServerModelId | null;
+    },
+  ): ThreadWriteResult;
+  branchThread(
+    ownerOrThreadId: string,
+    threadIdOrOptions?:
+      | string
+      | {
+          fromMessageId?: string | null;
+          title?: string | null;
+          group?: ThreadGroup | null;
+          modelId?: ServerModelId | null;
+        },
+    maybeOptions: {
       fromMessageId?: string | null;
       title?: string | null;
       group?: ThreadGroup | null;
       modelId?: ServerModelId | null;
     } = {},
   ): ThreadWriteResult {
-    return this.createThread({
+    const hasOwner = typeof threadIdOrOptions === 'string';
+    const ownerId = resolveOwnerId(hasOwner ? ownerOrThreadId : undefined);
+    const threadId = hasOwner ? threadIdOrOptions : ownerOrThreadId;
+    const options = hasOwner ? maybeOptions : (threadIdOrOptions ?? {});
+    return this.createThread(ownerId, {
       title: null,
       group: options.group ?? null,
       modelId: options.modelId ?? null,
@@ -1719,10 +1961,19 @@ export class ServerDatabase {
 
   /* ------------------------------ artifacts ------------------------------- */
 
-  createArtifact(input: CreateArtifactInput): ArtifactWriteResult {
+  createArtifact(input: CreateArtifactInput): ArtifactWriteResult;
+  createArtifact(ownerId: string, input: CreateArtifactInput): ArtifactWriteResult;
+  createArtifact(
+    ownerOrInput: string | CreateArtifactInput,
+    maybeInput?: CreateArtifactInput,
+  ): ArtifactWriteResult {
+    const ownerId = resolveOwnerId(typeof ownerOrInput === 'string' ? ownerOrInput : undefined);
+    const input = typeof ownerOrInput === 'string' ? maybeInput : ownerOrInput;
+    if (!input) throw new RepositoryError(400, 'INVALID_INPUT', 'Artifact input is required.');
     return this.transaction((draft) => {
       draft.changed = true;
-      const base = input.artifactId === null ? null : this.requireArtifact(input.artifactId);
+      const base =
+        input.artifactId === null ? null : this.requireArtifact(input.artifactId, ownerId);
       if (base && input.expectedRevision !== null && base.revision !== input.expectedRevision) {
         throw new RepositoryError(
           409,
@@ -1731,10 +1982,10 @@ export class ServerDatabase {
         );
       }
       let threadId = input.threadId ?? base?.threadId ?? null;
-      if (input.threadId !== null) this.requireThread(input.threadId);
+      if (input.threadId !== null) this.requireThread(input.threadId, ownerId);
       if (input.messageId !== null) {
         const message = this.state.messages[input.messageId];
-        if (!message) {
+        if (!message || message.ownerId !== ownerId) {
           throw new RepositoryError(
             404,
             'MESSAGE_NOT_FOUND',
@@ -1750,8 +2001,12 @@ export class ServerDatabase {
         }
         threadId = message.threadId;
       }
-      if (threadId !== null) this.requireThread(threadId);
-      if (base === null && Object.keys(this.state.artifacts).length >= MAX_ARTIFACTS) {
+      if (threadId !== null) this.requireThread(threadId, ownerId);
+      if (
+        base === null &&
+        Object.values(this.state.artifacts).filter((artifact) => artifact.ownerId === ownerId)
+          .length >= MAX_ARTIFACTS
+      ) {
         throw new RepositoryError(400, 'CAPACITY_EXCEEDED', 'The artifact limit has been reached.');
       }
       this.clockOverride = this.nowIso();
@@ -1769,6 +2024,7 @@ export class ServerDatabase {
       const timestamp = this.nowIso();
       const artifact: ServerArtifact = {
         id,
+        ownerId,
         lineageId: base?.lineageId ?? randomUUID(),
         previousArtifactId: base?.id ?? null,
         threadId,
@@ -1791,7 +2047,7 @@ export class ServerDatabase {
         // the originating message when it is not carrying an artifact of its own.
         let promoted = false;
         for (const message of Object.values(this.state.messages)) {
-          if (message.artifactId === base.id) {
+          if (message.ownerId === ownerId && message.artifactId === base.id) {
             message.artifactId = artifact.id;
             if (message.id === artifact.messageId) promoted = true;
           }
@@ -1840,7 +2096,7 @@ export class ServerDatabase {
       this.recordOperation(base ? 'artifact.revise' : 'artifact.create', artifact.id, threadId);
       this.refreshCounts();
       return {
-        artifact,
+        artifact: withoutOwner(artifact),
         lineCount: countCodeLines(artifact.code),
         revisionOf: base?.id ?? null,
         diff: base ? summarizeLineDiff(base.code, artifact.code) : null,
@@ -1848,12 +2104,20 @@ export class ServerDatabase {
     });
   }
 
-  listArtifacts(query: NormalizedArtifactQuery): ArtifactPage {
+  listArtifacts(query: NormalizedArtifactQuery): ArtifactPage;
+  listArtifacts(ownerId: string, query: NormalizedArtifactQuery): ArtifactPage;
+  listArtifacts(
+    ownerOrQuery: string | NormalizedArtifactQuery,
+    maybeQuery?: NormalizedArtifactQuery,
+  ): ArtifactPage {
+    const ownerId = resolveOwnerId(typeof ownerOrQuery === 'string' ? ownerOrQuery : undefined);
+    const query = typeof ownerOrQuery === 'string' ? maybeQuery : ownerOrQuery;
+    if (!query) throw new RepositoryError(400, 'INVALID_QUERY', 'Artifact query is required.');
     const terms = tokenizeText(query.q);
-    const hits = terms.length > 0 ? this.artifactIndex.search(query.q) : null;
+    const hits = terms.length > 0 ? this.artifactIndex.search(query.q, ownerId) : null;
     const candidates = query.includeHistory
-      ? Object.values(this.state.artifacts)
-      : this.latestArtifacts();
+      ? Object.values(this.state.artifacts).filter((artifact) => artifact.ownerId === ownerId)
+      : this.latestArtifacts(ownerId);
     let artifacts = candidates;
     if (query.language) {
       const language = query.language.toLowerCase();
@@ -1866,20 +2130,28 @@ export class ServerDatabase {
     const summaries = artifacts.map((artifact) =>
       this.summarizeArtifact(artifact, hits?.get(artifact.id), terms),
     );
-    const signature = `artifacts|${query.q}|${query.language ?? ''}|${query.category ?? ''}|${query.includeHistory ? '1' : '0'}`;
+    const signature = `artifacts|${ownerId}|${query.q}|${query.language ?? ''}|${query.category ?? ''}|${query.includeHistory ? '1' : '0'}`;
     const page = paginate(summaries, query.limit, query.cursor, signature);
     return { ...page, limit: query.limit };
   }
 
-  getArtifact(artifactId: string): ServerArtifact {
-    return this.requireArtifact(artifactId);
+  getArtifact(artifactId: string): ServerArtifact;
+  getArtifact(ownerId: string, artifactId: string): ServerArtifact;
+  getArtifact(ownerOrArtifactId: string, maybeArtifactId?: string): ServerArtifact {
+    const ownerId = resolveOwnerId(maybeArtifactId === undefined ? undefined : ownerOrArtifactId);
+    const artifactId = maybeArtifactId ?? ownerOrArtifactId;
+    return this.requireArtifact(artifactId, ownerId);
   }
 
   /** All revisions in a lineage ordered oldest to newest. */
-  getArtifactHistory(artifactId: string): ServerArtifact[] {
-    const artifact = this.requireArtifact(artifactId);
+  getArtifactHistory(artifactId: string): ServerArtifact[];
+  getArtifactHistory(ownerId: string, artifactId: string): ServerArtifact[];
+  getArtifactHistory(ownerOrArtifactId: string, maybeArtifactId?: string): ServerArtifact[] {
+    const ownerId = resolveOwnerId(maybeArtifactId === undefined ? undefined : ownerOrArtifactId);
+    const artifactId = maybeArtifactId ?? ownerOrArtifactId;
+    const artifact = this.requireArtifact(artifactId, ownerId);
     return Object.values(this.state.artifacts)
-      .filter((entry) => entry.lineageId === artifact.lineageId)
+      .filter((entry) => entry.ownerId === ownerId && entry.lineageId === artifact.lineageId)
       .sort((a, b) => a.revision - b.revision || a.id.localeCompare(b.id));
   }
 
@@ -1918,6 +2190,7 @@ export class ServerDatabase {
       return result;
     } catch (error) {
       this.state = previous;
+      this.reindex();
       throw error;
     } finally {
       this.clockOverride = previousOverride;
@@ -1971,14 +2244,19 @@ export class ServerDatabase {
     }
   }
 
-  private buildBranchThread(input: CreateThreadInput, timestamp: string): ServerThread {
+  private buildBranchThread(
+    input: CreateThreadInput,
+    timestamp: string,
+    ownerId: string,
+  ): ServerThread {
     if (!input.branchFrom) {
       throw new RepositoryError(400, 'MISSING_BRANCH', 'A branch source thread is required.');
     }
-    const source = this.requireThread(input.branchFrom.threadId);
+    const source = this.requireThread(input.branchFrom.threadId, ownerId);
     const title = input.branchFrom.title ?? input.title ?? `${source.title} · branch`;
     return {
       id: randomUUID(),
+      ownerId,
       title,
       group: input.group ?? source.group,
       modelId: input.modelId ?? source.modelId,
@@ -2008,7 +2286,11 @@ export class ServerDatabase {
   private appendMessagesToThread(
     thread: ServerThread,
     inputs: MessageInput[],
+    ownerId: string,
   ): { messages: ServerMessage[]; artifacts: ServerArtifact[] } {
+    if (thread.ownerId !== ownerId) {
+      throw new RepositoryError(404, 'THREAD_NOT_FOUND', `Thread ${thread.id} was not found.`);
+    }
     const order = this.state.messageOrder[thread.id] ?? [];
     this.state.messageOrder[thread.id] = order;
     const messages: ServerMessage[] = [];
@@ -2018,7 +2300,10 @@ export class ServerDatabase {
       const messageId = randomUUID();
       let artifactId = input.artifactId;
       if (input.artifact) {
-        if (Object.keys(this.state.artifacts).length >= MAX_ARTIFACTS) {
+        if (
+          Object.values(this.state.artifacts).filter((artifact) => artifact.ownerId === ownerId)
+            .length >= MAX_ARTIFACTS
+        ) {
           throw new RepositoryError(
             400,
             'CAPACITY_EXCEEDED',
@@ -2028,6 +2313,7 @@ export class ServerDatabase {
         const language = input.artifact.language;
         const artifact: ServerArtifact = {
           id: randomUUID(),
+          ownerId,
           lineageId: randomUUID(),
           previousArtifactId: null,
           threadId: thread.id,
@@ -2059,16 +2345,25 @@ export class ServerDatabase {
           artifact.revision,
         );
       } else if (artifactId !== null) {
-        if (!this.state.artifacts[artifactId]) {
+        const referenced = this.state.artifacts[artifactId];
+        if (!referenced) {
           throw new RepositoryError(
             400,
             'UNKNOWN_ARTIFACT',
             `Artifact ${artifactId} does not exist.`,
           );
         }
+        if (referenced.ownerId !== ownerId) {
+          throw new RepositoryError(
+            404,
+            'ARTIFACT_NOT_FOUND',
+            `Artifact ${artifactId} was not found.`,
+          );
+        }
       }
       const message: ServerMessage = {
         id: messageId,
+        ownerId,
         threadId: thread.id,
         role: input.role,
         content: input.content,
@@ -2101,19 +2396,22 @@ export class ServerDatabase {
     return { messages, artifacts };
   }
 
-  private messagesFor(threadId: string): ServerMessage[] {
+  private messagesFor(threadId: string, ownerId: string): ServerMessage[] {
+    const thread = this.state.threads[threadId];
+    if (!thread || thread.ownerId !== ownerId) return [];
     const order = this.state.messageOrder[threadId] ?? [];
     const messages: ServerMessage[] = [];
     for (const id of order) {
       const message = this.state.messages[id];
-      if (message) messages.push(message);
+      if (message?.threadId === threadId && message.ownerId === ownerId) messages.push(message);
     }
     return messages;
   }
 
-  private latestArtifacts(): ServerArtifact[] {
+  private latestArtifacts(ownerId: string): ServerArtifact[] {
     const latest = new Map<string, ServerArtifact>();
     for (const artifact of Object.values(this.state.artifacts)) {
+      if (artifact.ownerId !== ownerId) continue;
       const current = latest.get(artifact.lineageId);
       if (!current || artifact.revision > current.revision)
         latest.set(artifact.lineageId, artifact);
@@ -2121,18 +2419,20 @@ export class ServerDatabase {
     return [...latest.values()];
   }
 
-  private artifactsForThread(threadId: string): ServerArtifact[] {
+  private artifactsForThread(threadId: string, ownerId: string): ServerArtifact[] {
     const referenced = new Set<string>();
-    for (const message of this.messagesFor(threadId)) {
+    for (const message of this.messagesFor(threadId, ownerId)) {
       if (message.artifactId !== null) referenced.add(message.artifactId);
     }
     for (const artifact of Object.values(this.state.artifacts)) {
-      if (artifact.threadId === threadId) referenced.add(artifact.id);
+      if (artifact.ownerId === ownerId && artifact.threadId === threadId) {
+        referenced.add(artifact.id);
+      }
     }
     const latestByLineage = new Map<string, ServerArtifact>();
     for (const id of referenced) {
       const artifact = this.state.artifacts[id];
-      if (!artifact) continue;
+      if (!artifact || artifact.ownerId !== ownerId) continue;
       const current = latestByLineage.get(artifact.lineageId);
       if (!current || artifact.revision > current.revision) {
         latestByLineage.set(artifact.lineageId, artifact);
@@ -2149,13 +2449,17 @@ export class ServerDatabase {
     terms: readonly string[] = [],
   ): ThreadSummary {
     const summary: ThreadSummary = {
-      ...thread,
+      ...withoutOwner(thread),
       messageCount: this.messageCountByThread.get(thread.id) ?? 0,
       artifactCount: this.artifactCountByThread.get(thread.id) ?? 0,
     };
     if (hit) {
       summary.matchScore = Number(hit.score.toFixed(4));
-      summary.snippet = this.threadSnippet(thread, this.messagesFor(thread.id), terms);
+      summary.snippet = this.threadSnippet(
+        thread,
+        this.messagesFor(thread.id, thread.ownerId),
+        terms,
+      );
     }
     return summary;
   }
@@ -2214,17 +2518,17 @@ export class ServerDatabase {
     return summary;
   }
 
-  private requireThread(threadId: string): ServerThread {
+  private requireThread(threadId: string, ownerId: string): ServerThread {
     const thread = this.state.threads[threadId];
-    if (!thread) {
+    if (!thread || thread.ownerId !== ownerId) {
       throw new RepositoryError(404, 'THREAD_NOT_FOUND', `Thread ${threadId} was not found.`);
     }
     return thread;
   }
 
-  private requireArtifact(artifactId: string): ServerArtifact {
+  private requireArtifact(artifactId: string, ownerId: string): ServerArtifact {
     const artifact = this.state.artifacts[artifactId];
-    if (!artifact) {
+    if (!artifact || artifact.ownerId !== ownerId) {
       throw new RepositoryError(404, 'ARTIFACT_NOT_FOUND', `Artifact ${artifactId} was not found.`);
     }
     return artifact;
@@ -2242,6 +2546,7 @@ export class ServerDatabase {
       this.artifactCountByThread.set(thread.id, 0);
     }
     for (const message of Object.values(this.state.messages)) {
+      if (this.state.threads[message.threadId]?.ownerId !== message.ownerId) continue;
       this.messageCountByThread.set(
         message.threadId,
         (this.messageCountByThread.get(message.threadId) ?? 0) + 1,
@@ -2249,14 +2554,19 @@ export class ServerDatabase {
     }
     const lineageOwner = new Map<string, string>();
     for (const artifact of Object.values(this.state.artifacts)) {
-      const owner =
-        artifact.threadId ??
-        (artifact.messageId === null
-          ? null
-          : (this.state.messages[artifact.messageId]?.threadId ?? null));
+      if (
+        artifact.threadId !== null &&
+        this.state.threads[artifact.threadId]?.ownerId !== artifact.ownerId
+      ) {
+        continue;
+      }
+      const message = artifact.messageId === null ? null : this.state.messages[artifact.messageId];
+      if (message && message.ownerId !== artifact.ownerId) continue;
+      const owner = artifact.threadId ?? message?.threadId ?? null;
       if (owner === null) continue;
-      const existing = lineageOwner.get(artifact.lineageId);
-      if (existing === undefined) lineageOwner.set(artifact.lineageId, owner);
+      const lineageKey = `${artifact.ownerId}\u0000${artifact.lineageId}`;
+      const existing = lineageOwner.get(lineageKey);
+      if (existing === undefined) lineageOwner.set(lineageKey, owner);
     }
     for (const owner of lineageOwner.values()) {
       if (!this.artifactCountByThread.has(owner)) continue;
@@ -2270,10 +2580,10 @@ export class ServerDatabase {
     this.refreshCounts();
     for (const thread of Object.values(this.state.threads)) {
       const parts = [thread.title, thread.group];
-      for (const message of this.messagesFor(thread.id)) {
+      for (const message of this.messagesFor(thread.id, thread.ownerId)) {
         parts.push(message.content, ...message.thoughts);
       }
-      this.threadIndex.setDocument(thread.id, parts.join('\n'));
+      this.threadIndex.setDocument(thread.id, parts.join('\n'), thread.ownerId);
     }
     for (const artifact of Object.values(this.state.artifacts)) {
       this.artifactIndex.setDocument(
@@ -2285,6 +2595,7 @@ export class ServerDatabase {
           artifact.category,
           artifact.code,
         ].join('\n'),
+        artifact.ownerId,
       );
     }
   }
@@ -2325,6 +2636,16 @@ export class ServerDatabase {
       this.lastPersistenceError = null;
     } catch (error) {
       this.lastPersistenceError = describeFsError(error);
+      try {
+        unlinkSync(tempPath);
+      } catch {
+        // Preserve the original persistence failure.
+      }
+      throw new RepositoryError(
+        503,
+        'PERSISTENCE_FAILED',
+        'The database could not update persistent storage.',
+      );
     }
   }
 }
@@ -2353,11 +2674,100 @@ export async function readRequestJson(request: Request): Promise<ValidationResul
   }
 }
 
+export type LimitedRequestJsonResult =
+  ValidationResult<unknown> | { ok: false; tooLarge: true; issues: ValidationIssue[] };
+
+/**
+ * Read a JSON body with a byte ceiling. Content-Length is rejected up front;
+ * streaming bodies without it are cancelled as soon as they cross the limit.
+ */
+export async function readLimitedRequestJson(
+  request: Request,
+  maxBytes: number,
+): Promise<LimitedRequestJsonResult> {
+  const tooLarge = (): LimitedRequestJsonResult => ({
+    ok: false,
+    tooLarge: true,
+    issues: [{ path: '', code: 'too_large', message: 'Request body exceeds the allowed size.' }],
+  });
+  const invalidJson = (): LimitedRequestJsonResult => ({
+    ok: false,
+    issues: [{ path: '', code: 'invalid_json', message: 'Request body must contain valid JSON.' }],
+  });
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) return invalidJson();
+
+  const contentLength = request.headers.get('content-length');
+  if (contentLength !== null && /^\d+$/.test(contentLength.trim())) {
+    const declaredBytes = Number(contentLength.trim());
+    if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+      try {
+        await request.body?.cancel();
+      } catch {
+        // The declared size is already over the cap; cancellation is best-effort.
+      }
+      return tooLarge();
+    }
+  }
+
+  if (!request.body) return invalidJson();
+  let reader: ReadableStreamDefaultReader<Uint8Array>;
+  try {
+    reader = request.body.getReader();
+  } catch {
+    return invalidJson();
+  }
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const result = await reader.read();
+      if (result.done) break;
+      totalBytes += result.value.byteLength;
+      if (totalBytes > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // The request is already over the cap; cancellation is best-effort.
+        }
+        return tooLarge();
+      }
+      chunks.push(result.value);
+    }
+  } catch {
+    return invalidJson();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) as unknown };
+  } catch {
+    return invalidJson();
+  }
+}
+
 /** Build the shared 400 validation envelope. */
 export function validationResponse(message: string, issues: ValidationIssue[]): Response {
   return Response.json(
     { error: { code: 'VALIDATION_ERROR', message, details: issues } },
     { status: 400, headers: NO_STORE_HEADERS },
+  );
+}
+
+/** Build the shared 413 response for an oversized request body. */
+export function requestTooLargeResponse(maxBytes: number): Response {
+  return Response.json(
+    {
+      error: {
+        code: 'REQUEST_TOO_LARGE',
+        message: `Request body must be no larger than ${maxBytes} bytes.`,
+      },
+    },
+    { status: 413, headers: NO_STORE_HEADERS },
   );
 }
 
@@ -2403,11 +2813,102 @@ export function parseIfMatchHeader(request: Request): { value: number | null; in
 const globalStore = globalThis as typeof globalThis & {
   __kavoraDatabase?: ServerDatabase;
 };
+const postgrestScopeByDatabase = new WeakMap<
+  ServerDatabase,
+  { ownerId: string; revision: number }
+>();
 
 /** Shared repository for the running Node process (survives dev HMR). */
 export function getDatabase(): ServerDatabase {
   globalStore.__kavoraDatabase ??= new ServerDatabase();
   return globalStore.__kavoraDatabase;
+}
+
+function storageError(error: unknown): RepositoryError {
+  if (error instanceof RepositoryError) return error;
+  if (error instanceof PostgrestStorageError && error.kind === 'conflict') {
+    return new RepositoryError(
+      409,
+      'PERSISTENCE_CONFLICT',
+      'The records changed while this request was being processed. Please retry.',
+    );
+  }
+  return new RepositoryError(
+    503,
+    'PERSISTENCE_UNAVAILABLE',
+    'Persistent storage is unavailable. Please retry shortly.',
+  );
+}
+
+/**
+ * Get a repository snapshot for one HTTP request. Supabase-backed requests
+ * always start from the durable database rather than a process-local cache.
+ */
+export async function getDatabaseForRequest(ownerId: string): Promise<ServerDatabase> {
+  const normalizedOwnerId = resolveOwnerId(ownerId);
+  if (!isPostgrestConfigured()) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new RepositoryError(
+        503,
+        'PERSISTENCE_UNAVAILABLE',
+        'Persistent storage is not configured.',
+      );
+    }
+    return getDatabase();
+  }
+
+  try {
+    const snapshot = await loadPostgrestRepositoryRecords(normalizedOwnerId);
+    const database = new ServerDatabase({ persistPath: null });
+    database.loadRepositoryRecords(snapshot, normalizedOwnerId);
+    postgrestScopeByDatabase.set(database, {
+      ownerId: normalizedOwnerId,
+      revision: snapshot.revision,
+    });
+    return database;
+  } catch (error) {
+    throw storageError(error);
+  }
+}
+
+/** Persist a changed PostgREST-backed snapshot before its HTTP success reply. */
+export async function persistDatabase(database: ServerDatabase, ownerId: string): Promise<void> {
+  const normalizedOwnerId = resolveOwnerId(ownerId);
+  if (!isPostgrestConfigured()) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new RepositoryError(
+        503,
+        'PERSISTENCE_UNAVAILABLE',
+        'Persistent storage is not configured.',
+      );
+    }
+    // In local development, ServerDatabase performs any explicitly configured
+    // JSON write synchronously as part of its transaction.
+    return;
+  }
+
+  const scope = postgrestScopeByDatabase.get(database);
+  if (!scope || scope.ownerId !== normalizedOwnerId) {
+    throw new RepositoryError(503, 'PERSISTENCE_UNAVAILABLE', 'Persistent storage is unavailable.');
+  }
+  const records = database.exportRepositoryRecords();
+  if (
+    records.threads.some((thread) => thread.ownerId !== normalizedOwnerId) ||
+    records.messages.some((message) => message.ownerId !== normalizedOwnerId) ||
+    records.artifacts.some((artifact) => artifact.ownerId !== normalizedOwnerId)
+  ) {
+    throw new RepositoryError(503, 'PERSISTENCE_UNAVAILABLE', 'Persistent storage is unavailable.');
+  }
+  try {
+    const nextRevision = await replacePostgrestRepositoryRecords(
+      records,
+      scope.revision,
+      normalizedOwnerId,
+    );
+    postgrestScopeByDatabase.set(database, { ownerId: normalizedOwnerId, revision: nextRevision });
+  } catch (error) {
+    throw storageError(error);
+  }
 }
 
 /**

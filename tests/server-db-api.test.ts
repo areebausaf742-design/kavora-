@@ -1044,7 +1044,7 @@ describe('repository engine', () => {
     }
   });
 
-  it('survives an unwritable persist path without failing the write', () => {
+  it('throws and rolls back a write when the configured persist path is unwritable', () => {
     // A regular file cannot be a parent directory, so persistence is guaranteed
     // to fail on every platform (unlike an arbitrary /proc path).
     const directory = mkdtempSync(join(tmpdir(), 'kavora-db-'));
@@ -1052,20 +1052,24 @@ describe('repository engine', () => {
     writeFileSync(blocker, 'not a directory', 'utf8');
     try {
       const database = new ServerDatabase({ persistPath: join(blocker, 'kavora-db.json') });
-      const created = database.createThread({
-        title: 'Still usable',
-        group: null,
-        modelId: null,
-        messages: [],
-        branchFrom: null,
-      });
-      expect(created.thread.title).toBe('Still usable');
+      let writeError: unknown;
+      try {
+        database.createThread({
+          title: 'Must not report success',
+          group: null,
+          modelId: null,
+          messages: [],
+          branchFrom: null,
+        });
+      } catch (error) {
+        writeError = error;
+      }
+
+      expect(writeError).toMatchObject({ status: 503, code: 'PERSISTENCE_FAILED' });
       const stats = database.stats();
-      expect(stats.threads).toBe(1);
+      expect(stats.threads).toBe(0);
       expect(stats.persistence.enabled).toBe(true);
       expect(stats.persistence.lastError).not.toBeNull();
-      // The in-memory rows remain queryable even when the disk write failed.
-      expect(database.getThreadDetail(created.thread.id).thread.title).toBe('Still usable');
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
