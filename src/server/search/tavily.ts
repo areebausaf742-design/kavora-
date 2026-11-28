@@ -1,7 +1,7 @@
 import type { WebSearchErrorCode } from '@/types/web-search';
 
-/** Brave Search Web API endpoint (server-side only; authenticated by header). */
-export const BRAVE_SEARCH_ENDPOINT = 'https://api.search.brave.com/res/v1/web/search';
+/** Tavily Search API endpoint (server-side only; authenticated by bearer token). */
+export const TAVILY_SEARCH_ENDPOINT = 'https://api.tavily.com/search';
 
 /** A provider result before any validation. Fields are `unknown` on purpose. */
 export interface ProviderHit {
@@ -15,7 +15,7 @@ export interface ProviderHit {
 export type ProviderSearchResult =
   { ok: true; hits: ProviderHit[] } | { ok: false; code: WebSearchErrorCode };
 
-export interface BraveSearchOptions {
+export interface TavilySearchOptions {
   apiKey: string;
   count: number;
   timeoutMs: number;
@@ -27,31 +27,46 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
- * Call the Brave Web Search API and return raw hits. Network, timeout, and
+ * Map a Tavily HTTP status onto Kavora's error codes. 432 and 433 are the
+ * plan and pay-as-you-go usage limits; 429 is request-rate throttling.
+ */
+function codeForStatus(status: number): WebSearchErrorCode {
+  if (status === 432 || status === 433) return 'quota_exhausted';
+  if (status === 429) return 'rate_limited';
+  return 'provider_error';
+}
+
+/**
+ * Call the Tavily Search API and return raw hits. Network, timeout, and
  * status failures map onto Kavora's error codes; the response body is never
  * forwarded to the browser.
  */
-export async function searchBrave(
+export async function searchTavily(
   query: string,
-  options: BraveSearchOptions,
+  options: TavilySearchOptions,
 ): Promise<ProviderSearchResult> {
   const fetcher = options.fetchImpl ?? globalThis.fetch;
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 
-  const url = new URL(BRAVE_SEARCH_ENDPOINT);
-  url.searchParams.set('q', query);
-  url.searchParams.set('count', String(options.count));
-  url.searchParams.set('safesearch', 'moderate');
-
   let response: Response;
   try {
-    response = await fetcher(url, {
-      method: 'GET',
+    response = await fetcher(TAVILY_SEARCH_ENDPOINT, {
+      method: 'POST',
       headers: {
         Accept: 'application/json',
-        'X-Subscription-Token': options.apiKey,
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${options.apiKey}`,
       },
+      body: JSON.stringify({
+        query,
+        search_depth: 'basic',
+        topic: 'general',
+        max_results: options.count,
+        include_answer: false,
+        include_raw_content: false,
+        include_images: false,
+      }),
       cache: 'no-store',
       signal,
     });
@@ -62,8 +77,7 @@ export async function searchBrave(
 
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
-    if (response.status === 429) return { ok: false, code: 'rate_limited' };
-    return { ok: false, code: 'provider_error' };
+    return { ok: false, code: codeForStatus(response.status) };
   }
 
   let payload: unknown;
@@ -74,8 +88,8 @@ export async function searchBrave(
     return { ok: false, code: 'provider_error' };
   }
 
-  const results = isRecord(payload) && isRecord(payload.web) ? payload.web.results : undefined;
-  if (!Array.isArray(results)) return { ok: true, hits: [] };
+  const results = isRecord(payload) ? payload.results : undefined;
+  if (!Array.isArray(results)) return { ok: false, code: 'provider_error' };
 
   const hits: ProviderHit[] = results.slice(0, options.count).flatMap((item, rank) => {
     if (!isRecord(item)) return [];
@@ -84,8 +98,8 @@ export async function searchBrave(
         rank,
         title: item.title,
         url: item.url,
-        snippet: item.description,
-        pageDate: item.page_age,
+        snippet: item.content,
+        pageDate: item.published_date,
       },
     ];
   });

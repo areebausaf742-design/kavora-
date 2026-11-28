@@ -8,6 +8,7 @@ const ERROR_HINTS: Partial<Record<WebSearchErrorCode, string>> = {
   empty: 'Rephrase the question, or turn off Web Search to answer without live sources.',
   not_configured: 'Turn off Web Search to chat without live sources.',
   rate_limited: 'Wait a moment before trying again.',
+  quota_exhausted: 'Turn off Web Search to chat without live sources until the quota resets.',
   timeout: 'The provider was slow. Try again in a moment.',
 };
 

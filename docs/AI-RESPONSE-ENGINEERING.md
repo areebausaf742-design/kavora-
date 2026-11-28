@@ -21,7 +21,7 @@ This document describes how Kavora assembles, budgets, streams, and grounds live
 4. The provider is streamed with the profile's output cap and temperature. Usage and stop reasons are read from the provider's frames.
 5. On failure, the engine explains the cause in the reasoning trace and falls back to the synthesizer, as before. The meta event reports provider usage only when the provider supplied both counts.
 
-**Web Search turns** (`webSearch: true`) follow the same pipeline. `runWebSearchTurn` searches (Brave, through `src/server/search/web-search.ts`), then answers only from the snippets. The `<search_results>` block (numbered `[1]`, `[2]`, and so on) travels in the latest user turn, under the same budget and untrusted-content rules. The search-specific rules (cite `[n]`, do not claim to have opened a page) stay in the system prompt. Failures end the turn with a typed `search` error and never produce an ungrounded answer.
+**Web Search turns** (`webSearch: true`) follow the same pipeline. `runWebSearchTurn` searches (Tavily, through `src/server/search/web-search.ts`), then answers only from the snippets. The `<search_results>` block (numbered `[1]`, `[2]`, and so on) travels in the latest user turn, under the same budget and untrusted-content rules. The search-specific rules (cite `[n]`, do not claim to have opened a page) stay in the system prompt. Failures end the turn with a typed `search` error and never produce an ungrounded answer.
 
 ## Context policy
 

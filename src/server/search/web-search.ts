@@ -5,7 +5,7 @@ import {
   type WebSearchErrorCode,
   type WebSource,
 } from '@/types/web-search';
-import { searchBrave, type ProviderHit } from './brave';
+import { searchTavily, type ProviderHit } from './tavily';
 import { canonicalUrlKey, domainFromUrl, normalizeSourceUrl } from './url';
 
 /** Hard ceiling for one provider call, independent of the client connection. */
@@ -32,7 +32,7 @@ export type WebSearchOutcome =
 export interface WebSearchOptions {
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
-  /** Overrides `BRAVE_SEARCH_API_KEY`; intended for tests. */
+  /** Overrides `TAVILY_SEARCH_API_KEY`; intended for tests. */
   apiKey?: string;
 }
 
@@ -163,11 +163,11 @@ export async function runWebSearch(
   const validated = validateSearchQuery(rawQuery);
   if (!validated.ok) return fail('invalid_query', validated.message);
 
-  const apiKey = options.apiKey ?? process.env.BRAVE_SEARCH_API_KEY?.trim();
+  const apiKey = options.apiKey ?? process.env.TAVILY_SEARCH_API_KEY?.trim();
   if (!apiKey) return fail('not_configured');
 
   const startedAt = performance.now();
-  const result = await searchBrave(validated.query, {
+  const result = await searchTavily(validated.query, {
     apiKey,
     count: WEB_SEARCH_FETCH_COUNT,
     timeoutMs: WEB_SEARCH_TIMEOUT_MS,
