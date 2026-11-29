@@ -5,35 +5,54 @@ on:
     branches: [arena/5d1d1fb9-kavora]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   probe:
     runs-on: ubuntu-latest
+    if: ${{ !contains(github.event.head_commit.message, 'probe-output') }}
     steps:
-      - name: POST /api/chat (hii)
-        run: |
-          curl -sS -m 45 -i -X POST https://kavora-lyart.vercel.app/api/chat \
-            -H 'Content-Type: application/json' \
-            -H 'Accept: text/event-stream' \
-            -d '{"messages":[{"role":"user","content":"hii"}],"modelId":"kavora","extendedThinking":false}' \
-            | sed -n '1,60p'
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
 
-      - name: POST /api/chat (extended thinking)
+      - name: Probe endpoints
         run: |
-          curl -sS -m 45 -i -X POST https://kavora-lyart.vercel.app/api/chat \
-            -H 'Content-Type: application/json' \
-            -H 'Accept: text/event-stream' \
-            -d '{"messages":[{"role":"user","content":"hii"}],"modelId":"kavora","extendedThinking":true}' \
-            | sed -n '1,60p'
+          OUT=probe-output.txt
+          : > "$OUT"
+          {
+            echo "=== POST /api/chat hii ==="
+            curl -sS -m 45 -i -X POST https://kavora-lyart.vercel.app/api/chat \
+              -H 'Content-Type: application/json' \
+              -H 'Accept: text/event-stream' \
+              -d '{"messages":[{"role":"user","content":"hii"}],"modelId":"kavora","extendedThinking":false}' || echo "CURL_FAILED:$?"
+            echo ""
+            echo "=== POST /api/chat extended ==="
+            curl -sS -m 45 -i -X POST https://kavora-lyart.vercel.app/api/chat \
+              -H 'Content-Type: application/json' \
+              -H 'Accept: text/event-stream' \
+              -d '{"messages":[{"role":"user","content":"hii"}],"modelId":"kavora","extendedThinking":true}' || echo "CURL_FAILED:$?"
+            echo ""
+            echo "=== POST /api/chat normal question ==="
+            curl -sS -m 45 -i -X POST https://kavora-lyart.vercel.app/api/chat \
+              -H 'Content-Type: application/json' \
+              -H 'Accept: text/event-stream' \
+              -d '{"messages":[{"role":"user","content":"what is lucknow?"}],"modelId":"kavora","extendedThinking":false}' || echo "CURL_FAILED:$?"
+            echo ""
+            echo "=== POST /api/threads ==="
+            curl -sS -m 30 -i -X POST https://kavora-lyart.vercel.app/api/threads \
+              -H 'Content-Type: application/json' \
+              -d '{"title":"probe"}' || echo "CURL_FAILED:$?"
+            echo ""
+            echo "=== GET /api/health ==="
+            curl -sS -m 30 -i https://kavora-lyart.vercel.app/api/health || echo "CURL_FAILED:$?"
+            echo ""
+          } > "$OUT" 2>&1
+          cat "$OUT"
 
-      - name: POST /api/threads
+      - name: Commit probe results
         run: |
-          curl -sS -m 30 -i -X POST https://kavora-lyart.vercel.app/api/threads \
-            -H 'Content-Type: application/json' \
-            -d '{"title":"probe"}' \
-            | sed -n '1,40p'
-
-      - name: GET /api/health
-        run: |
-          curl -sS -m 30 -i https://kavora-lyart.vercel.app/api/health | sed -n '1,40p'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add probe-output.txt
+          git diff --cached --quiet || git commit -m "probe-output: production endpoint results [skip probe]"
+          git push origin HEAD:${{ github.ref_name }}
