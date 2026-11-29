@@ -25,24 +25,22 @@ import {
 
 const FOLLOW_UP_STYLES: Readonly<Record<FollowUpCategory, string>> = {
   visual:
-    'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100 dark:hover:bg-amber-900/60',
+    'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--hover)]',
   'deep-dive':
-    'border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-100 dark:hover:bg-emerald-900/60',
+    'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--hover)]',
   compare:
-    'border-blue-300 bg-blue-50 text-blue-950 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-100 dark:hover:bg-blue-900/60',
+    'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--hover)]',
   practical:
-    'border-sky-300 bg-sky-50 text-sky-950 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-100 dark:hover:bg-sky-900/60',
+    'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--hover)]',
 };
 
 const STARTER_STYLES: Readonly<Record<VisualStarterColor, string>> = {
-  amber:
-    'border-amber-300/80 bg-amber-50/80 hover:border-amber-400 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:hover:bg-amber-900/60',
-  emerald:
-    'border-emerald-300/80 bg-emerald-50/80 hover:border-emerald-400 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/60',
-  blue: 'border-blue-300/80 bg-blue-50/80 hover:border-blue-400 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:hover:bg-blue-900/60',
-  sky: 'border-sky-300/80 bg-sky-50/80 hover:border-sky-400 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/40 dark:hover:bg-sky-900/60',
-  rose: 'border-rose-300/80 bg-rose-50/80 hover:border-rose-400 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:hover:bg-rose-900/60',
-  cyan: 'border-cyan-300/80 bg-cyan-50/80 hover:border-cyan-400 hover:bg-cyan-100 dark:border-cyan-800 dark:bg-cyan-950/40 dark:hover:bg-cyan-900/60',
+  amber: 'border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)]',
+  emerald: 'border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)]',
+  blue: 'border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)]',
+  sky: 'border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)]',
+  rose: 'border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)]',
+  cyan: 'border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--hover)]',
 };
 
 /** Vector glyph registry — every marker is a crisp lucide-react SVG. */
