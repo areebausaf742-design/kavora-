@@ -117,8 +117,9 @@ describe('retries and duplicate generation', () => {
       .mockResolvedValueOnce(new Response('busy', { status: 429 }))
       .mockResolvedValueOnce(sseResponse([textFrame('Once only.')]));
     vi.stubGlobal('fetch', upstream);
+    // Fast turns skip retries for speed, so the deep tier exercises the retry path.
     const events = await drain(
-      createChatStream(request([{ role: 'user', content: 'Hello there.' }])),
+      createChatStream(request([{ role: 'user', content: 'Hello there.' }], { extendedThinking: true })),
     );
     expect(upstream).toHaveBeenCalledTimes(2);
     expect(textOf(events)).toBe('Once only.');
@@ -128,7 +129,7 @@ describe('retries and duplicate generation', () => {
     const upstream = vi.fn<typeof fetch>(async () => new Response('down', { status: 500 }));
     vi.stubGlobal('fetch', upstream);
     const events = await drain(
-      createChatStream(request([{ role: 'user', content: 'Hello again.' }])),
+      createChatStream(request([{ role: 'user', content: 'Hello again.' }], { extendedThinking: true })),
     );
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(events.find((event) => event.type === 'error')).toMatchObject({
