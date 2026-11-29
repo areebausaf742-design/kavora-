@@ -298,10 +298,11 @@ export function WorkspaceShell() {
     [branch],
   );
 
-  const sidebar = (
+  const renderSidebar = (isCollapsed: boolean) => (
     <Sidebar
       threads={threads}
       activeId={activeId}
+      collapsed={isCollapsed}
       toggle={toggle}
       newThread={newThread}
       search={openSearchPalette}
@@ -339,14 +340,30 @@ export function WorkspaceShell() {
   return (
     <div className="workspace flex h-dvh min-h-0 w-full overflow-hidden">
       <aside
-        aria-hidden={collapsed}
-        inert={collapsed}
-        className={`desktop-sidebar shrink-0 ${collapsed ? 'collapsed' : ''}`}
+        className={`desktop-sidebar hidden shrink-0 overflow-hidden transition-[width] md:flex ${
+          collapsed
+            ? 'collapsed md:w-14! md:translate-x-0! md:opacity-100! md:visible! md:pointer-events-auto!'
+            : 'md:w-[var(--sidebar-width)]!'
+        }`}
       >
-        {sidebar}
+        {renderSidebar(collapsed)}
       </aside>
-      <Dialog drawer open={drawer} onOpenChange={setDrawer} title="Workspace navigation">
-        {sidebar}
+      {drawer && (
+        <div
+          aria-hidden="true"
+          data-testid="mobile-drawer-backdrop"
+          className="fixed inset-0 z-40 bg-[var(--overlay)] md:hidden"
+          onClick={() => setDrawer(false)}
+        />
+      )}
+      <Dialog
+        drawer
+        open={drawer}
+        onOpenChange={setDrawer}
+        title="Workspace navigation"
+        contentClassName="backdrop:bg-[var(--overlay)] bg-[var(--surface)] border-r border-[var(--hairline)]"
+      >
+        {renderSidebar(false)}
       </Dialog>
       <div className="stage flex flex-1 flex-col min-w-0 min-h-0">
         <OfflineBanner />
@@ -361,7 +378,7 @@ export function WorkspaceShell() {
           onImport={openImportPicker}
         />
         <main
-          className={`chat-main flex flex-1 flex-col min-h-0 ${messages.length ? 'has-messages' : 'is-empty'}`}
+          className={`chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden ${messages.length ? 'has-messages' : 'is-empty'}`}
         >
           <h1 className="sr-only">
             {activeThread?.title ?? 'Start a new thread'}
@@ -382,14 +399,16 @@ export function WorkspaceShell() {
                 onBranch={handleBranch}
               />
               <PromptMinimap messages={messages} />
-              <div className="dock-anchor shrink-0">{composer}</div>
+              <div className="dock-anchor mt-auto w-full shrink-0 bg-[var(--bg)]">{composer}</div>
             </>
           ) : (
-            <div className="welcome flex flex-1 flex-col items-center justify-center">
-              <h2 className="font-sans text-2xl leading-8 font-medium tracking-tight text-[var(--text)]">
-                What can I help with?
-              </h2>
-              {composer}
+            <div className="welcome my-auto flex min-h-0 w-full flex-1 flex-col items-center justify-center px-4 py-8">
+              <div className="welcome-inner flex w-full max-w-3xl flex-col items-center gap-6">
+                <h2 className="text-center font-sans text-2xl leading-8 font-medium tracking-tight text-[var(--text)]">
+                  What can I help with?
+                </h2>
+                <div className="w-full">{composer}</div>
+              </div>
             </div>
           )}
         </main>
@@ -445,6 +464,7 @@ export function WorkspaceShell() {
           if (!open) setEditing(null);
         }}
         title="Rename thread"
+        contentClassName="rounded-2xl border border-[var(--hairline)] bg-[var(--elevated)] text-[var(--text)] shadow-[var(--shadow-lg)]"
       >
         <form
           onSubmit={(e) => {

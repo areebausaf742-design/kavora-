@@ -41,24 +41,27 @@ export const TopBar = memo(function TopBar({
 }: TopBarProps) {
   return (
     <header
-      className="topbar flex h-12 shrink-0 items-center justify-between gap-2 pt-[env(safe-area-inset-top)]"
+      className="topbar flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--bg)] px-3 pt-[env(safe-area-inset-top)]"
       aria-label="Workspace controls"
     >
-      <div className="topbar-side">
+      <div className="topbar-side flex items-center gap-1.5">
         <Tooltip label="Toggle sidebar · ⌘B">
           <Button
             className={`icon ${collapsed ? '' : 'mobile-only'}`}
             aria-label="Open sidebar"
             onClick={toggle}
           >
-            <PanelLeftOpen />
+            <PanelLeftOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
           </Button>
         </Tooltip>
         <DropdownMenu
           trigger={
-            <Button className="action" aria-label="Select model">
-              {models.find((m) => m.id === modelId)?.name}
-              <ChevronDown />
+            <Button className="action flex items-center gap-1.5" aria-label="Select model">
+              <span className="truncate">{models.find((m) => m.id === modelId)?.name}</span>
+              <ChevronDown
+                className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+                aria-hidden="true"
+              />
             </Button>
           }
         >
@@ -68,7 +71,9 @@ export const TopBar = memo(function TopBar({
                 {m.name}
                 <small>{m.description}</small>
               </span>
-              {m.id === modelId && <Check aria-label="Selected" />}
+              {m.id === modelId && (
+                <Check className="h-4 w-4 shrink-0" aria-label="Selected" />
+              )}
             </MenuItem>
           ))}
         </DropdownMenu>
@@ -81,12 +86,12 @@ export const TopBar = memo(function TopBar({
           {threadTitle}
         </span>
       )}
-      <div className="topbar-side">
+      <div className="topbar-side flex items-center justify-end gap-1.5">
         {messages.length > 0 && (
           <DropdownMenu
             trigger={
               <Button className="icon" aria-label="Export thread">
-                <Download />
+                <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
               </Button>
             }
           >
