@@ -15,7 +15,7 @@ export const MAX_SYSTEM_INSTRUCTIONS = 8000;
 
 export const DEFAULT_SETTINGS: WorkspaceSettings = {
   systemInstructions: '',
-  defaultExtendedThinking: true,
+  defaultExtendedThinking: false,
 };
 
 /**
