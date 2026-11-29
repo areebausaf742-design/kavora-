@@ -302,11 +302,10 @@ describe('elite system prompt augmentation', () => {
     const prompt = buildEnhancedSystemPrompt('You are Kavora.', { visual });
     expect(prompt).toContain('You are Kavora.');
     expect(prompt).toContain(ANSWER_CRAFT_DIRECTIVES);
-    expect(prompt).toContain('Lead with the answer');
-    expect(prompt).toContain('Markdown table');
-    expect(prompt).toContain(`![Jupiter — Verified Photo](${JUPITER_IMAGE})`);
-    expect(prompt).toContain('https://en.wikipedia.org/wiki/Jupiter');
-    expect(prompt).toContain('Verified summary');
+    expect(prompt).toContain('Answer directly and concisely');
+    expect(prompt).not.toContain('Markdown table');
+    expect(prompt).not.toContain(`![Jupiter — Verified Photo](${JUPITER_IMAGE})`);
+    expect(prompt).not.toContain('Verified summary');
 
     const plain = buildEnhancedSystemPrompt('You are Kavora.');
     expect(plain).toContain(ANSWER_CRAFT_DIRECTIVES);
@@ -367,7 +366,7 @@ describe('guaranteed visual Markdown fallback', () => {
     expect(ensureVisualMarkdownInAnswer('Plain answer.', null)).toBe('Plain answer.');
   });
 
-  it('guarantees the photo in the streamed answer end to end (fallback synthesis)', async () => {
+  it('does not delay the streamed answer for a Wikipedia photo lookup', async () => {
     const fetchMock = routeFetch({});
     vi.stubGlobal('fetch', fetchMock);
 
@@ -375,22 +374,16 @@ describe('guaranteed visual Markdown fallback', () => {
       chatRequest({ messages: [{ role: 'user', content: 'What is Jupiter?' }] }),
     );
     expect(response.status).toBe(200);
-    expect(response.headers.get('X-Kavora-Visual')).toBe('wikipedia:Jupiter');
+    expect(response.headers.get('X-Kavora-Visual')).toBeNull();
 
     const events = await readEvents(response);
     const text = answerText(events);
-    expect(text).toContain(`![Jupiter — Verified Photo](${JUPITER_IMAGE})`);
-    expect(text.indexOf('![')).toBe(0);
-    expect(
-      events.some(
-        (event) => event.type === 'reasoning' && /verified reference photo/i.test(event.step ?? ''),
-      ),
-    ).toBe(true);
+    expect(text).not.toContain(`![Jupiter — Verified Photo](${JUPITER_IMAGE})`);
+    expect(text.length).toBeGreaterThan(0);
     expect(events.at(-1)?.type).toBe('done');
-    expect(fetchMock.mock.calls.some(([url]) => isWikipediaCall(url))).toBe(true);
   });
 
-  it('keeps the photo when the live model answer omits it', async () => {
+  it('streams the live model answer without performing a photo lookup', async () => {
     const fetchMock = routeFetch({
       provider: () => sseProviderAnswer('Jupiter is a gas giant far larger than Earth.'),
     });
@@ -406,9 +399,9 @@ describe('guaranteed visual Markdown fallback', () => {
     const events = await readEvents(response);
     const text = answerText(events);
 
-    expect(text).toContain(`![Jupiter — Verified Photo](${JUPITER_IMAGE})`);
-    expect(text.indexOf('![')).toBe(0);
+    expect(text).not.toContain(`![Jupiter — Verified Photo](${JUPITER_IMAGE})`);
     expect(text).toContain('Jupiter is a gas giant');
+    expect(fetchMock.mock.calls.some(([url]) => isWikipediaCall(url))).toBe(false);
     expect(events).toContainEqual(
       expect.objectContaining({ type: 'meta', usage: expect.objectContaining({ mode: 'live' }) }),
     );
@@ -433,7 +426,7 @@ describe('guaranteed visual Markdown fallback', () => {
     expect(text.indexOf('![')).toBe(0);
   });
 
-  it('injects the verified photo instruction into the upstream system prompt', async () => {
+  it('keeps the upstream system prompt free of forced photo instructions', async () => {
     const fetchMock = routeFetch({ provider: () => sseProviderAnswer('Jupiter is huge.') });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -453,9 +446,9 @@ describe('guaranteed visual Markdown fallback', () => {
       .filter((message) => message.role === 'system')
       .map((message) => message.content)
       .join('\n');
-    expect(system).toContain('Lead with the answer');
-    expect(system).toContain(`![Jupiter — Verified Photo](${JUPITER_IMAGE})`);
-    expect(system).toContain('Verified photo Markdown');
+    expect(system).toContain('Answer directly and concisely');
+    expect(system).not.toContain(`![Jupiter — Verified Photo](${JUPITER_IMAGE})`);
+    expect(system).not.toContain('Verified photo Markdown');
   });
 });
 
@@ -501,7 +494,7 @@ describe('non-visual prompts skip visual fetching', () => {
       .filter((message) => message.role === 'system')
       .map((message) => message.content)
       .join('\n');
-    expect(system).toContain('Lead with the answer');
+    expect(system).toContain('Answer directly and concisely');
     expect(system).not.toContain('Verified photo Markdown');
   });
 

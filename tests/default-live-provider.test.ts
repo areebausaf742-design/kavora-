@@ -102,18 +102,15 @@ describe('built-in default live provider', () => {
     expect(String(liveCall[1]?.body)).toContain('Verified server-side tool observations');
   });
 
-  it('falls back to the local ReAct synthesizer when the endpoint is unreachable', async () => {
+  it('surfaces a live-provider error instead of synthesizing when the endpoint is unreachable', async () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockRejectedValue(new TypeError('offline')));
     const events = await readEvents(await POST(chatRequest('Write a Python fibonacci function.')));
-    expect(textOf(events)).toContain('fibonacci');
-    const steps = events.filter((e) => e.type === 'reasoning').map((e) => String(e.step));
-    expect(steps.some((step) => step.includes('built-in live model is unreachable'))).toBe(true);
+    expect(textOf(events)).toBe('');
     expect(events).toContainEqual(
-      expect.objectContaining({
-        type: 'meta',
-        usage: expect.objectContaining({ mode: 'synthesizer' }),
-      }),
+      expect.objectContaining({ type: 'error', code: 'provider_unavailable' }),
     );
+    expect(events.at(-1)).toEqual({ type: 'done' });
+    expect(events.some((event) => event.type === 'meta')).toBe(false);
     expect(JSON.stringify(events)).not.toContain('offline');
   });
 });

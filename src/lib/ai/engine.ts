@@ -8,7 +8,6 @@ import {
 } from '@/lib/ai/context-budget';
 import { buildEvidenceBlock, type EvidenceBlock } from '@/lib/ai/evidence';
 import {
-  isApiKey,
   isBuiltInLiveEnabled,
   ProviderHttpError,
   providers,
@@ -53,6 +52,8 @@ export interface ChatEngineOptions {
    * opt-in so tests can exercise the built-in live lane explicitly.
    */
   headers?: Headers;
+  /** Disable server environment keys when the route's provider kill switch is off. */
+  allowServerProviders?: boolean;
 }
 
 export interface PlannedToolCall {
@@ -90,20 +91,46 @@ const MARKDOWN_FENCE = '`'.repeat(3);
 let artifactSequence = 0;
 const modelIndex: Record<ModelId, number> = { kavora: 0, 'kavora-pro': 1, 'kavora-light': 2 };
 
-function connectionFor(
-  modelId: ModelId,
+export function resolveProviderConnection(
+  modelId: ModelId = 'kavora',
   config?: ValidatedChatRequest['providerConfig'],
+  allowServerProviders = true,
 ): Connection | undefined {
-  const candidates = config ? [config.provider] : (Object.keys(providers) as Provider[]);
+  const providerNames = Object.keys(providers) as Provider[];
+  if (config && config.apiKey?.trim()) {
+    return {
+      provider: config.provider,
+      apiKey: config.apiKey,
+      model: config.upstreamModel ?? providers[config.provider].models[modelIndex[modelId]],
+    };
+  }
+
+  if (!allowServerProviders) return undefined;
+
+  const configuredPrimary = process.env.KAVORA_PRIMARY_PROVIDER?.trim();
+  const primary =
+    configuredPrimary && Object.hasOwn(providers, configuredPrimary)
+      ? (configuredPrimary as Provider)
+      : process.env.GEMINI_API_KEY?.trim()
+        ? 'gemini'
+        : undefined;
+  const preferred = config?.provider ?? primary;
+  const candidates = preferred
+    ? [preferred, ...providerNames.filter((provider) => provider !== preferred)]
+    : providerNames;
+
   for (const provider of candidates) {
-    const entry = providers[provider];
-    const apiKey = config?.apiKey ?? process.env[entry.env]?.trim();
-    if (isApiKey(apiKey))
+    const apiKey = process.env[providers[provider].env]?.trim();
+    if (apiKey) {
       return {
         provider,
         apiKey,
-        model: config?.upstreamModel ?? entry.models[modelIndex[modelId]],
+        model:
+          config?.provider === provider && config.upstreamModel
+            ? config.upstreamModel
+            : providers[provider].models[modelIndex[modelId]],
       };
+    }
   }
 }
 
@@ -122,7 +149,7 @@ export function isDefaultLiveEnabled(headers?: Headers): boolean {
  * keyless default lane.
  */
 export function getEngineMode(): EngineMode {
-  return connectionFor('kavora') || isDefaultLiveEnabled() ? 'live' : 'synthesizer';
+  return resolveProviderConnection('kavora') || isDefaultLiveEnabled() ? 'live' : 'synthesizer';
 }
 
 /**
@@ -927,8 +954,7 @@ export async function runReActLoop(
     options.onReasoningStep?.(step);
   };
 
-  const toolListLabel = planned.map((item) => item.tool).join(', ');
-  pushStep(`ReAct [Reason]: Selected server tool pipeline [${toolListLabel}].`);
+  pushStep('Selected relevant server-side checks for this answer.');
 
   const traces: ReActToolTrace[] = [];
 
@@ -951,9 +977,7 @@ export async function runReActLoop(
         summary,
         output: execution.output,
       });
-      pushStep(
-        `ReAct [Tool Call -> ${call.tool}]: Completed in ${execution.executionTimeMs}ms — ${summary}`,
-      );
+      pushStep(`Completed a server-side check in ${execution.executionTimeMs} ms.`);
     } else {
       traces.push({
         tool: call.tool,
@@ -962,16 +986,14 @@ export async function runReActLoop(
         ok: false,
         summary: execution.error.message,
       });
-      pushStep(
-        `ReAct [Tool Call -> ${call.tool}]: Validation/execution skipped (${execution.error.code}).`,
-      );
+      pushStep('A server-side check could not be completed.');
     }
   }
 
   const successfulTraces = traces.filter((t) => t.ok);
   if (successfulTraces.length > 0) {
     pushStep(
-      `ReAct [Synthesize]: Grounding response with ${successfulTraces.length} verified tool observation(s).`,
+      `Used ${successfulTraces.length} verified server-side observation${successfulTraces.length === 1 ? '' : 's'}.`,
     );
   }
 
@@ -1153,25 +1175,69 @@ function synthesizeLocally(request: ValidatedChatRequest): {
   );
 }
 
-function providerFailureStep(error: unknown, builtInLive: boolean): string {
-  if (builtInLive) {
-    return 'The built-in live model is unreachable; switching to the local ReAct engine.';
+type ProviderErrorEvent = Extract<ChatStreamEvent, { type: 'error' }>;
+
+function providerErrorEventFromFailure(connection?: Connection): ProviderErrorEvent {
+  return providerError(new Error('Provider could not synthesize the search result.'), connection);
+}
+
+function providerError(error: unknown, connection?: Connection, empty = false): ProviderErrorEvent {
+  const provider = connection?.provider;
+  const name =
+    provider === 'gemini' ? 'Gemini' : provider ? providers[provider].name : 'The live model';
+  if (empty || (error instanceof Error && /returned no text/i.test(error.message))) {
+    return { type: 'error', code: 'empty', message: `${name} returned no text. Try again.` };
   }
   if (error instanceof ProviderHttpError) {
-    const status = error.status;
-    const hint =
-      status === 401 || status === 403
-        ? 'credentials were rejected'
-        : status === 429
-          ? 'the provider is rate limiting requests'
-          : status === 400 || status === 413 || status === 422
-            ? 'the request was rejected; check the input size or model parameters'
-            : status >= 500
-              ? 'the provider is temporarily unavailable'
-              : 'unexpected status';
-    return `The live provider returned HTTP ${status} (${hint}); switching to the local synthesizer.`;
+    if (error.status === 401 || error.status === 403) {
+      return {
+        type: 'error',
+        code: 'provider_auth',
+        message:
+          provider === 'gemini' ? 'Gemini rejected the API key.' : `${name} rejected the API key.`,
+      };
+    }
+    if (error.status === 404) {
+      const model = connection?.model ?? 'the selected model';
+      return {
+        type: 'error',
+        code: 'provider_model',
+        message: `The model ${model} is not available for this key.`,
+      };
+    }
+    if (error.status === 429) {
+      return {
+        type: 'error',
+        code: 'provider_quota',
+        message:
+          provider === 'gemini'
+            ? 'Gemini quota reached. Try again in a minute.'
+            : `${name} quota reached. Try again in a minute.`,
+      };
+    }
   }
-  return 'The live provider could not complete the request; switching to the local synthesizer.';
+  if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+    return {
+      type: 'error',
+      code: 'timeout',
+      message: 'The provider request timed out. Try again.',
+    };
+  }
+  return {
+    type: 'error',
+    code: 'provider_unavailable',
+    message: `${name} is temporarily unavailable. Try again shortly.`,
+  };
+}
+
+function conciseReasoningSentence(value: string): string {
+  const sentence = value.replace(/\s+/g, ' ').trim();
+  if (sentence.length <= 140) return sentence;
+  const boundary = sentence.lastIndexOf(' ', 136);
+  return `${sentence
+    .slice(0, boundary > 60 ? boundary : 136)
+    .replace(/[,:;.!?]+$/, '')
+    .trim()}.`;
 }
 
 function definedUsage(partial: ProviderUsage): ProviderUsage {
@@ -1239,6 +1305,7 @@ interface WebSearchTurnResult {
   mode: EngineMode;
   providerUsage?: ProviderUsage;
   promptTokens?: number;
+  providerError?: ProviderErrorEvent;
 }
 
 /**
@@ -1256,7 +1323,14 @@ async function runWebSearchTurn(
   const modelAvailable = Boolean(options.credentials) || options.builtInLive;
   const fail = (code: WebSearchErrorCode, message = WEB_SEARCH_ERROR_MESSAGES[code]) => {
     emit({ type: 'search', status: 'error', error: { code, message } });
-    return { text: '', mode: modelAvailable ? ('live' as const) : ('synthesizer' as const) };
+    const providerError =
+      code === 'synthesis_failed' ? providerErrorEventFromFailure(options.credentials) : undefined;
+    if (providerError) emit(providerError);
+    return {
+      text: '',
+      mode: modelAvailable ? ('live' as const) : ('synthesizer' as const),
+      providerError,
+    };
   };
 
   // Check the model first so no paid search runs when the answer cannot be written.
@@ -1308,8 +1382,13 @@ async function runWebSearchTurn(
   try {
     const chunks = options.credentials
       ? streamProvider(options.credentials, providerMessages, signal, {
-          maxOutputTokens: profile.maxTokens,
+          maxOutputTokens:
+            options.credentials.provider === 'gemini'
+              ? Math.max(8192, profile.maxTokens)
+              : profile.maxTokens,
           temperature: profile.temperature,
+          modelId: request.modelId,
+          extendedThinking: request.extendedThinking,
           fetchImpl: options.fetchImpl,
           onUsage: (usage) => {
             providerUsage = { ...providerUsage, ...definedUsage(usage) };
@@ -1325,17 +1404,29 @@ async function runWebSearchTurn(
       finalText += content;
       emit({ type: 'delta', content });
     }
-  } catch {
+  } catch (error) {
     if (signal.aborted) return { text: finalText, mode: 'live' };
-    if (!finalText) return fail('synthesis_failed');
-    const interruptionNote =
-      '\n\n*The live stream ended unexpectedly; treat this response as incomplete.*';
-    finalText += interruptionNote;
-    emit({ type: 'delta', content: interruptionNote });
+    emit({
+      type: 'search',
+      status: 'error',
+      error: { code: 'synthesis_failed', message: WEB_SEARCH_ERROR_MESSAGES.synthesis_failed },
+    });
+    const mapped = providerError(error, options.credentials);
+    emit(mapped);
+    return { text: finalText, mode: 'live', providerError: mapped };
   }
 
   if (signal.aborted) return { text: finalText, mode: 'live' };
-  if (!finalText.trim()) return fail('synthesis_failed');
+  if (!finalText.trim()) {
+    const mapped = providerError(undefined, options.credentials, true);
+    emit({
+      type: 'search',
+      status: 'error',
+      error: { code: 'synthesis_failed', message: mapped.message },
+    });
+    emit(mapped);
+    return { text: '', mode: 'live', providerError: mapped };
+  }
   if (providerFinish === 'length') {
     const limitNote = '\n\n*The response reached the model’s output limit and may be incomplete.*';
     finalText += limitNote;
@@ -1368,8 +1459,13 @@ export function createChatStream(
 
   return new ReadableStream<Uint8Array>({
     start(controller) {
-      const emit = (event: ChatStreamEvent) => {
+      const emit = (incoming: ChatStreamEvent) => {
         if (cancelled || abortController.signal.aborted) return;
+        if (incoming.type === 'reasoning' && !request.extendedThinking) return;
+        const event =
+          incoming.type === 'reasoning'
+            ? { ...incoming, step: conciseReasoningSentence(incoming.step) }
+            : incoming;
         try {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
         } catch {
@@ -1393,6 +1489,12 @@ export function createChatStream(
         const startedAt = now();
         const messages = withoutDuplicateSystemInstructions(request);
         let finalText = '';
+        const credentials = resolveProviderConnection(
+          request.modelId,
+          request.providerConfig,
+          options.allowServerProviders !== false,
+        );
+        let liveAttempted = false;
         let mode: EngineMode = 'synthesizer';
         let liveReAct: ReActLoopResult | undefined;
         let providerUsage: ProviderUsage = {};
@@ -1405,7 +1507,7 @@ export function createChatStream(
         try {
           if (request.webSearch) {
             // Search-grounded turns never fall back to ungrounded synthesis.
-            const credentials = connectionFor(request.modelId, request.providerConfig);
+            liveAttempted = Boolean(credentials) || isDefaultLiveEnabled(options.headers);
             const turn = await runWebSearchTurn(request, {
               signal: abortController.signal,
               emit,
@@ -1416,6 +1518,10 @@ export function createChatStream(
             });
             if (abortController.signal.aborted) return;
 
+            if (turn.providerError) {
+              emit({ type: 'done' });
+              return;
+            }
             for (const artifact of artifactsFromResponse(turn.text)) {
               emit({ type: 'artifact', artifact });
             }
@@ -1433,17 +1539,11 @@ export function createChatStream(
             return;
           }
 
-          const credentials = connectionFor(request.modelId, request.providerConfig);
           const builtInLive = !credentials && isDefaultLiveEnabled(options.headers);
 
           if (credentials || builtInLive) {
             mode = 'live';
-            emit({
-              type: 'reasoning',
-              step: credentials
-                ? 'Preparing the request for the selected live model.'
-                : 'Connecting to Kavora’s built-in live model.',
-            });
+            liveAttempted = true;
 
             // Kavora's ReAct tool loop always runs before the model answers, so live
             // replies are grounded in verified math, code, and research observations.
@@ -1465,11 +1565,12 @@ export function createChatStream(
               );
             } catch (error) {
               if (!(error instanceof ContextBudgetError)) throw error;
+              if (liveAttempted) {
+                emit(providerError(error, credentials));
+                emit({ type: 'done' });
+                return;
+              }
               mode = 'synthesizer';
-              emit({
-                type: 'reasoning',
-                step: 'The conversation is larger than the model’s input budget even after trimming; completing the response locally.',
-              });
             }
 
             if (prepared) {
@@ -1490,8 +1591,13 @@ export function createChatStream(
               try {
                 const chunks = credentials
                   ? streamProvider(credentials, providerMessages, abortController.signal, {
-                      maxOutputTokens: profile.maxTokens,
+                      maxOutputTokens:
+                        credentials.provider === 'gemini'
+                          ? Math.max(8192, profile.maxTokens)
+                          : profile.maxTokens,
                       temperature: profile.temperature,
+                      modelId: request.modelId,
+                      extendedThinking: request.extendedThinking,
                       fetchImpl: options.fetchImpl,
                       onUsage: (usage) => {
                         providerUsage = { ...providerUsage, ...definedUsage(usage) };
@@ -1512,24 +1618,15 @@ export function createChatStream(
                 }
 
                 if (!finalText.trim()) {
-                  finalText = '';
-                  mode = 'synthesizer';
-                  emit({
-                    type: 'reasoning',
-                    step: 'The live provider returned no text; completing the response locally.',
-                  });
+                  emit(providerError(undefined, credentials, true));
+                  emit({ type: 'done' });
+                  return;
                 }
               } catch (error) {
                 if (abortController.signal.aborted) return;
-                if (!finalText) {
-                  mode = 'synthesizer';
-                  emit({ type: 'reasoning', step: providerFailureStep(error, builtInLive) });
-                } else {
-                  const interruptionNote =
-                    '\n\n*The live stream ended unexpectedly; treat this response as incomplete.*';
-                  finalText += interruptionNote;
-                  emit({ type: 'delta', content: interruptionNote });
-                }
+                emit(providerError(error, credentials));
+                emit({ type: 'done' });
+                return;
               }
 
               if (mode === 'live' && finalText && providerFinish === 'length') {
@@ -1589,8 +1686,13 @@ export function createChatStream(
             }),
           });
           emit({ type: 'done' });
-        } catch {
+        } catch (error) {
           if (!abortController.signal.aborted) {
+            if (liveAttempted) {
+              emit(providerError(error, credentials));
+              emit({ type: 'done' });
+              return;
+            }
             const safeFallback =
               'I could not complete this response. Please retry, or provide a smaller request.';
             if (!finalText) {

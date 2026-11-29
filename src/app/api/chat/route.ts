@@ -1,12 +1,4 @@
-import {
-  buildEnhancedSystemPrompt,
-  isVisualEnhancementEnabled,
-  latestUserMessage,
-  prepareVisualContext,
-  trimRedundantContext,
-  withGuaranteedVisualStream,
-  type ResolvedVisual,
-} from '@/lib/ai/answer-enhancer';
+import { buildEnhancedSystemPrompt, trimRedundantContext } from '@/lib/ai/answer-enhancer';
 import { createChatStream, isDefaultLiveEnabled } from '@/lib/ai/engine';
 import { providers, resolveBuiltInLiveModel } from '@/lib/ai/provider-client';
 import {
@@ -53,28 +45,6 @@ function serverProviderBlockingFetch(): typeof fetch {
     }
     return globalThis.fetch(input, init);
   }) as typeof fetch;
-}
-
-/**
- * Resolve a verified reference photo for explanatory questions ("What is
- * Jupiter?"). Non-visual turns return `null` before any network work, and
- * web-search turns keep their own grounding lane untouched. Bounded by the
- * enhancer's 1200ms timeout and in-memory LRU, so repeat topics cost 0ms.
- */
-async function resolveTurnVisual(
-  request: ValidatedChatRequest,
-  signal: AbortSignal,
-): Promise<ResolvedVisual | null> {
-  if (request.webSearch || !isVisualEnhancementEnabled()) return null;
-  const latest = latestUserMessage(request.messages);
-  if (!latest) return null;
-  try {
-    const context = await prepareVisualContext(latest, { signal });
-    return context?.visual ?? null;
-  } catch {
-    // A missing photo must never block an answer.
-    return null;
-  }
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -129,9 +99,6 @@ export async function POST(request: Request): Promise<Response> {
     }
   }
 
-  // Verified reference photo for explanatory turns; null (and free) otherwise.
-  const visual = await resolveTurnVisual(validation.data, request.signal);
-
   headers.set('Content-Type', 'text/event-stream; charset=utf-8');
   headers.set('Cache-Control', 'no-store, no-transform');
   headers.set('X-Accel-Buffering', 'no');
@@ -142,7 +109,6 @@ export async function POST(request: Request): Promise<Response> {
       ? (resolveBuiltInLiveModel(request.headers) ?? '1')
       : 'off',
   );
-  if (visual) headers.set('X-Kavora-Visual', `wikipedia:${encodeURIComponent(visual.title)}`);
 
   const hasByok = Boolean(
     validation.data.providerConfig?.apiKey || request.headers.get('x-kavora-api-key')?.trim(),
@@ -150,16 +116,11 @@ export async function POST(request: Request): Promise<Response> {
   const fetchImpl =
     !isServerProvidersEnabled() && !hasByok ? serverProviderBlockingFetch() : undefined;
 
-  // Fast path: trim redundant historical whitespace before the prompt is built,
-  // then add Kavora's answer-craft directives (and the verified-photo
-  // instruction) to the server-owned system context.
+  // Trim redundant historical whitespace and add concise answer style guidance.
   const enhancedRequest: ValidatedChatRequest = {
     ...validation.data,
     messages: trimRedundantContext(validation.data.messages),
-    systemInstructions: [
-      validation.data.systemInstructions,
-      buildEnhancedSystemPrompt('', { visual }),
-    ]
+    systemInstructions: [validation.data.systemInstructions, buildEnhancedSystemPrompt('')]
       .filter((section): section is string => Boolean(section && section.trim()))
       .join('\n\n'),
   };
@@ -168,12 +129,34 @@ export async function POST(request: Request): Promise<Response> {
     signal: request.signal,
     headers: request.headers,
     fetchImpl,
+    allowServerProviders: isServerProvidersEnabled(),
   });
 
-  // Resolution order per turn: BYOK headers/body -> server env keys ->
-  // built-in keyless live model -> local ReAct synthesizer fallback.
-  return new Response(withGuaranteedVisualStream(stream, visual), {
-    status: 200,
-    headers,
+  // Send a valid SSE comment immediately while the model request starts.
+  let streamReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  const immediateStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(': ready\n\n'));
+      const reader = stream.getReader();
+      streamReader = reader;
+      void (async () => {
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            controller.enqueue(value);
+          }
+          controller.close();
+        } catch (error) {
+          controller.error(error);
+        }
+      })();
+    },
+    cancel(reason) {
+      if (streamReader) void streamReader.cancel(reason);
+      else void stream.cancel(reason);
+    },
   });
+
+  return new Response(immediateStream, { status: 200, headers });
 }

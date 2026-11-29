@@ -215,26 +215,27 @@ describe('AI response evaluation (mock upstream)', () => {
     expect(report.E3.trustedBlockHasWebText).toBe(false);
   });
 
-  it('E4 provider HTTP 400: failure is explained, no key leaks, synthesizer answers', async () => {
+  it('E4 provider HTTP 400: a model error is surfaced without leaking provider details or synthesizing', async () => {
     const upstream = vi.fn<typeof fetch>(
       async () => new Response('{"error":"context_length_exceeded sk-leak"}', { status: 400 }),
     );
     const events = await runByok(upstream, [
       { role: 'user', content: 'Write a Python fibonacci function.' },
     ]);
-    const steps = events.filter((e) => e.type === 'reasoning').map((e) => String(e.step));
     const everything = JSON.stringify(events);
     report.E4 = {
       mode: meta(events)?.mode ?? 'none',
-      explainedRejection: steps.some((s) => /HTTP 400/.test(s)),
+      mappedProviderError: events.some(
+        (event) => event.type === 'error' && event.code === 'provider_unavailable',
+      ),
       answerProduced: textOf(events).length > 0,
       upstreamDetailLeaked:
         everything.includes('context_length_exceeded') || everything.includes(OPENAI_KEY),
       retried: upstream.mock.calls.length,
     };
     expect(report.E4.upstreamDetailLeaked).toBe(false);
-    expect(report.E4.answerProduced).toBe(true);
-    expect(report.E4.explainedRejection).toBe(true);
+    expect(report.E4.answerProduced).toBe(false);
+    expect(report.E4.mappedProviderError).toBe(true);
   });
 
   it('E5 provider-reported usage is used when the upstream sends it', async () => {
