@@ -1,0 +1,39 @@
+name: Probe production chat endpoint
+
+on:
+  push:
+    branches: [arena/5d1d1fb9-kavora]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: POST /api/chat (hii)
+        run: |
+          curl -sS -m 45 -i -X POST https://kavora-lyart.vercel.app/api/chat \
+            -H 'Content-Type: application/json' \
+            -H 'Accept: text/event-stream' \
+            -d '{"messages":[{"role":"user","content":"hii"}],"modelId":"kavora","extendedThinking":false}' \
+            | sed -n '1,60p'
+
+      - name: POST /api/chat (extended thinking)
+        run: |
+          curl -sS -m 45 -i -X POST https://kavora-lyart.vercel.app/api/chat \
+            -H 'Content-Type: application/json' \
+            -H 'Accept: text/event-stream' \
+            -d '{"messages":[{"role":"user","content":"hii"}],"modelId":"kavora","extendedThinking":true}' \
+            | sed -n '1,60p'
+
+      - name: POST /api/threads
+        run: |
+          curl -sS -m 30 -i -X POST https://kavora-lyart.vercel.app/api/threads \
+            -H 'Content-Type: application/json' \
+            -d '{"title":"probe"}' \
+            | sed -n '1,40p'
+
+      - name: GET /api/health
+        run: |
+          curl -sS -m 30 -i https://kavora-lyart.vercel.app/api/health | sed -n '1,40p'
