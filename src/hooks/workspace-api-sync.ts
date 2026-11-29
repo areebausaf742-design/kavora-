@@ -172,6 +172,7 @@ export function createWorkspaceApiSync() {
     const artifactById = new Map(artifacts.map((a) => [a.id, a]));
     let changed = false;
     for (const detail of details) {
+      if (detail.messages.length === 0) continue;
       const remote = detail.thread;
       const id = remoteIds.get(remote.id) ?? remote.id;
       const previous = local.get(id);
@@ -269,10 +270,7 @@ export function createWorkspaceApiSync() {
       ...current,
       threads: merged,
       conversations,
-      activeId:
-        current.activeId && local.has(current.activeId)
-          ? current.activeId
-          : (merged[0]?.id ?? null),
+      activeId: current.activeId && local.has(current.activeId) ? current.activeId : null,
     };
   }
 
@@ -297,8 +295,8 @@ export function createWorkspaceApiSync() {
       const messages = (snapshot.conversations[thread.id] ?? []).filter(
         (m) => m.status !== 'streaming' && m.content.length > 0,
       );
-      // The ephemeral empty first thread is a UI placeholder, not a user record.
-      if (thread.id === 'new-thread' && messages.length === 0) continue;
+      // Skip unlinked empty threads so empty drafts are never written to the database.
+      if (!links.threads[thread.id] && messages.length === 0) continue;
       let link = links.threads[thread.id];
       const inputs = messages.map(messageInput);
       const fingerprints = messages.map(fingerprint);

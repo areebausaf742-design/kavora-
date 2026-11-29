@@ -103,7 +103,7 @@ async function searchRequestFailureCode(response: Response): Promise<WebSearchEr
 }
 
 const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
-const CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS = 20_000;
+const CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS = 50_000;
 const CLIENT_STREAM_IDLE_TIMEOUT_MS = 30_000;
 
 const seededState = (): WorkspaceSnapshot => ({
@@ -430,12 +430,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   useEffect(() => {
     let disposed = false;
 
-    const hydrateFromStorage = () => {
+    const hydrateFromStorage = (initial = false) => {
       if (disposed) return;
       const latestProvider = safeReadProviderState();
       setProviderState(latestProvider);
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
+        let next: WorkspaceSnapshot | null = null;
         if (saved) {
           const parsed = parseWorkspace(saved);
           if (parsed) {
@@ -444,17 +445,39 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               // Rewrites localStorage whenever a stale demo seed is found, so
               // pre-made chats cannot survive a reload in a real browser.
               const cleaned = purgeDemoThreadsFromStorage(localStorage);
-              setState(stripDemoThreadsForBrowser(cleaned ?? base));
+              next = stripDemoThreadsForBrowser(cleaned ?? base);
             } else {
-              setState(base);
+              next = base;
             }
           } else {
             setStorageError(true);
           }
         } else if (latestProvider.cleanMode) {
-          setState(emptyState());
+          next = emptyState();
         } else if (isBrowserRuntime()) {
-          setState(stripDemoThreadsForBrowser(emptyState()));
+          next = stripDemoThreadsForBrowser(emptyState());
+        }
+        if (next) {
+          if (initial) {
+            const sourceConversations = next.conversations;
+            const threads = next.threads.filter(
+              (thread) => (sourceConversations[thread.id]?.length ?? 0) > 0,
+            );
+            const conversations = Object.fromEntries(
+              threads.map(({ id }) => [id, sourceConversations[id] ?? []]),
+            );
+            let settings = next.settings;
+            try {
+              if (localStorage.getItem('kavora.migrations.think-default-off-v1') === null) {
+                settings = { ...settings, defaultExtendedThinking: false };
+                localStorage.setItem('kavora.migrations.think-default-off-v1', '1');
+              }
+            } catch {
+              // Ignore storage access errors during one-time migration.
+            }
+            next = { ...next, activeId: null, threads, conversations, settings };
+          }
+          setState(next);
         }
       } catch {
         setStorageError(true);
@@ -464,7 +487,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     // Hydrate after mount so server and first client render remain identical.
     queueMicrotask(() => {
       if (disposed) return;
-      hydrateFromStorage();
+      hydrateFromStorage(true);
       setReady(true);
       if (syncEnabled && typeof fetch === 'function') {
         apiRef.current = createWorkspaceApiSync();
@@ -1252,30 +1275,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   );
 
   const newThread = useCallback(() => {
-    setState((s) => {
-      const active = s.threads.find((t) => t.id === s.activeId);
-      const activeMessages = s.activeId ? (s.conversations[s.activeId] ?? []) : [];
-      if (active && activeMessages.length === 0) {
-        // The active thread is already empty: reuse/focus it instead of stacking duplicates.
-        return s;
-      }
-      const id = crypto.randomUUID();
-      return {
-        ...s,
-        activeId: id,
-        threads: [
-          {
-            id,
-            title: 'Untitled thread',
-            group: 'Today',
-            modelId: s.modelId,
-            updatedAt: new Date().toISOString(),
-          },
-          ...s.threads,
-        ],
-        conversations: { ...s.conversations, [id]: [] },
-      };
-    });
+    setState((s) => (s.activeId === null ? s : { ...s, activeId: null }));
   }, [setState]);
 
   const updateSettings = useCallback(
