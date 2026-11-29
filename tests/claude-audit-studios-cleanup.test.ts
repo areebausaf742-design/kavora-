@@ -5,15 +5,11 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ArtifactGallery } from '@/features/artifacts/ArtifactGallery';
-import { CompareStudio } from '@/features/compare/CompareStudio';
 import { MemoryVault } from '@/features/memory/MemoryVault';
-import { WorkflowStudio } from '@/features/workflows/WorkflowStudio';
 
 const STUDIO_ROUTES = ['/', '/compare', '/workflows', '/memory', '/artifacts'] as const;
 
 const STUDIO_FILES = [
-  'src/features/compare/CompareStudio.tsx',
-  'src/features/workflows/WorkflowStudio.tsx',
   'src/features/memory/MemoryVault.tsx',
   'src/features/artifacts/ArtifactGallery.tsx',
 ] as const;
@@ -57,20 +53,8 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe('Claude Audit Priority #5 — Studio Navigation, 100dvh Geometry, Compare Header & Product Copy', () => {
+describe('Claude Audit Priority #5 — Studio Navigation, 100dvh Geometry & Product Copy', () => {
   it.each([
-    {
-      name: 'CompareStudio',
-      Component: CompareStudio,
-      title: 'Compare',
-      currentHref: '/compare',
-    },
-    {
-      name: 'WorkflowStudio',
-      Component: WorkflowStudio,
-      title: 'Workflows',
-      currentHref: '/workflows',
-    },
     {
       name: 'MemoryVault',
       Component: MemoryVault,
@@ -118,38 +102,7 @@ describe('Claude Audit Priority #5 — Studio Navigation, 100dvh Geometry, Compa
     }
   });
 
-  it('de-clutters CompareStudio ResultColumn headers to at most 2 compact badges and moves telemetry to footer', () => {
-    const { container } = render(createElement(CompareStudio));
-    const cards = Array.from(container.querySelectorAll('[data-slot="compare-card"]'));
-    expect(cards.length).toBeGreaterThanOrEqual(2);
-
-    for (const card of cards) {
-      const header = card.querySelector('[data-slot="compare-card-header"]');
-      expect(header).not.toBeNull();
-      const badgeGroup = header?.querySelector('[data-slot="compare-card-badges"]');
-      expect(badgeGroup).not.toBeNull();
-      expect(badgeGroup!.children.length).toBeLessThanOrEqual(2);
-
-      // Secondary telemetry and rubric scores live in the quiet footer row, not the card header.
-      expect(header?.textContent).not.toContain('Throughput');
-      expect(header?.textContent).not.toContain('Clarity');
-      const footerTelemetry = card.querySelector('footer [data-slot="compare-card-telemetry"]');
-      expect(footerTelemetry).not.toBeNull();
-      expect(footerTelemetry?.textContent).toContain('Throughput');
-      expect(footerTelemetry?.textContent).toContain('Clarity');
-    }
-
-    // Picking a winner still keeps the header badge count <= 2.
-    fireEvent.click(screen.getAllByRole('button', { name: 'Pick winner' })[0]!);
-    const winnerBadgeGroup = container.querySelector(
-      '[data-slot="compare-card"][data-winner="true"] [data-slot="compare-card-badges"]',
-    );
-    expect(winnerBadgeGroup).not.toBeNull();
-    expect(winnerBadgeGroup!.children.length).toBeLessThanOrEqual(2);
-    expect(winnerBadgeGroup?.textContent).toContain('Picked winner');
-  });
-
-  it('replaces internal RAG/DAG debug vocabulary with clear product copy in MemoryVault and WorkflowStudio', async () => {
+  it('replaces internal RAG/DAG debug vocabulary with clear product copy in MemoryVault', async () => {
     vi.stubEnv('KAVORA_MEMORY_SERVER_SYNC', 'on');
     vi.stubGlobal(
       'fetch',
@@ -201,12 +154,6 @@ describe('Claude Audit Priority #5 — Studio Navigation, 100dvh Geometry, Compa
     expect(screen.queryByText(/RRF 0\./)).not.toBeInTheDocument();
 
     unmount();
-
-    // Clear product terminology in WorkflowStudio
-    render(createElement(WorkflowStudio));
-    expect(screen.getByText('Workflow Goal')).toBeInTheDocument();
-    expect(screen.getByText(/Step-by-Step Pipeline/)).toBeInTheDocument();
-    expect(screen.queryByText(/Sequential DAG/)).not.toBeInTheDocument();
   });
 
   it('uses dimensional tokens and concise studio copy in MemoryVault and ArtifactGallery', () => {

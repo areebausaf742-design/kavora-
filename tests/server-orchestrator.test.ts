@@ -10,11 +10,11 @@ import {
 } from '../src/server/orchestrator/resilience';
 import {
   runWorkflow,
+  telemetry,
   TelemetryRecorder,
   validateWorkflow,
   type Workflow,
 } from '../src/server/orchestrator/dag-runner';
-import { POST } from '../src/app/api/workflows/execute/route';
 import { GET } from '../src/app/api/telemetry/route';
 
 const workflow = (): Workflow => ({
@@ -27,13 +27,6 @@ const workflow = (): Workflow => ({
     { id: 'join', dependsOn: ['left', 'right'], provider: 'local', prompt: 'join', maxTokens: 10 },
   ],
 });
-const post = (body: unknown) =>
-  POST(
-    new Request('http://example.test/api/workflows/execute', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  );
 
 describe('server resilience', () => {
   it('transitions CLOSED → OPEN → HALF_OPEN → CLOSED, isolates providers and admits one probe', async () => {
@@ -195,34 +188,16 @@ describe('DAG and telemetry', () => {
   });
 });
 
-describe('backend routes', () => {
-  it('returns 400 for invalid JSON and invalid DAGs', async () => {
-    expect(
-      (await POST(new Request('http://example.test', { method: 'POST', body: '{' }))).status,
-    ).toBe(400);
-    const w = workflow();
-    w.steps[0].dependsOn = ['join'];
-    expect((await post(w)).status).toBe(400);
-    expect((await post({})).status).toBe(400);
-  });
-  it('executes server workflows and exposes real metadata, not prompt contents', async () => {
-    const response = await post(workflow());
-    expect(response.status).toBe(200);
-    const result = await response.json();
-    expect(result.results.join.output).toContain('root');
-    const response2 = await GET();
-    expect(response2.headers.get('Cache-Control')).toBe('no-store');
-    const data = await response2.json();
+describe('backend telemetry route', () => {
+  it('executes workflows through the shared recorder and exposes real metadata, not prompt contents', async () => {
+    const result = await runWorkflow(workflow(), { recorder: telemetry });
+    const response = await GET();
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    const data = await response.json();
     expect(data.traces.some((t: { traceId: string }) => t.traceId === result.traceId)).toBe(true);
     expect(data.circuits.local.state).toBe('CLOSED');
     expect(data.latencyMs.p95).toBeGreaterThanOrEqual(0);
     expect(data.tokens.prompt).toBe(0);
     expect(data.traces[0].spans[0]).not.toHaveProperty('output');
-  });
-  it('returns 422 for ceilings exceeded', async () => {
-    const w = workflow();
-    w.steps[0].provider = 'openai';
-    w.perRequestTokens = 1;
-    expect((await post(w)).status).toBe(422);
   });
 });

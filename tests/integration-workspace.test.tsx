@@ -241,10 +241,10 @@ describe('workspace integration', () => {
     );
   });
 
-  it('opens Settings and Shortcuts dialogs and jumps turns via the PromptMinimap', async () => {
+  it('opens Settings and Shortcuts dialogs via their global shortcuts', async () => {
     render(<WorkspaceShell />);
     expect(screen.getByRole('button', { name: /^Settings/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Shortcuts/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Shortcuts/ })).not.toBeInTheDocument();
 
     // Shortcuts dialog via its global shortcut.
     fireEvent.keyDown(window, { key: '/', ctrlKey: true });
@@ -268,17 +268,8 @@ describe('workspace integration', () => {
     await waitFor(() => expect(localStorage.getItem(STORAGE_KEY)).toContain('Always be concise.'));
     fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
 
-    // Prompt minimap jumps straight to a prompt turn.
-    const minimap = await screen.findByRole('navigation', { name: 'Prompt minimap' });
-    const ticks = within(minimap).getAllByRole('button');
-    expect(ticks).toHaveLength(2);
-    const firstTurn = document.getElementById('turn-launch-user');
-    expect(firstTurn).not.toBeNull();
-    const scrollSpy = vi.fn();
-    firstTurn!.scrollIntoView = scrollSpy;
-    fireEvent.click(ticks[0]);
-    expect(scrollSpy).toHaveBeenCalledTimes(1);
-    expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }));
+    // The prompt minimap is no longer part of the shell.
+    expect(screen.queryByRole('navigation', { name: 'Prompt minimap' })).not.toBeInTheDocument();
   });
 
   it('opens Settings and Shortcuts from the command palette', async () => {

@@ -14,7 +14,7 @@ export function Tooltip({ label, children }: { label: string; children: ReactNod
       <T.Root>
         <T.Trigger asChild>{children}</T.Trigger>
         <T.Portal>
-          <T.Content className="tooltip" sideOffset={6}>
+          <T.Content className="tooltip kv-tooltip" sideOffset={6}>
             {label}
           </T.Content>
         </T.Portal>
@@ -40,14 +40,14 @@ export function Dialog({
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>
-        <D.Overlay className="overlay" />
+        <D.Overlay className="overlay kv-overlay" />
         <D.Content
           aria-describedby={undefined}
-          className={`${drawer ? 'dialog drawer' : 'dialog'} ${contentClassName}`}
+          className={`${drawer ? 'dialog drawer kv-dialog kv-drawer' : 'dialog kv-dialog'} ${contentClassName}`}
         >
-          <D.Title className={drawer ? 'sr-only' : 'dialog-title'}>{title}</D.Title>
+          <D.Title className={drawer ? 'sr-only' : 'dialog-title kv-dialog-title'}>{title}</D.Title>
           <D.Close asChild>
-            <Button className="icon dialog-close" aria-label="Close dialog">
+            <Button className="icon kv-icon-button dialog-close" aria-label="Close dialog">
               <X />
             </Button>
           </D.Close>
@@ -62,7 +62,7 @@ export function DropdownMenu({ trigger, children }: { trigger: ReactNode; childr
     <M.Root>
       <M.Trigger asChild>{trigger}</M.Trigger>
       <M.Portal>
-        <M.Content className="menu" align="start" sideOffset={6}>
+        <M.Content className="menu kv-menu" align="start" sideOffset={6}>
           {children}
         </M.Content>
       </M.Portal>
@@ -71,7 +71,7 @@ export function DropdownMenu({ trigger, children }: { trigger: ReactNode; childr
 }
 export function MenuItem({ children, onSelect }: { children: ReactNode; onSelect: () => void }) {
   return (
-    <M.Item className="menu-item" onSelect={onSelect}>
+    <M.Item className="menu-item kv-menu-item" onSelect={onSelect}>
       {children}
     </M.Item>
   );

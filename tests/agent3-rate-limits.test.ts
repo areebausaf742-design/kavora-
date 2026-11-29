@@ -1,8 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST as postChat } from '@/app/api/chat/route';
-import { POST as postWorkflows, resetWorkflowGuards, workflowRateLimiter, workflowDailyLimiter } from '@/app/api/workflows/execute/route';
-import { POST as postCompare, resetCompareGuards, MAX_COMPARE_MODELS } from '@/app/api/compare/route';
 import { POST as postTools, resetToolsGuards } from '@/app/api/tools/route';
 import { POST as postResearch, resetResearchGuards } from '@/app/api/research/route';
 import { POST as postVerify, resetVerifyGuards } from '@/app/api/providers/verify/route';
@@ -14,7 +12,7 @@ import {
   isServerProvidersEnabled,
   resetRateLimitStore,
 } from '@/lib/ai/rate-limit';
-import { validateWorkflow, MAX_WORKFLOW_STEPS_ANONYMOUS, MAX_LIVE_WORKFLOW_STEPS } from '@/server/orchestrator/dag-runner';
+import { validateWorkflow, MAX_LIVE_WORKFLOW_STEPS } from '@/server/orchestrator/dag-runner';
 
 const CLIENT = '203.0.113.7';
 
@@ -26,25 +24,8 @@ function req(url: string, body: unknown, headers: Record<string, string> = {}, r
   });
 }
 
-function localWorkflow(stepCount: number, extra: Record<string, unknown> = {}) {
-  return {
-    perRequestTokens: 1000,
-    perPipelineTokens: 8000,
-    steps: Array.from({ length: stepCount }, (_, i) => ({
-      id: `s${i}`,
-      dependsOn: i === 0 ? [] : [`s${i - 1}`],
-      provider: 'local',
-      prompt: `step ${i}`,
-      maxTokens: 10,
-      ...extra,
-    })),
-  };
-}
-
 beforeEach(() => {
   resetRateLimitStore();
-  resetWorkflowGuards();
-  resetCompareGuards();
   resetToolsGuards();
   resetResearchGuards();
   resetVerifyGuards();
@@ -62,27 +43,6 @@ afterEach(() => {
 });
 
 describe('429 rate limits', () => {
-  it('workflows: 11th request in a minute is 429 with Retry-After', async () => {
-    for (let i = 0; i < 10; i++) {
-      const res = await postWorkflows(req('http://t/api/workflows/execute', {}));
-      expect(res.status).toBe(400);
-    }
-    const limited = await postWorkflows(req('http://t/api/workflows/execute', {}));
-    expect(limited.status).toBe(429);
-    expect(Number(limited.headers.get('Retry-After'))).toBeGreaterThan(0);
-    expect((await limited.json()) as object).toMatchObject({ error: { code: 'RATE_LIMITED' } });
-  });
-
-  it('compare: 16th request is 429', async () => {
-    for (let i = 0; i < 15; i++) {
-      const res = await postCompare(req('http://t/api/compare', { prompt: ' ', models: ['kavora'] }));
-      expect(res.status).toBe(400);
-    }
-    const limited = await postCompare(req('http://t/api/compare', { prompt: ' ', models: ['kavora'] }));
-    expect(limited.status).toBe(429);
-    expect(Number(limited.headers.get('Retry-After'))).toBeGreaterThan(0);
-  });
-
   it('tools: 31st request is 429', async () => {
     for (let i = 0; i < 30; i++) {
       const res = await postTools(req('http://t/api/tools', { tool: 'nope', input: {} }));
@@ -128,8 +88,6 @@ describe('429 rate limits', () => {
 
 describe('413 oversized bodies (before parsing)', () => {
   it.each([
-    ['workflows', postWorkflows, 'http://t/api/workflows/execute', 128_000],
-    ['compare', postCompare, 'http://t/api/compare', 64_000],
     ['tools', postTools, 'http://t/api/tools', 128_000],
     ['research', postResearch, 'http://t/api/research', 256_000],
     ['verify', postVerify, 'http://t/api/providers/verify', 16_000],
@@ -140,9 +98,9 @@ describe('413 oversized bodies (before parsing)', () => {
     expect(res.status).toBe(413);
   });
 
-  it('workflows: declared content-length over the cap is 413 without parsing', async () => {
-    const res = await postWorkflows(
-      new Request('http://t/api/workflows/execute', {
+  it('tools: declared content-length over the cap is 413 without parsing', async () => {
+    const res = await postTools(
+      new Request('http://t/api/tools', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-real-ip': CLIENT, 'content-length': '999999999' },
         body: '{}',
@@ -172,21 +130,21 @@ describe('platform-verified client key', () => {
   });
 
   it('a spoofed x-forwarded-for does not create a new bucket', async () => {
-    // Exhaust the workflow bucket for the verified IP.
-    for (let i = 0; i < 10; i++) {
-      const res = await postWorkflows(
-        req('http://t/api/workflows/execute', {}, { 'x-forwarded-for': `evil-${i}` }),
+    // Exhaust the tools bucket for the verified IP.
+    for (let i = 0; i < 30; i++) {
+      const res = await postTools(
+        req('http://t/api/tools', {}, { 'x-forwarded-for': `evil-${i}` }),
       );
       expect(res.status).toBe(400);
     }
     // Same verified IP, brand-new spoofed XFF: still limited.
-    const stillLimited = await postWorkflows(
-      req('http://t/api/workflows/execute', {}, { 'x-forwarded-for': 'brand-new-spoof' }),
+    const stillLimited = await postTools(
+      req('http://t/api/tools', {}, { 'x-forwarded-for': 'brand-new-spoof' }),
     );
     expect(stillLimited.status).toBe(429);
     // Different verified IP, same spoofed XFF as before: fresh bucket.
-    const fresh = await postWorkflows(
-      new Request('http://t/api/workflows/execute', {
+    const fresh = await postTools(
+      new Request('http://t/api/tools', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.99', 'x-forwarded-for': 'evil-0' },
         body: JSON.stringify({}),
@@ -196,20 +154,7 @@ describe('platform-verified client key', () => {
   });
 });
 
-describe('step and model caps', () => {
-  it('anonymous workflows are capped below the 32-step ceiling', async () => {
-    expect(MAX_WORKFLOW_STEPS_ANONYMOUS).toBeLessThan(32);
-    const res = await postWorkflows(req('http://t/api/workflows/execute', localWorkflow(MAX_WORKFLOW_STEPS_ANONYMOUS + 1)));
-    expect(res.status).toBe(400);
-  });
-
-  it('BYOK workflows may use more than the anonymous cap (up to 32)', async () => {
-    const res = await postWorkflows(
-      req('http://t/api/workflows/execute', localWorkflow(MAX_WORKFLOW_STEPS_ANONYMOUS + 1, { apiKey: 'test-secret-key-123' })),
-    );
-    expect(res.status).toBe(200);
-  });
-
+describe('step caps and guards', () => {
   it(`live steps are capped at ${MAX_LIVE_WORKFLOW_STEPS} per request`, async () => {
     const steps = Array.from({ length: MAX_LIVE_WORKFLOW_STEPS + 1 }, (_, i) => ({
       id: `l${i}`,
@@ -220,15 +165,6 @@ describe('step and model caps', () => {
       maxTokens: 10,
     }));
     expect(() => validateWorkflow({ perRequestTokens: 1000, perPipelineTokens: 8000, steps })).toThrow();
-    const res = await postWorkflows(req('http://t/api/workflows/execute', { perRequestTokens: 1000, perPipelineTokens: 8000, steps }));
-    expect(res.status).toBe(400);
-  });
-
-  it(`compare caps models per request at ${MAX_COMPARE_MODELS}`, async () => {
-    const res = await postCompare(
-      req('http://t/api/compare', { prompt: 'hi', models: ['kavora', 'kavora-pro', 'kavora-light', 'kavora'] }),
-    );
-    expect(res.status).toBe(400);
   });
 
   it('concurrency guard caps concurrent callers', () => {
@@ -241,14 +177,12 @@ describe('step and model caps', () => {
     expect(guard.tryAcquire('c1')).toBe(true);
   });
 
-  it('daily workflow budget is enforced by the daily limiter', async () => {
+  it('daily budget is enforced by the daily limiter', async () => {
     const daily = createRateLimiter({ limit: 3, windowMs: 24 * 60 * 60 * 1000, prefix: 'test-daily' });
     expect((await daily.checkAsync('c')).allowed).toBe(true);
     expect((await daily.checkAsync('c')).allowed).toBe(true);
     expect((await daily.checkAsync('c')).allowed).toBe(true);
     expect((await daily.checkAsync('c')).allowed).toBe(false);
-    expect(workflowDailyLimiter).toBeDefined();
-    expect(workflowRateLimiter).toBeDefined();
   });
 });
 
@@ -258,39 +192,6 @@ describe('kill switch KAVORA_SERVER_PROVIDERS=off', () => {
     expect(isServerProvidersEnabled({ KAVORA_SERVER_PROVIDERS: 'off' })).toBe(false);
     expect(isServerProvidersEnabled({ KAVORA_SERVER_PROVIDERS: 'OFF' })).toBe(false);
     expect(isServerProvidersEnabled({ KAVORA_SERVER_PROVIDERS: 'on' })).toBe(true);
-  });
-
-  it('workflows: server key is not used when off, BYOK still works', async () => {
-    vi.stubEnv('KAVORA_SERVER_PROVIDERS', 'off');
-    vi.stubEnv('OPENAI_API_KEY', 'server-secret-key-123');
-    const upstream = vi.fn<typeof fetch>(async () =>
-      Response.json({
-        choices: [{ message: { content: 'live answer' } }],
-        usage: { prompt_tokens: 3, completion_tokens: 2 },
-      }),
-    );
-    vi.stubGlobal('fetch', upstream);
-
-    const serverStep = {
-      perRequestTokens: 1000,
-      perPipelineTokens: 8000,
-      steps: [{ id: 'a', dependsOn: [], provider: 'openai', prompt: 'hi', maxTokens: 10 }],
-    };
-    const blocked = await postWorkflows(req('http://t/api/workflows/execute', serverStep));
-    expect(blocked.status).toBe(502);
-    expect(upstream).not.toHaveBeenCalled();
-
-    resetWorkflowGuards();
-    const byokStep = {
-      perRequestTokens: 1000,
-      perPipelineTokens: 8000,
-      steps: [{ id: 'a', dependsOn: [], provider: 'openai', apiKey: 'byok-secret-key-123', prompt: 'hi', maxTokens: 10 }],
-    };
-    const allowed = await postWorkflows(req('http://t/api/workflows/execute', byokStep));
-    expect(allowed.status).toBe(200);
-    expect(upstream).toHaveBeenCalledTimes(1);
-    const [, init] = upstream.mock.calls[0] ?? [];
-    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer byok-secret-key-123');
   });
 
   it('verify: server-env is not reported when off, BYOK verification still works', async () => {
@@ -312,21 +213,6 @@ describe('kill switch KAVORA_SERVER_PROVIDERS=off', () => {
     expect(byokBody.valid).toBe(true);
     expect(byokBody.mode).toBe('live-cloud');
     expect(upstream).toHaveBeenCalled();
-  });
-
-  it('compare: server key is not used when off (offline fallback)', async () => {
-    vi.stubEnv('KAVORA_SERVER_PROVIDERS', 'off');
-    vi.stubEnv('GROQ_API_KEY', 'server-secret-key-123');
-    const upstream = vi.fn<typeof fetch>(async () => new Response('{}', { status: 200 }));
-    vi.stubGlobal('fetch', upstream);
-    const res = await postCompare(req('http://t/api/compare', { prompt: 'Explain binary search.', models: ['kavora', 'kavora-pro'] }));
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { results: Array<{ mode?: string }> };
-    expect(body.results.every((r) => r.mode !== 'live')).toBe(true);
-    // No provider call carrying the server key was made.
-    for (const [, init] of upstream.mock.calls) {
-      expect(new Headers(init?.headers).get('Authorization')).not.toBe('Bearer server-secret-key-123');
-    }
   });
 
   it('chat: server key is not used when off, BYOK still streams live', async () => {

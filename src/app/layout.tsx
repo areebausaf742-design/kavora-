@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
+import '@fontsource-variable/newsreader';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ThemeProvider } from '@/components/layout/theme-provider';
@@ -16,7 +17,7 @@ export const metadata: Metadata = {
     template: '%s | Kavora',
   },
   description:
-    'A professional AI workspace for live chat, web search, and side-by-side model comparisons with your choice of provider.',
+    'A focused workspace for live chat and web search with your choice of provider.',
   applicationName: 'Kavora',
   appleWebApp: {
     capable: true,
@@ -45,8 +46,8 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
   interactiveWidget: 'resizes-content',
   themeColor: [
-    { media: '(prefers-color-scheme: dark)', color: '#0A0A0A' },
-    { media: '(prefers-color-scheme: light)', color: '#FAF9F5' },
+    { media: '(prefers-color-scheme: dark)', color: '#0E0E0D' },
+    { media: '(prefers-color-scheme: light)', color: '#F6F6F3' },
   ],
   colorScheme: 'light dark',
 };

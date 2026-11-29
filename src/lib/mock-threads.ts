@@ -1,8 +1,8 @@
 import type { ModelOption, Thread } from '@/types/workspace';
 export const models: ModelOption[] = [
-  { id: 'kavora', name: 'Kavora', badge: 'Everyday', description: 'Fast everyday reasoning' },
-  { id: 'pro', name: 'Kavora Pro', badge: 'Pro', description: 'Deep analysis & coding' },
-  { id: 'light', name: 'Kavora Light', badge: 'Light', description: 'Instant concise answers' },
+  { id: 'kavora', name: 'Kavora', badge: 'Everyday', description: 'Fast everyday answers' },
+  { id: 'pro', name: 'Kavora Pro', badge: 'Pro', description: 'Deeper reasoning' },
+  { id: 'light', name: 'Kavora Light', badge: 'Light', description: 'Lowest latency' },
 ];
 export const initialThreads: Thread[] = [
   ['1', 'Product launch roadmap', 'Pinned', 'pro'],

@@ -1,13 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/research/route';
-import { ResearchStudio } from '@/features/research/ResearchStudio';
-import {
-  decomposeResearchQuery,
-  indexCitations,
-  synthesizeResearch,
-  type ResearchRequest,
-} from '@/features/research/research-engine';
+import { decomposeResearchQuery, indexCitations } from '@/features/research/research-engine';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -104,65 +97,5 @@ describe('POST /api/research', () => {
     const response = await POST(request);
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toMatchObject({ error: 'Invalid research request.' });
-  });
-});
-
-describe('ResearchStudio', () => {
-  it('attaches a source, runs a research brief, and exposes interactive citations', async () => {
-    const fetchMock = vi.fn().mockImplementation(async (_url: string, options: RequestInit) => {
-      const requestBody = JSON.parse(String(options.body)) as ResearchRequest;
-      return {
-        ok: true,
-        json: async () => synthesizeResearch(requestBody),
-      };
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    render(<ResearchStudio />);
-    expect(
-      screen.getByRole('heading', { name: 'Deep Research & Citation Synthesis Studio' }),
-    ).toBeInTheDocument();
-    for (const label of ['Workspace', 'Providers', 'Arena', 'Prompts', 'Memory', 'Workflows', 'Analytics', 'Artifacts']) {
-      expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
-    }
-
-    fireEvent.click(screen.getByRole('button', { name: 'Add sources' }));
-    fireEvent.change(screen.getByLabelText('Source title'), {
-      target: { value: 'Platform architecture review' },
-    });
-    fireEvent.change(screen.getByLabelText('Reference URL optional'), {
-      target: { value: 'https://docs.example.org/platform-architecture' },
-    });
-    fireEvent.change(screen.getByLabelText('Excerpt or document text'), {
-      target: {
-        value:
-          'The review recommends explicit domain boundaries and measuring scaling needs before service extraction.',
-      },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Attach reference' }));
-    expect(screen.getAllByText('1 reference attached')).toHaveLength(2);
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-
-    fireEvent.change(screen.getByLabelText('Research question'), {
-      target: { value: 'Evaluate modular architecture choices for an early-stage SaaS platform.' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /Fast Scan/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Run research' }));
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/research', expect.objectContaining({ method: 'POST' })));
-    expect(await screen.findByRole('heading', { name: /Research brief:/ })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Evidence base' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Architecture & strategic recommendations' })).toBeInTheDocument();
-    expect(screen.getByRole('complementary', { name: 'Verified sources and evidence' })).toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: /Open citation 1:/ }).length).toBeGreaterThan(0);
-
-    const citation = screen.getAllByRole('link', { name: /Open citation 1:/ })[0]!;
-    fireEvent.click(citation);
-    expect(document.getElementById('source-1')).toHaveAttribute('aria-current', 'true');
-
-    const submitted = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as ResearchRequest;
-    expect(submitted.depth).toBe('fast');
-    expect(submitted.sources).toHaveLength(1);
-    expect(submitted.sources?.[0]?.title).toBe('Platform architecture review');
   });
 });

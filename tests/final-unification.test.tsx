@@ -68,7 +68,8 @@ describe('clean sidebar and command palette without studio navigation', () => {
     expect(within(nav).getByRole('button', { name: /New thread/ })).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: 'Search threads' })).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: 'Settings' })).toBeInTheDocument();
-    expect(within(nav).getByRole('button', { name: 'Shortcuts' })).toBeInTheDocument();
+    // The Shortcuts text button is gone; shortcuts stay reachable via the palette and Mod+/.
+    expect(within(nav).queryByRole('button', { name: 'Shortcuts' })).not.toBeInTheDocument();
 
     // The Explore studios disclosure and its 11 route links are gone.
     expect(screen.queryByText('Explore studios')).not.toBeInTheDocument();
@@ -301,7 +302,7 @@ describe('useWorkspace live BYOK provider, Memory Vault, and clean mode wiring',
     expect(result.current.modeLabel).toBe('LIVE AI');
   });
 
-  it('replaces LOCAL DEMO badges with LIVE AI in the workspace when an active provider is set', async () => {
+  it('reports LIVE AI mode and renders no LOCAL DEMO badges when an active provider is set', async () => {
     saveProviderState(localStorage, {
       ...defaultState,
       activeProvider: 'gemini',
@@ -309,12 +310,14 @@ describe('useWorkspace live BYOK provider, Memory Vault, and clean mode wiring',
       models: {},
     });
 
-    render(<WorkspaceShell />);
+    // The chat redesign removed the visible mode byline; the live lane is
+    // now reported by the workspace hook instead of a DOM badge.
+    const { result, unmount } = renderHook(() => useWorkspace({ transport: 'local' }));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(result.current.modeLabel).toBe('LIVE AI');
+    unmount();
 
-    await waitFor(() => {
-      const liveBadges = screen.getAllByText('LIVE AI');
-      expect(liveBadges.length).toBeGreaterThan(0);
-    });
+    render(<WorkspaceShell />);
     expect(screen.queryByText('LOCAL DEMO')).not.toBeInTheDocument();
   });
 });

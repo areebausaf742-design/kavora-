@@ -22,7 +22,7 @@ const noop = () => {};
 
 describe('Kavora UI Audit — Shell & Workbench', () => {
   describe('Sidebar (D7 & D13)', () => {
-    it('renders the Studios section with lucide icons while keeping aria-label="Threads" intact', () => {
+    it('renders no Studios section while keeping aria-label="Threads" intact', () => {
       const { container } = render(
         createElement(Sidebar, {
           threads: [],
@@ -44,25 +44,21 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       const nav = screen.getByRole('navigation', { name: 'Threads' });
       expect(nav).toBeTruthy();
 
-      const studiosSection = within(nav).getByRole('region', { name: 'Studios' });
-      expect(within(studiosSection).getByText('Studios')).toBeTruthy();
+      // The Studios section and every studio route link are gone.
+      expect(within(nav).queryByRole('region', { name: 'Studios' })).toBeNull();
+      expect(within(nav).queryByText('Studios')).toBeNull();
+      expect(within(nav).queryAllByRole('link')).toHaveLength(0);
 
-      const expectedLinks = [
-        { label: 'Compare', href: '/compare' },
-        { label: 'Workflows', href: '/workflows' },
-        { label: 'Memory', href: '/memory' },
-        { label: 'Artifacts', href: '/artifacts' },
-      ];
-
-      for (const { label, href } of expectedLinks) {
-        const link = within(studiosSection).getByRole('link', { name: label });
-        expect(link.getAttribute('href')).toBe(href);
-        expect(link.querySelector('svg')).toBeTruthy();
-      }
-
-      // Existing parent DOM structure under nav.sidebar stays intact (header, 2 action buttons, scroll area, footer)
+      // Core chrome stays: header, 2 action rows, scroll area, footer.
       expect(container.querySelector('nav.sidebar > .sidebar-header')).toBeTruthy();
       expect(container.querySelector('nav.sidebar > .footer')).toBeTruthy();
+      expect(within(nav).getByRole('button', { name: 'New thread' })).toBeTruthy();
+      expect(within(nav).getByRole('button', { name: 'Search threads' })).toBeTruthy();
+
+      // Footer keeps theme + settings icon buttons; the Shortcuts text button is gone.
+      expect(within(nav).getByRole('button', { name: 'Change theme' })).toBeTruthy();
+      expect(within(nav).getByRole('button', { name: 'Settings' })).toBeTruthy();
+      expect(within(nav).queryByRole('button', { name: 'Shortcuts' })).toBeNull();
     });
 
     it('replaces "Demo threads reset" with "Conversation history cleared"', () => {
@@ -363,14 +359,14 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
   });
 
   describe('WorkspaceShell layout', () => {
-    it('uses clean flex layout with WorkbenchPanel, ComposerDock, and updated welcome heading', () => {
+    it('uses clean flex layout with WorkbenchPanel, ComposerDock, and the Newsreader greeting', () => {
       const source = readFileSync(
         resolve(process.cwd(), 'src/components/layout/WorkspaceShell.tsx'),
         'utf8',
       );
-      expect(source).toContain('className="workspace flex');
+      expect(source).toContain('className="workspace kv-shell flex');
       expect(source).toContain('className="stage flex flex-1 flex-col min-w-0 min-h-0"');
-      expect(source).toContain('What can I help with?');
+      expect(source).toContain('Where should we begin?');
       expect(source).toContain('WorkbenchPanel');
       expect(source).toContain('ComposerDock');
     });
@@ -384,10 +380,10 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       expect(source).toContain('md:w-[var(--sidebar-width)]!');
       expect(source).toContain('bg-[var(--overlay)]');
       expect(source).toContain(
-        'welcome my-auto flex min-h-0 w-full flex-1 flex-col items-center justify-center',
+        'welcome kv-welcome my-auto flex min-h-0 w-full flex-1 flex-col items-center justify-center',
       );
-      expect(source).toContain('welcome-inner flex w-full max-w-3xl flex-col items-center gap-6');
-      expect(source).toContain('dock-anchor mt-auto w-full shrink-0 bg-[var(--bg)]');
+      expect(source).toContain('welcome-inner kv-welcome-inner flex w-full flex-col items-center');
+      expect(source).toContain('dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]');
     });
 
     it('renders active docked state and empty centered state, collapses desktop sidebar to w-14 rail, and renders mobile drawer overlay backdrop', () => {
@@ -415,12 +411,16 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       const welcome = container.querySelector('.welcome');
       expect(welcome).toBeTruthy();
       expect(
-        within(welcome as HTMLElement).getByRole('heading', { name: 'What can I help with?' }),
+        within(welcome as HTMLElement).getByRole('heading', { name: 'Where should we begin?' }),
       ).toBeTruthy();
+      expect(
+        within(welcome as HTMLElement).getByRole('heading', { name: 'Where should we begin?' })
+          .className,
+      ).toContain('kv-greeting');
 
       fireEvent.click(screen.getByRole('button', { name: 'Close sidebar' }));
       expect(aside.className).toContain('md:w-14!');
-      const nav = within(aside).getByRole('navigation', { name: 'Threads' });
+      const nav = within(aside).getByRole('navigation', { name: 'Threads', hidden: true });
       expect(nav.className).toContain('w-14');
 
       fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
@@ -461,7 +461,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       },
     ];
 
-    it('uses var(--sidebar-width) when expanded, w-14 when collapsed, h-4 w-4 icons, and neutral elevated active thread state', () => {
+    it('uses var(--sidebar-width) when expanded, w-14 when collapsed, h-4 w-4 icons, and neutral --active thread state', () => {
       const { container, rerender } = render(
         createElement(Sidebar, {
           threads: sampleThreads,
@@ -487,7 +487,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
 
       const activeRow = container.querySelector('.row.active');
       expect(activeRow).toBeTruthy();
-      expect(activeRow?.className).toContain('bg-[var(--elevated)]');
+      expect(activeRow?.className).toContain('bg-[var(--active)]');
       expect(activeRow?.className).toContain('text-[var(--text)]');
 
       const icons = Array.from(nav.querySelectorAll('svg'));
@@ -521,8 +521,8 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       expect(nav.getAttribute('data-collapsed')).toBe('true');
       expect(container.querySelector('nav.sidebar > .sidebar-header')).toBeTruthy();
       expect(container.querySelector('nav.sidebar > .footer')).toBeTruthy();
-      expect(within(nav).getByRole('button', { name: 'Expand sidebar' })).toBeTruthy();
-      expect(within(nav).getByRole('link', { name: 'Compare' })).toBeTruthy();
+      expect(within(nav).getByRole('button', { name: 'Expand sidebar', hidden: true })).toBeTruthy();
+      expect(within(nav).queryAllByRole('link', { hidden: true })).toHaveLength(0);
     });
   });
 

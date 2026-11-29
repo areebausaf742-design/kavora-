@@ -17,7 +17,6 @@ import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { MessageList } from '@/components/chat/MessageList';
-import { PromptMinimap } from '@/components/chat/PromptMinimap';
 import { WorkbenchPanel } from '@/components/chat/WorkbenchPanel';
 import type { Artifact, Message, Thread } from '@/types/workspace';
 import { Sidebar } from './Sidebar';
@@ -338,8 +337,9 @@ export function WorkspaceShell() {
       : undefined;
 
   return (
-    <div className="workspace flex h-dvh min-h-0 w-full overflow-hidden">
+    <div className="workspace kv-shell flex h-dvh min-h-0 w-full overflow-hidden">
       <aside
+        aria-hidden={collapsed ? 'true' : 'false'}
         className={`desktop-sidebar hidden shrink-0 overflow-hidden transition-[width] md:flex ${
           collapsed
             ? 'collapsed md:w-14! md:translate-x-0! md:opacity-100! md:visible! md:pointer-events-auto!'
@@ -398,15 +398,12 @@ export function WorkspaceShell() {
                 onRevise={handleRevise}
                 onBranch={handleBranch}
               />
-              <PromptMinimap messages={messages} />
-              <div className="dock-anchor mt-auto w-full shrink-0 bg-[var(--bg)]">{composer}</div>
+              <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">{composer}</div>
             </>
           ) : (
-            <div className="welcome my-auto flex min-h-0 w-full flex-1 flex-col items-center justify-center px-4 py-8">
-              <div className="welcome-inner flex w-full max-w-3xl flex-col items-center gap-6">
-                <h2 className="text-center font-sans text-2xl leading-8 font-medium tracking-tight text-[var(--text)]">
-                  What can I help with?
-                </h2>
+            <div className="welcome kv-welcome my-auto flex min-h-0 w-full flex-1 flex-col items-center justify-center py-8">
+              <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-center">
+                <h2 className="kv-greeting">Where should we begin?</h2>
                 <div className="w-full">{composer}</div>
               </div>
             </div>

@@ -62,6 +62,7 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
       "@import 'tw-animate-css';",
       "@import 'shadcn/tailwind.css';",
       "@import '../styles/workspace.css';",
+      "@import '../styles/shell.css';",
     ];
     for (const imp of requiredImports) {
       expect(globalsCss).toContain(imp);
@@ -210,8 +211,8 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     const rootMatch = tokensCss.match(/:root\s*\{([\s\S]*?)\}/);
     expect(rootMatch).not.toBeNull();
     const rootBlock = rootMatch?.[1] ?? '';
-    expect(rootBlock).toMatch(/--text-faint:\s*#77766f;/i);
-    expect(rootBlock).toMatch(/--hairline:\s*#222220;/i);
+    expect(rootBlock).toMatch(/--text-faint:\s*#8a8982;/i);
+    expect(rootBlock).toMatch(/--hairline:\s*#1f1f1e;/i);
 
     // Light theme block checks ([data-theme="light"], .light)
     expect(tokensCss).toContain('[data-theme="light"]');
@@ -219,12 +220,12 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     const lightMatch = tokensCss.match(/\.light\s*\{([\s\S]*?)\}/);
     expect(lightMatch).not.toBeNull();
     const lightBlock = lightMatch?.[1] ?? '';
-    expect(lightBlock).toMatch(/--text-faint:\s*#77746d;/i);
-    expect(lightBlock).toMatch(/--hairline:\s*#e5e2d9;/i);
+    expect(lightBlock).toMatch(/--text-faint:\s*#6e6d66;/i);
+    expect(lightBlock).toMatch(/--hairline:\s*#e7e7e2;/i);
 
     // Contrast sanity checks against theme backgrounds
-    expect(contrastRatio('#77766f', '#0a0a0a')).toBeGreaterThan(4.3);
-    expect(contrastRatio('#77746d', '#faf9f5')).toBeGreaterThan(4.4);
+    expect(contrastRatio('#8a8982', '#0e0e0d')).toBeGreaterThan(4.3);
+    expect(contrastRatio('#6e6d66', '#f6f6f3')).toBeGreaterThan(4.4);
 
     // 4px geometry spacing contract in :root
     const expectedSpacing: Record<string, string> = {
@@ -253,7 +254,7 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     expect(rootBlock).toMatch(/--reading-width:\s*720px;/);
     expect(rootBlock).toMatch(/--modal-max-width:\s*480px;/);
     expect(rootBlock).toMatch(/--radius-media:\s*12px;/);
-    expect(rootBlock).toMatch(/--radius-card:\s*16px;/);
+    expect(rootBlock).toMatch(/--radius-card:\s*12px;/);
 
     // Collapsed sidebar rail and hairline borders in workspace.css
     expect(workspaceCss).toContain('var(--sidebar-rail-width, 56px)');
