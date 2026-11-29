@@ -321,11 +321,11 @@ export function MemoryVault() {
 
       <main className="mx-auto grid max-w-[var(--page-max-width)] grid-cols-1 gap-8 px-6 py-6 lg:grid-cols-2">
         <section
-          aria-label="Knowledge library"
+          aria-label="Your memory"
           className="flex flex-col gap-5"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-border/60 pb-4">
-            <h2 className="text-base font-semibold tracking-tight">Knowledge Library</h2>
+            <h2 className="text-base font-semibold tracking-tight">Your memory</h2>
             <span className="tabular-nums text-xs text-muted-foreground">
               {filtered.length} of {memories.length} entries
             </span>
@@ -356,7 +356,7 @@ export function MemoryVault() {
             </Label>
             <Input
               id="memory-search"
-              placeholder="Search titles, categories, or content"
+              placeholder="Search memory"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
             />
@@ -372,11 +372,11 @@ export function MemoryVault() {
                 hybridMode ? "bg-elevated text-foreground" : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              Search Memory
+              Search
             </Button>
             <Button size="sm" onClick={() => setDialogOpen(true)} className="gap-2">
               <Plus aria-hidden="true" />
-              New Memory Entry
+              Add memory
             </Button>
           </div>
           {hybridMode && searchQuery.trim() ? (
@@ -389,7 +389,7 @@ export function MemoryVault() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-medium">{result.title}</h3>
                     {result.source === "local" ? (
-                      <span className="text-xs text-muted-foreground">Keyword match</span>
+                      <span className="text-xs text-muted-foreground">Match</span>
                     ) : (
                       <span className="rounded-full border border-border bg-elevated px-2 py-0.5 tabular-nums text-xs text-muted-foreground">
                         {formatRelevancePercent(result.fusedScore, result.vectorScore, result.bm25Score)}% match
@@ -405,7 +405,7 @@ export function MemoryVault() {
           <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>New Memory Entry</DialogTitle>
+                <DialogTitle>Add memory</DialogTitle>
                 <DialogDescription>
                   Add a knowledge entry Kavora can retrieve as context.
                 </DialogDescription>
@@ -435,7 +435,7 @@ export function MemoryVault() {
                   <Label htmlFor="new-memory-content">Content (Markdown)</Label>
                   <Textarea
                     id="new-memory-content"
-                    placeholder="Write headings, paragraphs, and lists Kavora should remember"
+                    placeholder="What should Kavora remember?"
                     value={newContent}
                     onChange={(event) => setNewContent(event.target.value)}
                   />
