@@ -170,7 +170,8 @@ describe('usage and truncation', () => {
     );
     const events = await drain(
       createChatStream(
-        request([{ role: 'user', content: 'Hi.' }], {
+        // Not a bare greeting: those are answered instantly without a provider call.
+        request([{ role: 'user', content: 'Explain the CAP theorem briefly.' }], {
           providerConfig: { provider: 'anthropic', apiKey: 'sk-ant-orch-test-0001' },
         }),
       ),

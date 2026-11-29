@@ -183,7 +183,8 @@ describe('AI response evaluation (mock upstream)', () => {
         {
           messages: [{ role: 'user', content: 'What is WebAssembly and how is it sandboxed?' }],
           modelId: 'kavora',
-          extendedThinking: false,
+          // Deep tier keeps the tool-grounding pass that retrieves the web evidence.
+          extendedThinking: true,
         },
         { fetchImpl, headers: new Headers({ 'x-kavora-default-live': 'true' }) },
       ),
