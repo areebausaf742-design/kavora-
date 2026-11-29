@@ -33,9 +33,10 @@ import {
 
 const HANDOFF_STORAGE_KEY = 'kavora:pipelines:handoff';
 
-const NAV_LINKS: ReadonlyArray<{ href: string; label: string }> = [
+const NAV_LINKS: ReadonlyArray<{ href: string; label: string; ariaLabel?: string }> = [
   { href: '/', label: 'Workspace' },
-  { href: '/compare', label: 'Arena' },
+  { href: '/compare', label: 'Compare', ariaLabel: 'Arena' },
+  { href: '/workflows', label: 'Workflows' },
   { href: '/prompts', label: 'Prompts' },
   { href: '/memory', label: 'Memory' },
   { href: '/analytics', label: 'Analytics' },
@@ -210,38 +211,44 @@ export function WorkflowStudio() {
         })
       : '');
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="min-h-dvh bg-background text-foreground">
       <header className="border-b border-border/60">
         <div className="mx-auto w-full max-w-[var(--page-max-width)] px-4 py-6 sm:px-6">
-          <Link
-            href="/"
-            aria-label="← Workspace"
-            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition hover:text-foreground"
-          >
-            <ArrowLeft aria-hidden="true" className="size-3.5" />
-            Workspace
-          </Link>
-          <div className="mt-6 flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
-            <div className="min-w-0">
-              <h1 className="text-2xl font-semibold tracking-tight">
-                Kavora Pipelines · Multi-Step Agent Workflows
-              </h1>
-              <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-                Each step inherits every prior output and resolves into one deliverable.
-              </p>
-            </div>
-            <nav aria-label="Kavora surfaces" className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <Link
+              href="/"
+              aria-label="← Workspace"
+              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition hover:text-foreground"
+            >
+              <ArrowLeft aria-hidden="true" className="size-3.5" />
+              Workspace
+            </Link>
+            <nav aria-label="Studio navigation" className="flex flex-wrap items-center gap-x-5 gap-y-2">
               {NAV_LINKS.map((link) => (
                 <Link
                   key={link.href}
                   href={link.href}
+                  aria-label={link.ariaLabel}
                   aria-current={link.href === '/workflows' ? 'page' : undefined}
-                  className="text-sm text-muted-foreground transition hover:text-foreground aria-[current=page]:text-foreground"
+                  className="text-sm text-muted-foreground transition hover:text-foreground aria-[current=page]:font-medium aria-[current=page]:text-foreground"
                 >
                   {link.label}
                 </Link>
               ))}
             </nav>
+          </div>
+          <div className="mt-6 flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
+            <div className="min-w-0">
+              <h1
+                aria-label="Kavora Pipelines · Multi-Step Agent Workflows"
+                className="text-2xl font-semibold tracking-tight"
+              >
+                Workflows
+              </h1>
+              <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+                Run multi-step agent pipelines where each step builds on earlier results.
+              </p>
+            </div>
           </div>
 
           <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2" aria-label="Workflow templates">
@@ -290,10 +297,11 @@ export function WorkflowStudio() {
 
           <div className="flex flex-col gap-2">
             <Label htmlFor="pipeline-objective" className="text-xs text-muted-foreground">
-              Operator objective
+              Workflow Goal
             </Label>
             <Textarea
               id="pipeline-objective"
+              aria-label="Operator objective"
               value={objective}
               disabled={running}
               maxLength={MAX_OBJECTIVE_LENGTH}
@@ -406,7 +414,7 @@ export function WorkflowStudio() {
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
             <p className="min-w-0 text-xs text-muted-foreground">
-              Sequential DAG · each step inherits every prior output.
+              Step-by-Step Pipeline · each step builds on every prior output.
             </p>
             <Button type="button" onClick={runPipeline} disabled={running} className="min-h-[44px] gap-2 px-5">
               {running ? (
