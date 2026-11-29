@@ -1,30 +1,33 @@
 'use client';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Paperclip, Search, Sparkles, Square, X } from 'lucide-react';
+import {
+  ArrowUp,
+  Check,
+  Compass,
+  Globe,
+  Image,
+  Paperclip,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  Square,
+  X,
+  Zap,
+} from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, Input, Tooltip } from '@/components/ui';
+import { Input, Tooltip } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
-import { VoiceButton } from '@/features/voice/VoiceButton';
+import { VoiceButton } from './VoiceButton';
 import type { LiveTranscript } from '@/features/voice/live-protocol';
 import {
   ComposerColorToolbar,
   enhancePrompt,
-  FAST_MODE_SUFFIX,
   getComposerGlow,
-  VISUAL_EXPLAIN_SUFFIX,
+  isEnhanceablePrompt,
   type ComposerColorMode,
   type QuickVisualStarter,
 } from './ComposerColorToolbar';
 
-const DYNAMIC_PROMPTS = [
-  'Ask Kavora anything...',
-  'Design a zero-downtime database migration...',
-  'Audit my TypeScript code for hidden race conditions...',
-  'Explain transformer attention math in plain English...',
-  'Draft a high-converting product launch strategy...',
-] as const;
-
-const PROMPT_CYCLE_INTERVAL = 3200;
 const MAX_DRAFT_LENGTH = 10000;
 const MAX_MIRROR_LENGTH = 2000;
 const MAX_CONTEXT_FILE_BYTES = 10000;
@@ -32,41 +35,11 @@ const MAX_TOTAL_SEND_LENGTH = 20000;
 const WEB_SEARCH_HINT_ID = 'composer-web-search-hint';
 
 const ComposerPlaceholder = memo(function ComposerPlaceholder({ visible }: { visible: boolean }) {
-  const [promptIndex, setPromptIndex] = useState(0);
-  const [leavingIndex, setLeavingIndex] = useState<number | null>(null);
-  const promptRef = useRef(0);
-
-  useEffect(() => {
-    if (!visible) return;
-    const timer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      const previous = promptRef.current;
-      const next = (previous + 1) % DYNAMIC_PROMPTS.length;
-      promptRef.current = next;
-      setLeavingIndex(previous);
-      setPromptIndex(next);
-    }, PROMPT_CYCLE_INTERVAL);
-    return () => window.clearInterval(timer);
-  }, [visible]);
-
   if (!visible) return null;
-
   return (
-    <>
-      {leavingIndex !== null && leavingIndex !== promptIndex && (
-        <span
-          key={`out-${leavingIndex}`}
-          className="kavora-placeholder-fade is-leaving"
-          aria-hidden="true"
-          onAnimationEnd={() => setLeavingIndex(null)}
-        >
-          {DYNAMIC_PROMPTS[leavingIndex]}
-        </span>
-      )}
-      <span key={`in-${promptIndex}`} className="kavora-placeholder-fade" aria-hidden="true">
-        {DYNAMIC_PROMPTS[promptIndex]}
-      </span>
-    </>
+    <span className="kavora-placeholder-fade" aria-hidden="true">
+      Message Kavora
+    </span>
   );
 });
 
@@ -81,94 +54,156 @@ const ComposerContextChip = memo(function ComposerContextChip({
     <div className="context-chip">
       <Paperclip aria-hidden="true" />
       <span className="truncate">{name}</span>
-      <Button className="icon" aria-label="Remove context" onClick={onRemove}>
-        <X />
-      </Button>
+      <button
+        type="button"
+        className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text)]"
+        aria-label="Remove context"
+        onClick={onRemove}
+      >
+        <X className="h-3 w-3" aria-hidden="true" focusable="false" />
+      </button>
     </div>
   );
 });
 
-const ComposerToolbar = memo(function ComposerToolbar({
-  streaming,
+const ModeChipStrip = memo(function ModeChipStrip({
   extended,
-  webSearch,
-  canWebSearch,
-  canSend,
-  onToggleExtended,
-  onToggleWebSearch,
-  onAttachClick,
-  onStop,
-  onVoiceTranscript,
+  visual,
+  fast,
+  onDismissExtended,
+  onDismissVisual,
+  onDismissFast,
 }: {
-  streaming: boolean;
   extended: boolean;
-  webSearch: boolean;
-  canWebSearch: boolean;
-  canSend: boolean;
-  onToggleExtended: () => void;
-  onToggleWebSearch: () => void;
-  onAttachClick: () => void;
-  onStop: () => void;
-  onVoiceTranscript: (transcript: LiveTranscript) => void;
+  visual: boolean;
+  fast: boolean;
+  onDismissExtended: () => void;
+  onDismissVisual: () => void;
+  onDismissFast: () => void;
 }) {
+  const chips: { id: string; label: string; onDismiss: () => void }[] = [];
+  if (extended) chips.push({ id: 'deep', label: 'Deep', onDismiss: onDismissExtended });
+  if (visual) chips.push({ id: 'visual', label: 'Visual', onDismiss: onDismissVisual });
+  if (fast) chips.push({ id: 'fast', label: 'Fast', onDismiss: onDismissFast });
+  if (chips.length === 0) return null;
+
   return (
-    <div className="composer-toolbar">
-      <div className="composer-options">
-        <Button
-          className="composer-pill thinking-toggle"
-          aria-label="Extended Thinking"
-          aria-pressed={extended}
-          onClick={onToggleExtended}
+    <div
+      role="group"
+      aria-label="Active modes"
+      data-testid="mode-chip-strip"
+      className="flex flex-nowrap items-center gap-1 overflow-x-auto"
+    >
+      {chips.map((chip) => (
+        <span
+          key={chip.id}
+          className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-[var(--hover)] px-2 text-xs text-[var(--text)]"
         >
-          <Sparkles aria-hidden="true" />
-          <span>Extended Thinking</span>
-        </Button>
-        {canWebSearch && (
-          <>
-            <Tooltip label="Search the web for current information before answering">
-              <Button
-                className="composer-pill web-search-toggle"
-                aria-label="Web Search"
-                aria-pressed={webSearch}
-                aria-describedby={WEB_SEARCH_HINT_ID}
-                disabled={streaming}
-                onClick={onToggleWebSearch}
-              >
-                <Search className="web-search-icon" aria-hidden="true" />
-                <span className="web-search-label">Web Search</span>
-                <span className="web-search-state" aria-hidden="true" />
-              </Button>
-            </Tooltip>
-            <span id={WEB_SEARCH_HINT_ID} className="sr-only">
-              {webSearch
-                ? 'Web search is on. Your next message will retrieve current web sources and cite them.'
-                : 'Web search is off. Turn it on to retrieve current web sources for your next message.'}
-            </span>
-          </>
-        )}
-        <VoiceButton onFinalTranscript={onVoiceTranscript} disabled={streaming} />
-        <Tooltip label="Attach a text file · stays on this device">
-          <Button className="icon" aria-label="Attach context" onClick={onAttachClick}>
-            <Paperclip />
-          </Button>
-        </Tooltip>
-      </div>
-      <div className="composer-send">
-        {streaming ? (
-          <Button className="send-button" aria-label="Stop response" onClick={onStop}>
-            <Square />
-          </Button>
-        ) : (
-          <Button
-            type="submit"
-            className="send-button"
-            aria-label="Send message"
-            disabled={!canSend}
+          <span>{chip.label}</span>
+          <button
+            type="button"
+            aria-label={`Dismiss ${chip.label} mode`}
+            onClick={chip.onDismiss}
+            className="flex h-4 w-4 items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text)]"
           >
-            <ArrowUp />
-          </Button>
-        )}
-      </div>
+            <X className="h-3 w-3" aria-hidden="true" focusable="false" />
+          </button>
+        </span>
+      ))}
+    </div>
+  );
+});
+
+const CommandPopover = memo(function CommandPopover({
+  extended,
+  visual,
+  fast,
+  disabled,
+  onAttach,
+  onToggleExtended,
+  onToggleVisual,
+  onToggleFast,
+}: {
+  extended: boolean;
+  visual: boolean;
+  fast: boolean;
+  disabled: boolean;
+  onAttach: () => void;
+  onToggleExtended: () => void;
+  onToggleVisual: () => void;
+  onToggleFast: () => void;
+}) {
+  const rows = [
+    {
+      id: 'attach',
+      label: 'Attach file',
+      icon: Paperclip,
+      active: false,
+      isToggle: false,
+      onClick: onAttach,
+      testId: 'popover-attach',
+    },
+    {
+      id: 'deep',
+      label: 'Deep Analysis',
+      icon: Compass,
+      active: extended,
+      isToggle: true,
+      onClick: onToggleExtended,
+      testId: 'popover-deep',
+    },
+    {
+      id: 'visual',
+      label: 'Visual Explain',
+      icon: Image,
+      active: visual,
+      isToggle: true,
+      onClick: onToggleVisual,
+      testId: 'popover-visual',
+    },
+    {
+      id: 'fast',
+      label: 'Fast Mode',
+      icon: Zap,
+      active: fast,
+      isToggle: true,
+      onClick: onToggleFast,
+      testId: 'popover-fast',
+    },
+  ];
+
+  return (
+    <div
+      role="menu"
+      aria-label="Composer options"
+      data-testid="command-popover"
+      className="absolute bottom-full left-0 z-50 mb-2 w-72 rounded-xl border border-[var(--hairline)] bg-[var(--elevated)] p-1.5 shadow-lg"
+    >
+      {rows.map((row) => {
+        const RowIcon = row.icon;
+        return (
+          <button
+            key={row.id}
+            type="button"
+            role={row.isToggle ? 'menuitemcheckbox' : 'menuitem'}
+            aria-checked={row.isToggle ? row.active : undefined}
+            data-testid={row.testId}
+            disabled={disabled}
+            onClick={row.onClick}
+            className="flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-sm text-[var(--text)] hover:bg-[var(--hover)] disabled:opacity-50"
+          >
+            <RowIcon
+              className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+              aria-hidden="true"
+              focusable="false"
+            />
+            <span className="flex-1">{row.label}</span>
+            {row.isToggle && row.active && (
+              <Check className="h-4 w-4 shrink-0" aria-hidden="true" focusable="false" />
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 });
@@ -204,12 +239,14 @@ export const ComposerDock = memo(function ComposerDock({
   const [voiceTranscript, setVoiceTranscript] = useState<string | null>(null);
   const [visualMode, setVisualMode] = useState(false);
   const [fastMode, setFastMode] = useState(false);
+  const [popoverOpen, setPopoverOpen] = useState(false);
   const [enhancedState, setEnhancedState] = useState<{
     original: string;
     enhanced: string;
   } | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const isComposingRef = useRef(false);
 
   const draftRef = useRef(draft);
@@ -240,16 +277,34 @@ export const ComposerDock = memo(function ComposerDock({
     enhancedStateRef.current = enhancedState;
   });
 
+  useEffect(() => {
+    if (!popoverOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        setPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPopoverOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [popoverOpen]);
+
   const isDraftEmpty = draft.length === 0;
   const canSend = draft.trim().length > 0 || context !== null;
+  const canWebSearch = Boolean(onWebSearchChange);
   const mirrorText =
     draft.length > MAX_MIRROR_LENGTH
       ? `${draft.slice(0, MAX_MIRROR_LENGTH)}\n`
       : `${draft}\n`;
 
-  // Single-select color mode derived from the existing extended/webSearch
-  // props plus the local visual/fast toggles. Priority: visual > web > deep
-  // > fast > chat, so the glow always reflects exactly one active mode.
+  // Single-select mode derived from the independent flags for the glow
+  // contract. Priority: visual > web > deep > fast > chat.
   const mode: ComposerColorMode = visualMode
     ? 'visual'
     : webSearch
@@ -260,26 +315,21 @@ export const ComposerDock = memo(function ComposerDock({
           ? 'fast'
           : 'chat';
   const isEnhanced = enhancedState !== null && draft === enhancedState.enhanced;
+  const showEnhance = isEnhanced || (draft.trim().length >= 8 && isEnhanceablePrompt(draft));
 
   const send = useCallback(() => {
     const activeContext = contextRef.current;
-    const modeSuffix = visualModeRef.current
-      ? VISUAL_EXPLAIN_SUFFIX
-      : fastModeRef.current
-        ? FAST_MODE_SUFFIX
-        : '';
     const text = [
       draftRef.current.trim(),
       activeContext ? `Attached context (${activeContext.name}):\n${activeContext.text}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
-    const finalText = text && modeSuffix ? `${text}${modeSuffix}` : text;
-    if (finalText.length > MAX_TOTAL_SEND_LENGTH) {
+    if (text.length > MAX_TOTAL_SEND_LENGTH) {
       toast.error('Shorten the message or remove some context before sending.');
       return;
     }
-    if (finalText && onSendRef.current(finalText, extendedRef.current, webSearchRef.current)) {
+    if (text && onSendRef.current(text, extendedRef.current, webSearchRef.current)) {
       setDraft('');
       setContext(null);
       setEnhancedState(null);
@@ -288,22 +338,35 @@ export const ComposerDock = memo(function ComposerDock({
   }, []);
 
   const handleToggleExtended = useCallback(() => {
-    setVisualMode(false);
-    setFastMode(false);
     onExtendedChangeRef.current(!extendedRef.current);
   }, []);
 
   const handleToggleWebSearch = useCallback(() => {
-    setVisualMode(false);
-    setFastMode(false);
     onWebSearchChangeRef.current?.(!webSearchRef.current);
   }, []);
 
-  const handleModeChange = useCallback((next: ComposerColorMode) => {
-    setVisualMode(next === 'visual');
-    setFastMode(next === 'fast');
-    onExtendedChangeRef.current(next === 'deep');
-    onWebSearchChangeRef.current?.(next === 'web');
+  const handleToggleVisual = useCallback(() => {
+    const next = !visualModeRef.current;
+    setVisualMode(next);
+    if (next) setFastMode(false);
+  }, []);
+
+  const handleToggleFast = useCallback(() => {
+    const next = !fastModeRef.current;
+    setFastMode(next);
+    if (next) setVisualMode(false);
+  }, []);
+
+  const handleDismissExtended = useCallback(() => {
+    onExtendedChangeRef.current(false);
+  }, []);
+
+  const handleDismissVisual = useCallback(() => {
+    setVisualMode(false);
+  }, []);
+
+  const handleDismissFast = useCallback(() => {
+    setFastMode(false);
   }, []);
 
   const handleEnhance = useCallback(() => {
@@ -326,16 +389,24 @@ export const ComposerDock = memo(function ComposerDock({
   }, []);
 
   const handleSelectStarter = useCallback((starter: QuickVisualStarter) => {
-    setVisualMode(starter.mode === 'visual');
-    setFastMode(starter.mode === 'fast');
-    onExtendedChangeRef.current(starter.mode === 'deep');
-    onWebSearchChangeRef.current?.(starter.mode === 'web');
+    if (starter.mode === 'visual') {
+      setVisualMode(true);
+      setFastMode(false);
+    } else if (starter.mode === 'fast') {
+      setFastMode(true);
+      setVisualMode(false);
+    } else if (starter.mode === 'deep') {
+      onExtendedChangeRef.current(true);
+    } else if (starter.mode === 'web') {
+      onWebSearchChangeRef.current?.(true);
+    }
     setEnhancedState(null);
     setDraft(starter.prompt);
     textarea.current?.focus();
   }, []);
 
   const handleAttachClick = useCallback(() => {
+    setPopoverOpen(false);
     fileInput.current?.click();
   }, []);
 
@@ -354,13 +425,14 @@ export const ComposerDock = memo(function ComposerDock({
 
   return (
     <div
+      ref={wrapRef}
       className="composer-wrap kavora-composer-aura"
       data-typing={isDraftEmpty ? 'false' : 'true'}
       data-streaming={streaming ? 'true' : 'false'}
       data-composer-mode={mode}
     >
       <form
-        className="composer-dock kavora-composer-inner"
+        className="composer-dock kavora-composer-inner flex flex-col gap-2 rounded-3xl p-3"
         data-composer-mode={mode}
         style={getComposerGlow(mode)}
         onSubmit={(e) => {
@@ -371,16 +443,13 @@ export const ComposerDock = memo(function ComposerDock({
         <label className="sr-only" htmlFor="composer-message">
           Message Kavora
         </label>
-        <ComposerColorToolbar
-          mode={mode}
-          onModeChange={handleModeChange}
-          draft={draft}
-          isEnhanced={isEnhanced}
-          onEnhance={handleEnhance}
-          onUndoEnhance={handleUndoEnhance}
-          onSelectStarter={handleSelectStarter}
-          disabled={streaming}
-          canWebSearch={Boolean(onWebSearchChange)}
+        <ModeChipStrip
+          extended={extended}
+          visual={visualMode}
+          fast={fastMode}
+          onDismissExtended={handleDismissExtended}
+          onDismissVisual={handleDismissVisual}
+          onDismissFast={handleDismissFast}
         />
         <div className="composer-input-grow">
           <div className="composer-input-mirror" aria-hidden="true">
@@ -390,8 +459,8 @@ export const ComposerDock = memo(function ComposerDock({
           <Textarea
             ref={textarea}
             id="composer-message"
-            className="composer-input"
-            placeholder={DYNAMIC_PROMPTS[0]}
+            className="composer-input text-base leading-6 min-h-7 md:text-base"
+            placeholder="Message Kavora"
             maxLength={MAX_DRAFT_LENGTH}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -438,19 +507,126 @@ export const ComposerDock = memo(function ComposerDock({
             }
           }}
         />
-        <ComposerToolbar
-          streaming={streaming}
-          extended={extended}
-          webSearch={webSearch}
-          canWebSearch={Boolean(onWebSearchChange)}
-          canSend={canSend}
-          onToggleExtended={handleToggleExtended}
-          onToggleWebSearch={handleToggleWebSearch}
-          onAttachClick={handleAttachClick}
-          onStop={onStop}
-          onVoiceTranscript={handleVoiceTranscript}
-        />
+        <div className="flex h-9 items-center justify-between" data-testid="composer-rail">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="More options"
+              title="More options"
+              aria-expanded={popoverOpen}
+              aria-haspopup="menu"
+              data-testid="command-menu-trigger"
+              disabled={streaming}
+              onClick={() => setPopoverOpen((open) => !open)}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] disabled:opacity-50"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" focusable="false" />
+            </button>
+            {canWebSearch && (
+              <>
+                <Tooltip label="Search the web">
+                  <button
+                    type="button"
+                    aria-label="Web Search"
+                    title="Search the web"
+                    aria-pressed={webSearch}
+                    aria-describedby={WEB_SEARCH_HINT_ID}
+                    data-testid="web-search-toggle"
+                    disabled={streaming}
+                    onClick={handleToggleWebSearch}
+                    className={
+                      webSearch
+                        ? 'relative flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--hover)] text-[var(--text)] disabled:opacity-50'
+                        : 'relative flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] disabled:opacity-50'
+                    }
+                  >
+                    <Globe className="h-4 w-4" aria-hidden="true" focusable="false" />
+                    {webSearch && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--text)]"
+                      />
+                    )}
+                  </button>
+                </Tooltip>
+                <span id={WEB_SEARCH_HINT_ID} className="sr-only">
+                  {webSearch
+                    ? 'Web search is on. Your next message will retrieve current web sources and cite them.'
+                    : 'Web search is off. Turn it on to retrieve current web sources for your next message.'}
+                </span>
+              </>
+            )}
+          </div>
+          <div className="flex items-center gap-1">
+            {showEnhance &&
+              (isEnhanced ? (
+                <button
+                  type="button"
+                  data-testid="undo-enhance-button"
+                  disabled={streaming}
+                  title="Restore your original draft"
+                  onClick={handleUndoEnhance}
+                  className="flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] disabled:opacity-50"
+                >
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" focusable="false" />
+                  <span>Undo</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="enhance-prompt-button"
+                  disabled={streaming}
+                  title="Upgrade your draft into a rich, structured prompt"
+                  onClick={handleEnhance}
+                  className="flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] disabled:opacity-50"
+                >
+                  <SlidersHorizontal className="h-4 w-4" aria-hidden="true" focusable="false" />
+                  <span>Enhance</span>
+                </button>
+              ))}
+            <VoiceButton onFinalTranscript={handleVoiceTranscript} disabled={streaming} />
+            {streaming ? (
+              <button
+                type="button"
+                aria-label="Stop response"
+                data-testid="stop-button"
+                onClick={onStop}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--text)] text-[var(--bg)]"
+              >
+                <Square className="h-4 w-4" aria-hidden="true" focusable="false" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                aria-label="Send message"
+                data-testid="send-button"
+                disabled={!canSend}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--text)] text-[var(--bg)] disabled:opacity-50"
+              >
+                <ArrowUp className="h-4 w-4" aria-hidden="true" focusable="false" />
+              </button>
+            )}
+          </div>
+        </div>
       </form>
+      {popoverOpen && (
+        <CommandPopover
+          extended={extended}
+          visual={visualMode}
+          fast={fastMode}
+          disabled={streaming}
+          onAttach={handleAttachClick}
+          onToggleExtended={handleToggleExtended}
+          onToggleVisual={handleToggleVisual}
+          onToggleFast={handleToggleFast}
+        />
+      )}
+      <ComposerColorToolbar
+        mode={mode}
+        draft={draft}
+        onSelectStarter={handleSelectStarter}
+        disabled={streaming}
+      />
       {voiceTranscript && (
         <p
           className="voice-transcript mx-3 mt-2 text-xs text-[var(--text-muted)]"

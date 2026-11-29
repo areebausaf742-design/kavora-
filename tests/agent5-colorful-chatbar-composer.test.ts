@@ -8,6 +8,7 @@ import {
   ComposerColorToolbar,
   FAST_MODE_SUFFIX,
   getComposerGlow,
+  isEnhanceablePrompt,
   QUICK_VISUAL_STARTERS,
   VISUAL_EXPLAIN_SUFFIX,
   enhancePrompt,
@@ -17,12 +18,16 @@ import {
 
 /** Matches any Unicode pictographic emoji (and its text/VS16 variants). */
 const EMOJI_PATTERN = /[\p{Emoji_Presentation}\p{Extended_Pictographic}\u{FE0F}]/u;
-/** Forbidden cartoon gradient hues — the palette is architectural instead. */
+/** Forbidden cartoon gradient hues — the palette is monochrome instead. */
 const FORBIDDEN_COLOR_PATTERN = /\b(?:purple|violet|fuchsia|indigo)\b|#[\da-f]{3,8}\b/i;
+/** Neon glow channel values that must never appear in the flagship sources. */
+const NEON_CHANNEL_PATTERN =
+  /245,\s*158,\s*11|52,\s*211,\s*153|59,\s*130,\s*246|56,\s*189,\s*248|34,\s*211,\s*238/;
 
 const CHATBAR_SOURCES = [
   'src/components/chat/ComposerColorToolbar.tsx',
   'src/components/chat/ComposerDock.tsx',
+  'src/components/chat/VoiceButton.tsx',
 ] as const;
 
 function readSource(relativePath: string): string {
@@ -35,32 +40,19 @@ const JUPITER_ENHANCED =
 function renderToolbar(overrides: Partial<{
   mode: ComposerColorMode;
   draft: string;
-  isEnhanced: boolean;
   disabled: boolean;
-  canWebSearch: boolean;
-  onModeChange: Mock;
-  onEnhance: Mock;
-  onUndoEnhance: Mock;
   onSelectStarter: Mock;
 }> = {}) {
-  const onModeChange = overrides.onModeChange ?? vi.fn();
-  const onEnhance = overrides.onEnhance ?? vi.fn();
-  const onUndoEnhance = overrides.onUndoEnhance ?? vi.fn();
   const onSelectStarter = overrides.onSelectStarter ?? vi.fn();
   const { container } = render(
     createElement(ComposerColorToolbar, {
       mode: overrides.mode ?? 'chat',
-      onModeChange,
       draft: overrides.draft ?? '',
-      isEnhanced: overrides.isEnhanced ?? false,
-      onEnhance,
-      onUndoEnhance,
       onSelectStarter,
       disabled: overrides.disabled ?? false,
-      canWebSearch: overrides.canWebSearch ?? true,
     }),
   );
-  return { container, onModeChange, onEnhance, onUndoEnhance, onSelectStarter };
+  return { container, onSelectStarter };
 }
 
 function renderDock(overrides: {
@@ -88,6 +80,11 @@ function renderDock(overrides: {
   return { ...utils, onSend, onExtendedChange, onWebSearchChange };
 }
 
+function openPopover() {
+  fireEvent.click(screen.getByTestId('command-menu-trigger'));
+  return screen.getByTestId('command-popover');
+}
+
 describe('enhancePrompt transformation', () => {
   it('upgrades "what is jupiter" into the rich structured prompt', () => {
     expect(enhancePrompt('what is jupiter')).toBe(JUPITER_ENHANCED);
@@ -97,7 +94,8 @@ describe('enhancePrompt transformation', () => {
     expect(enhancePrompt('What is Jupiter?')).toBe(JUPITER_ENHANCED);
     expect(enhancePrompt('what is jupiter?')).toBe(JUPITER_ENHANCED);
     expect(enhancePrompt('  what is jupiter  ')).toBe(JUPITER_ENHANCED);
-    expect(enhancePrompt('jupiter')).toBe(JUPITER_ENHANCED);
+    // Short drafts stay untouched; the Enhance control needs a longer prompt.
+    expect(enhancePrompt('jupiter')).toBe('jupiter');
   });
 
   it('enhances generic "what is X" questions with photos and a table', () => {
@@ -129,10 +127,48 @@ describe('enhancePrompt transformation', () => {
     const once = enhancePrompt('what is jupiter');
     expect(enhancePrompt(once)).toBe(once);
   });
+
+  it('never mangles code and build commands', () => {
+    expect(enhancePrompt('write a python scraper')).toBe('write a python scraper');
+    expect(enhancePrompt('create a react component')).toBe('create a react component');
+    expect(enhancePrompt('fix the bug in my code')).toBe('fix the bug in my code');
+    expect(enhancePrompt('build a website for my shop')).toBe('build a website for my shop');
+    expect(enhancePrompt('debug this python error')).toBe('debug this python error');
+  });
+
+  it('leaves short and non-explanatory drafts unchanged', () => {
+    expect(enhancePrompt('hi')).toBe('hi');
+    expect(enhancePrompt('hello world')).toBe('hello world');
+    expect(enhancePrompt('write a poem about the sea')).toBe('write a poem about the sea');
+  });
 });
 
-describe('getComposerGlow color coding', () => {
-  it('returns a distinct glow for every mode', () => {
+describe('isEnhanceablePrompt guard', () => {
+  it('accepts explanatory and question prompts of sufficient length', () => {
+    expect(isEnhanceablePrompt('what is jupiter')).toBe(true);
+    expect(isEnhanceablePrompt('how do black holes work')).toBe(true);
+    expect(isEnhanceablePrompt('compare top AI models')).toBe(true);
+    expect(isEnhanceablePrompt('Summarize photosynthesis')).toBe(true);
+    expect(isEnhanceablePrompt('Tell me about Jupiter')).toBe(true);
+  });
+
+  it('rejects code and build commands', () => {
+    expect(isEnhanceablePrompt('write a python scraper')).toBe(false);
+    expect(isEnhanceablePrompt('create a react component')).toBe(false);
+    expect(isEnhanceablePrompt('fix the bug in my code')).toBe(false);
+    expect(isEnhanceablePrompt('build a website')).toBe(false);
+  });
+
+  it('rejects short, greeting, and already-refined drafts', () => {
+    expect(isEnhanceablePrompt('hi')).toBe(false);
+    expect(isEnhanceablePrompt('hello world')).toBe(false);
+    expect(isEnhanceablePrompt(JUPITER_ENHANCED)).toBe(false);
+    expect(isEnhanceablePrompt('')).toBe(false);
+  });
+});
+
+describe('getComposerGlow monochrome contract', () => {
+  it('returns the same neutral glow for every mode', () => {
     const glows: Record<ComposerColorMode, string> = {
       chat: getComposerGlow('chat').borderColor as string,
       visual: getComposerGlow('visual').borderColor as string,
@@ -140,313 +176,347 @@ describe('getComposerGlow color coding', () => {
       deep: getComposerGlow('deep').borderColor as string,
       fast: getComposerGlow('fast').borderColor as string,
     };
-    expect(new Set(Object.values(glows)).size).toBe(5);
-    // Cyan chat, emerald web, amber visual, violet deep, sky fast.
-    expect(glows.chat).toContain('34, 211, 238');
-    expect(glows.web).toContain('52, 211, 153');
-    expect(glows.visual).toContain('245, 158, 11');
-    // Deep Analysis is refined cobalt blue — never violet or purple.
-    expect(glows.deep).toContain('59, 130, 246');
-    expect(glows.fast).toContain('56, 189, 248');
+    expect(new Set(Object.values(glows)).size).toBe(1);
+    expect(glows.chat).toBe('var(--border)');
+    for (const mode of ['chat', 'visual', 'web', 'deep', 'fast'] as const) {
+      expect(getComposerGlow(mode).boxShadow).toBe('var(--shadow-sm)');
+      expect(getComposerGlow(mode).borderColor).toBe('var(--border)');
+    }
   });
 
-  it('always includes a ring shadow for the chatbar accent', () => {
+  it('carries zero neon glow channels in any mode', () => {
     for (const mode of ['chat', 'visual', 'web', 'deep', 'fast'] as const) {
-      // Ring uses the --space-1 design token (1px) instead of a raw value.
-      expect(getComposerGlow(mode).boxShadow as string).toContain('var(--space-1)');
-      expect(getComposerGlow(mode).boxShadow as string).toContain('var(--space-8)');
+      const glow = getComposerGlow(mode);
+      const serialized = `${glow.borderColor ?? ''} ${glow.boxShadow ?? ''}`;
+      expect(NEON_CHANNEL_PATTERN.test(serialized)).toBe(false);
+      expect(FORBIDDEN_COLOR_PATTERN.test(serialized)).toBe(false);
     }
   });
 });
 
-describe('ComposerColorToolbar rendering', () => {
-  it('renders all four mode pills with lucide vector icons and labels', () => {
+describe('ComposerColorToolbar hairline starters', () => {
+  it('renders hairline starter rows with trailing arrows when empty', () => {
     const { container } = renderToolbar();
     expect(screen.getByTestId('composer-color-toolbar')).toBeInTheDocument();
-    expect(screen.getByTestId('mode-pill-visual')).toHaveTextContent('Visual Explain');
-    expect(screen.getByTestId('mode-pill-web')).toHaveTextContent('Live Web Search');
-    expect(screen.getByTestId('mode-pill-deep')).toHaveTextContent('Deep Analysis');
-    expect(screen.getByTestId('mode-pill-fast')).toHaveTextContent('Fast');
-    // Every pill is marked by a crisp lucide SVG glyph, never a Unicode emoji.
-    expect(container.querySelector('svg.lucide-image')).toBeInTheDocument();
-    expect(container.querySelector('svg.lucide-globe')).toBeInTheDocument();
-    expect(container.querySelector('svg.lucide-compass')).toBeInTheDocument();
-    expect(container.querySelector('svg.lucide-zap')).toBeInTheDocument();
-    expect(container.querySelector('svg.lucide-sliders-horizontal')).toBeInTheDocument();
-  });
-
-  it('renders quick visual starters with lucide vector icons', () => {
-    const { container } = renderToolbar();
-    expect(container.querySelector('svg.lucide-orbit')).toBeInTheDocument();
-    expect(container.querySelector('svg.lucide-atom')).toBeInTheDocument();
-    expect(container.querySelector('svg.lucide-dna')).toBeInTheDocument();
-    expect(container.querySelector('svg.lucide-git-compare')).toBeInTheDocument();
-  });
-
-  it('marks the active mode pill with aria-pressed and a gradient ring', () => {
-    renderToolbar({ mode: 'visual' });
-    const visual = screen.getByTestId('mode-pill-visual');
-    expect(visual).toHaveAttribute('aria-pressed', 'true');
-    expect(visual.className).toContain('from-amber-500');
-    expect(visual.className).toContain('ring-2');
-    expect(screen.getByTestId('mode-pill-web')).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByTestId('mode-pill-deep')).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByTestId('mode-pill-fast')).toHaveAttribute('aria-pressed', 'false');
-  });
-
-  it('uses a horizontally scrollable mobile-first strip with touch targets', () => {
-    renderToolbar();
-    const strip = screen.getByTestId('composer-mode-pills');
-    expect(strip.className).toContain('overflow-x-auto');
-    expect(strip.className).toContain('flex-nowrap');
-    expect(strip.className).toContain('no-scrollbar');
-    const pill = screen.getByTestId('mode-pill-visual');
-    // min-h-10 = 40px touch target on mobile, sm:min-h-9 = 36px on sm+.
-    expect(pill.className).toContain('min-h-10');
-    expect(pill.className).toContain('sm:min-h-9');
-  });
-
-  it('shows quick visual starter chips only when the draft is empty', () => {
-    const { rerender } = render(
-      createElement(ComposerColorToolbar, {
-        mode: 'chat',
-        onModeChange: vi.fn(),
-        draft: '',
-        isEnhanced: false,
-        onEnhance: vi.fn(),
-        onUndoEnhance: vi.fn(),
-        onSelectStarter: vi.fn(),
-        disabled: false,
-        canWebSearch: true,
-      }),
-    );
-    expect(screen.getByTestId('visual-starter-chips')).toBeInTheDocument();
-    expect(screen.getByTestId('visual-starter-chip-jupiter')).toHaveTextContent(
-      'What is Jupiter? (with photos)',
-    );
-    expect(screen.getByTestId('visual-starter-chip-black-holes')).toHaveTextContent(
-      'How do Black Holes work?',
-    );
-    expect(screen.getByTestId('visual-starter-chip-dna-crispr')).toHaveTextContent(
-      'Explain DNA & CRISPR visually',
-    );
-    expect(screen.getByTestId('visual-starter-chip-compare-models')).toHaveTextContent(
-      'Compare top AI models',
-    );
+    expect(screen.getByLabelText('Quick starters')).toBeInTheDocument();
+    expect(container.querySelector('svg.lucide-arrow-up-right')).toBeInTheDocument();
     expect(QUICK_VISUAL_STARTERS).toHaveLength(4);
-
-    rerender(
-      createElement(ComposerColorToolbar, {
-        mode: 'chat',
-        onModeChange: vi.fn(),
-        draft: 'hello',
-        isEnhanced: false,
-        onEnhance: vi.fn(),
-        onUndoEnhance: vi.fn(),
-        onSelectStarter: vi.fn(),
-        disabled: false,
-        canWebSearch: true,
-      }),
-    );
-    expect(screen.queryByTestId('visual-starter-chips')).not.toBeInTheDocument();
+    for (const starter of QUICK_VISUAL_STARTERS) {
+      const row = screen.getByTestId(`starter-row-${starter.id}`);
+      expect(row).toHaveTextContent(starter.label);
+      expect(row.className).toContain('border-t');
+      expect(row.className).toContain('h-11');
+      expect(row.className).toContain('text-sm');
+      expect(row.className).toContain('text-[var(--text-muted)]');
+      expect(row.className).toContain('hover:text-[var(--text)]');
+    }
   });
 
-  it('does not use the reserved "Starter prompts" label', () => {
+  it('uses clean universal topics instead of developer jargon', () => {
+    const labels = QUICK_VISUAL_STARTERS.map((starter) => starter.label);
+    expect(labels).toContain('Explain photosynthesis simply');
+    expect(labels).toContain('How do moon tides work?');
+    expect(labels).toContain('Summarize the water cycle');
+    expect(labels).toContain('Plan a weekend trip');
+    expect(labels.join(' ')).not.toMatch(/AI models|CRISPR|API|regex/i);
+  });
+
+  it('renders no mode pills and no enhance controls', () => {
     renderToolbar();
-    expect(screen.queryByLabelText('Starter prompts')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Quick visual starters')).toBeInTheDocument();
-  });
-});
-
-describe('ComposerColorToolbar interactions', () => {
-  it('toggles each colorful mode pill and returns to chat when re-clicked', () => {
-    const { onModeChange } = renderToolbar({ mode: 'chat' });
-    fireEvent.click(screen.getByTestId('mode-pill-visual'));
-    expect(onModeChange).toHaveBeenCalledWith('visual');
-    fireEvent.click(screen.getByTestId('mode-pill-web'));
-    expect(onModeChange).toHaveBeenCalledWith('web');
-    fireEvent.click(screen.getByTestId('mode-pill-deep'));
-    expect(onModeChange).toHaveBeenCalledWith('deep');
-    fireEvent.click(screen.getByTestId('mode-pill-fast'));
-    expect(onModeChange).toHaveBeenCalledWith('fast');
+    expect(screen.queryByTestId('mode-pill-visual')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mode-pill-web')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mode-pill-deep')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mode-pill-fast')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('enhance-prompt-button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('undo-enhance-button')).not.toBeInTheDocument();
   });
 
-  it('clicking the active pill returns to chat mode', () => {
-    const { onModeChange } = renderToolbar({ mode: 'visual' });
-    fireEvent.click(screen.getByTestId('mode-pill-visual'));
-    expect(onModeChange).toHaveBeenCalledWith('chat');
-  });
-
-  it('disables the web pill when web search is unavailable', () => {
-    renderToolbar({ canWebSearch: false });
-    expect(screen.getByTestId('mode-pill-web')).toBeDisabled();
-    expect(screen.getByTestId('mode-pill-visual')).not.toBeDisabled();
-  });
-
-  it('disables all pills while streaming', () => {
-    renderToolbar({ disabled: true });
-    expect(screen.getByTestId('mode-pill-visual')).toBeDisabled();
-    expect(screen.getByTestId('mode-pill-web')).toBeDisabled();
-    expect(screen.getByTestId('mode-pill-deep')).toBeDisabled();
-    expect(screen.getByTestId('mode-pill-fast')).toBeDisabled();
-  });
-
-  it('enables Enhance only with a draft and swaps to Undo once enhanced', () => {
+  it('hides starters once the draft is non-empty', () => {
     const { rerender } = render(
       createElement(ComposerColorToolbar, {
         mode: 'chat',
-        onModeChange: vi.fn(),
         draft: '',
-        isEnhanced: false,
-        onEnhance: vi.fn(),
-        onUndoEnhance: vi.fn(),
         onSelectStarter: vi.fn(),
         disabled: false,
-        canWebSearch: true,
       }),
     );
-    expect(screen.getByTestId('enhance-prompt-button')).toBeDisabled();
-    expect(screen.queryByTestId('undo-enhance-button')).not.toBeInTheDocument();
+    expect(screen.getByTestId('composer-color-toolbar')).toBeInTheDocument();
 
     rerender(
       createElement(ComposerColorToolbar, {
         mode: 'chat',
-        onModeChange: vi.fn(),
-        draft: 'what is jupiter',
-        isEnhanced: false,
-        onEnhance: vi.fn(),
-        onUndoEnhance: vi.fn(),
+        draft: 'hello',
         onSelectStarter: vi.fn(),
         disabled: false,
-        canWebSearch: true,
       }),
     );
-    expect(screen.getByTestId('enhance-prompt-button')).not.toBeDisabled();
-    expect(screen.getByTestId('enhance-prompt-button')).toHaveTextContent('Refine Prompt');
-
-    rerender(
-      createElement(ComposerColorToolbar, {
-        mode: 'chat',
-        onModeChange: vi.fn(),
-        draft: JUPITER_ENHANCED,
-        isEnhanced: true,
-        onEnhance: vi.fn(),
-        onUndoEnhance: vi.fn(),
-        onSelectStarter: vi.fn(),
-        disabled: false,
-        canWebSearch: true,
-      }),
-    );
-    expect(screen.queryByTestId('enhance-prompt-button')).not.toBeInTheDocument();
-    expect(screen.getByTestId('undo-enhance-button')).toHaveTextContent('Undo Refine');
+    expect(screen.queryByTestId('composer-color-toolbar')).not.toBeInTheDocument();
   });
 
-  it('calls onEnhance and onUndoEnhance from the power-tool buttons', () => {
-    const { onEnhance } = renderToolbar({ draft: 'what is jupiter' });
-    fireEvent.click(screen.getByTestId('enhance-prompt-button'));
-    expect(onEnhance).toHaveBeenCalledTimes(1);
-  });
-
-  it('selects a quick visual starter with its prompt and mode', () => {
+  it('selects a starter with its prompt and mode', () => {
     const { onSelectStarter } = renderToolbar();
-    fireEvent.click(screen.getByTestId('visual-starter-chip-jupiter'));
+    fireEvent.click(screen.getByTestId('starter-row-moon-tides'));
     expect(onSelectStarter).toHaveBeenCalledTimes(1);
     const starter = onSelectStarter.mock.calls[0][0] as QuickVisualStarter;
-    expect(starter.id).toBe('jupiter');
+    expect(starter.id).toBe('moon-tides');
     expect(starter.mode).toBe('visual');
-    expect(starter.prompt).toContain('Jupiter');
+    expect(starter.prompt).toContain('moon tides');
+  });
+
+  it('disables starter rows while streaming', () => {
+    renderToolbar({ disabled: true });
+    expect(screen.getByTestId('starter-row-photosynthesis')).toBeDisabled();
+    expect(screen.getByTestId('starter-row-weekend-trip')).toBeDisabled();
   });
 });
 
-describe('ComposerDock colorful integration', () => {
-  it('renders the toolbar, starter chips, and preserves existing controls', () => {
-    renderDock();
-    expect(screen.getByTestId('composer-color-toolbar')).toBeInTheDocument();
-    expect(screen.getByTestId('visual-starter-chips')).toBeInTheDocument();
-    // Existing accessible controls are preserved.
-    expect(screen.getByLabelText('Message Kavora')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Extended Thinking' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Web Search' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Attach context' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Send message' })).toBeInTheDocument();
+describe('ComposerDock flagship rail', () => {
+  it('renders at most five persistent rail controls with flagship geometry', () => {
+    const { container } = renderDock();
+    const rail = screen.getByTestId('composer-rail');
+    expect(rail.className).toContain('h-9');
+    expect(rail.className).toContain('justify-between');
+    const railButtons = Array.from(rail.querySelectorAll('button'));
+    expect(railButtons.length).toBeLessThanOrEqual(5);
+    expect(railButtons.length).toBe(4);
+
+    const form = container.querySelector('.composer-dock') as HTMLElement;
+    expect(form.className).toContain('p-3');
+    expect(form.className).toContain('rounded-3xl');
+    expect(form.className).toContain('gap-2');
+
+    const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
+    expect(textarea.className).toContain('text-base');
+    expect(textarea.className).toContain('leading-6');
+    expect(textarea.className).toContain('min-h-7');
   });
 
-  it('exposes the active mode and glow on the chatbar container', () => {
+  it('uses a static Message Kavora placeholder with no rotation', () => {
+    renderDock();
+    const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
+    expect(textarea).toHaveAttribute('placeholder', 'Message Kavora');
+    expect(document.body.textContent).toContain('Message Kavora');
+    expect(document.body.textContent).not.toContain('Design a zero-downtime');
+    expect(document.body.textContent).not.toContain('Ask Kavora anything');
+    expect(document.body.textContent).not.toContain('hidden race conditions');
+  });
+
+  it('renders the icon-only web search toggle with an active dot', () => {
+    const { rerender } = render(
+      createElement(ComposerDock, {
+        streaming: false,
+        onSend: vi.fn(() => true),
+        onStop: vi.fn(),
+        extended: false,
+        onExtendedChange: vi.fn(),
+        webSearch: false,
+        onWebSearchChange: vi.fn(),
+      }),
+    );
+    const toggle = screen.getByTestId('web-search-toggle');
+    expect(toggle).toHaveAttribute('aria-label', 'Web Search');
+    expect(toggle).toHaveAttribute('title', 'Search the web');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle.className).toContain('h-9');
+    expect(toggle.className).toContain('w-9');
+    expect(toggle.className).toContain('rounded-lg');
+    expect(toggle.className).toContain('text-[var(--text-muted)]');
+    expect(toggle.textContent).toBe('');
+    expect(toggle.querySelector('.rounded-full')).not.toBeInTheDocument();
+
+    rerender(
+      createElement(ComposerDock, {
+        streaming: false,
+        onSend: vi.fn(() => true),
+        onStop: vi.fn(),
+        extended: false,
+        onExtendedChange: vi.fn(),
+        webSearch: true,
+        onWebSearchChange: vi.fn(),
+      }),
+    );
+    const active = screen.getByTestId('web-search-toggle');
+    expect(active).toHaveAttribute('aria-pressed', 'true');
+    expect(active.className).toContain('bg-[var(--hover)]');
+    expect(active.className).toContain('text-[var(--text)]');
+    const dot = active.querySelector('.rounded-full');
+    expect(dot).toBeInTheDocument();
+    expect((dot as HTMLElement).className).toContain('h-1.5');
+    expect((dot as HTMLElement).className).toContain('w-1.5');
+    expect((dot as HTMLElement).className).toContain('bg-[var(--text)]');
+  });
+
+  it('renders the icon-only voice button and circular send button', () => {
+    renderDock();
+    const voice = screen.getByTestId('voice-button');
+    expect(voice).toHaveAttribute('aria-label', 'Voice');
+    expect(voice).toHaveAttribute('title', 'Voice');
+    expect(voice.className).toContain('h-9');
+    expect(voice.className).toContain('w-9');
+    expect(voice.className).toContain('rounded-lg');
+    expect(voice.textContent).toBe('');
+
+    const send = screen.getByTestId('send-button');
+    expect(send).toHaveAttribute('aria-label', 'Send message');
+    expect(send.className).toContain('h-9');
+    expect(send.className).toContain('w-9');
+    expect(send.className).toContain('rounded-full');
+    expect(send.className).toContain('bg-[var(--text)]');
+    expect(send.className).toContain('text-[var(--bg)]');
+    expect(send).toBeDisabled();
+  });
+
+  it('keeps legacy controls out of the rail', () => {
+    renderDock();
+    expect(screen.queryByRole('button', { name: 'Extended Thinking' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Attach context' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Attach file' })).not.toBeInTheDocument();
+    // The web toggle is icon-only: no visible text label in the rail.
+    expect(screen.getByTestId('web-search-toggle')).toHaveTextContent('');
+  });
+
+  it('exposes the active mode and neutral glow on the chatbar container', () => {
     const { container } = renderDock({ extended: true });
     const wrap = container.querySelector('[data-composer-mode]');
     expect(wrap).toHaveAttribute('data-composer-mode', 'deep');
     const form = container.querySelector('.composer-dock') as HTMLElement;
     expect(form).toHaveAttribute('data-composer-mode', 'deep');
-    // Deep Analysis glows refined cobalt blue, never violet or purple.
-    expect(form.style.borderColor).toContain('59, 130, 246');
-    // The accent ring/blur are driven by design tokens so component sources
-    // stay free of raw dimensional values.
-    expect(form.style.boxShadow).toContain('var(--space-1)');
-    expect(form.style.boxShadow).toContain('var(--space-8)');
-    expect(form.style.boxShadow).toContain('rgba(59, 130, 246');
+    expect(form.style.borderColor).toBe('var(--border)');
+    expect(form.style.boxShadow).toBe('var(--shadow-sm)');
+  });
+});
+
+describe('ComposerDock command popover', () => {
+  it('opens the monochrome popover with attach and mode toggles', () => {
+    renderDock();
+    expect(screen.queryByTestId('command-popover')).not.toBeInTheDocument();
+    const popover = openPopover();
+    expect(popover.className).toContain('w-72');
+    expect(popover.className).toContain('rounded-xl');
+    expect(popover.className).toContain('p-1.5');
+    expect(popover.className).toContain('z-50');
+    expect(popover.className).toContain('border');
+    expect(popover.className).toContain('bg-[var(--elevated)]');
+    expect(popover.className).toContain('shadow-lg');
+    expect(screen.getByTestId('popover-attach')).toHaveTextContent('Attach file');
+    expect(screen.getByTestId('popover-deep')).toHaveTextContent('Deep Analysis');
+    expect(screen.getByTestId('popover-visual')).toHaveTextContent('Visual Explain');
+    expect(screen.getByTestId('popover-fast')).toHaveTextContent('Fast Mode');
+    for (const testId of ['popover-attach', 'popover-deep', 'popover-visual', 'popover-fast']) {
+      expect(screen.getByTestId(testId).className).toContain('h-9');
+    }
   });
 
-  it('enhances "what is jupiter" in 1 click and undoes with 1 click', () => {
+  it('toggles deep analysis independently of visual and fast', () => {
+    const { onExtendedChange } = renderDock();
+    openPopover();
+    fireEvent.click(screen.getByTestId('popover-deep'));
+    expect(onExtendedChange).toHaveBeenCalledWith(true);
+    expect(screen.getByTestId('command-popover')).toBeInTheDocument();
+  });
+
+  it('keeps visual and fast mutually exclusive', () => {
+    renderDock();
+    openPopover();
+    fireEvent.click(screen.getByTestId('popover-visual'));
+    expect(screen.getByTestId('mode-chip-strip')).toHaveTextContent('Visual');
+    expect(screen.getByTestId('popover-visual')).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.click(screen.getByTestId('popover-fast'));
+    expect(screen.getByTestId('mode-chip-strip')).toHaveTextContent('Fast');
+    expect(screen.getByTestId('mode-chip-strip')).not.toHaveTextContent('Visual');
+    expect(screen.getByTestId('popover-fast')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('popover-visual')).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('closes the popover after attach and on Escape', () => {
+    renderDock();
+    openPopover();
+    fireEvent.click(screen.getByTestId('popover-attach'));
+    expect(screen.queryByTestId('command-popover')).not.toBeInTheDocument();
+
+    openPopover();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('command-popover')).not.toBeInTheDocument();
+  });
+});
+
+describe('ComposerDock mode chip strip', () => {
+  it('shows a dismissible Deep chip when extended is active', () => {
+    const { onExtendedChange } = renderDock({ extended: true });
+    const strip = screen.getByTestId('mode-chip-strip');
+    expect(strip.className).toContain('flex-nowrap');
+    expect(strip).toHaveTextContent('Deep');
+    const chip = strip.querySelector('.rounded-md') as HTMLElement;
+    expect(chip.className).toContain('h-6');
+    expect(chip.className).toContain('px-2');
+    expect(chip.className).toContain('bg-[var(--hover)]');
+    expect(chip.className).toContain('text-xs');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss Deep mode' }));
+    expect(onExtendedChange).toHaveBeenCalledWith(false);
+  });
+
+  it('renders no chip strip in plain chat mode', () => {
+    renderDock();
+    expect(screen.queryByTestId('mode-chip-strip')).not.toBeInTheDocument();
+  });
+});
+
+describe('ComposerDock enhance guard', () => {
+  it('enhances an explanatory draft in one click and undoes in one click', () => {
     renderDock();
     const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'what is jupiter' } });
-    expect(screen.queryByTestId('visual-starter-chips')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('composer-color-toolbar')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('enhance-prompt-button'));
+    const enhance = screen.getByTestId('enhance-prompt-button');
+    expect(enhance).toHaveTextContent('Enhance');
+    expect(enhance.className).toContain('h-9');
+    expect(enhance.className).toContain('px-2.5');
+    expect(enhance.className).toContain('rounded-lg');
+    expect(enhance.className).toContain('text-xs');
+    fireEvent.click(enhance);
     expect(textarea.value).toBe(JUPITER_ENHANCED);
-    expect(screen.getByTestId('undo-enhance-button')).toBeInTheDocument();
+    expect(screen.getByTestId('undo-enhance-button')).toHaveTextContent('Undo');
 
     fireEvent.click(screen.getByTestId('undo-enhance-button'));
     expect(textarea.value).toBe('what is jupiter');
     expect(screen.getByTestId('enhance-prompt-button')).toBeInTheDocument();
   });
 
-  it('selecting the Jupiter starter fills the draft and activates visual mode', () => {
-    const { container } = renderDock();
-    fireEvent.click(screen.getByTestId('visual-starter-chip-jupiter'));
-    const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
-    expect(textarea.value).toContain('Jupiter');
-    expect(container.querySelector('[data-composer-mode]')).toHaveAttribute(
-      'data-composer-mode',
-      'visual',
-    );
-    expect(screen.getByTestId('mode-pill-visual')).toHaveAttribute('aria-pressed', 'true');
-  });
+  it('hides Enhance for short, greeting, and code drafts', () => {
+    renderDock();
+    const textarea = screen.getByLabelText('Message Kavora');
+    expect(screen.queryByTestId('enhance-prompt-button')).not.toBeInTheDocument();
 
-  it('appends the visual explain signal when sending in visual mode', () => {
+    fireEvent.change(textarea, { target: { value: 'hi' } });
+    expect(screen.queryByTestId('enhance-prompt-button')).not.toBeInTheDocument();
+
+    fireEvent.change(textarea, { target: { value: 'hello world' } });
+    expect(screen.queryByTestId('enhance-prompt-button')).not.toBeInTheDocument();
+
+    fireEvent.change(textarea, { target: { value: 'write a python scraper' } });
+    expect(screen.queryByTestId('enhance-prompt-button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('undo-enhance-button')).not.toBeInTheDocument();
+  });
+});
+
+describe('ComposerDock sending', () => {
+  it('sends clean user text with no mode suffix pollution', () => {
     const { onSend } = renderDock();
-    fireEvent.click(screen.getByTestId('mode-pill-visual'));
+    openPopover();
+    fireEvent.click(screen.getByTestId('popover-visual'));
+    fireEvent.keyDown(document, { key: 'Escape' });
     const textarea = screen.getByLabelText('Message Kavora');
     fireEvent.change(textarea, { target: { value: 'What is Jupiter?' } });
     fireEvent.keyDown(textarea, { key: 'Enter' });
     expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledWith('What is Jupiter?', false, false);
     const sentText = onSend.mock.calls[0][0] as string;
-    expect(sentText).toContain('What is Jupiter?');
-    expect(sentText).toContain(VISUAL_EXPLAIN_SUFFIX);
-    expect(onSend).toHaveBeenCalledWith(expect.stringContaining(VISUAL_EXPLAIN_SUFFIX), false, false);
-  });
-
-  it('appends the fast-mode signal when sending in fast mode', () => {
-    const { onSend } = renderDock();
-    fireEvent.click(screen.getByTestId('mode-pill-fast'));
-    const textarea = screen.getByLabelText('Message Kavora');
-    fireEvent.change(textarea, { target: { value: 'Summarize photosynthesis' } });
-    fireEvent.keyDown(textarea, { key: 'Enter' });
-    expect(onSend).toHaveBeenCalledWith(
-      expect.stringContaining(FAST_MODE_SUFFIX),
-      false,
-      false,
-    );
-  });
-
-  it('syncs the web pill with the webSearch prop and the deep pill with extended', () => {
-    const { onWebSearchChange, onExtendedChange } = renderDock();
-    fireEvent.click(screen.getByTestId('mode-pill-web'));
-    expect(onWebSearchChange).toHaveBeenCalledWith(true);
-    expect(onExtendedChange).toHaveBeenCalledWith(false);
-    fireEvent.click(screen.getByTestId('mode-pill-deep'));
-    expect(onExtendedChange).toHaveBeenCalledWith(true);
-    expect(onWebSearchChange).toHaveBeenCalledWith(false);
+    expect(sentText).not.toContain('[Visual Explain Mode');
+    expect(sentText).not.toContain('[Fast Mode');
+    expect(sentText).not.toContain(VISUAL_EXPLAIN_SUFFIX);
+    expect(sentText).not.toContain(FAST_MODE_SUFFIX);
   });
 
   it('preserves Enter-to-send and Shift+Enter-newline shortcuts', () => {
@@ -460,16 +530,37 @@ describe('ComposerDock colorful integration', () => {
     expect(onSend).toHaveBeenCalledWith('Hello world', false, false);
   });
 
-  it('sends a plain chat turn without any mode suffix in chat mode', () => {
+  it('sends a plain chat turn in chat mode', () => {
     const { onSend } = renderDock();
     const textarea = screen.getByLabelText('Message Kavora');
     fireEvent.change(textarea, { target: { value: 'Plain question' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    fireEvent.click(screen.getByTestId('send-button'));
     expect(onSend).toHaveBeenCalledWith('Plain question', false, false);
+  });
+
+  it('selecting a starter fills the draft and activates its mode', () => {
+    const { container } = renderDock();
+    fireEvent.click(screen.getByTestId('starter-row-photosynthesis'));
+    const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
+    expect(textarea.value).toContain('photosynthesis');
+    expect(container.querySelector('[data-composer-mode]')).toHaveAttribute(
+      'data-composer-mode',
+      'visual',
+    );
+    expect(screen.getByTestId('mode-chip-strip')).toHaveTextContent('Visual');
+  });
+
+  it('syncs the web toggle and deep popover with their props', () => {
+    const { onWebSearchChange, onExtendedChange } = renderDock();
+    fireEvent.click(screen.getByTestId('web-search-toggle'));
+    expect(onWebSearchChange).toHaveBeenCalledWith(true);
+    openPopover();
+    fireEvent.click(screen.getByTestId('popover-deep'));
+    expect(onExtendedChange).toHaveBeenCalledWith(true);
   });
 });
 
-describe('high-craft visual contract (no emojis, no purple)', () => {
+describe('high-craft visual contract (no emojis, no purple, no neon)', () => {
   it('renders the toolbar and dock with zero Unicode pictographic emojis', () => {
     renderToolbar();
     const toolbarText = document.body.textContent ?? '';
@@ -486,129 +577,32 @@ describe('high-craft visual contract (no emojis, no purple)', () => {
     }
   });
 
-  it('keeps every rendered class and the sources free of purple/violet/fuchsia/indigo', () => {
+  it('keeps every rendered class and the sources free of purple and neon', () => {
     const dock = renderDock();
     for (const element of Array.from(dock.container.querySelectorAll<HTMLElement>('*'))) {
       expect(FORBIDDEN_COLOR_PATTERN.test(element.className), element.className).toBe(false);
       expect(FORBIDDEN_COLOR_PATTERN.test(element.getAttribute('style') ?? '')).toBe(false);
+      expect(NEON_CHANNEL_PATTERN.test(element.className), element.className).toBe(false);
     }
     for (const file of CHATBAR_SOURCES) {
-      expect(FORBIDDEN_COLOR_PATTERN.test(readSource(file)), file).toBe(false);
+      const source = readSource(file);
+      expect(FORBIDDEN_COLOR_PATTERN.test(source), file).toBe(false);
+      expect(NEON_CHANNEL_PATTERN.test(source), file).toBe(false);
     }
   });
 
-  it('uses a refined cobalt blue accent for the Deep Analysis pill', () => {
-    renderToolbar({ mode: 'deep' });
-    const deep = screen.getByTestId('mode-pill-deep');
-    expect(deep.className).toContain('from-blue-500');
-    expect(deep.className).toContain('ring-blue-400');
-    expect(FORBIDDEN_COLOR_PATTERN.test(deep.className)).toBe(false);
+  it('keeps the rotating placeholder machinery out of the sources', () => {
+    const dockSource = readSource('src/components/chat/ComposerDock.tsx');
+    expect(dockSource).not.toContain('DYNAMIC_PROMPTS');
+    expect(dockSource).not.toContain('PROMPT_CYCLE_INTERVAL');
+    expect(dockSource).not.toContain('setInterval');
+    // The glow hook stays wired to the form, but now resolves to neutral
+    // monochrome tokens instead of a neon override.
+    expect(dockSource).toContain('getComposerGlow(mode)');
   });
 
-  it('uses a refined cyan/slate accent for the Fast pill', () => {
-    renderToolbar({ mode: 'fast' });
-    const fast = screen.getByTestId('mode-pill-fast');
-    expect(fast.className).toContain('from-cyan-500');
-    expect(fast.className).toContain('to-slate-500');
-    expect(FORBIDDEN_COLOR_PATTERN.test(fast.className)).toBe(false);
-  });
-
-  it('uses refined amber, emerald, cobalt, and cyan gradients when active', () => {
-    const { rerender } = render(
-      createElement(ComposerColorToolbar, {
-        mode: 'visual',
-        onModeChange: vi.fn(),
-        draft: '',
-        isEnhanced: false,
-        onEnhance: vi.fn(),
-        onUndoEnhance: vi.fn(),
-        onSelectStarter: vi.fn(),
-        disabled: false,
-        canWebSearch: true,
-      }),
-    );
-
-    const activeGradients: Record<Exclude<ComposerColorMode, 'chat'>, string> = {
-      visual: 'from-amber-500',
-      web: 'from-emerald-500',
-      deep: 'from-blue-500',
-      fast: 'from-cyan-500',
-    };
-    const testIds: Record<Exclude<ComposerColorMode, 'chat'>, string> = {
-      visual: 'mode-pill-visual',
-      web: 'mode-pill-web',
-      deep: 'mode-pill-deep',
-      fast: 'mode-pill-fast',
-    };
-
-    for (const mode of ['visual', 'web', 'deep', 'fast'] as const) {
-      rerender(
-        createElement(ComposerColorToolbar, {
-          mode,
-          onModeChange: vi.fn(),
-          draft: '',
-          isEnhanced: false,
-          onEnhance: vi.fn(),
-          onUndoEnhance: vi.fn(),
-          onSelectStarter: vi.fn(),
-          disabled: false,
-          canWebSearch: true,
-        }),
-      );
-      const pill = screen.getByTestId(testIds[mode]);
-      expect(pill.className).toContain(activeGradients[mode]);
-      expect(pill.className).toContain('ring-2');
-      expect(FORBIDDEN_COLOR_PATTERN.test(pill.className)).toBe(false);
-    }
-  });
-
-  it('keeps every inactive pill free of forbidden hues', () => {
-    const { container } = renderToolbar({ mode: 'visual' });
-    const pills = Array.from(container.querySelectorAll<HTMLElement>('[data-mode]'));
-    expect(pills.map((pill) => pill.dataset.mode)).toEqual(['visual', 'web', 'deep', 'fast']);
-    for (const pill of pills) {
-      expect(FORBIDDEN_COLOR_PATTERN.test(pill.className)).toBe(false);
-    }
-    // Inactive pills still carry their own refined accent tint.
-    expect(screen.getByTestId('mode-pill-web').className).toContain('border-emerald-500/40');
-    expect(screen.getByTestId('mode-pill-deep').className).toContain('border-blue-500/40');
-    expect(screen.getByTestId('mode-pill-fast').className).toContain('border-cyan-500/40');
-  });
-
-  it('marks the refine and undo power tools with lucide vector icons', () => {
-    const { container } = render(
-      createElement(ComposerColorToolbar, {
-        mode: 'chat',
-        onModeChange: vi.fn(),
-        draft: 'what is jupiter',
-        isEnhanced: false,
-        onEnhance: vi.fn(),
-        onUndoEnhance: vi.fn(),
-        onSelectStarter: vi.fn(),
-        disabled: false,
-        canWebSearch: true,
-      }),
-    );
-    expect(container.querySelector('svg.lucide-sliders-horizontal')).toBeInTheDocument();
-    expect(screen.getByTestId('enhance-prompt-button')).toHaveTextContent('Refine Prompt');
-  });
-
-  it('marks the undo power tool with a lucide vector icon', () => {
-    const { container } = render(
-      createElement(ComposerColorToolbar, {
-        mode: 'chat',
-        onModeChange: vi.fn(),
-        draft: 'Explain what Jupiter is in detail with verified photos.',
-        isEnhanced: true,
-        onEnhance: vi.fn(),
-        onUndoEnhance: vi.fn(),
-        onSelectStarter: vi.fn(),
-        disabled: false,
-        canWebSearch: true,
-      }),
-    );
-    expect(container.querySelector('svg.lucide-rotate-ccw')).toBeInTheDocument();
-    expect(screen.getByTestId('undo-enhance-button')).toHaveTextContent('Undo Refine');
-    expect(screen.queryByTestId('enhance-prompt-button')).not.toBeInTheDocument();
+  it('keeps deprecated suffix exports for backward-compatible imports', () => {
+    expect(VISUAL_EXPLAIN_SUFFIX).toContain('[Visual Explain Mode');
+    expect(FAST_MODE_SUFFIX).toContain('[Fast Mode');
   });
 });
