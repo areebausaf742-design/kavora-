@@ -40,9 +40,15 @@
     --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.16);
     --z-base: 0;
     --z-sticky: 10;
+    --z-dock: 20;
+    --z-drawer: 40;
     --z-overlay: 40;
+    --z-scrim: 50;
     --z-modal: 50;
-    --z-toast: 60;
+    --z-dialog: 60;
+    --z-menu: 70;
+    --z-toast: 80;
+    --z-lightbox: 90;
     --reading-width: 720px;
     --page-max-width: 1152px;
     --tooltip-max-width: 320px;
@@ -163,13 +169,13 @@
   --shell-font-size: 14px;
   --font-small: 12px;
   --font-title: 24px;
-  --s1: 4px;
-  --s2: 8px;
-  --s3: 12px;
-  --s4: 16px;
-  --s5: 24px;
-  --s6: 32px;
-  --s7: 48px;
+  --s1: var(--space-1);
+  --s2: var(--space-2);
+  --s3: var(--space-3);
+  --s4: var(--space-4);
+  --s5: var(--space-5);
+  --s6: var(--space-6);
+  --s7: var(--space-8);
   --radius: 8px;
   --dialog-width: 480px;
   --palette-height: 360px;
@@ -177,20 +183,15 @@
   --duration: 150ms;
   --line: 1.5;
   --focus: 2px;
-  --z-dialog: 50;
-  --z-menu: 60;
   --raised: var(--elevated);
   --shell-muted: var(--text-muted);
   --hover: var(--elevated);
   --on-accent: var(--accent-contrast);
   --overlay: rgb(0 0 0 / 0.4);
-}
-
-:root {
   --composer-shadow: 0 8px 40px rgb(0 0 0 / 0.08), 0 2px 8px rgb(0 0 0 / 0.04);
   --composer-max-height: 200px;
-  --workbench-width: 420px;
-  --chat-leading: 1.85;
+  --workbench-width: clamp(440px, 42vw, 720px);
+  --chat-leading: 1.75;
   --greeting-size: clamp(28px, 4vw, 40px);
   --chat-title-size: 20px;
   --pill-radius: 999px;

@@ -129,64 +129,31 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     );
   });
 
-  it('defines vibrant multi-color chatbar mode tokens with WCAG AA contrast in both dark and light themes', () => {
-    const accentTokens = [
-      'accent-visual-amber',
-      'accent-search-emerald',
-      'accent-reason-violet',
-      'accent-fast-cyan',
-      'accent-verify-rose',
-    ] as const;
+  it('removes dead multi-color chatbar bloat and uses unified monochrome tokens', () => {
+    const tokensCss = readFileSync(join(projectRoot, 'src/styles/tokens.css'), 'utf8');
+    const workspaceCss = readFileSync(join(projectRoot, 'src/styles/workspace.css'), 'utf8');
 
-    const rootSectionMatch = globalsCss.match(/:root\s*\{([\s\S]*?)\n\}/);
-    const lightSectionMatch = globalsCss.match(/\.light\s*\{([\s\S]*?)\n\}/);
+    expect(globalsCss).not.toContain('.kavora-chatbar-glow');
+    expect(globalsCss).not.toContain('.kavora-pill-amber');
+    expect(workspaceCss).not.toContain('kavoraAuraBreathe');
+    expect(workspaceCss).not.toContain('rgb(129 140 248)');
+    expect(workspaceCss).not.toContain('rgb(99 102 241)');
 
-    expect(rootSectionMatch).toBeTruthy();
-    expect(lightSectionMatch).toBeTruthy();
-
-    const rootBlock = rootSectionMatch?.[1] ?? '';
-    const lightBlock = lightSectionMatch?.[1] ?? '';
-
-    for (const token of accentTokens) {
-      const darkMatch = rootBlock.match(new RegExp(`--${token}:\\s*(#[0-9a-f]{6});`, 'i'));
-      const lightMatch = lightBlock.match(new RegExp(`--${token}:\\s*(#[0-9a-f]{6});`, 'i'));
-
-      expect(darkMatch, `Missing --${token} in :root`).toBeTruthy();
-      expect(lightMatch, `Missing --${token} in .light`).toBeTruthy();
-
-      expect(contrastRatio(darkMatch![1]!, '#0a0a0a')).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio(lightMatch![1]!, '#faf9f5')).toBeGreaterThanOrEqual(4.5);
+    for (const zToken of ['--z-sticky', '--z-dock', '--z-drawer', '--z-scrim', '--z-dialog', '--z-menu', '--z-toast', '--z-lightbox']) {
+      expect(tokensCss).toContain(zToken);
     }
   });
 
-  it('defines .kavora-chatbar-glow and all five .kavora-pill-* classes with glass gradients, hover/active glows, and 60FPS GPU transforms', () => {
-    const requiredChatbarClasses = [
-      '.kavora-chatbar-glow',
-      '.kavora-pill-amber',
-      '.kavora-pill-emerald',
-      '.kavora-pill-violet',
-      '.kavora-pill-cyan',
-      '.kavora-pill-rose',
-    ];
+  it('uses hardware-grade monochrome composer focus and GPU-accelerated workbench animation', () => {
+    const workspaceCss = readFileSync(join(projectRoot, 'src/styles/workspace.css'), 'utf8');
 
-    for (const cls of requiredChatbarClasses) {
-      expect(globalsCss).toContain(cls);
-    }
-
-    // Subtle glass gradients + ambient radial glow
-    expect(globalsCss).toMatch(/\.kavora-chatbar-glow[\s\S]*?linear-gradient\(/);
-    expect(globalsCss).toMatch(/\.kavora-chatbar-glow::before[\s\S]*?radial-gradient\(/);
-
-    // Pill hover, active press, and aria-pressed / data-active glow states
-    expect(globalsCss).toMatch(/\.kavora-pill-amber:hover:not\(:disabled\)/);
-    expect(globalsCss).toMatch(/\.kavora-pill-amber:active:not\(:disabled\)/);
-    expect(globalsCss).toMatch(/aria-pressed=['"]true['"]/);
+    expect(workspaceCss).toContain('.kavora-composer-inner');
+    expect(workspaceCss).toMatch(/\.workbench\{width:clamp\(440px,42vw,720px\)/);
+    expect(workspaceCss).toMatch(/@keyframes workbench-in\{from\{opacity:0;transform:translateX\(/);
     expect(globalsCss).toMatch(/translate3d\(/);
     expect(globalsCss).toMatch(/scale3d\(/);
-
-    // Honors prefers-reduced-motion
     expect(globalsCss).toMatch(
-      /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.kavora-chatbar-glow[\s\S]*?animation:\s*none\s*!important/,
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.kavora-press[\s\S]*?animation:\s*none\s*!important/,
     );
   });
 
