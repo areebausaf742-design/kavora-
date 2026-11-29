@@ -270,6 +270,7 @@ async function fetchUpstreamWithRetry(
   fetchImpl: typeof fetch,
   input: Parameters<typeof fetch>[0],
   init: RequestInit,
+  retry = true,
 ): Promise<Response> {
   const signal = init.signal ?? undefined;
   for (let attempt = 1; ; attempt++) {
@@ -277,7 +278,7 @@ async function fetchUpstreamWithRetry(
       throw signal.reason ?? new DOMException('Aborted', 'AbortError');
     }
     const response = await fetchImpl(input, init);
-    if (response.ok || attempt >= 2 || !STREAM_RETRYABLE_STATUSES.has(response.status)) {
+    if (!retry || response.ok || attempt >= 2 || !STREAM_RETRYABLE_STATUSES.has(response.status)) {
       return response;
     }
     const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after') ?? null);
@@ -436,7 +437,13 @@ export async function* streamBuiltInFreeProvider(
   messages: Message[],
   systemPrompt: string,
   signal?: AbortSignal,
-  options: { fetchImpl?: typeof fetch; timeoutMs?: number; headers?: HeadersInit } = {},
+  options: {
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    headers?: HeadersInit;
+    firstChunkMs?: number;
+    noRetry?: boolean;
+  } = {},
 ): AsyncGenerator<string> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   if (typeof fetchImpl !== 'function') throw new Error('No fetch implementation is available.');
@@ -449,21 +456,27 @@ export async function* streamBuiltInFreeProvider(
     signal,
     options.timeoutMs ?? STREAM_IDLE_TIMEOUT_MS,
     STREAM_TOTAL_CEILING_MS,
+    options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS,
   );
   try {
-    const response = await fetchUpstreamWithRetry(fetchImpl, BUILT_IN_LIVE_ENDPOINT, {
-      method: 'POST',
-      headers: outboundHeaders(options.headers),
-      body: JSON.stringify({
-        model: BUILT_IN_LIVE_MODEL,
-        messages: [...(system ? [{ role: 'system' as const, content: system }] : []), ...turns],
-        stream: true,
-      }),
-      signal: watchdog.signal,
-      redirect: 'error',
-      cache: 'no-store',
-      credentials: 'omit',
-    });
+    const response = await fetchUpstreamWithRetry(
+      fetchImpl,
+      BUILT_IN_LIVE_ENDPOINT,
+      {
+        method: 'POST',
+        headers: outboundHeaders(options.headers),
+        body: JSON.stringify({
+          model: BUILT_IN_LIVE_MODEL,
+          messages: [...(system ? [{ role: 'system' as const, content: system }] : []), ...turns],
+          stream: true,
+        }),
+        signal: watchdog.signal,
+        redirect: 'error',
+        cache: 'no-store',
+        credentials: 'omit',
+      },
+      !options.noRetry,
+    );
     if (!response.ok || !response.body) {
       await response.body?.cancel().catch(() => undefined);
       throw new Error(`Built-in live provider unavailable (HTTP ${response.status}).`);
@@ -555,6 +568,9 @@ export interface ProviderStreamOptions {
   fetchImpl?: typeof fetch;
   modelId?: 'kavora' | 'kavora-pro' | 'kavora-light';
   extendedThinking?: boolean;
+  thinkingLevel?: 'minimal' | 'low' | 'high';
+  firstChunkMs?: number;
+  noRetry?: boolean;
 }
 
 /**
@@ -700,7 +716,8 @@ export async function* streamProvider(
   } else if (provider === 'gemini') {
     path = `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
     const thinkingLevel =
-      options.modelId === 'kavora-pro' || options.extendedThinking ? 'high' : 'low';
+      options.thinkingLevel ??
+      (options.modelId === 'kavora-pro' || options.extendedThinking ? 'high' : 'low');
     body = {
       contents: turns.map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
@@ -708,12 +725,20 @@ export async function* streamProvider(
       })),
       ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
       generationConfig: {
-        maxOutputTokens: Math.max(8192, maxOutputTokens ?? 0),
+        maxOutputTokens:
+          thinkingLevel === 'high'
+            ? Math.max(8192, maxOutputTokens ?? 0)
+            : Math.max(2048, maxOutputTokens ?? 0),
         thinkingConfig: { thinkingLevel },
       },
     };
   }
-  const watchdog = createStreamWatchdog(signal, STREAM_IDLE_TIMEOUT_MS, STREAM_TOTAL_CEILING_MS);
+  const watchdog = createStreamWatchdog(
+    signal,
+    STREAM_IDLE_TIMEOUT_MS,
+    STREAM_TOTAL_CEILING_MS,
+    options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS,
+  );
   try {
     const makeRequest = (requestBody: object) => ({
       method: 'POST',
@@ -728,6 +753,7 @@ export async function* streamProvider(
       fetchImpl,
       `${providers[provider].base}${path}`,
       makeRequest(body),
+      !options.noRetry,
     );
     if (
       provider === 'gemini' &&
@@ -744,6 +770,7 @@ export async function* streamProvider(
         fetchImpl,
         `${providers[provider].base}${path}`,
         makeRequest({ ...body, generationConfig }),
+        !options.noRetry,
       );
     }
     if (!response.ok || !response.body) {
