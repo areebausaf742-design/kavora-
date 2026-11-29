@@ -174,12 +174,10 @@ describe('high-craft visual contract (no emojis, no purple)', () => {
     );
 
     expect(EMOJI_PATTERN.test(container.textContent ?? '')).toBe(false);
-    // Every marker is a crisp lucide SVG glyph rather than a pictograph.
+    // Chips carry no icons; starter cards keep crisp lucide SVG glyphs.
     expect(container.querySelectorAll('svg.lucide').length).toBeGreaterThanOrEqual(
-      suggestions.length + VISUAL_STARTER_PROMPTS.length,
+      VISUAL_STARTER_PROMPTS.length,
     );
-    expect(container.querySelector('svg.lucide-image')).toBeInTheDocument();
-    expect(container.querySelector('svg.lucide-git-compare')).toBeInTheDocument();
     expect(container.querySelector('svg.lucide-orbit')).toBeInTheDocument();
     expect(container.querySelector('svg.lucide-arrow-up-right')).toBeInTheDocument();
   });

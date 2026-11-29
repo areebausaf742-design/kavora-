@@ -28,10 +28,14 @@ export const MessageList = memo(function MessageList({
 
   const last = messages.at(-1);
   let lastStreamingAssistantIndex = -1;
+  let lastAssistantIndex = -1;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i]?.role === 'assistant' && messages[i]?.status === 'streaming') {
-      lastStreamingAssistantIndex = i;
-      break;
+    if (messages[i]?.role === 'assistant') {
+      if (lastAssistantIndex === -1) lastAssistantIndex = i;
+      if (lastStreamingAssistantIndex === -1 && messages[i]?.status === 'streaming') {
+        lastStreamingAssistantIndex = i;
+      }
+      if (lastAssistantIndex !== -1 && lastStreamingAssistantIndex !== -1) break;
     }
   }
   const showPendingThinking = actions.busy && lastStreamingAssistantIndex === -1;
@@ -89,8 +93,8 @@ export const MessageList = memo(function MessageList({
 
   return (
     <div className="relative flex flex-1 flex-col min-h-0 w-full">
-      <div className="conversation-scroll flex-1 min-h-0 w-full" onScroll={handleScroll}>
-        <div className="message-list" aria-label="Conversation">
+      <div className="conversation-scroll kv-msg-scroll flex-1 min-h-0 w-full" onScroll={handleScroll}>
+        <div className="message-list kv-msg-list" aria-label="Conversation">
           {messages.length === 0 && !showPendingThinking ? (
             <div className="welcome flex flex-1 flex-col items-center justify-center py-12">
               <h2 className="font-sans text-2xl leading-8 font-medium tracking-tight text-[var(--text)]">
@@ -105,6 +109,7 @@ export const MessageList = memo(function MessageList({
                   message={message}
                   isActiveStream={index === lastStreamingAssistantIndex}
                   {...actions}
+                  isLatest={index === lastAssistantIndex}
                 />
               ))}
               {showPendingThinking && (
@@ -112,19 +117,19 @@ export const MessageList = memo(function MessageList({
                   className="message-turn assistant-turn w-full bg-transparent border-0 text-left"
                   aria-label="Kavora response"
                 >
-                  <span className="demo-label sr-only">Kavora AI</span>
+                  <span className="demo-label sr-only" aria-hidden="true" />
                   <div
-                    className="kavora-thinking-wrap"
+                    className="kv-msg-thinking"
                     data-active="true"
                     data-streaming-indicator="true"
                     aria-hidden={false}
                   >
-                    <div className="kavora-thinking-row">
-                      <span className="kavora-thinking-orb" aria-hidden="true" />
-                      <span className="kavora-thinking-shimmer font-medium tracking-tight">
-                        Kavora is thinking...
-                      </span>
-                    </div>
+                    <span>Thinking</span>
+                    <span className="kv-msg-thinking-dots" aria-hidden="true">
+                      <span className="kv-msg-thinking-dot" />
+                      <span className="kv-msg-thinking-dot" />
+                      <span className="kv-msg-thinking-dot" />
+                    </span>
                   </div>
                 </div>
               )}

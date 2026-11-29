@@ -25,13 +25,13 @@ import {
 
 const FOLLOW_UP_STYLES: Readonly<Record<FollowUpCategory, string>> = {
   visual:
-    'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--hover)]',
+    'border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--hover)]',
   'deep-dive':
-    'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--hover)]',
+    'border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--hover)]',
   compare:
-    'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--hover)]',
+    'border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--hover)]',
   practical:
-    'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--hover)]',
+    'border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--hover)]',
 };
 
 const STARTER_STYLES: Readonly<Record<VisualStarterColor, string>> = {
@@ -57,7 +57,6 @@ const FOLLOW_UP_ICONS: Readonly<Record<FollowUpIconName, typeof ImageIcon>> = {
   binary: Binary,
 };
 
-const CHIP_ICON_CLASSNAME = 'h-3.5 w-3.5';
 const CARD_ICON_CLASSNAME = 'h-5 w-5';
 
 function FollowUpGlyph({
@@ -73,7 +72,7 @@ function FollowUpGlyph({
 
 export interface FollowUpChipsProps {
   suggestions?: readonly FollowUpSuggestion[];
-  /** Defaults to the curated visual starters exported by the AI helper. */
+  /** Defaults to the curated visual starters exported by the helper. */
   starterPrompts?: readonly VisualStarterPrompt[];
   onSelect: (prompt: string) => void;
 }
@@ -105,18 +104,12 @@ export function FollowUpChips({
                 <button
                   key={`${suggestion.category}-${suggestion.prompt}`}
                   type="button"
-                  className={`inline-flex min-h-11 max-w-full touch-manipulation items-center gap-2 rounded-full border px-3.5 py-2 text-left text-sm font-medium leading-snug transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${FOLLOW_UP_STYLES[suggestion.category]}`}
+                  className={`kv-msg-chip inline-flex h-8 max-w-full touch-manipulation items-center rounded-full border px-3 leading-4 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${FOLLOW_UP_STYLES[suggestion.category]}`}
                   data-category={suggestion.category}
                   data-color={color}
                   aria-label={`Ask: ${suggestion.prompt}`}
                   onClick={() => onSelect(suggestion.prompt)}
                 >
-                  <span aria-hidden="true" className="shrink-0">
-                    <FollowUpGlyph
-                      name={suggestion.icon ?? 'image'}
-                      className={CHIP_ICON_CLASSNAME}
-                    />
-                  </span>
                   <span className="break-words">{suggestion.prompt}</span>
                 </button>
               );

@@ -160,20 +160,28 @@ describe('search execution and sources', () => {
     expect(requestBodies(fetchMock)[0]).toMatchObject({ webSearch: true });
 
     const sources = await screen.findByRole('region', { name: 'Sources' });
+    const trigger = within(sources).getByRole('button', { name: /2 sources/i });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveAttribute(
+      'title',
+      'Built from search result snippets. The pages themselves were not opened or verified.',
+    );
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
     const cards = within(sources).getAllByRole('link');
     expect(cards).toHaveLength(2);
     expect(cards[0]).toHaveAttribute('href', 'https://www.nasa.gov/solar-cycle-25/');
     expect(cards[0]).toHaveAttribute('target', '_blank');
     expect(cards[0]).toHaveAttribute('rel', expect.stringContaining('noopener'));
     expect(
-      within(sources).getByText('Sunspot activity reached its predicted maximum.'),
-    ).toBeVisible();
-    expect(within(sources).getByText(/Built from search result snippets/)).toBeVisible();
+      within(sources).queryByText('Sunspot activity reached its predicted maximum.'),
+    ).not.toBeInTheDocument();
+    expect(within(sources).queryByText(/Built from search result snippets/)).not.toBeInTheDocument();
 
     const citation = screen.getByRole('link', { name: '1' });
     expect(citation).toHaveAttribute('href', expect.stringMatching(/^#source-/));
     expect(document.getElementById(citation.getAttribute('href')!.slice(1))).toBe(cards[0]);
-    expect(screen.getByLabelText('Your message')).toHaveTextContent('Web search');
+    expect(screen.getByLabelText('Your message')).toHaveTextContent('When did solar cycle 25 peak?');
   });
 
   it('stops an in-flight search without leaving a spinning status behind', async () => {
@@ -186,11 +194,11 @@ describe('search execution and sources', () => {
     fireEvent.click(searchToggle());
     sendPrompt('Stop me mid-search');
 
-    expect(await screen.findByText('Searching the web…')).toBeInTheDocument();
+    expect(await screen.findByText(/Searching the web/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Stop response' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The search was interrupted');
-    expect(screen.queryByText('Searching the web…')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Searching the web/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
@@ -216,6 +224,7 @@ describe('search execution and sources', () => {
       SOURCES[0],
     ];
     render(<SourceList messageId="m1" sources={unsafe} />);
+    fireEvent.click(screen.getByRole('button', { name: /1 source/i }));
     const links = screen.getAllByRole('link');
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute('href', 'https://www.nasa.gov/solar-cycle-25/');
@@ -297,8 +306,10 @@ describe('persistence and revisiting', () => {
     render(<WorkspaceShell />);
 
     const sources = await screen.findByRole('region', { name: 'Sources' });
+    fireEvent.click(within(sources).getByRole('button', { name: /2 sources/i }));
     expect(within(sources).getAllByRole('link')[0]).toHaveAttribute('href', SOURCES[0].url);
-    expect(screen.getByText('Web search')).toBeInTheDocument();
+    expect(screen.getByLabelText('Your message')).toHaveTextContent('Solar cycle question');
+    expect(screen.getByText('Searched the web')).toBeInTheDocument();
   });
 
   it('restores an interrupted search as a retryable error instead of an endless spinner', async () => {
@@ -316,7 +327,7 @@ describe('persistence and revisiting', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The search was interrupted');
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
-    expect(screen.queryByText('Searching the web…')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Searching the web/)).not.toBeInTheDocument();
   });
 
   it('resubmitting an edited search turn keeps search mode on', async () => {

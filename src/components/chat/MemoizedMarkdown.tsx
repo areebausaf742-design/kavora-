@@ -1,5 +1,6 @@
 'use client';
 import { memo, useMemo, useRef, useState } from 'react';
+import { Check, Copy } from 'lucide-react';
 import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import {
   VisualExplanationCard,
@@ -20,17 +21,22 @@ export interface CitationSource {
 function CopyablePre({ children }: { children?: React.ReactNode }) {
   const ref = useRef<HTMLPreElement>(null);
   const [status, setStatus] = useState('Copy code');
+  const [copied, setCopied] = useState(false);
   async function copy() {
     try {
       await navigator.clipboard.writeText(ref.current?.querySelector('code')?.textContent ?? '');
       setStatus('Copied');
+      setCopied(true);
     } catch {
       setStatus('Copy failed');
+      setCopied(false);
     }
   }
   return (
-    <pre ref={ref} className="relative max-w-full overflow-x-auto border border-[var(--hairline)] bg-[var(--surface)] pr-20">
-      <button type="button" onClick={copy} className="sticky left-full top-2 z-10 min-h-11 min-w-11 rounded-md border border-[var(--hairline)] bg-[var(--elevated)] px-3 text-xs text-[var(--text)] hover:bg-[var(--surface)]" aria-label={status}>{status}</button>
+    <pre ref={ref} className="kv-code-body relative max-w-full overflow-x-auto border border-[var(--hairline)] bg-[var(--surface)]">
+      <button type="button" onClick={copy} className="kv-code-copy sticky left-full top-2 z-10" aria-label={status}>
+        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+      </button>
       {children}
     </pre>
   );
@@ -108,7 +114,7 @@ function createMarkdownComponents(
       const { node, ...rest } = props;
       void node;
       return (
-        <div className="kavora-table-wrap overflow-x-auto max-w-full">
+        <div className="kavora-table-wrap kv-msg-table-wrap overflow-x-auto max-w-full">
           <table {...rest} />
         </div>
       );
@@ -122,7 +128,7 @@ function createMarkdownComponents(
         return (
           <a
             {...rest}
-            className="citation-ref inline-flex min-h-6 min-w-6 items-center justify-center"
+            className="citation-ref kv-msg-citation inline-flex h-4 w-4 min-h-4 min-w-4 items-center justify-center leading-4 font-semibold"
             title={citationTitle(sources, href)}
           />
         );
