@@ -271,7 +271,7 @@ export function WorkspaceShell() {
   const resetThreads = useCallback(() => {
     resetWorkspace();
     setArtifact(null);
-    toast.success('Demo threads reset');
+    toast.success('Conversation history cleared');
   }, [resetWorkspace]);
 
   const selectModel = useCallback(
@@ -330,32 +330,41 @@ export function WorkspaceShell() {
     />
   );
 
+  const activeThread = threads.find((t) => t.id === activeId);
+  const activeThreadTitle =
+    activeThread && (messages.length > 0 || activeThread.title.trim().toLowerCase() !== 'new thread')
+      ? activeThread.title
+      : undefined;
+
   return (
-    <div className="workspace">
+    <div className="workspace flex h-dvh min-h-0 w-full overflow-hidden">
       <aside
         aria-hidden={collapsed}
         inert={collapsed}
-        className={`desktop-sidebar ${collapsed ? 'collapsed' : ''}`}
+        className={`desktop-sidebar shrink-0 ${collapsed ? 'collapsed' : ''}`}
       >
         {sidebar}
       </aside>
       <Dialog drawer open={drawer} onOpenChange={setDrawer} title="Workspace navigation">
         {sidebar}
       </Dialog>
-      <div className="stage">
+      <div className="stage flex flex-1 flex-col min-w-0 min-h-0">
         <OfflineBanner />
         <TopBar
           collapsed={collapsed}
           toggle={toggle}
           modelId={modelId}
           selectModel={selectModel}
+          threadTitle={activeThreadTitle}
           messages={messages}
           onExport={exportActiveThread}
           onImport={openImportPicker}
         />
-        <main className={`chat-main ${messages.length ? 'has-messages' : 'is-empty'}`}>
+        <main
+          className={`chat-main flex flex-1 flex-col min-h-0 ${messages.length ? 'has-messages' : 'is-empty'}`}
+        >
           <h1 className="sr-only">
-            {threads.find((t) => t.id === activeId)?.title ?? 'Start a new thread'}
+            {activeThread?.title ?? 'Start a new thread'}
           </h1>
           {storageError && (
             <p className="storage-notice" role="status">
@@ -373,11 +382,13 @@ export function WorkspaceShell() {
                 onBranch={handleBranch}
               />
               <PromptMinimap messages={messages} />
-              <div className="dock-anchor">{composer}</div>
+              <div className="dock-anchor shrink-0">{composer}</div>
             </>
           ) : (
-            <div className="welcome">
-              <h2>What are we building today?</h2>
+            <div className="welcome flex flex-1 flex-col items-center justify-center">
+              <h2 className="font-sans text-2xl leading-8 font-medium tracking-tight text-[var(--text)]">
+                What can I help with?
+              </h2>
               {composer}
             </div>
           )}

@@ -1,10 +1,28 @@
 'use client';
 import { memo } from 'react';
-import { MoreHorizontal, PanelLeftClose, Plus, Search, SunMoon } from 'lucide-react';
+import Link from 'next/link';
+import {
+  Brain,
+  GitCompare,
+  Layers,
+  MoreHorizontal,
+  PanelLeftClose,
+  Plus,
+  Search,
+  SunMoon,
+  Workflow,
+} from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, ScrollArea, Tooltip } from '@/components/ui';
 import type { ExportFormat } from '@/lib/session-io';
 import { isBrowserRuntime, isDemoThread } from '@/lib/workspace-storage';
 import type { Thread } from '@/types/workspace';
+
+const STUDIO_LINKS = [
+  { href: '/compare', label: 'Compare', Icon: GitCompare },
+  { href: '/workflows', label: 'Workflows', Icon: Workflow },
+  { href: '/memory', label: 'Memory', Icon: Brain },
+  { href: '/artifacts', label: 'Artifacts', Icon: Layers },
+] as const;
 
 export function ThemeToggle({ setTheme }: { setTheme: (theme: string) => void }) {
   return (
@@ -89,6 +107,21 @@ export const Sidebar = memo(function Sidebar({
         Search threads...
       </Button>
       <ScrollArea>
+        <section className="sidebar-studios mb-2" aria-label="Studios">
+          <h2 className="group-label">Studios</h2>
+          <div className="flex flex-col gap-0.5">
+            {STUDIO_LINKS.map(({ href, label, Icon }) => (
+              <Link
+                key={href}
+                href={href}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-[var(--text)] no-underline transition-colors hover:bg-[var(--elevated)]"
+              >
+                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{label}</span>
+              </Link>
+            ))}
+          </div>
+        </section>
         {visibleThreads.length === 0 && <p className="empty">No conversations yet</p>}
         {(['Pinned', 'Today', 'Previous 7 Days'] as const).map((group) => {
           const items = visibleThreads.filter((t) => t.group === group);

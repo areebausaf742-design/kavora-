@@ -27,8 +27,14 @@ export const MessageList = memo(function MessageList({
   const scrollRafRef = useRef<number | null>(null);
 
   const last = messages.at(-1);
-  const showPendingThinking =
-    actions.busy && !(last?.role === 'assistant' && last?.status === 'streaming');
+  let lastStreamingAssistantIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === 'assistant' && messages[i]?.status === 'streaming') {
+      lastStreamingAssistantIndex = i;
+      break;
+    }
+  }
+  const showPendingThinking = actions.busy && lastStreamingAssistantIndex === -1;
 
   useEffect(() => {
     const appended = messages.length > knownCount.current;
@@ -82,31 +88,59 @@ export const MessageList = memo(function MessageList({
   );
 
   return (
-    <div className="conversation-scroll" onScroll={handleScroll}>
-      <div className="message-list" aria-label="Conversation">
-        {messages.map((message) => (
-          <MessageTurn key={message.id} message={message} {...actions} />
-        ))}
-        {showPendingThinking && (
-          <div className="message-turn assistant-turn" aria-label="Kavora response">
-            <span className="demo-label sr-only">Kavora AI</span>
-            <div className="kavora-thinking-wrap" data-active="true" aria-hidden={false}>
-              <div className="kavora-thinking-row">
-                <span className="kavora-thinking-orb" aria-hidden="true" />
-                <span className="kavora-thinking-shimmer font-medium tracking-tight">
-                  Kavora is thinking...
-                </span>
-              </div>
+    <div className="relative flex flex-1 flex-col min-h-0 w-full">
+      <div className="conversation-scroll flex-1 min-h-0 w-full" onScroll={handleScroll}>
+        <div className="message-list" aria-label="Conversation">
+          {messages.length === 0 && !showPendingThinking ? (
+            <div className="welcome flex flex-1 flex-col items-center justify-center py-12">
+              <h2 className="font-sans text-2xl leading-8 font-medium tracking-tight text-[var(--text)]">
+                What can I help with?
+              </h2>
             </div>
-          </div>
-        )}
-        <div ref={bottom} />
+          ) : (
+            <>
+              {messages.map((message, index) => (
+                <MessageTurn
+                  key={message.id}
+                  message={message}
+                  isActiveStream={index === lastStreamingAssistantIndex}
+                  {...actions}
+                />
+              ))}
+              {showPendingThinking && (
+                <div
+                  className="message-turn assistant-turn w-full bg-transparent border-0 text-left"
+                  aria-label="Kavora response"
+                >
+                  <span className="demo-label sr-only">Kavora AI</span>
+                  <div
+                    className="kavora-thinking-wrap"
+                    data-active="true"
+                    data-streaming-indicator="true"
+                    aria-hidden={false}
+                  >
+                    <div className="kavora-thinking-row">
+                      <span className="kavora-thinking-orb" aria-hidden="true" />
+                      <span className="kavora-thinking-shimmer font-medium tracking-tight">
+                        Kavora is thinking...
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+          <div ref={bottom} />
+        </div>
       </div>
       {!isFollowing && (
-        <div className="jump-to-latest-anchor">
+        <div
+          className="jump-to-latest-anchor pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center"
+          style={{ position: 'absolute' }}
+        >
           <button
             type="button"
-            className="jump-to-latest"
+            className="jump-to-latest pointer-events-auto z-20"
             onClick={jumpToLatest}
             aria-label="Jump to latest"
           >

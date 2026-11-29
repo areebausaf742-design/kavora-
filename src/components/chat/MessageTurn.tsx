@@ -35,12 +35,14 @@ function stripArtifactFence(content: string, artifact: Artifact): string {
 export const MessageTurn = memo(function MessageTurn({
   message,
   busy,
+  isActiveStream = true,
   onOpen,
   onRevise,
   onBranch,
 }: {
   message: Message;
   busy: boolean;
+  isActiveStream?: boolean;
   onOpen: (artifact: Artifact) => void;
   onRevise: (id: string, text?: string) => void;
   onBranch: (id: string) => void;
@@ -78,7 +80,7 @@ export const MessageTurn = memo(function MessageTurn({
   if (message.role === 'user')
     return (
       <article
-        className="message-turn user-turn"
+        className="message-turn user-turn flex flex-col items-end"
         id={`turn-${message.id}`}
         aria-label="Your message"
       >
@@ -120,7 +122,7 @@ export const MessageTurn = memo(function MessageTurn({
             </div>
           </form>
         ) : (
-          <div className="user-row">
+          <div className="user-row flex w-full items-start justify-end gap-2">
             <Button
               className="icon edit-trigger"
               aria-label="Edit and resubmit message"
@@ -132,31 +134,41 @@ export const MessageTurn = memo(function MessageTurn({
             >
               <Pencil />
             </Button>
-            <p className="user-prompt">{message.content}</p>
+            <p className="user-prompt max-w-[80%] rounded-2xl bg-[var(--elevated)] px-4 py-2.5 text-[var(--text)]">
+              {message.content}
+            </p>
           </div>
         )}
       </article>
     );
 
-  const streaming = message.status === 'streaming';
-  const thinking = streaming && message.content.trim().length === 0;
+  const streaming = message.status === 'streaming' && isActiveStream;
+  const hasContent = message.content.trim().length > 0;
   const activeSearch =
     search?.status === 'searching' || search?.status === 'synthesizing' ? search.status : null;
+  const showSearchIndicator = Boolean(activeSearch);
+  const showThinkingIndicator = streaming && !hasContent && !showSearchIndicator;
+  const showProseStreaming = streaming && hasContent && !showSearchIndicator;
 
   return (
     <article
-      className="message-turn assistant-turn"
+      className="message-turn assistant-turn w-full border-0 bg-transparent text-left"
       id={`turn-${message.id}`}
       aria-label="Kavora response"
       data-status={message.status}
     >
       <span className="demo-label sr-only">Kavora AI</span>
-      {activeSearch && <SearchStatusLine status={activeSearch} sourceCount={sources.length} />}
-      {streaming && !activeSearch && (
+      {showSearchIndicator && activeSearch && (
+        <div data-streaming-indicator="true">
+          <SearchStatusLine status={activeSearch} sourceCount={sources.length} />
+        </div>
+      )}
+      {showThinkingIndicator && (
         <div
           className="kavora-thinking-wrap"
-          data-active={thinking ? 'true' : 'false'}
-          aria-hidden={!thinking}
+          data-active="true"
+          data-streaming-indicator="true"
+          aria-hidden={false}
         >
           <div className="kavora-thinking-row">
             <span className="kavora-thinking-orb" aria-hidden="true" />
@@ -181,8 +193,11 @@ export const MessageTurn = memo(function MessageTurn({
           </div>
         </details>
       )}
-      <div className={streaming ? 'editorial-prose is-streaming' : 'editorial-prose'}>
-        <MemoizedMarkdown content={markdown} streaming={streaming} />
+      <div
+        className={showProseStreaming ? 'editorial-prose is-streaming' : 'editorial-prose'}
+        data-streaming-indicator={showProseStreaming ? 'true' : undefined}
+      >
+        <MemoizedMarkdown content={markdown} streaming={showProseStreaming} />
       </div>
       {search?.status === 'error' && search.error && (
         <SearchErrorNotice
