@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { ExternalLink, ImageOff, ZoomIn } from 'lucide-react';
+import { ExternalLink, ImageOff, Maximize2 } from 'lucide-react';
 import { ImageLightbox, getImageSourceHost } from './ImageLightbox';
 
 export interface VisualExplanationImage {
@@ -44,8 +44,29 @@ export function isSafeImageUrl(src: unknown): src is string {
   return false;
 }
 
-const CARD_FRAME =
-  'group relative my-4 w-full max-w-full overflow-hidden rounded-xl border border-indigo-500/25 bg-zinc-950/80 shadow-lg shadow-indigo-500/20 backdrop-blur-md';
+/**
+ * Diagram-like images (SVG, chart, schematic) need contain fitting so lines
+ * and labels stay legible instead of being cropped by cover fitting.
+ */
+export function isDiagramImage(
+  src: string,
+  alt?: string,
+  title?: string,
+): boolean {
+  const haystack = `${src} ${alt ?? ''} ${title ?? ''}`.toLowerCase();
+  if (haystack.includes('.svg')) return true;
+  return (
+    haystack.includes('diagram') ||
+    haystack.includes('chart') ||
+    haystack.includes('schematic') ||
+    haystack.includes('flowchart') ||
+    haystack.includes('graph') ||
+    haystack.includes('plot')
+  );
+}
+
+const IMAGE_FRAME_CLASSES =
+  'relative block w-full cursor-zoom-in overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--text)]';
 
 export function VisualExplanationCard({
   src,
@@ -55,10 +76,13 @@ export function VisualExplanationCard({
   sourceUrl,
   className,
   onExpand,
+  variant = 'hero',
 }: VisualExplanationImage & {
   className?: string;
   /** When provided, the parent owns the lightbox (gallery mode). */
   onExpand?: () => void;
+  /** Hero reserves the wide frame; grid items use the compact frame. */
+  variant?: 'hero' | 'grid';
 }) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -71,6 +95,9 @@ export function VisualExplanationCard({
       ? sourceUrl
       : safe && /^https?:\/\//i.test(src) ? src : undefined;
   const sourceHost = getImageSourceHost(resolvedSource);
+  const diagram = isDiagramImage(src, alt, title);
+  const aspectClass = variant === 'grid' ? 'aspect-4/3' : 'aspect-video';
+  const imageFitClass = diagram ? 'object-contain p-3' : 'object-cover';
 
   const openLightbox = () => {
     if (onExpand) {
@@ -84,11 +111,11 @@ export function VisualExplanationCard({
     return (
       <figure
         data-testid="visual-explanation-blocked"
-        className={`${CARD_FRAME} ${className ?? ''}`}
+        className={`group relative my-4 w-full max-w-full overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] ${className ?? ''}`}
       >
         <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
-          <ImageOff className="size-6 text-zinc-400" aria-hidden="true" />
-          <p className="text-sm text-zinc-300">
+          <ImageOff className="size-6 text-[var(--text-muted)]" aria-hidden="true" />
+          <p className="text-sm text-[var(--text)]">
             Image blocked{captionText ? `: ${captionText}` : ''}
           </p>
         </div>
@@ -100,11 +127,11 @@ export function VisualExplanationCard({
     return (
       <figure
         data-testid="visual-explanation-fallback"
-        className={`${CARD_FRAME} ${className ?? ''}`}
+        className={`group relative my-4 w-full max-w-full overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] ${className ?? ''}`}
       >
         <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
-          <ImageOff className="size-6 text-zinc-400" aria-hidden="true" />
-          <p className="text-sm text-zinc-300">
+          <ImageOff className="size-6 text-[var(--text-muted)]" aria-hidden="true" />
+          <p className="text-sm text-[var(--text)]">
             Image unavailable{captionText ? `: ${captionText}` : ''}
           </p>
           {resolvedSource && (
@@ -112,7 +139,7 @@ export function VisualExplanationCard({
               href={resolvedSource}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-11 items-center gap-1.5 text-xs text-indigo-300 underline-offset-4 hover:text-indigo-200 hover:underline"
+              className="inline-flex min-h-11 items-center gap-1.5 text-xs text-[var(--text)] underline-offset-4 hover:underline"
             >
               <ExternalLink className="size-3.5" aria-hidden="true" />
               View source{sourceHost ? `: ${sourceHost}` : ''}
@@ -126,7 +153,7 @@ export function VisualExplanationCard({
   return (
     <figure
       data-testid="visual-explanation-card"
-      className={`${CARD_FRAME} ${className ?? ''}`}
+      className={`group relative my-4 w-full max-w-full ${className ?? ''}`}
     >
       <button
         type="button"
@@ -134,13 +161,13 @@ export function VisualExplanationCard({
         aria-label={
           captionText ? `Expand image: ${captionText}` : 'Expand image'
         }
-        className="relative block min-h-44 w-full cursor-zoom-in overflow-hidden rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+        className={`${IMAGE_FRAME_CLASSES} ${aspectClass}`}
       >
         {!loaded && (
           <span
             data-testid="visual-explanation-skeleton"
             aria-hidden="true"
-            className="absolute inset-0 animate-pulse bg-gradient-to-br from-zinc-800 via-zinc-700 to-zinc-800"
+            className="absolute inset-0 animate-pulse bg-[var(--elevated)]"
           />
         )}
         <img
@@ -151,29 +178,30 @@ export function VisualExplanationCard({
           decoding="async"
           onLoad={() => setLoaded(true)}
           onError={() => setFailed(true)}
-          className={`max-h-64 w-full rounded-xl object-cover transition-opacity duration-300 sm:max-h-96 ${
+          className={`h-full w-full ${imageFitClass} transition-opacity duration-300 ${
             loaded ? 'opacity-100' : 'opacity-0'
           }`}
         />
-        <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm">
-          <ZoomIn className="size-3.5" aria-hidden="true" />
-          Click to expand
+        <span
+          aria-hidden="true"
+          data-testid="visual-explanation-expand-badge"
+          className="absolute top-3 right-3 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/50 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+        >
+          <Maximize2 className="size-4" aria-hidden="true" />
         </span>
       </button>
 
       {(captionText || sourceHost) && (
-        <figcaption className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3">
+        <figcaption className="mt-2 flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
           {captionText && (
-            <span className="min-w-0 flex-1 text-sm text-zinc-200">
-              {captionText}
-            </span>
+            <span className="min-w-0 flex-1">{captionText}</span>
           )}
           {sourceHost && (
             <a
               href={resolvedSource}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-11 items-center gap-1.5 text-xs text-zinc-400 underline-offset-4 hover:text-zinc-200 hover:underline"
+              className="inline-flex min-h-6 shrink-0 items-center gap-1 underline-offset-4 hover:text-[var(--text)] hover:underline"
             >
               <ExternalLink className="size-3.5" aria-hidden="true" />
               {sourceHost}
@@ -229,8 +257,9 @@ export function useVisualExplanationGallery(images: VisualExplanationImage[]) {
 }
 
 /**
- * Horizontal multi-photo strip for explanations with several images.
- * Each photo opens the shared lightbox with prev/next navigation.
+ * Multi-photo gallery: the first photo uses the wide hero frame and the
+ * remaining photos share a two-column grid with compact frames. Each photo
+ * opens the shared lightbox with prev/next navigation.
  */
 export function VisualExplanationStrip({
   images,
@@ -247,22 +276,24 @@ export function VisualExplanationStrip({
     return <VisualExplanationCard {...only!} className={className} />;
   }
 
+  const [first, ...rest] = images;
+
   return (
     <div
       data-testid="visual-explanation-strip"
       className={`my-4 w-full max-w-full ${className ?? ''}`}
     >
-      <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2">
-        {images.map((image, index) => (
-          <div
-            key={`${image.src}-${index}`}
-            className="w-[85%] shrink-0 snap-center sm:w-[60%]"
-          >
-            <VisualExplanationCard
-              {...image}
-              onExpand={() => gallery.openAt(index)}
-            />
-          </div>
+      {first && (
+        <VisualExplanationCard {...first} onExpand={() => gallery.openAt(0)} />
+      )}
+      <div className="grid grid-cols-2 gap-2">
+        {rest.map((image, index) => (
+          <VisualExplanationCard
+            key={`${image.src}-${index + 1}`}
+            {...image}
+            variant="grid"
+            onExpand={() => gallery.openAt(index + 1)}
+          />
         ))}
       </div>
       {gallery.current && (

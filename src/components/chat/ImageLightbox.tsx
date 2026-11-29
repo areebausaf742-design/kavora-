@@ -98,7 +98,8 @@ export function ImageLightbox({
       aria-modal="true"
       aria-label={label}
       data-testid="image-lightbox"
-      className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+      style={{ zIndex: 'var(--z-lightbox, 90)' }}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -135,18 +136,20 @@ export function ImageLightbox({
         </button>
       )}
 
-      <img
-        src={src}
-        alt={alt ?? captionText}
-        title={title}
-        className="max-h-[75vh] w-auto max-w-full rounded-lg object-contain shadow-2xl"
-        onClick={(event) => event.stopPropagation()}
-      />
+      <div className="flex min-h-0 w-full flex-1 items-center justify-center">
+        <img
+          src={src}
+          alt={alt ?? captionText}
+          title={title}
+          className="max-h-full w-auto max-w-full rounded-lg object-contain"
+          onClick={(event) => event.stopPropagation()}
+        />
+      </div>
 
       {(captionText || sourceHost) && (
         <div className="mt-4 flex max-w-full flex-col items-center gap-1 text-center">
           {captionText && (
-            <p className="max-w-[80vw] text-sm text-white/90">{captionText}</p>
+            <p className="max-w-full text-sm text-white/90">{captionText}</p>
           )}
           {sourceHost && (
             <a
