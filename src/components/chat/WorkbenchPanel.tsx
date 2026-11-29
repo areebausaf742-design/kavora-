@@ -11,7 +11,15 @@ const subscribeViewport = (notify: () => void) => {
 };
 const mobileSnapshot = () => window.innerWidth < 768;
 
-const PREVIEWABLE = new Set(['html', 'htm', 'svg', 'markdown', 'md']);
+const PREVIEWABLE = new Set(['html', 'htm', 'svg', 'markdown', 'md', 'mermaid']);
+
+function isPreviewableLanguage(language?: string): boolean {
+  return PREVIEWABLE.has((language || 'text').toLowerCase());
+}
+
+function defaultTabForArtifact(artifact: Artifact): 'code' | 'preview' {
+  return isPreviewableLanguage(artifact.language) ? 'preview' : 'code';
+}
 
 const EXTENSION_BY_LANGUAGE: Record<string, string> = {
   html: 'html',
@@ -19,6 +27,7 @@ const EXTENSION_BY_LANGUAGE: Record<string, string> = {
   svg: 'svg',
   markdown: 'md',
   md: 'md',
+  mermaid: 'mmd',
   ts: 'ts',
   typescript: 'ts',
   tsx: 'tsx',
@@ -39,6 +48,7 @@ const MIME_BY_LANGUAGE: Record<string, string> = {
   svg: 'image/svg+xml;charset=utf-8',
   markdown: 'text/markdown;charset=utf-8',
   md: 'text/markdown;charset=utf-8',
+  mermaid: 'text/plain;charset=utf-8',
   ts: 'text/typescript;charset=utf-8',
   typescript: 'text/typescript;charset=utf-8',
   tsx: 'text/tsx;charset=utf-8',
@@ -70,10 +80,24 @@ const previewComponents: Components = {
   },
 };
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function previewDocument(language: string, code: string): string {
-  if (language !== 'svg') return code;
-  // Center the graphic inside the sandboxed frame without touching colors.
-  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{height:100%;margin:0;display:grid;place-items:center}</style></head><body>${code}</body></html>`;
+  if (language === 'svg') {
+    // Center the graphic inside the sandboxed frame without touching colors.
+    return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{height:100%;margin:0;display:grid;place-items:center}</style></head><body>${code}</body></html>`;
+  }
+  if (language === 'mermaid') {
+    return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{height:100%;margin:0;padding:4%;box-sizing:border-box;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;display:grid;place-items:center;overflow:auto}pre.mermaid{margin:0;white-space:pre-wrap;line-height:1.5}</style></head><body><pre class="mermaid">${escapeHtml(code)}</pre></body></html>`;
+  }
+  return code;
 }
 
 function downloadArtifact(artifact: Artifact) {
@@ -101,7 +125,7 @@ function downloadArtifact(artifact: Artifact) {
 export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onClose: () => void }) {
   const mobile = useSyncExternalStore(subscribeViewport, mobileSnapshot, () => false);
   const close = useRef<HTMLButtonElement>(null);
-  const [tab, setTab] = useState<'code' | 'preview'>('code');
+  const [tab, setTab] = useState<'code' | 'preview'>(() => defaultTabForArtifact(artifact));
   const [lastArtifactId, setLastArtifactId] = useState(artifact.id);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -109,15 +133,15 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
     return () => previous?.focus();
   }, []);
   if (lastArtifactId !== artifact.id) {
-    // Every artifact opens on the Code tab (reset during render, not in an effect).
+    // Default previewable artifacts to Preview; non-rendered code artifacts open on Code.
     setLastArtifactId(artifact.id);
-    setTab('code');
+    setTab(defaultTabForArtifact(artifact));
   }
   const language = (artifact.language || 'text').toLowerCase();
-  const previewable = PREVIEWABLE.has(language);
+  const previewable = isPreviewableLanguage(language);
   const preview =
     language === 'markdown' || language === 'md' ? (
-      <div className="editorial-prose workbench-preview-prose">
+      <div className="editorial-prose workbench-preview-prose flex-1 min-h-0 h-full w-full overflow-y-auto">
         <Markdown components={previewComponents}>{artifact.code}</Markdown>
       </div>
     ) : (
@@ -125,12 +149,12 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
         title={artifact.title}
         sandbox="allow-scripts"
         srcDoc={previewDocument(language, artifact.code)}
-        className="w-full h-96 rounded-lg border border-border bg-elevated"
+        className="flex-1 min-h-0 h-full w-full rounded-lg border border-border bg-elevated"
       />
     );
   const panel = (
     <aside
-      className="workbench"
+      className="workbench flex flex-col min-h-0 h-full shrink-0"
       aria-label="Artifact Panel"
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
@@ -140,7 +164,7 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
       }}
     >
       <header
-        className="workbench-header"
+        className="workbench-header shrink-0"
         style={mobile ? { height: 'auto', alignItems: 'stretch', flexDirection: 'column', padding: 'var(--s3) var(--s4)' } : undefined}
       >
         <h2 className="min-w-0 break-words">{artifact.title}</h2>
@@ -166,7 +190,7 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
               aria-controls="workbench-panel-preview"
               className="workbench-tab min-h-11"
               disabled={!previewable}
-              title={previewable ? 'Preview artifact' : 'Preview is available for HTML, SVG and Markdown'}
+              title={previewable ? 'Preview artifact' : 'Preview is available for HTML, SVG, Markdown and Mermaid'}
               onClick={() => setTab('preview')}
             >
               <Eye aria-hidden="true" />
@@ -185,12 +209,13 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
           </Button>
         </div>
       </header>
-      <div className="workbench-content min-w-0 overflow-x-auto">
+      <div className="workbench-content flex flex-1 flex-col min-h-0 min-w-0 overflow-auto">
         {tab === 'code' || !previewable ? (
           <div
             role="tabpanel"
             id="workbench-panel-code"
             aria-labelledby="workbench-tab-code"
+            className="flex-1 min-h-0"
           >
             <CodeBlock artifact={artifact} />
           </div>
@@ -199,6 +224,7 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
             role="tabpanel"
             id="workbench-panel-preview"
             aria-labelledby="workbench-tab-preview"
+            className="flex flex-1 flex-col min-h-0 h-full w-full"
           >
             {preview}
           </div>

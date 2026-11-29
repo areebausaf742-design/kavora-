@@ -10,6 +10,7 @@ type TopBarProps = {
   modelId: string;
   toggle: () => void;
   selectModel: (id: string) => void;
+  threadTitle?: string;
   messages: Message[];
   onExport: (format: ExportFormat) => void;
   onImport: () => void;
@@ -19,6 +20,7 @@ function areTopBarPropsEqual(prev: TopBarProps, next: TopBarProps): boolean {
   return (
     prev.collapsed === next.collapsed &&
     prev.modelId === next.modelId &&
+    prev.threadTitle === next.threadTitle &&
     prev.toggle === next.toggle &&
     prev.selectModel === next.selectModel &&
     prev.onExport === next.onExport &&
@@ -32,12 +34,16 @@ export const TopBar = memo(function TopBar({
   modelId,
   toggle,
   selectModel,
+  threadTitle,
   messages,
   onExport,
   onImport,
 }: TopBarProps) {
   return (
-    <header className="topbar" aria-label="Workspace controls">
+    <header
+      className="topbar flex h-12 shrink-0 items-center justify-between gap-2 pt-[env(safe-area-inset-top)]"
+      aria-label="Workspace controls"
+    >
       <div className="topbar-side">
         <Tooltip label="Toggle sidebar · ⌘B">
           <Button
@@ -67,6 +73,14 @@ export const TopBar = memo(function TopBar({
           ))}
         </DropdownMenu>
       </div>
+      {threadTitle && (
+        <span
+          className="topbar-title min-w-0 flex-1 truncate text-center text-sm font-medium text-[var(--text)]"
+          data-testid="topbar-thread-title"
+        >
+          {threadTitle}
+        </span>
+      )}
       <div className="topbar-side">
         {messages.length > 0 && (
           <DropdownMenu
