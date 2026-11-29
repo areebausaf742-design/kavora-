@@ -12,11 +12,11 @@ import { useVoiceSession } from '@/features/voice/use-voice-session';
 import type { LiveSessionDependencies } from '@/features/voice/live-session';
 
 /**
- * Icon-only voice control for the flagship composer rail.
+ * Icon-only voice control for the composer rail.
  *
- * Fixed rail geometry: the button never changes size when the mic state
- * changes, so the bottom rail never reflows. State is exposed through
- * aria-label and title only.
+ * Fixed 32x32 geometry: the button never changes size when the mic state
+ * changes, so the rail never reflows. State is exposed through aria-label
+ * and title only.
  */
 
 const STATE_LABEL: Record<LiveVoiceState, string> = {
@@ -51,10 +51,10 @@ export const VoiceButton = memo(function VoiceButton({
           : null;
 
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
+    <span className="inline-flex min-w-0 items-center">
       <button
         type="button"
-        className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] disabled:opacity-50"
+        className="kv-composer-icon-btn"
         aria-label={STATE_LABEL[state]}
         title={STATE_LABEL[state]}
         aria-pressed={active}
@@ -65,9 +65,9 @@ export const VoiceButton = memo(function VoiceButton({
         onClick={toggle}
       >
         {active ? (
-          <Square className="h-4 w-4" aria-hidden="true" focusable="false" />
+          <Square className="h-4 w-4" fill="currentColor" aria-hidden="true" focusable="false" />
         ) : (
-          <Mic className="h-4 w-4" aria-hidden="true" focusable="false" />
+          <Mic className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" focusable="false" />
         )}
       </button>
       {/* The only live status this control announces is the mic state itself. */}
