@@ -10,11 +10,11 @@ const sse = (frames: unknown[]) =>
   new Response(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('') + 'data: [DONE]\n\n');
 const completion = (content: string) => Response.json({ choices: [{ message: { content } }] });
 const delta = (content: string) => ({ choices: [{ delta: { content } }] });
-const chatRequest = (content: string) =>
+const chatRequest = (content: string, extra: Record<string, unknown> = {}) =>
   new Request('http://localhost/api/chat', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-forwarded-for': 'dl-e2e', ...OPT_IN },
-    body: JSON.stringify({ messages: [{ role: 'user', content }] }),
+    body: JSON.stringify({ messages: [{ role: 'user', content }], ...extra }),
   });
 const readEvents = async (response: Response) =>
   (await response.text())
@@ -88,7 +88,8 @@ describe('built-in default live provider', () => {
   it('streams default-live tokens through POST /api/chat with ReAct grounding', async () => {
     const upstream = vi.fn<typeof fetch>(async () => completion('Grounded live reply.'));
     vi.stubGlobal('fetch', upstream);
-    const response = await POST(chatRequest('What is the CAP theorem?'));
+    // Deep tier keeps the ReAct grounding pass; fast turns answer without a lookup.
+    const response = await POST(chatRequest('What is the CAP theorem?', { extendedThinking: true }));
     expect(response.status).toBe(200);
     expect(response.headers.get('X-Kavora-Default-Live')).toBe('openai');
     const events = await readEvents(response);

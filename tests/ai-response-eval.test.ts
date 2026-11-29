@@ -183,7 +183,8 @@ describe('AI response evaluation (mock upstream)', () => {
         {
           messages: [{ role: 'user', content: 'What is WebAssembly and how is it sandboxed?' }],
           modelId: 'kavora',
-          extendedThinking: false,
+          // Deep tier keeps the tool-grounding pass that retrieves the web evidence.
+          extendedThinking: true,
         },
         { fetchImpl, headers: new Headers({ 'x-kavora-default-live': 'true' }) },
       ),
@@ -274,7 +275,10 @@ describe('AI response evaluation (mock upstream)', () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(new Response('busy', { status: 429 }))
       .mockResolvedValueOnce(ok());
-    const recovered = textOf(await runByok(flaky, [{ role: 'user', content: 'Hi there.' }]));
+    // Fast turns skip retries; the deep tier still retries a 429 once.
+    const recovered = textOf(
+      await runByok(flaky, [{ role: 'user', content: 'Hi there.' }], { extendedThinking: true }),
+    );
     const hard = vi.fn<typeof fetch>(async () => new Response('down', { status: 500 }));
     await runByok(hard, [{ role: 'user', content: 'Hi again.' }]);
     report.E7 = {

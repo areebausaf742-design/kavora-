@@ -9,6 +9,7 @@ import {
 import { buildEvidenceBlock, type EvidenceBlock } from '@/lib/ai/evidence';
 import {
   isBuiltInLiveEnabled,
+  isProvider,
   ProviderHttpError,
   providers,
   streamBuiltInFreeProvider,
@@ -17,6 +18,7 @@ import {
   type Provider,
   type ProviderUsage,
 } from '@/lib/ai/provider-client';
+import { instantKind, planSpeed, type SpeedPlan } from '@/lib/ai/speed-router';
 import type { ChatMessage, ChatStreamEvent, EngineMode, ModelId } from '@/lib/ai/types';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 import type { LiveIntelligenceResult } from '@/server/tools/live-intelligence';
@@ -132,6 +134,59 @@ export function resolveProviderConnection(
       };
     }
   }
+}
+
+/** Lane order per speed tier: fastest providers first for `fast`, best first for `deep`. */
+const SPEED_LANE_ORDER: Record<'fast' | 'deep', Provider[]> = {
+  fast: ['groq', 'gemini', 'openai', 'openrouter', 'anthropic'],
+  deep: ['gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
+};
+
+/**
+ * Ordered provider lanes for this turn. BYOK is always a single lane; otherwise
+ * server keys are tried in speed-tier order so a slow or failing provider can be
+ * skipped without the user waiting on it.
+ */
+export function resolveProviderChain(
+  request: ValidatedChatRequest,
+  plan: SpeedPlan,
+  allowServerProviders: boolean,
+): Connection[] {
+  const byok = request.providerConfig?.apiKey?.trim();
+  if (byok) {
+    const connection = resolveProviderConnection(request.modelId, request.providerConfig, allowServerProviders);
+    return connection ? [connection] : [];
+  }
+
+  if (!allowServerProviders) return [];
+
+  const tier = plan.tier === 'deep' ? 'deep' : 'fast';
+  let order = [...SPEED_LANE_ORDER[tier]];
+  if (tier === 'deep') {
+    const configuredPrimary = process.env.KAVORA_PRIMARY_PROVIDER?.trim();
+    if (
+      configuredPrimary &&
+      isProvider(configuredPrimary) &&
+      process.env[providers[configuredPrimary].env]?.trim()
+    ) {
+      order = [configuredPrimary, ...order.filter((provider) => provider !== configuredPrimary)];
+    }
+  }
+
+  const chain: Connection[] = [];
+  for (const provider of order) {
+    const apiKey = process.env[providers[provider].env]?.trim();
+    if (!apiKey) continue;
+    chain.push({
+      provider,
+      apiKey,
+      model:
+        tier === 'fast'
+          ? providers[provider].models[2]
+          : providers[provider].models[modelIndex[request.modelId]],
+    });
+  }
+  return chain;
 }
 
 /**
@@ -1488,12 +1543,15 @@ export function createChatStream(
       const produce = async () => {
         const startedAt = now();
         const messages = withoutDuplicateSystemInstructions(request);
+        const plan = planSpeed({
+          messages: request.messages,
+          extendedThinking: request.extendedThinking,
+          modelId: request.modelId,
+          webSearch: Boolean(request.webSearch),
+        });
         let finalText = '';
-        const credentials = resolveProviderConnection(
-          request.modelId,
-          request.providerConfig,
-          options.allowServerProviders !== false,
-        );
+        const chain = resolveProviderChain(request, plan, options.allowServerProviders !== false);
+        const credentials = chain[0];
         let liveAttempted = false;
         let mode: EngineMode = 'synthesizer';
         let liveReAct: ReActLoopResult | undefined;
@@ -1505,6 +1563,27 @@ export function createChatStream(
         );
 
         try {
+          if (plan.tier === 'instant') {
+            // Pleasantries never touch a provider: answer immediately.
+            finalText =
+              instantKind(request.messages) === 'thanks'
+                ? 'Anytime. What else can I help with?'
+                : KAVORA_GREETING;
+            await emitText(finalText, abortController.signal, emit);
+            if (abortController.signal.aborted) return;
+            emit({
+              type: 'meta',
+              usage: usageEvent({
+                mode: 'synthesizer',
+                latencyMs: Math.max(0, now() - startedAt),
+                estimatedPromptTokens,
+                finalText,
+              }),
+            });
+            emit({ type: 'done' });
+            return;
+          }
+
           if (request.webSearch) {
             // Search-grounded turns never fall back to ungrounded synthesis.
             liveAttempted = Boolean(credentials) || isDefaultLiveEnabled(options.headers);
@@ -1539,9 +1618,10 @@ export function createChatStream(
             return;
           }
 
-          const builtInLive = !credentials && isDefaultLiveEnabled(options.headers);
+          const builtInLane = isDefaultLiveEnabled(options.headers);
+          const builtInLive = chain.length === 0 && builtInLane;
 
-          if (credentials || builtInLive) {
+          if (chain.length > 0 || builtInLane) {
             mode = 'live';
             liveAttempted = true;
 
@@ -1550,7 +1630,7 @@ export function createChatStream(
             liveReAct = await runReActLoop(request, {
               signal: abortController.signal,
               isLiveProvider: true,
-              allowLiveIntelligence: builtInLive,
+              allowLiveIntelligence: builtInLive && plan.allowNetworkTools,
               fetchImpl: options.fetchImpl,
               onReasoningStep: (step) => emit({ type: 'reasoning', step }),
             });
@@ -1587,44 +1667,83 @@ export function createChatStream(
                 ...prepared.messages,
               ];
               const profile = MODEL_PROFILES[request.modelId];
+              // Speed options are spread in so this compiles before provider-client
+              // ships `thinkingLevel`, `firstChunkMs`, and `noRetry`.
+              const speedOptions = {
+                thinkingLevel: plan.thinkingLevel,
+                firstChunkMs: plan.firstTokenMs,
+                noRetry: plan.tier === 'fast',
+              };
+              const builtInSpeedOptions = {
+                firstChunkMs: plan.tier === 'fast' ? 8_000 : 25_000,
+                noRetry: plan.tier === 'fast',
+              };
+              const lanes = [...chain, ...(builtInLane ? ['builtin' as const] : [])];
+              let emittedAny = false;
 
-              try {
-                const chunks = credentials
-                  ? streamProvider(credentials, providerMessages, abortController.signal, {
-                      maxOutputTokens:
-                        credentials.provider === 'gemini'
-                          ? Math.max(8192, profile.maxTokens)
-                          : profile.maxTokens,
-                      temperature: profile.temperature,
-                      modelId: request.modelId,
-                      extendedThinking: request.extendedThinking,
-                      fetchImpl: options.fetchImpl,
-                      onUsage: (usage) => {
-                        providerUsage = { ...providerUsage, ...definedUsage(usage) };
-                      },
-                      onFinish: (reason) => {
-                        providerFinish = reason;
-                      },
-                    })
-                  : streamBuiltInFreeProvider(
-                      providerMessages,
-                      prepared.systemPrompt,
-                      abortController.signal,
-                      { fetchImpl: options.fetchImpl },
-                    );
-                for await (const content of chunks) {
-                  finalText += content;
-                  emit({ type: 'delta', content });
-                }
+              for (let laneIndex = 0; laneIndex < lanes.length; laneIndex += 1) {
+                const lane = lanes[laneIndex]!;
+                const laneConnection = typeof lane === 'string' ? undefined : lane;
+                const isLastLane = laneIndex === lanes.length - 1;
+                let laneEmitted = false;
 
-                if (!finalText.trim()) {
-                  emit(providerError(undefined, credentials, true));
+                try {
+                  const chunks = laneConnection
+                    ? streamProvider(laneConnection, providerMessages, abortController.signal, {
+                        ...{
+                          maxOutputTokens: plan.maxOutputTokens,
+                          temperature: profile.temperature,
+                          modelId: request.modelId,
+                          extendedThinking: request.extendedThinking,
+                          fetchImpl: options.fetchImpl,
+                          onUsage: (usage: ProviderUsage) => {
+                            providerUsage = { ...providerUsage, ...definedUsage(usage) };
+                          },
+                          onFinish: (reason: 'length' | 'stop' | 'other') => {
+                            providerFinish = reason;
+                          },
+                        },
+                        ...speedOptions,
+                      })
+                    : streamBuiltInFreeProvider(
+                        providerMessages,
+                        prepared.systemPrompt,
+                        abortController.signal,
+                        { fetchImpl: options.fetchImpl, ...builtInSpeedOptions },
+                      );
+                  for await (const content of chunks) {
+                    laneEmitted = true;
+                    emittedAny = true;
+                    finalText += content;
+                    emit({ type: 'delta', content });
+                  }
+                } catch (error) {
+                  if (abortController.signal.aborted) return;
+                  const canFailOver =
+                    !laneEmitted &&
+                    !emittedAny &&
+                    !isLastLane &&
+                    now() - startedAt < 40_000;
+                  if (canFailOver) {
+                    // Nothing reached the user yet: try the next lane promptly.
+                    providerUsage = {};
+                    continue;
+                  }
+                  mode = 'live';
+                  emit(providerError(error, laneConnection ?? credentials));
                   emit({ type: 'done' });
                   return;
                 }
-              } catch (error) {
-                if (abortController.signal.aborted) return;
-                emit(providerError(error, credentials));
+
+                if (!finalText.trim() && !isLastLane) {
+                  providerUsage = {};
+                  continue;
+                }
+                break;
+              }
+
+              if (!finalText.trim()) {
+                emit(providerError(undefined, credentials, true));
                 emit({ type: 'done' });
                 return;
               }

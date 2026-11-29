@@ -416,7 +416,8 @@ describe('guaranteed visual Markdown fallback', () => {
 
     const response = await POST(
       chatRequest(
-        { messages: [{ role: 'user', content: 'What is Jupiter?' }], modelId: 'kavora' },
+        // Deep tier keeps the full style prompt; fast turns run with the slim one.
+        { messages: [{ role: 'user', content: 'What is Jupiter?' }], modelId: 'kavora-pro' },
         'live-visual-dedup-client',
         { 'x-kavora-provider': 'openai', 'x-kavora-api-key': 'sk-test-visual-key' },
       ),
@@ -432,7 +433,7 @@ describe('guaranteed visual Markdown fallback', () => {
 
     await POST(
       chatRequest(
-        { messages: [{ role: 'user', content: 'What is Jupiter?' }] },
+        { messages: [{ role: 'user', content: 'What is Jupiter?' }], modelId: 'kavora-pro' },
         'prompt-visual-client',
         { 'x-kavora-provider': 'openai', 'x-kavora-api-key': 'sk-test-visual-key' },
       ),
@@ -480,7 +481,7 @@ describe('non-visual prompts skip visual fetching', () => {
 
     await POST(
       chatRequest(
-        { messages: [{ role: 'user', content: 'fix this TypeScript syntax error' }] },
+        { messages: [{ role: 'user', content: 'fix this TypeScript syntax error' }], modelId: 'kavora-pro' },
         'craft-client',
         { 'x-kavora-provider': 'openai', 'x-kavora-api-key': 'sk-test-craft-key' },
       ),

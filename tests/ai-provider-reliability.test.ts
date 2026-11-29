@@ -125,8 +125,9 @@ describe('streamProvider request parameters and errors', () => {
         { maxOutputTokens: 1024, temperature: 0.2, modelId: 'kavora', fetchImpl: upstream },
       ),
     );
+    // A `low` thinking level caps Gemini's output at 2048 (only `high` gets 8192).
     expect(bodyOf(upstream).generationConfig).toEqual({
-      maxOutputTokens: 8192,
+      maxOutputTokens: 2048,
       thinkingConfig: { thinkingLevel: 'low' },
     });
   });
