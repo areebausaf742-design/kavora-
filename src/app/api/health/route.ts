@@ -1,10 +1,11 @@
 import { MODEL_PROFILES } from '@/config/persona';
 import { getEngineMode, resolveProviderConnection } from '@/lib/ai/engine';
-import { providers, type Provider } from '@/lib/ai/provider-client';
+import { isBuiltInLiveEnabled, providers, type Provider } from '@/lib/ai/provider-client';
 import {
   checkRateLimit,
   checkRateLimitAsync,
   getClientKey,
+  isServerProvidersEnabled,
   withRateLimitHeaders,
   type RateLimitResult,
 } from '@/lib/ai/rate-limit';
@@ -101,6 +102,22 @@ function buildHealthResponse(rate: RateLimitResult): Response {
     'Cache-Control': 'no-store',
   });
   withRateLimitHeaders(headers, rate);
+  // Opt-in debug aid: booleans only, never key values or key text.
+  const lanes =
+    process.env.KAVORA_DEBUG_HEALTH === 'on'
+      ? {
+          gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+          groq: Boolean(process.env.GROQ_API_KEY?.trim()),
+          openai: Boolean(process.env.OPENAI_API_KEY?.trim()),
+          anthropic: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),
+          openrouter: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+          tavily:
+            Boolean(process.env.TAVILY_SEARCH_API_KEY?.trim()) ||
+            Boolean(process.env.TAVILY_API_KEY?.trim()),
+          builtIn: isBuiltInLiveEnabled(),
+          serverProviders: isServerProvidersEnabled(),
+        }
+      : null;
 
   return Response.json(
     {
@@ -118,6 +135,7 @@ function buildHealthResponse(rate: RateLimitResult): Response {
       warnings: readiness.warnings,
       mode: getEngineMode(),
       models: Object.values(MODEL_PROFILES),
+      ...(lanes ? { lanes } : {}),
     },
     { status: httpStatus, headers },
   );

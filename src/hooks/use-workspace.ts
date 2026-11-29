@@ -111,7 +111,7 @@ const seededState = (): WorkspaceSnapshot => ({
   threads: initialThreads,
   conversations: initialConversations,
   activeId: '1',
-  modelId: 'pro',
+  modelId: 'kavora',
   settings: { ...DEFAULT_SETTINGS },
 });
 
@@ -120,7 +120,7 @@ const emptyState = (): WorkspaceSnapshot => ({
   threads: [],
   conversations: {},
   activeId: null,
-  modelId: 'pro',
+  modelId: 'kavora',
   settings: { ...DEFAULT_SETTINGS },
 });
 
@@ -466,7 +466,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             const conversations = Object.fromEntries(
               threads.map(({ id }) => [id, sourceConversations[id] ?? []]),
             );
+            const activeThreadId = next.activeId;
             let settings = next.settings;
+            let modelId = next.modelId;
+            let modelThreads = threads;
             try {
               if (localStorage.getItem('kavora.migrations.think-default-off-v1') === null) {
                 settings = { ...settings, defaultExtendedThinking: false };
@@ -475,7 +478,27 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             } catch {
               // Ignore storage access errors during one-time migration.
             }
-            next = { ...next, activeId: null, threads, conversations, settings };
+            try {
+              if (localStorage.getItem('kavora.migrations.model-default-v1') === null) {
+                if (modelId === 'pro') modelId = 'kavora';
+                modelThreads = threads.map((thread) =>
+                  thread.id === activeThreadId && thread.modelId === 'pro'
+                    ? { ...thread, modelId: 'kavora' }
+                    : thread,
+                );
+                localStorage.setItem('kavora.migrations.model-default-v1', '1');
+              }
+            } catch {
+              // Ignore storage access errors during one-time migration.
+            }
+            next = {
+              ...next,
+              activeId: null,
+              threads: modelThreads,
+              conversations,
+              settings,
+              modelId,
+            };
           }
           setState(next);
         }
