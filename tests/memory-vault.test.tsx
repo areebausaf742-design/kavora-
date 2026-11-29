@@ -256,7 +256,7 @@ describe("MemoryVault interface", () => {
     expect(screen.getByText(/Chunk Inspector/)).toBeInTheDocument();
     expect(screen.getAllByText("Design Token & Zero-Raw-Pixel Law").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Architecture" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New Memory Entry" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add memory" })).toBeInTheDocument();
   });
 
   it("filters by category and search and updates the budget on pin", () => {
@@ -292,7 +292,7 @@ describe("MemoryVault interface", () => {
 
   it("creates a new memory through the dialog form", () => {
     render(<MemoryVault />);
-    fireEvent.click(screen.getByRole("button", { name: "New Memory Entry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add memory" }));
     fireEvent.change(screen.getByLabelText("Title"), {
       target: { value: "My Custom Rule" },
     });

@@ -254,11 +254,11 @@ describe('ArtifactGallery', () => {
     expect(diffView).toBeInTheDocument();
     expect(screen.getByText(/\+\d+ added/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Spec Summary' }));
-    expect(screen.getByText('Specification summary')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Specification' }));
+    expect(screen.getByRole('heading', { name: 'Specification' })).toBeInTheDocument();
     expect(screen.getByText(/this revision adds \d+ lines/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Source Code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
     expect(screen.getByLabelText('Execution Ledger Service source')).toBeInTheDocument();
 
     const search = screen.getByLabelText('Search artifacts');
@@ -291,7 +291,7 @@ describe('ArtifactGallery', () => {
       screen.getByRole('button', { name: 'Artifact: Thread Ledger Snippet' }),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy Code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy code' }));
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('class ExecutionLedger'));
   });
@@ -299,9 +299,9 @@ describe('ArtifactGallery', () => {
   it('creates a new artifact revision from the inspector dialog', () => {
     render(<ArtifactGallery />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create New Artifact Revision' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New revision' }));
     expect(
-      screen.getByRole('heading', { name: 'Create new artifact revision' }),
+      screen.getByRole('heading', { name: 'New revision' }),
     ).toBeInTheDocument();
 
     const codeEditor = screen.getByLabelText('Code');

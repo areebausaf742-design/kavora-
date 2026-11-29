@@ -186,14 +186,14 @@ describe('Claude Audit Priority #5 — Studio Navigation, 100dvh Geometry, Compa
     const { unmount } = render(createElement(MemoryVault));
 
     // Clear product terminology in MemoryVault
-    expect(screen.getByRole('button', { name: 'Search Memory' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
     expect(screen.queryByText(/Hybrid RAG Search/i)).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Context Preview' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Excerpts' })).toBeInTheDocument();
     expect(screen.queryByText('Semantic chunks')).not.toBeInTheDocument();
 
     // Hybrid search surfaces clean relevance percentage badge instead of raw RRF score
-    fireEvent.click(screen.getByRole('button', { name: 'Search Memory' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     fireEvent.change(screen.getByLabelText('Search memories'), {
       target: { value: 'pixel' },
     });
@@ -207,5 +207,42 @@ describe('Claude Audit Priority #5 — Studio Navigation, 100dvh Geometry, Compa
     expect(screen.getByText('Workflow Goal')).toBeInTheDocument();
     expect(screen.getByText(/Step-by-Step Pipeline/)).toBeInTheDocument();
     expect(screen.queryByText(/Sequential DAG/)).not.toBeInTheDocument();
+  });
+
+  it('uses dimensional tokens and concise studio copy in MemoryVault and ArtifactGallery', () => {
+    const memorySource = readFileSync(join(process.cwd(), 'src/features/memory/MemoryVault.tsx'), 'utf8');
+    const artifactSource = readFileSync(join(process.cwd(), 'src/features/artifacts/ArtifactGallery.tsx'), 'utf8');
+
+    // ChatGPT Audit 2.6 / 3.1 / 4.6: zero raw 44px literals, tokenised control target instead.
+    expect(memorySource).not.toContain('min-h-[44px]');
+    expect(artifactSource).not.toContain('min-h-[44px]');
+    expect(artifactSource).toContain('min-h-[var(--control-target)]');
+    expect(memorySource).not.toMatch(/\b\d+(?:\.\d+)?(?:px|rem|em|ms)\b/i);
+    expect(artifactSource).not.toMatch(/\b\d+(?:\.\d+)?(?:px|rem|em|ms)\b/i);
+
+    // Concise copy: MemoryVault
+    expect(memorySource).toContain('Your memory');
+    expect(memorySource).toContain('Search memory');
+    expect(memorySource).toContain('Add memory');
+    expect(memorySource).toContain('What should Kavora remember?');
+    expect(memorySource).not.toContain('Knowledge Library');
+    expect(memorySource).not.toContain('Search titles, categories, or content');
+    expect(memorySource).not.toContain('Keyword match');
+    expect(memorySource).not.toContain('Search Memory');
+    expect(memorySource).not.toContain('New Memory Entry');
+    expect(memorySource).not.toContain('Write headings, paragraphs, and lists Kavora should remember');
+
+    // Concise copy: ArtifactGallery
+    expect(artifactSource).toContain('New revision');
+    expect(artifactSource).toContain('Download');
+    expect(artifactSource).toContain('Copy code');
+    expect(artifactSource).toContain('Specification');
+    expect(artifactSource).toContain('Library');
+    expect(artifactSource).toContain('Code and diff inspector');
+    expect(artifactSource).not.toContain('Create New Artifact Revision');
+    expect(artifactSource).not.toContain('Download File');
+    expect(artifactSource).not.toContain('Copy Code');
+    expect(artifactSource).not.toContain('Spec Summary');
+    expect(artifactSource).not.toContain('Artifact library');
   });
 });

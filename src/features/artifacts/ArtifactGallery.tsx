@@ -157,7 +157,7 @@ function SpecView({ artifact }: { artifact: ArtifactItem }) {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">Specification summary</h3>
+        <h3 className="text-sm font-medium">Specification</h3>
         <p className="max-w-[var(--reading-width)] text-sm text-muted-foreground">
           {artifact.summary}
         </p>
@@ -224,12 +224,12 @@ export function ArtifactGallery() {
 
   const views: { id: ViewMode; label: string }[] = selected
     ? [
-        { id: 'source', label: 'Source Code' },
+        { id: 'source', label: 'Code' },
         {
           id: 'diff',
           label: `Version Diff v${diffSummary?.previousVersion ?? '1'} → v${selected.version}`,
         },
-        { id: 'spec', label: 'Spec Summary' },
+        { id: 'spec', label: 'Specification' },
       ]
     : [];
 
@@ -355,9 +355,9 @@ export function ArtifactGallery() {
       </header>
 
       <div className="mx-auto grid w-full max-w-[var(--page-max-width)] gap-8 px-5 py-8 md:px-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:items-start">
-        <section aria-label="Artifact library" className="flex flex-col gap-4">
+        <section aria-label="Library" className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-3">
-            <h2 className="text-xs font-medium text-muted-foreground">Artifact library</h2>
+            <h2 className="text-xs font-medium text-muted-foreground">Library</h2>
             <span className="tabular-nums text-xs text-muted-foreground">
               {filtered.length} of {artifacts.length}
             </span>
@@ -437,21 +437,21 @@ export function ArtifactGallery() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button type="button" variant="ghost" size="sm" className="min-h-[44px]" onClick={handleCopy}>
+                  <Button type="button" variant="ghost" size="sm" className="min-h-[var(--control-target)]" onClick={handleCopy}>
                     {copied ? (
                       <Check aria-hidden="true" className="size-4" />
                     ) : (
                       <Copy aria-hidden="true" className="size-4" />
                     )}
-                    {copied ? 'Copied' : 'Copy Code'}
+                    {copied ? 'Copied' : 'Copy code'}
                   </Button>
-                  <Button type="button" variant="ghost" size="sm" className="min-h-[44px]" onClick={handleDownload}>
+                  <Button type="button" variant="ghost" size="sm" className="min-h-[var(--control-target)]" onClick={handleDownload}>
                     <Download aria-hidden="true" className="size-4" />
-                    Download File
+                    Download
                   </Button>
-                  <Button type="button" size="sm" className="min-h-[44px]" onClick={openRevisionDialog}>
+                  <Button type="button" size="sm" className="min-h-[var(--control-target)]" onClick={openRevisionDialog}>
                     <Plus aria-hidden="true" className="size-4" />
-                    Create New Artifact Revision
+                    New revision
                   </Button>
                 </div>
               </div>
@@ -508,8 +508,8 @@ export function ArtifactGallery() {
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent showCloseButton={false} className="top-auto bottom-0 left-0 max-h-[90dvh] w-full max-w-full translate-x-0 translate-y-0 overflow-y-auto rounded-b-none md:top-1/2 md:bottom-auto md:left-1/2 md:max-w-[var(--dialog-max-width)] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[var(--radius-lg)]">
           <DialogHeader>
-            <Button type="button" variant="outline" className="min-h-[44px] self-end" onClick={() => setDialogOpen(false)} aria-label="Close revision dialog">Close</Button>
-            <DialogTitle>Create new artifact revision</DialogTitle>
+            <Button type="button" variant="outline" className="min-h-[var(--control-target)] self-end" onClick={() => setDialogOpen(false)} aria-label="Close revision dialog">Close</Button>
+            <DialogTitle>New revision</DialogTitle>
             <DialogDescription>
               The current code becomes the comparison baseline, and the new revision is bumped to
               the next version.
