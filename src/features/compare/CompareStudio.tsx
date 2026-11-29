@@ -212,7 +212,7 @@ function ResultColumn({
             aria-pressed={winner}
             className="min-h-9 rounded-[var(--radius-md)] bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition hover:bg-primary-hover"
           >
-            {winner ? 'Winner selected' : 'Pick winner'}
+            {winner ? 'Selected' : 'Use this answer'}
           </button>
         </div>
       </footer>
@@ -448,7 +448,7 @@ export function CompareStudio() {
             ))}
           </div>
           <p className="text-xs text-muted-foreground">
-            <span className="text-foreground">Benchmark prompt</span>
+            <span className="text-foreground">Test prompt</span>
             <span className="mx-2">/</span>
             {activeScenario ? BENCHMARK_SCENARIOS.find((scenario) => scenario.id === activeScenario)?.title : 'Custom evaluation'}
             <span className="mx-2">·</span>

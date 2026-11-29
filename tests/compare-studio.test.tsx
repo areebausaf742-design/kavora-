@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/compare/route';
 import { CompareStudio } from '@/features/compare/CompareStudio';
+import { VerifyResultCard } from '@/features/compare/VerifyResultCard';
 import { BENCHMARK_SCENARIOS, evaluateResponse } from '@/features/compare/compare-engine';
 
 describe('comparison evaluation', () => {
@@ -89,6 +92,7 @@ describe('CompareStudio', () => {
 
     render(<CompareStudio />);
     expect(screen.getByRole('heading', { name: 'Kavora Arena · Multi-Model Evaluation' })).toBeInTheDocument();
+    expect(screen.getByText('Test prompt')).toBeInTheDocument();
     expect(screen.getAllByText(/## Recommendation/)).toHaveLength(2);
 
     const input = screen.getByPlaceholderText(/Ask a question/);
@@ -98,8 +102,56 @@ describe('CompareStudio', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/compare', expect.objectContaining({ method: 'POST' })));
     expect(await screen.findByText('A measured response for your custom prompt.')).toBeInTheDocument();
     expect(screen.getByText('A deeper measured response for your custom prompt.')).toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Pick winner' })[0]!);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Use this answer' })[0]!);
+    expect(screen.getByRole('button', { name: 'Selected' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('Picked winner')).toBeInTheDocument();
     vi.unstubAllGlobals();
+  });
+});
+
+describe('VerifyResultCard', () => {
+  it('renders evidence hierarchy using warm-monochrome tokens', () => {
+    render(
+      <VerifyResultCard
+        result={{
+          valid: true,
+          provider: 'openai',
+          mode: 'live-cloud',
+          message: 'API key responded with HTTP 200.',
+          latencyMs: 180,
+        }}
+      />,
+    );
+
+    const card = screen.getByTestId('verify-result');
+    expect(card).toHaveAttribute('data-valid', 'true');
+    expect(screen.getByText('Claim')).toBeInTheDocument();
+    expect(screen.getByText('openai')).toBeInTheDocument();
+    expect(screen.getByText('Verdict')).toBeInTheDocument();
+    expect(screen.getByText('Verified')).toBeInTheDocument();
+    expect(screen.getByText('Evidence')).toBeInTheDocument();
+    expect(screen.getByText('API key responded with HTTP 200.')).toBeInTheDocument();
+    expect(screen.getByText('Source')).toBeInTheDocument();
+    expect(screen.getByText('Live cloud')).toBeInTheDocument();
+    expect(screen.getByText('Confidence')).toBeInTheDocument();
+    expect(screen.getByText('High')).toBeInTheDocument();
+  });
+});
+
+describe('compare & workflow design-token hygiene', () => {
+  it('contains zero raw min-h-[44px] or text-[0.6875rem] dimensional literals', () => {
+    const ownedFiles = [
+      'src/features/compare/CompareStudio.tsx',
+      'src/features/compare/VerifyResultCard.tsx',
+      'src/features/workflows/WorkflowStudio.tsx',
+    ];
+    for (const relPath of ownedFiles) {
+      const source = readFileSync(join(process.cwd(), relPath), 'utf8');
+      expect(source, `${relPath} must not contain min-h-[44px]`).not.toContain('min-h-[44px]');
+      expect(source, `${relPath} must not contain text-[0.6875rem]`).not.toContain('text-[0.6875rem]');
+      expect(source, `${relPath} must not contain raw dimensional literals`).not.toMatch(
+        /\b\d+(?:\.\d+)?(?:px|rem|em|ms)\b/i,
+      );
+    }
   });
 });
