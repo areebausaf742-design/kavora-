@@ -243,6 +243,35 @@ describe('POST /api/chat with web search', () => {
     expect(events.some((event) => event.type === 'delta')).toBe(false);
   });
 
+  it('fails over to the next provider lane when the first lane is unavailable', async () => {
+    // A restricted or overloaded key on the first lane must not lose the answer.
+    vi.stubEnv('GEMINI_API_KEY', 'gemini-test-key');
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.startsWith(TAVILY)) return tavilyOk();
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return new Response('model unavailable', { status: 500 });
+      }
+      if (url.includes('api.openai.com')) {
+        return openAIStream('Solar cycle 25 peaked as predicted [1].');
+      }
+      throw new Error(`Unexpected outbound request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const events = await readEvents(await POST(chatRequest(searchBody(), nextClient())));
+
+    const statuses = searchEvents(events).map((event) => event.status);
+    expect(statuses).toEqual(['searching', 'synthesizing', 'complete']);
+    const deltas = events.filter((event) => event.type === 'delta').map((event) => event.content);
+    expect(deltas.join('')).toContain('[1]');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('generativelanguage'))).toBe(
+      true,
+    );
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('api.openai.com'))).toBe(true);
+    expect(events.at(-1)?.type).toBe('done');
+  });
+
   it('rejects malformed webSearch flags and searches with no user text', async () => {
     const badType = await POST(chatRequest({ ...searchBody(), webSearch: 'yes' }));
     expect(badType.status).toBe(400);
