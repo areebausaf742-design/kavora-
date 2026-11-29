@@ -5,8 +5,10 @@
     --surface: #111110;
     --elevated: #1a1a19;
     --border: #222220;
+    --hairline: #222220;
     --text: #f4f3ef;
     --text-muted: #8e8d87;
+    --text-faint: #77766f;
     --accent: #f4f3ef;
     --accent-hover: #dcdad3;
     --accent-contrast: #0a0a0a;
@@ -16,12 +18,17 @@
     --radius-sm: 8px;
     --radius-md: 12px;
     --radius-lg: 16px;
+    --radius-media: 12px;
+    --radius-card: 16px;
     --duration-fast: 150ms;
     --duration-skeleton: 1.6s;
     --duration-spin: 0.9s;
     --ease-standard: cubic-bezier(0.2, 0, 0, 1);
     --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
     --focus-ring-danger: 0 0 0 2px var(--bg), 0 0 0 4px var(--danger);
+    --sidebar-width: 260px;
+    --sidebar-rail-width: 56px;
+    --header-height: 48px;
     --control-target: 44px;
     --tracking-wide: 0.16em;
     --letter-spacing-tight: -0.025em;
@@ -50,6 +57,7 @@
     --z-toast: 80;
     --z-lightbox: 90;
     --reading-width: 720px;
+    --modal-max-width: 480px;
     --page-max-width: 1152px;
     --tooltip-max-width: 320px;
     --dialog-max-width: 480px;
@@ -87,16 +95,64 @@
     --destructive: var(--danger);
     --input: var(--border);
     --ring: var(--accent);
+    --icon: 16px;
+    --shell-font-size: 14px;
+    --font-small: 12px;
+    --font-title: 24px;
+    --s1: var(--space-1);
+    --s2: var(--space-2);
+    --s3: var(--space-3);
+    --s4: var(--space-4);
+    --s5: var(--space-5);
+    --s6: var(--space-6);
+    --s7: var(--space-8);
+    --radius: 8px;
+    --dialog-width: 480px;
+    --palette-height: 360px;
+    --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --duration: 150ms;
+    --line: 1.5;
+    --focus: 2px;
+    --raised: var(--elevated);
+    --shell-muted: var(--text-muted);
+    --hover: var(--elevated);
+    --on-accent: var(--accent-contrast);
+    --overlay: rgb(0 0 0 / 0.4);
+    --composer-shadow: 0 8px 40px rgb(0 0 0 / 0.08), 0 2px 8px rgb(0 0 0 / 0.04);
+    --composer-max-height: 200px;
+    --workbench-width: clamp(440px, 42vw, 720px);
+    --chat-leading: 1.75;
+    --greeting-size: clamp(28px, 4vw, 40px);
+    --chat-title-size: 20px;
+    --pill-radius: 999px;
+    --chat-motion: 220ms;
+    --composer-padding-x: 0.75rem;
+    --composer-padding-y: 0.75rem;
+    --composer-input-min: 2.5rem;
+    --composer-toolbar-gap: 0.25rem;
+    --composer-toolbar-height: 2.25rem;
+    --composer-control-gap: 0.5rem;
+    --search-control-height: 2rem;
+    --search-control-padding-x: 0.75rem;
+    --search-icon-size: 1rem;
+    --source-card-border: 1px;
+    --message-line-height: 1.7rem;
+    --duration-focus: 120ms;
+    --duration-search-status: 160ms;
+    --duration-search-panel: 180ms;
   }
 
+  [data-theme="light"],
   .light {
     color-scheme: light;
     --bg: #faf9f5;
     --surface: #f2f0e8;
     --elevated: #ffffff;
     --border: #e5e2d9;
+    --hairline: #e5e2d9;
     --text: #141413;
     --text-muted: #615f59;
+    --text-faint: #77746d;
     --accent: #141413;
     --accent-hover: #2c2b29;
     --accent-contrast: #faf9f5;
@@ -159,59 +215,4 @@
       transition-duration: 0.01ms !important;
     }
   }
-}
-
-:root {
-  --sidebar-width: 260px;
-  --header-height: 48px;
-  --hairline: 1px;
-  --icon: 16px;
-  --shell-font-size: 14px;
-  --font-small: 12px;
-  --font-title: 24px;
-  --s1: var(--space-1);
-  --s2: var(--space-2);
-  --s3: var(--space-3);
-  --s4: var(--space-4);
-  --s5: var(--space-5);
-  --s6: var(--space-6);
-  --s7: var(--space-8);
-  --radius: 8px;
-  --dialog-width: 480px;
-  --palette-height: 360px;
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --duration: 150ms;
-  --line: 1.5;
-  --focus: 2px;
-  --raised: var(--elevated);
-  --shell-muted: var(--text-muted);
-  --hover: var(--elevated);
-  --on-accent: var(--accent-contrast);
-  --overlay: rgb(0 0 0 / 0.4);
-  --composer-shadow: 0 8px 40px rgb(0 0 0 / 0.08), 0 2px 8px rgb(0 0 0 / 0.04);
-  --composer-max-height: 200px;
-  --workbench-width: clamp(440px, 42vw, 720px);
-  --chat-leading: 1.75;
-  --greeting-size: clamp(28px, 4vw, 40px);
-  --chat-title-size: 20px;
-  --pill-radius: 999px;
-  --chat-motion: 220ms;
-}
-
-/* Composer and web-search geometry (16px root; desktop targets from the Kavora spec) */
-:root {
-  --composer-padding-x: 0.75rem;
-  --composer-padding-y: 0.75rem;
-  --composer-input-min: 2.5rem;
-  --composer-toolbar-gap: 0.25rem;
-  --composer-toolbar-height: 2.25rem;
-  --composer-control-gap: 0.5rem;
-  --search-control-height: 2rem;
-  --search-control-padding-x: 0.75rem;
-  --search-icon-size: 1rem;
-  --source-card-border: 1px;
-  --message-line-height: 1.7rem;
-  --duration-focus: 120ms;
-  --duration-search-status: 160ms;
-  --duration-search-panel: 180ms;
 }

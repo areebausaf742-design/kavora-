@@ -197,4 +197,66 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     expect(mobileSection).toMatch(/\.editorial-prose table[\s\S]*?max-width:\s*100%;/);
     expect(mobileSection).toContain('.kavora-table-wrap');
   });
+
+  it('defines theme-scoped --text-faint and --hairline in dark and light themes plus 4px spacing & rail geometry tokens', () => {
+    const tokensCss = readFileSync(join(projectRoot, 'src/styles/tokens.css'), 'utf8');
+    const workspaceCss = readFileSync(join(projectRoot, 'src/styles/workspace.css'), 'utf8');
+
+    // No stray 1px width assignment to --hairline
+    expect(tokensCss).not.toMatch(/--hairline:\s*1px/);
+    expect(workspaceCss).not.toMatch(/var\(--hairline\)\s+solid/);
+
+    // Dark :root block checks
+    const rootMatch = tokensCss.match(/:root\s*\{([\s\S]*?)\}/);
+    expect(rootMatch).not.toBeNull();
+    const rootBlock = rootMatch?.[1] ?? '';
+    expect(rootBlock).toMatch(/--text-faint:\s*#77766f;/i);
+    expect(rootBlock).toMatch(/--hairline:\s*#222220;/i);
+
+    // Light theme block checks ([data-theme="light"], .light)
+    expect(tokensCss).toContain('[data-theme="light"]');
+    expect(tokensCss).toContain('.light {');
+    const lightMatch = tokensCss.match(/\.light\s*\{([\s\S]*?)\}/);
+    expect(lightMatch).not.toBeNull();
+    const lightBlock = lightMatch?.[1] ?? '';
+    expect(lightBlock).toMatch(/--text-faint:\s*#77746d;/i);
+    expect(lightBlock).toMatch(/--hairline:\s*#e5e2d9;/i);
+
+    // Contrast sanity checks against theme backgrounds
+    expect(contrastRatio('#77766f', '#0a0a0a')).toBeGreaterThan(4.3);
+    expect(contrastRatio('#77746d', '#faf9f5')).toBeGreaterThan(4.4);
+
+    // 4px geometry spacing contract in :root
+    const expectedSpacing: Record<string, string> = {
+      '--space-1': '4px',
+      '--space-2': '8px',
+      '--space-3': '12px',
+      '--space-4': '16px',
+      '--space-5': '20px',
+      '--space-6': '24px',
+      '--space-8': '32px',
+      '--space-10': '40px',
+      '--space-11': '44px',
+      '--space-12': '48px',
+      '--space-16': '64px',
+      '--space-24': '96px',
+    };
+    for (const [token, value] of Object.entries(expectedSpacing)) {
+      expect(rootBlock).toMatch(new RegExp(`${token}:\\s*${value};`));
+    }
+
+    // Mathematical component geometry tokens
+    expect(rootBlock).toMatch(/--sidebar-width:\s*260px;/);
+    expect(rootBlock).toMatch(/--sidebar-rail-width:\s*56px;/);
+    expect(rootBlock).toMatch(/--header-height:\s*48px;/);
+    expect(rootBlock).toMatch(/--control-target:\s*44px;/);
+    expect(rootBlock).toMatch(/--reading-width:\s*720px;/);
+    expect(rootBlock).toMatch(/--modal-max-width:\s*480px;/);
+    expect(rootBlock).toMatch(/--radius-media:\s*12px;/);
+    expect(rootBlock).toMatch(/--radius-card:\s*16px;/);
+
+    // Collapsed sidebar rail and hairline borders in workspace.css
+    expect(workspaceCss).toContain('var(--sidebar-rail-width, 56px)');
+    expect(workspaceCss).toContain('var(--space-hairline) solid var(--hairline)');
+  });
 });
