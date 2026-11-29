@@ -13,7 +13,12 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
-import { isRetryableSearchError, searchErrorMessage } from '@/lib/web-search-client';
+import {
+  isRetryableSearchError,
+  RETRYABLE_SEARCH_ERRORS,
+  searchErrorMessage,
+} from '@/lib/web-search-client';
+import type { WebSearchErrorCode } from '@/types/web-search';
 import type { Artifact, Message } from '@/types/workspace';
 import { CodeBlock, copyText } from './CodeBlock';
 import { MemoizedMarkdown } from './MemoizedMarkdown';
@@ -47,7 +52,9 @@ function readMessageError(message: Message): MessageError | null {
 
 function isRetryableCode(code: string | undefined): boolean {
   if (!code) return true;
-  if (code === 'invalid_query' || code === 'quota_exhausted') return false;
+  if (Object.prototype.hasOwnProperty.call(RETRYABLE_SEARCH_ERRORS, code)) {
+    return RETRYABLE_SEARCH_ERRORS[code as WebSearchErrorCode];
+  }
   return true;
 }
 
@@ -175,7 +182,6 @@ export const MessageTurn = memo(function MessageTurn({
       aria-label="Kavora response"
       data-status={message.status}
     >
-      <span className="demo-label sr-only" aria-hidden="true" />
       {showSearchIndicator && activeSearch && (
         <div data-streaming-indicator="true">
           <SearchStatusLine status={activeSearch} sourceCount={sources.length} />
@@ -235,7 +241,7 @@ export const MessageTurn = memo(function MessageTurn({
       {showMessageError && messageError && (
         <SearchErrorNotice
           error={{
-            code: (messageError.code ?? 'provider_error') as import('@/types/web-search').WebSearchErrorCode,
+            code: (messageError.code ?? 'provider_error') as WebSearchErrorCode,
             message: messageError.message ?? 'Something went wrong.',
           }}
           busy={busy}

@@ -117,7 +117,6 @@ export const MessageList = memo(function MessageList({
                   className="message-turn assistant-turn w-full bg-transparent border-0 text-left"
                   aria-label="Kavora response"
                 >
-                  <span className="demo-label sr-only" aria-hidden="true" />
                   <div
                     className="kv-msg-thinking"
                     data-active="true"

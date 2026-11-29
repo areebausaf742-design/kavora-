@@ -78,9 +78,9 @@ describe('chat spec', () => {
       id: 'a1',
       role: 'assistant' as const,
       content: 'Partial answer',
-      status: 'complete' as const,
+      status: 'error' as const,
       error: { code: 'provider_error', message: 'Something went wrong.' },
-    } as unknown as import('@/types/workspace').Message;
+    };
     const { container, rerender } = render(
       createElement(MessageList, {
         messages: [retryable],
@@ -100,9 +100,9 @@ describe('chat spec', () => {
             id: 'a2',
             role: 'assistant' as const,
             content: 'Partial answer',
-            status: 'complete' as const,
+            status: 'error' as const,
             error: { code: 'invalid_query', message: 'Bad query.' },
-          } as unknown as import('@/types/workspace').Message,
+          },
         ],
         busy: false,
         onOpen: noop,
