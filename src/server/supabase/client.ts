@@ -1,6 +1,10 @@
 /** Server-side PostgREST access. Fail closed when unconfigured or unavailable. */
 function config() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim().replace(/\/+$/, '');
+  // Same dual-name fallback as the PostgREST adapter and prod-env-check:
+  // `SUPABASE_URL` alone must configure server-side persistence.
+  const url = (
+    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || ''
+  ).replace(/\/+$/, '');
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
   return url && key ? { url, key } : null;
 }
