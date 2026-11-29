@@ -36,7 +36,11 @@ jobs:
             grep -o '"type":"[a-z]*"' /tmp/s.txt | sort | uniq -c | head
             grep -o '"status":"[a-z]*"' /tmp/s.txt | sort | uniq -c | head
             grep -o '"error":{[^}]*}' /tmp/s.txt | head -3
-            grep -o '"mode":"[a-z]*"' /tmp/s.txt | head -3
+            echo '== raw search stream =='
+            head -c 4000 /tmp/s.txt
+            echo
+            echo '== raw chat stream =='
+            head -c 1500 /tmp/c.txt
           } > verify-output.txt 2>&1
       - name: Commit results
         run: |
