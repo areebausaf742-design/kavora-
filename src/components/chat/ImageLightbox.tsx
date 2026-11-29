@@ -110,7 +110,7 @@ export function ImageLightbox({
         onClick={onClose}
         aria-label="Close image preview"
         data-testid="image-lightbox-close"
-        className="absolute top-4 right-4 z-10 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        className="absolute top-4 right-4 z-10 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-[var(--elevated)] text-[var(--text)] transition-colors hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
       >
         <X className="size-5" aria-hidden="true" />
       </button>
@@ -120,7 +120,7 @@ export function ImageLightbox({
           type="button"
           onClick={onPrev}
           aria-label="Previous image"
-          className="absolute top-1/2 left-4 z-10 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          className="absolute top-1/2 left-4 z-10 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--elevated)] text-[var(--text)] transition-colors hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           <ChevronLeft className="size-5" aria-hidden="true" />
         </button>
@@ -130,7 +130,7 @@ export function ImageLightbox({
           type="button"
           onClick={onNext}
           aria-label="Next image"
-          className="absolute top-1/2 right-4 z-10 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          className="absolute top-1/2 right-4 z-10 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--elevated)] text-[var(--text)] transition-colors hover:bg-[var(--hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           <ChevronRight className="size-5" aria-hidden="true" />
         </button>
@@ -149,14 +149,14 @@ export function ImageLightbox({
       {(captionText || sourceHost) && (
         <div className="mt-4 flex max-w-full flex-col items-center gap-1 text-center">
           {captionText && (
-            <p className="max-w-full text-sm text-white/90">{captionText}</p>
+            <p className="max-w-full text-sm text-[var(--text)]">{captionText}</p>
           )}
           {sourceHost && (
             <a
               href={sourceUrl ?? src}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-11 items-center gap-1.5 text-xs text-white/60 underline-offset-4 hover:text-white hover:underline"
+              className="inline-flex min-h-11 items-center gap-1.5 text-xs text-[var(--text-muted)] underline-offset-4 hover:text-[var(--text)] hover:underline"
             >
               <ExternalLink className="size-3.5" aria-hidden="true" />
               Source: {sourceHost}

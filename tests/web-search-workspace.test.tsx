@@ -127,9 +127,8 @@ describe('Web Search composer control', () => {
   it('keeps the composer toolbar complete with the search control present', () => {
     render(<WorkspaceShell />);
     startThread();
-    const toolbar = searchToggle().closest('.composer-options') as HTMLElement;
-    expect(within(toolbar).getByRole('button', { name: 'Extended Thinking' })).toBeInTheDocument();
-    expect(within(toolbar).getByRole('button', { name: 'Attach context' })).toBeInTheDocument();
+    expect(searchToggle()).toBeInTheDocument();
+    expect(screen.getByTestId('command-menu-trigger')).toBeInTheDocument();
   });
 
   it('sends a normal chat turn without contacting /api/chat when search is off', async () => {

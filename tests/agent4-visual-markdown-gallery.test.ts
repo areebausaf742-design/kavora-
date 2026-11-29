@@ -109,7 +109,8 @@ describe('warm-monochrome visual card contract', () => {
     expect(badge).not.toBeNull();
     expect(badge!.className).toContain('h-8 w-8');
     expect(badge!.className).toContain('rounded-full');
-    expect(badge!.className).toContain('bg-black/50');
+    expect(badge!.className).toContain('bg-[var(--elevated)]');
+    expect(badge!.className).toContain('text-[var(--text)]');
     expect(badge!.className).toContain('opacity-0');
     expect(badge!.className).toContain('group-hover:opacity-100');
   });

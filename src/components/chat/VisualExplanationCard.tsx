@@ -185,7 +185,7 @@ export function VisualExplanationCard({
         <span
           aria-hidden="true"
           data-testid="visual-explanation-expand-badge"
-          className="absolute top-3 right-3 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/50 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+          className="absolute top-3 right-3 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--elevated)] text-[var(--text)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
         >
           <Maximize2 className="size-4" aria-hidden="true" />
         </span>
