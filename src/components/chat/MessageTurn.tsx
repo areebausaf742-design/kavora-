@@ -1,18 +1,24 @@
 'use client';
+import '@/styles/chat.css';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
   Copy,
   GitBranch,
+  Globe,
   Pencil,
   RotateCcw,
   PanelRightOpen,
-  Search,
 } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
-import { isRetryableSearchError, searchErrorMessage } from '@/lib/web-search-client';
+import {
+  isRetryableSearchError,
+  RETRYABLE_SEARCH_ERRORS,
+  searchErrorMessage,
+} from '@/lib/web-search-client';
+import type { WebSearchErrorCode } from '@/types/web-search';
 import type { Artifact, Message } from '@/types/workspace';
 import { CodeBlock, copyText } from './CodeBlock';
 import { MemoizedMarkdown } from './MemoizedMarkdown';
@@ -32,10 +38,31 @@ function stripArtifactFence(content: string, artifact: Artifact): string {
   );
 }
 
+type MessageError = { code?: string; message?: string };
+
+function readMessageError(message: Message): MessageError | null {
+  const raw = (message as { error?: unknown }).error;
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const code = typeof record.code === 'string' ? record.code : undefined;
+  const text = typeof record.message === 'string' ? record.message : undefined;
+  if (!code && !text) return null;
+  return { code, message: text };
+}
+
+function isRetryableCode(code: string | undefined): boolean {
+  if (!code) return true;
+  if (Object.prototype.hasOwnProperty.call(RETRYABLE_SEARCH_ERRORS, code)) {
+    return RETRYABLE_SEARCH_ERRORS[code as WebSearchErrorCode];
+  }
+  return true;
+}
+
 export const MessageTurn = memo(function MessageTurn({
   message,
   busy,
   isActiveStream = true,
+  isLatest = false,
   onOpen,
   onRevise,
   onBranch,
@@ -43,6 +70,7 @@ export const MessageTurn = memo(function MessageTurn({
   message: Message;
   busy: boolean;
   isActiveStream?: boolean;
+  isLatest?: boolean;
   onOpen: (artifact: Artifact) => void;
   onRevise: (id: string, text?: string) => void;
   onBranch: (id: string) => void;
@@ -84,12 +112,6 @@ export const MessageTurn = memo(function MessageTurn({
         id={`turn-${message.id}`}
         aria-label="Your message"
       >
-        {message.webSearch && (
-          <p className="user-search-note">
-            <Search aria-hidden="true" />
-            <span>Web search</span>
-          </p>
-        )}
         {editing ? (
           <form
             className="edit-message"
@@ -124,7 +146,7 @@ export const MessageTurn = memo(function MessageTurn({
         ) : (
           <div className="user-row flex w-full items-start justify-end gap-2">
             <Button
-              className="icon edit-trigger"
+              className="icon edit-trigger kv-msg-edit-trigger"
               aria-label="Edit and resubmit message"
               disabled={busy}
               onClick={() => {
@@ -134,7 +156,7 @@ export const MessageTurn = memo(function MessageTurn({
             >
               <Pencil />
             </Button>
-            <p className="user-prompt max-w-[80%] rounded-2xl bg-[var(--elevated)] px-4 py-2.5 text-[var(--text)]">
+            <p className="user-prompt kv-msg-user-bubble max-w-[80%] rounded-2xl bg-[var(--elevated)] px-4 py-2.5 text-[var(--text)]">
               {message.content}
             </p>
           </div>
@@ -149,6 +171,9 @@ export const MessageTurn = memo(function MessageTurn({
   const showSearchIndicator = Boolean(activeSearch);
   const showThinkingIndicator = streaming && !hasContent && !showSearchIndicator;
   const showProseStreaming = streaming && hasContent && !showSearchIndicator;
+  const messageError = readMessageError(message);
+  const showMessageError = Boolean(messageError && !search?.error);
+  const isSearchTurn = sources.length > 0 && !activeSearch && !streaming;
 
   return (
     <article
@@ -157,7 +182,6 @@ export const MessageTurn = memo(function MessageTurn({
       aria-label="Kavora response"
       data-status={message.status}
     >
-      <span className="demo-label sr-only">Kavora AI</span>
       {showSearchIndicator && activeSearch && (
         <div data-streaming-indicator="true">
           <SearchStatusLine status={activeSearch} sourceCount={sources.length} />
@@ -165,26 +189,25 @@ export const MessageTurn = memo(function MessageTurn({
       )}
       {showThinkingIndicator && (
         <div
-          className="kavora-thinking-wrap"
+          className="kv-msg-thinking"
           data-active="true"
           data-streaming-indicator="true"
           aria-hidden={false}
         >
-          <div className="kavora-thinking-row">
-            <span className="kavora-thinking-orb" aria-hidden="true" />
-            <span className="kavora-thinking-shimmer font-medium tracking-tight">
-              Kavora is thinking...
-            </span>
-          </div>
+          <span>Thinking</span>
+          <span className="kv-msg-thinking-dots" aria-hidden="true">
+            <span className="kv-msg-thinking-dot" />
+            <span className="kv-msg-thinking-dot" />
+            <span className="kv-msg-thinking-dot" />
+          </span>
         </div>
       )}
       {message.thoughts && message.thoughts.length > 0 && (
-        <details className="thought-process">
-          <summary>
-            Thought process · {message.thoughts.length}{' '}
-            {message.thoughts.length === 1 ? 'step' : 'steps'} <ChevronDown />
+        <details className="thought-process kv-msg-reasoning">
+          <summary className="kv-msg-reasoning-toggle">
+            Show reasoning <ChevronDown aria-hidden="true" />
           </summary>
-          <div className="reasoning-trace">
+          <div className="reasoning-trace kv-msg-reasoning-body">
             <ol>
               {message.thoughts.map((step, index) => (
                 <li key={`${index}-${step}`}>{step}</li>
@@ -194,10 +217,14 @@ export const MessageTurn = memo(function MessageTurn({
         </details>
       )}
       <div
-        className={showProseStreaming ? 'editorial-prose is-streaming' : 'editorial-prose'}
+        className="editorial-prose kv-msg-prose"
         data-streaming-indicator={showProseStreaming ? 'true' : undefined}
       >
-        <MemoizedMarkdown content={markdown} streaming={showProseStreaming} />
+        <MemoizedMarkdown
+          content={markdown}
+          streaming={showProseStreaming}
+          sources={sources.length > 0 ? sources : undefined}
+        />
       </div>
       {search?.status === 'error' && search.error && (
         <SearchErrorNotice
@@ -211,21 +238,37 @@ export const MessageTurn = memo(function MessageTurn({
           }
         />
       )}
+      {showMessageError && messageError && (
+        <SearchErrorNotice
+          error={{
+            code: (messageError.code ?? 'provider_error') as WebSearchErrorCode,
+            message: messageError.message ?? 'Something went wrong.',
+          }}
+          busy={busy}
+          onRetry={isRetryableCode(messageError.code) ? () => onRevise(message.id) : undefined}
+        />
+      )}
       {message.artifact && <CodeBlock artifact={message.artifact} onOpen={onOpen} />}
       {sources.length > 0 && <SourceList messageId={message.id} sources={sources} />}
       {message.status === 'stopped' && (
         <p className="response-status">Response stopped. Regenerate to try again.</p>
       )}
-      <div className="response-actions">
+      {isSearchTurn && (
+        <p className="kv-msg-searched">
+          <Globe aria-hidden="true" />
+          <span>Searched the web</span>
+        </p>
+      )}
+      <div className={`response-actions kv-msg-actions${isLatest ? ' is-latest' : ''}`}>
         <Button
-          className="icon"
+          className="icon kv-msg-action-btn"
           aria-label="Copy response"
           onClick={() => void handleCopyResponse()}
         >
           {copied ? <Check /> : <Copy />}
         </Button>
         <Button
-          className="icon"
+          className="icon kv-msg-action-btn"
           aria-label="Regenerate response"
           disabled={busy}
           onClick={() => onRevise(message.id)}
@@ -233,7 +276,7 @@ export const MessageTurn = memo(function MessageTurn({
           <RotateCcw />
         </Button>
         <Button
-          className="icon"
+          className="icon kv-msg-action-btn"
           aria-label="Branch conversation"
           disabled={busy}
           onClick={() => onBranch(message.id)}
@@ -242,7 +285,7 @@ export const MessageTurn = memo(function MessageTurn({
         </Button>
         {message.artifact && (
           <Button
-            className="icon"
+            className="icon kv-msg-action-btn"
             aria-label="Open Artifact"
             onClick={() => onOpen(message.artifact!)}
           >

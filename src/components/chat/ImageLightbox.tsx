@@ -99,7 +99,7 @@ export function ImageLightbox({
       aria-label={label}
       data-testid="image-lightbox"
       style={{ zIndex: 'var(--z-lightbox, 90)' }}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}

@@ -66,7 +66,7 @@ const previewComponents: Components = {
     const { node, ...rest } = props;
     void node;
     return (
-      <div className="kavora-table-wrap">
+      <div className="kavora-table-wrap kv-msg-table-wrap">
         <table {...rest} />
       </div>
     );
@@ -141,7 +141,7 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
   const previewable = isPreviewableLanguage(language);
   const preview =
     language === 'markdown' || language === 'md' ? (
-      <div className="editorial-prose workbench-preview-prose flex-1 min-h-0 h-full w-full overflow-y-auto">
+      <div className="editorial-prose kv-msg-prose workbench-preview-prose flex-1 min-h-0 h-full w-full overflow-y-auto">
         <Markdown components={previewComponents}>{artifact.code}</Markdown>
       </div>
     ) : (
@@ -154,7 +154,7 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
     );
   const panel = (
     <aside
-      className="workbench flex flex-col min-h-0 h-full shrink-0"
+      className="workbench kv-wb-panel flex flex-col min-h-0 h-full shrink-0"
       aria-label="Artifact Panel"
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
@@ -164,19 +164,19 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
       }}
     >
       <header
-        className="workbench-header shrink-0"
+        className="workbench-header kv-wb-header shrink-0"
         style={mobile ? { height: 'auto', alignItems: 'stretch', flexDirection: 'column', padding: 'var(--s3) var(--s4)' } : undefined}
       >
-        <h2 className="min-w-0 break-words">{artifact.title}</h2>
+        <h2 className="kv-wb-title min-w-0 break-words text-sm font-medium">{artifact.title}</h2>
         <div className="workbench-actions" style={mobile ? { flexWrap: 'wrap' } : undefined}>
-          <div className="workbench-tabs" role="tablist" aria-label="Artifact view">
+          <div className="workbench-tabs kv-wb-tabs" role="tablist" aria-label="Artifact view">
             <button
               type="button"
               role="tab"
               id="workbench-tab-code"
               aria-selected={tab === 'code'}
               aria-controls="workbench-panel-code"
-              className="workbench-tab min-h-11"
+              className="workbench-tab kv-wb-tab h-7"
               onClick={() => setTab('code')}
             >
               <Code aria-hidden="true" />
@@ -188,7 +188,7 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
               id="workbench-tab-preview"
               aria-selected={tab === 'preview'}
               aria-controls="workbench-panel-preview"
-              className="workbench-tab min-h-11"
+              className="workbench-tab kv-wb-tab h-7"
               disabled={!previewable}
               title={previewable ? 'Preview artifact' : 'Preview is available for HTML, SVG, Markdown and Mermaid'}
               onClick={() => setTab('preview')}
@@ -204,12 +204,17 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
           >
             <Download />
           </Button>
-          <Button ref={close} className="icon min-h-11 min-w-11" aria-label="Close Artifact Panel" onClick={onClose}>
+          <Button
+            ref={close}
+            className="icon min-h-11 min-w-11"
+            aria-label="Close Artifact Panel"
+            onClick={onClose}
+          >
             <X />
           </Button>
         </div>
       </header>
-      <div className="workbench-content flex flex-1 flex-col min-h-0 min-w-0 overflow-auto">
+      <div className="workbench-content flex flex-1 flex-col min-h-0 min-w-0 overflow-auto overflow-x-auto">
         {tab === 'code' || !previewable ? (
           <div
             role="tabpanel"

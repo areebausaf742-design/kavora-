@@ -182,7 +182,7 @@ describe('lightbox and code block contracts', () => {
     expect(markdownSource).not.toContain('text-white hover:bg-zinc-700');
     expect(markdownSource).toContain('var(--surface)');
     expect(markdownSource).toContain('var(--hairline)');
-    expect(markdownSource).toContain('min-h-6 min-w-6');
+    expect(markdownSource).toContain('min-h-4 min-w-4');
     const codeSource = read('src/components/chat/CodeBlock.tsx');
     expect(codeSource).not.toContain('inline-flex!');
     expect(codeSource).not.toContain('size-3.5!');
@@ -208,8 +208,9 @@ describe('lightbox and code block contracts', () => {
       }),
     );
     const pill = screen.getByRole('link', { name: '1' });
-    expect(pill.className).toContain('min-h-6');
-    expect(pill.className).toContain('min-w-6');
+    expect(pill.className).toContain('min-h-4');
+    expect(pill.className).toContain('min-w-4');
+    expect(pill.className).toContain('kv-msg-citation');
     expect(pill).toHaveAttribute('title', 'nasa.gov — Solar cycle 25 peaks');
     expect(container.querySelector('a.citation-ref')).toBe(pill);
   });
@@ -247,32 +248,39 @@ describe('favicon proxy', () => {
 });
 
 describe('compact source stack', () => {
-  it('renders the summary trigger and expanded rows with a single quiet footer', () => {
+  it('renders the collapsed summary trigger with snippet disclosure in the title', () => {
     const { container } = render(
       createElement(SourceList, { messageId: 'm1', sources: SOURCES }),
     );
     const trigger = screen.getByRole('button', { name: /2 sources/i });
     expect(trigger.className).toContain('h-7');
-    expect(trigger.className).toContain('text-xs');
+    expect(trigger.className).toContain('kv-src-pill');
     expect(trigger.className).toContain('font-medium');
+    expect(trigger).toHaveAttribute(
+      'title',
+      'Built from search result snippets. The pages themselves were not opened or verified.',
+    );
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
     const stack = trigger.querySelector('span[aria-hidden="true"]');
     expect(stack!.className).toContain('-space-x-1');
     const favicons = trigger.querySelectorAll('img');
     expect(favicons.length).toBeGreaterThan(0);
+    expect(favicons.length).toBeLessThanOrEqual(3);
     expect(favicons[0]!.getAttribute('src')).toContain('/api/favicon?domain=');
     expect(favicons[0]!.className).toContain('ring-1');
     expect(favicons[0]!.className).toContain('ring-[var(--bg)]');
+    expect(screen.queryAllByRole('link')).toHaveLength(0);
+    expect(screen.queryByText(/Built from search result snippets/)).not.toBeInTheDocument();
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
     const links = screen.getAllByRole('link');
     expect(links).toHaveLength(2);
-    expect(links[0]!.className).toContain('h-14');
+    expect(links[0]!.className).toContain('kv-src-row');
     expect(links[0]!.getAttribute('href')).toBe('https://www.nasa.gov/solar-cycle-25/');
     expect(links[0]).toHaveAttribute('title', 'Solar cycle 25 peaks — nasa.gov');
     expect(screen.getByText('Solar cycle 25 peaks')).toBeInTheDocument();
     expect(screen.getByText(/nasa\.gov/)).toBeInTheDocument();
-    const notes = screen.getAllByText(/Built from search result snippets/);
-    expect(notes).toHaveLength(1);
-    expect(notes[0]!.className).toContain('text-xs');
-    expect(notes[0]!.className).toContain('text-[var(--text-muted)]');
+    expect(screen.queryByText('Sunspot activity reached its predicted maximum.')).not.toBeInTheDocument();
     expect(faviconUrl('nasa.gov')).toBe('/api/favicon?domain=nasa.gov');
     expect(container.querySelector('[data-testid="source-list"]')).not.toBeNull();
   });
@@ -280,13 +288,13 @@ describe('compact source stack', () => {
   it('collapses and expands the source panel from the trigger', () => {
     render(createElement(SourceList, { messageId: 'm1', sources: SOURCES }));
     const trigger = screen.getByRole('button', { name: /2 sources/i });
-    expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getAllByRole('link')).toHaveLength(2);
-    fireEvent.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryAllByRole('link')).toHaveLength(0);
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getAllByRole('link')).toHaveLength(2);
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryAllByRole('link')).toHaveLength(0);
   });
 });

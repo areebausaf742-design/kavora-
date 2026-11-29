@@ -1,8 +1,8 @@
 'use client';
 import { useId, useState } from 'react';
-import { ChevronDown, ExternalLink } from 'lucide-react';
+import { ChevronDown, Globe } from 'lucide-react';
 import { Button } from '@/components/ui';
-import { formatPublishedAt, safeSourceUrl, sourceAnchorId } from '@/lib/web-search-client';
+import { safeSourceUrl, sourceAnchorId } from '@/lib/web-search-client';
 import type { SearchState, WebSearchErrorCode, WebSource } from '@/types/web-search';
 
 const ERROR_HINTS: Partial<Record<WebSearchErrorCode, string>> = {
@@ -26,12 +26,19 @@ export function SearchStatusLine({
 }) {
   const label =
     status === 'searching'
-      ? 'Searching the web…'
-      : `Analyzing ${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'} and drafting a grounded answer…`;
+      ? 'Searching the web'
+      : `Reading ${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}`;
   return (
-    <div className="search-status" role="status" data-status={status}>
-      <span className="search-status-dot" aria-hidden="true" />
-      <span>{label}</span>
+    <div className="search-status kv-src-status" role="status" data-status={status}>
+      <Globe aria-hidden="true" />
+      <span>
+        {label}
+        <span className="kv-src-ellipsis" aria-hidden="true">
+          <span>.</span>
+          <span>.</span>
+          <span>.</span>
+        </span>
+      </span>
     </div>
   );
 }
@@ -49,13 +56,13 @@ export function SearchErrorNotice({
 }) {
   const hint = ERROR_HINTS[error.code];
   return (
-    <div className="search-error" role="alert">
+    <div className="search-error kv-src-error" role="alert">
       <div className="search-error-copy">
-        <p>{error.message}</p>
-        {hint && <p className="search-error-hint">{hint}</p>}
+        <p className="kv-src-error-text">{error.message}</p>
+        {hint && <p className="search-error-hint kv-src-error-hint">{hint}</p>}
       </div>
       {onRetry && (
-        <Button className="text-action primary" disabled={busy} onClick={onRetry}>
+        <Button className="kv-src-retry text-action" disabled={busy} onClick={onRetry}>
           Try again
         </Button>
       )}
@@ -70,18 +77,17 @@ export function faviconUrl(domain: string): string {
 
 /**
  * Compact source stack: a small summary trigger with overlapping domain
- * favicons expands into single-column rows. The snippet disclosure appears
- * once as a quiet footer inside the expanded panel.
+ * favicons expands into single-column rows.
  */
 export function SourceList({ messageId, sources }: { messageId: string; sources: WebSource[] }) {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const panelId = useId();
   const visible = sources.flatMap((source, index) => {
     const href = safeSourceUrl(source.url);
     return href ? [{ source, href, number: index + 1 }] : [];
   });
   if (visible.length === 0) return null;
-  const preview = visible.slice(0, 4);
+  const preview = visible.slice(0, 3);
   return (
     <section aria-label="Sources" data-testid="source-list" className="mt-4">
       <button
@@ -89,9 +95,10 @@ export function SourceList({ messageId, sources }: { messageId: string; sources:
         aria-expanded={expanded}
         aria-controls={panelId}
         onClick={() => setExpanded((value) => !value)}
-        className="inline-flex h-7 items-center gap-2 rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--text)] hover:bg-[var(--elevated)]"
+        title="Built from search result snippets. The pages themselves were not opened or verified."
+        className="kv-src-pill inline-flex h-7 items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] leading-4 font-medium text-[var(--text)] hover:bg-[var(--hover)]"
       >
-        <span aria-hidden="true" className="flex -space-x-1">
+        <span aria-hidden="true" className="kv-src-pill-favicons flex -space-x-1">
           {preview.map(({ source, number }) => (
             <img
               key={`${number}-${source.domain}`}
@@ -100,11 +107,11 @@ export function SourceList({ messageId, sources }: { messageId: string; sources:
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
-              className="h-5 w-5 rounded-full ring-1 ring-[var(--bg)]"
+              className="h-4 w-4 rounded-full ring-1 ring-[var(--bg)]"
             />
           ))}
         </span>
-        <span className="text-xs font-medium">
+        <span className="leading-4 font-medium">
           {visible.length} {visible.length === 1 ? 'source' : 'sources'}
         </span>
         <ChevronDown
@@ -115,12 +122,10 @@ export function SourceList({ messageId, sources }: { messageId: string; sources:
       <div
         id={panelId}
         hidden={!expanded}
-        className={`mt-2 flex-col gap-1 ${expanded ? 'flex' : 'hidden'}`}
+        className={`kv-src-panel mt-2 flex-col gap-1 ${expanded ? 'flex' : 'hidden'}`}
       >
         <ol className="flex flex-col gap-1">
           {visible.map(({ source, href, number }) => {
-            const date = formatPublishedAt(source.publishedAt);
-            const subtitle = date ? `${source.domain} · ${date}` : source.domain;
             return (
               <li key={`${number}-${href}`}>
                 <a
@@ -130,7 +135,7 @@ export function SourceList({ messageId, sources }: { messageId: string; sources:
                   rel="noopener noreferrer"
                   aria-label={`${source.title}, ${source.domain}. Opens in a new tab.`}
                   title={`${source.title} — ${source.domain}`}
-                  className="flex h-14 items-center gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 hover:bg-[var(--elevated)]"
+                  className="kv-src-row flex items-center gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 hover:bg-[var(--hover)]"
                 >
                   <img
                     src={faviconUrl(source.domain)}
@@ -138,33 +143,21 @@ export function SourceList({ messageId, sources }: { messageId: string; sources:
                     loading="lazy"
                     decoding="async"
                     referrerPolicy="no-referrer"
-                    className="h-6 w-6 shrink-0 rounded-full ring-1 ring-[var(--bg)]"
+                    className="h-5 w-5 shrink-0 rounded-full ring-1 ring-[var(--bg)]"
                   />
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="line-clamp-1 text-sm font-medium text-[var(--text)]">
+                    <span className="kv-src-row-title line-clamp-1 text-sm leading-5 font-medium text-[var(--text)]">
                       {source.title}
                     </span>
-                    <span className="line-clamp-1 text-xs text-[var(--text-muted)]">
-                      {subtitle}
+                    <span className="kv-src-row-domain line-clamp-1 text-xs leading-4 text-[var(--text-muted)]">
+                      {source.domain}
                     </span>
-                    {source.snippet && (
-                      <span className="line-clamp-1 text-xs text-[var(--text-muted)]">
-                        {source.snippet}
-                      </span>
-                    )}
                   </span>
-                  <ExternalLink
-                    aria-hidden="true"
-                    className="size-3.5 shrink-0 text-[var(--text-muted)]"
-                  />
                 </a>
               </li>
             );
           })}
         </ol>
-        <p className="mt-1 text-xs text-[var(--text-muted)]">
-          Built from search result snippets. The pages themselves were not opened or verified.
-        </p>
       </div>
     </section>
   );
