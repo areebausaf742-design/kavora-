@@ -54,7 +54,7 @@ describe('artifact gallery mobile layout', () => {
     expect(source).toContain('max-w-full');
     expect(source).toContain('bottom-0');
     expect(source).toContain('overflow-x-auto');
-    expect(source).toContain('min-h-[44px]');
+    expect(source).toContain('min-h-[var(--control-target)]');
     expect(source).toContain('Close revision dialog');
   });
 });
@@ -81,9 +81,9 @@ describe('mobile panel rendering', () => {
 
   it('opens and closes the mobile revision sheet', () => {
     render(createElement(ArtifactGallery));
-    fireEvent.click(screen.getByRole('button', { name: 'Create New Artifact Revision' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New revision' }));
     const button = screen.getByRole('button', { name: 'Close revision dialog' });
-    expect(button).toHaveClass('min-h-[44px]');
+    expect(button).toHaveClass('min-h-[var(--control-target)]');
     const sheet = screen.getByRole('dialog');
     expect(sheet).toHaveClass('w-full', 'max-w-full', 'overflow-y-auto');
     fireEvent.click(button);

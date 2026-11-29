@@ -33,7 +33,7 @@ export function ShortcutsDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Keyboard shortcuts"
-      contentClassName="shortcuts-dialog"
+      contentClassName="kv-shortcuts-dialog"
     >
       <div className="flex flex-col gap-5">
         {groups.map(([category, definitions]) => (

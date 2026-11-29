@@ -79,9 +79,9 @@ export function MenuItem({ children, onSelect }: { children: ReactNode; onSelect
 export function ScrollArea({ children }: { children: ReactNode }) {
   return (
     <S.Root className="scroll">
-      <S.Viewport className="scroll-viewport">{children}</S.Viewport>
-      <S.Scrollbar orientation="vertical" className="scrollbar">
-        <S.Thumb className="scroll-thumb" />
+      <S.Viewport className="scroll-viewport kv-scroll-viewport">{children}</S.Viewport>
+      <S.Scrollbar orientation="vertical" className="scrollbar kv-scrollbar">
+        <S.Thumb className="scroll-thumb kv-scroll-thumb" />
       </S.Scrollbar>
     </S.Root>
   );

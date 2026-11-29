@@ -1,13 +1,7 @@
 'use client';
 import { memo, useMemo, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
-import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
-import {
-  VisualExplanationCard,
-  VisualExplanationStrip,
-  isSafeImageUrl,
-  type VisualExplanationImage,
-} from './VisualExplanationCard';
+import Markdown, { type Components } from 'react-markdown';
 
 const STREAMING_SPLIT_THRESHOLD = 1000;
 const MIN_BLOCK_CHUNK_CHARS = 600;
@@ -42,41 +36,6 @@ function CopyablePre({ children }: { children?: React.ReactNode }) {
   );
 }
 
-/**
- * When a paragraph contains only images (plus whitespace), return the image
- * list so the caller can render a hero plus grid gallery. Mixed text and
- * image paragraphs return null and render normally.
- */
-function paragraphImages(node: unknown): VisualExplanationImage[] | null {
-  if (!node || typeof node !== 'object') return null;
-  const children = (node as { children?: unknown[] }).children;
-  if (!Array.isArray(children)) return null;
-  const images: VisualExplanationImage[] = [];
-  for (const child of children) {
-    if (!child || typeof child !== 'object') return null;
-    const record = child as {
-      type?: string;
-      tagName?: string;
-      value?: string;
-      properties?: Record<string, unknown>;
-    };
-    if (record.type === 'text') {
-      if (typeof record.value === 'string' && record.value.trim() !== '') return null;
-      continue;
-    }
-    if (record.type === 'element' && record.tagName === 'img') {
-      const props = record.properties ?? {};
-      const src = typeof props.src === 'string' ? props.src : '';
-      const alt = typeof props.alt === 'string' ? props.alt : undefined;
-      const title = typeof props.title === 'string' ? props.title : undefined;
-      images.push({ src, alt, title });
-      continue;
-    }
-    return null;
-  }
-  return images.length > 1 ? images : null;
-}
-
 function citationTitle(sources: CitationSource[] | undefined, href: string): string {
   const match = /(\d+)$/.exec(href);
   const index = match ? Number(match[1]) : Number.NaN;
@@ -92,20 +51,6 @@ function createMarkdownComponents(
   sources?: CitationSource[],
 ): Components {
   return {
-    p: ({ node, children, ...props }) => {
-      const images = paragraphImages(node);
-      if (images) {
-        return <VisualExplanationStrip images={images} />;
-      }
-      return node?.children.some((child) => child.type === 'element' && child.tagName === 'img')
-        ? <div {...props}>{children}</div>
-        : <p {...props}>{children}</p>;
-    },
-    img: ({ node, src, alt, title }) => {
-      void node;
-      const imageSrc = typeof src === 'string' ? src : '';
-      return <VisualExplanationCard key={imageSrc} src={imageSrc} alt={alt} title={title ?? undefined} />;
-    },
     pre: ({ node, children }) => {
       void node;
       return <CopyablePre>{children}</CopyablePre>;
@@ -143,7 +88,7 @@ export const markdownComponents: Components = createMarkdownComponents();
 
 const MemoMarkdownBlock = memo(function MemoMarkdownBlock({ content, sources }: { content: string; sources?: CitationSource[] }) {
   const components = useMemo(() => createMarkdownComponents(sources), [sources]);
-  return <Markdown components={components} urlTransform={(url, key, node) => node.tagName === 'img' && key === 'src' ? (isSafeImageUrl(url) ? url : '') : defaultUrlTransform(url)}>{content}</Markdown>;
+  return <Markdown components={components}>{content}</Markdown>;
 });
 
 function isUnsafeBoundaryLine(line: string): boolean {

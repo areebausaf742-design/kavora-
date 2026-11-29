@@ -112,7 +112,7 @@ describe('token estimator', () => {
 
   it('handles unicode and emoji without throwing', () => {
     expect(estimateTokens('héllo wörld')).toBeGreaterThan(0);
-    expect(estimateTokens('🚀 launch')).toBeGreaterThan(0);
+    expect(estimateTokens('\u{1F680} launch')).toBeGreaterThan(0);
     expect(estimateTokens('日本語のテキスト')).toBeGreaterThan(0);
   });
 

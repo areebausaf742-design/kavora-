@@ -72,8 +72,8 @@ information in a shared browser profile.
 
 `src/components/chat` contains the editorial message canvas, safe Markdown renderer,
 read-only code artifacts, responsive workbench, and composer. All visual constants live
-in `src/styles/tokens.css` and `src/styles/workspace.css`. The `/design` route demonstrates
-the same monochrome-first palette and retains semantic colors for statuses.
+in `src/styles/tokens.css`, `src/styles/shell.css`, `src/styles/composer.css`, and
+`src/styles/chat.css`.
 
 ## Web Search
 

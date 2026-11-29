@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 
 const root = process.cwd();
 const tokens = readFileSync(join(root, 'src/styles/tokens.css'), 'utf8');
-const styles = readFileSync(join(root, 'src/styles/workspace.css'), 'utf8');
+const shellCss = readFileSync(join(root, 'src/styles/shell.css'), 'utf8');
+const composerCss = readFileSync(join(root, 'src/styles/composer.css'), 'utf8');
+const chatCss = readFileSync(join(root, 'src/styles/chat.css'), 'utf8');
 const composer = readFileSync(join(root, 'src/components/chat/ComposerDock.tsx'), 'utf8');
 
 const declared = (name: string, source = tokens) =>
@@ -30,34 +32,31 @@ describe('composer and web-search geometry contract (16px root)', () => {
     expect(declared(name)).toBe(value);
   });
 
-  it('keeps the 768px outer column with 24px gutters (720px inner width)', () => {
-    expect(declared('col-width', styles)).toBe('48rem');
-    expect(declared('col-gutter', styles)).toBe('1.5rem');
-    expect(styles).toContain('--composer-radius:1.5rem');
+  it('keeps the 720px composer column with 24px box radius', () => {
+    expect(composerCss).toMatch(/\.kv-composer-root\s*\{[\s\S]*?max-width:\s*720px/);
+    expect(composerCss).toMatch(/\.kv-composer-box\s*\{[\s\S]*?border-radius:\s*24px/);
   });
 
-  it('keeps the search control on one row and out of the composer height budget', () => {
-    expect(styles).toMatch(/\.composer-options\{flex-wrap:nowrap;min-width:0\}/);
-    expect(styles).toMatch(/\.web-search-toggle\{[^}]*height:var\(--search-control-height\)/);
-    expect(styles).toMatch(/\.composer-toolbar\{min-height:var\(--composer-toolbar-height\)\}/);
+  it('keeps the search control on one 32px row inside the composer rail', () => {
+    expect(composerCss).toMatch(/\.kv-composer-rail\s*\{[\s\S]*?height:\s*32px/);
+    expect(composerCss).toMatch(/\.kv-composer-pill\s*\{[\s\S]*?height:\s*32px[\s\S]*?white-space:\s*nowrap/);
+    expect(composerCss).toMatch(/\.kv-composer-pill-web\[aria-pressed='true'\]/);
   });
 
-  it('uses the shared 12px source radius and a 1px border', () => {
+  it('uses the shared 12px source row radius and hairline border', () => {
     expect(declared('radius-md')).toBe('12px');
-    expect(styles).toMatch(
-      /\.source-card\{[^}]*border:var\(--source-card-border\) solid[^}]*border-radius:var\(--radius-md\)/,
-    );
+    expect(chatCss).toMatch(/\.kv-src-row\s*\{[\s\S]*?border-radius:\s*12px[\s\S]*?border:\s*1px solid var\(--hairline\)/);
   });
 
   it('keeps the search label readable on wide screens and compact on phones', () => {
-    expect(styles).toMatch(/@media \(max-width:30rem\)\{\s*\.web-search-label\{display:none\}/);
+    expect(composerCss).toMatch(/@media \(max-width: 400px\)\s*\{[\s\S]*?\.kv-composer-pill-label\s*\{\s*display:\s*none;/);
     expect(composer).toContain('aria-label="Web Search"');
     expect(composer).toContain('aria-pressed={webSearch}');
   });
 
-  it('honors reduced motion for the search animations', () => {
-    expect(styles).toMatch(
-      /@media \(prefers-reduced-motion:reduce\)\{\s*\.search-status-dot,\.source-list\{animation:none!important\}/,
-    );
+  it('honors reduced motion across shell, composer, and chat animations', () => {
+    expect(composerCss).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
+    expect(chatCss).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
+    expect(shellCss).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
   });
 });

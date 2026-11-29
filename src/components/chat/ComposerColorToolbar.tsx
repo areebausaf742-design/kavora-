@@ -10,7 +10,6 @@ import {
   Orbit,
   RotateCcw,
   SlidersHorizontal,
-  Zap,
 } from 'lucide-react';
 
 /**
@@ -27,7 +26,6 @@ export type ComposerIconName =
   | 'image'
   | 'globe'
   | 'compass'
-  | 'zap'
   | 'refine'
   | 'undo'
   | 'orbit'
@@ -42,7 +40,6 @@ export const COMPOSER_ICONS: Readonly<Record<ComposerIconName, LucideIcon>> = {
   image: Image,
   globe: Globe,
   compass: Compass,
-  zap: Zap,
   refine: SlidersHorizontal,
   undo: RotateCcw,
   orbit: Orbit,

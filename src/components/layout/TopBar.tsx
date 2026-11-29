@@ -47,7 +47,7 @@ export const TopBar = memo(function TopBar({
       <div className="topbar-side flex items-center gap-1.5">
         <Tooltip label="Toggle sidebar · ⌘B">
           <Button
-            className={`icon kv-icon-button ${collapsed ? '' : 'mobile-only'}`}
+            className={`icon kv-icon-button ${collapsed ? '' : 'kv-mobile-only'}`}
             aria-label="Open sidebar"
             onClick={toggle}
           >

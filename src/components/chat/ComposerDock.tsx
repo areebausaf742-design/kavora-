@@ -24,7 +24,7 @@ const ComposerContextChip = memo(function ComposerContextChip({
   onRemove: () => void;
 }) {
   return (
-    <div className="context-chip">
+    <div className="context-chip kv-composer-context-chip">
       <Paperclip aria-hidden="true" />
       <span className="truncate">{name}</span>
       <button

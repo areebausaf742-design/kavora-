@@ -1,18 +1,58 @@
 /* ==========================================================================
    Kavora shell — kv- design system
-   Imported from globals.css after workspace.css; wins ties by source order.
    All shell geometry lives here so component sources stay token-only.
    ========================================================================== */
 
-/* Palette re-assertion: workspace.css redefines --hover/--active with
-   color-mix(); the shell contract is the exact rgb values from tokens.css.
-   chat.css also re-declares --kv-web on :root, so the light-theme accents
+/* Palette re-assertion: the shell contract uses exact rgb values from tokens.css.
+   chat.css also declares --kv-web on :root, so the light-theme accents
    use an html-qualified selector to stay authoritative in either order. */
 :root {
   --hover: rgb(255 255 255 / 0.05);
   --active: rgb(255 255 255 / 0.08);
+  --line-soft: color-mix(in srgb, var(--border) 70%, transparent);
   --kv-web: #56b8a8;
   --kv-think: #d9ae62;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius);
+}
+
+button:hover {
+  background: var(--hover);
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+input {
+  width: 100%;
+  background: var(--bg);
+  border: var(--space-hairline) solid var(--hairline);
+  padding: var(--s3);
+  border-radius: var(--radius);
+}
+
+svg {
+  width: var(--icon);
+  height: var(--icon);
+  stroke-width: 1.75;
+  flex-shrink: 0;
 }
 
 [data-theme='light'],
@@ -73,7 +113,7 @@ html.light {
   letter-spacing: -0.02em;
 }
 
-/* The .kv-welcome descendant selector outranks workspace.css's .welcome h2. */
+/* Greeting display heading inside the empty-state welcome stack. */
 .kv-greeting,
 .kv-welcome .kv-greeting {
   font-family: var(--font-greeting);
@@ -122,11 +162,60 @@ html.light {
 }
 
 /* --------------------------------------------------------------------------
-   Sidebar — 260 wide (rail 56), single 1px right divider, no other borders
+   Workspace shell & sidebar — 260 wide (rail 56), single 1px right divider
    -------------------------------------------------------------------------- */
+.kv-shell {
+  display: flex;
+  height: var(--kavora-vvh, 100dvh);
+  overflow: hidden;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.kv-shell main:has(> .kv-welcome) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  overflow-y: auto;
+}
+
+.kv-shell main:has(> .kv-welcome) .kv-welcome {
+  margin: auto 0;
+  flex-shrink: 0;
+}
+
+.kv-shell main:not(:has(> .kv-welcome)) .kv-dock {
+  margin-top: auto;
+  flex-shrink: 0;
+}
+
+.kv-storage-notice {
+  padding: var(--s2) var(--s4);
+  font-size: var(--font-size-xs);
+  background: transparent;
+  color: var(--text-muted);
+  text-align: center;
+}
+
 .kv-shell .desktop-sidebar {
+  width: var(--sidebar-width);
+  flex-shrink: 0;
+  overflow: hidden;
   border-right: 0;
   background: var(--surface);
+  transition: width 220ms var(--ease-standard);
+}
+
+.kv-shell .desktop-sidebar[aria-hidden='true'],
+.kv-shell .desktop-sidebar:has(> .is-collapsed) {
+  width: var(--sidebar-rail-width, 56px);
 }
 
 .kv-sidebar {
@@ -137,19 +226,24 @@ html.light {
   padding: 0 0 8px;
   gap: 2px;
   background: var(--surface);
-  border-right: 1px solid var(--hairline);
+  border-right: var(--space-hairline) solid var(--hairline);
+  font-family: var(--font-ui);
   font-size: 14px;
   line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 .kv-sidebar.is-collapsed {
-  width: var(--sidebar-rail-width);
+  width: var(--sidebar-rail-width, 56px);
   padding: 0 0 8px;
   align-items: center;
   border-right: 0;
 }
 
 .kv-sidebar .sidebar-header {
+  display: flex;
+  align-items: center;
   height: var(--kv-sidebar-header-height);
   min-height: var(--kv-sidebar-header-height);
   padding: 0 12px;
@@ -165,6 +259,9 @@ html.light {
 }
 
 .kv-wordmark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 16px;
   line-height: 24px;
   font-weight: 600;
@@ -173,6 +270,9 @@ html.light {
 }
 
 .kv-sidebar .action {
+  display: flex;
+  align-items: center;
+  text-align: left;
   height: var(--kv-row-height);
   min-height: var(--kv-row-height);
   width: calc(100% - 16px);
@@ -224,11 +324,34 @@ html.light {
 }
 
 .kv-sidebar .scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
   padding: 0 8px;
 }
 
 .kv-sidebar.is-collapsed .scroll {
   padding: 0;
+}
+
+.kv-scroll-viewport {
+  width: 100%;
+  height: 100%;
+}
+
+/* REQUIRED: Radix injects inline display:table, which breaks ellipsis */
+.kv-scroll-viewport > div {
+  display: block !important;
+  min-width: 0 !important;
+}
+
+.kv-scrollbar {
+  width: var(--s1);
+}
+
+.kv-scroll-thumb {
+  background: var(--border);
+  border-radius: var(--radius);
 }
 
 .kv-sidebar .group-label {
@@ -253,6 +376,8 @@ html.light {
 
 .kv-sidebar .row {
   position: relative;
+  display: flex;
+  align-items: center;
   height: var(--kv-row-height);
   border-radius: var(--radius-sm);
   color: var(--text-muted);
@@ -270,12 +395,24 @@ html.light {
 }
 
 .kv-sidebar .row-button {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: 1;
+  min-width: 0;
+  text-align: left;
   height: 100%;
   padding: 0 10px;
   border-radius: var(--radius-sm);
   font-size: 14px;
   line-height: 20px;
   font-weight: 400;
+}
+
+.kv-sidebar .row:hover .row-button,
+.kv-sidebar .row:focus-within .row-button {
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 36px), transparent calc(100% - 28px));
+  mask-image: linear-gradient(to right, black calc(100% - 36px), transparent calc(100% - 28px));
 }
 
 .kv-sidebar .row-button:hover {
@@ -302,6 +439,9 @@ html.light {
 }
 
 .kv-sidebar .footer {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
   height: var(--kv-footer-height);
   min-height: var(--kv-footer-height);
   margin: 0;
@@ -344,6 +484,10 @@ html.light {
    Topbar — 48 high, no border, padding 0 12
    -------------------------------------------------------------------------- */
 .kv-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
   height: var(--header-height);
   min-height: calc(var(--header-height) + env(safe-area-inset-top, 0px));
   padding: env(safe-area-inset-top, 0px) 12px 0;
@@ -352,13 +496,20 @@ html.light {
   background: var(--bg);
 }
 
+.kv-mobile-only {
+  display: none;
+}
+
 .kv-topbar .kv-icon-button {
   width: var(--kv-icon-button);
   height: var(--kv-icon-button);
 }
 
-/* Scoped to outrank workspace.css's .topbar .action rules. */
+/* Scoped to .kv-topbar for model picker sizing. */
 .kv-topbar .kv-model-picker {
+  display: flex;
+  align-items: center;
+  width: auto;
   height: var(--kv-icon-button);
   min-height: var(--kv-icon-button);
   padding: 0 10px;
@@ -399,6 +550,11 @@ html.light {
   border-radius: var(--radius-md);
   background: var(--elevated);
   box-shadow: var(--shadow-menu);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 .kv-menu[data-state='open'] {
@@ -434,6 +590,10 @@ html.light {
 .kv-menu-item:hover,
 .kv-menu-item[data-highlighted] {
   background: var(--hover);
+}
+
+.kv-menu-item:focus-visible {
+  box-shadow: none;
 }
 
 /* Model picker menu: width 280, rows 52 (name 14/500, description 12/16). */
@@ -478,16 +638,65 @@ html.light {
    Dialogs — radius 16, padding 24, width min(480px, 100vw - 32px)
    -------------------------------------------------------------------------- */
 .kv-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
   background: rgb(0 0 0 / 0.5);
 }
 
+.kv-overlay[data-state='open'] {
+  animation: kv-fade 160ms linear both;
+}
+
+.kv-overlay[data-state='closed'] {
+  animation: kv-fade 120ms linear reverse both;
+}
+
+@keyframes kv-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .kv-dialog {
+  position: fixed;
+  z-index: var(--z-dialog);
+  top: 12vh;
+  left: 50%;
+  transform: translateX(-50%);
   width: min(480px, calc(100vw - 32px));
   padding: 24px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-lg);
   background: var(--elevated);
   box-shadow: var(--shadow-lg);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.kv-dialog[data-state='open'] {
+  animation: kv-dialog-in 200ms var(--ease-standard) both;
+}
+
+.kv-dialog[data-state='closed'] {
+  animation: kv-dialog-in 140ms var(--ease-standard) reverse both;
+}
+
+@keyframes kv-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
 }
 
 .kv-dialog-title {
@@ -499,21 +708,87 @@ html.light {
   color: var(--text);
 }
 
+.dialog-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
 .kv-dialog .kv-icon-button.dialog-close {
   top: 16px;
   right: 16px;
 }
 
+.kv-dialog form {
+  display: grid;
+  gap: 8px;
+}
+
+.kv-dialog label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.kv-dialog form input {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+}
+
+.kv-dialog form .kv-dialog-primary {
+  justify-self: end;
+  width: auto;
+  height: 40px;
+  margin-top: 8px;
+  padding: 0 16px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.kv-dialog form .kv-dialog-primary:hover {
+  background: var(--accent-hover);
+}
+
+.kv-shortcuts-dialog {
+  max-height: 80vh;
+  overflow: auto;
+}
+
 /* Mobile navigation drawer. */
 .kv-dialog.kv-drawer {
+  inset: 0 auto 0 0;
   top: 0;
+  transform: none;
   width: min(300px, 86vw);
-  height: 100dvh;
+  height: var(--kavora-vvh, 100dvh);
   padding: 0;
   border-radius: 0;
   border-top: 0;
   border-bottom: 0;
   border-left: 0;
+}
+
+.kv-drawer[data-state='open'] {
+  animation: kv-drawer-in 220ms var(--ease-standard) both;
+}
+
+.kv-drawer[data-state='closed'] {
+  animation: kv-drawer-in 160ms var(--ease-standard) reverse both;
+}
+
+@keyframes kv-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+.kv-drawer > .dialog-close {
+  display: none;
 }
 
 .kv-drawer .kv-sidebar {
@@ -638,6 +913,14 @@ html.light {
    Responsive
    -------------------------------------------------------------------------- */
 @media (max-width: 767px) {
+  .desktop-sidebar {
+    display: none;
+  }
+
+  .kv-mobile-only {
+    display: inline-flex;
+  }
+
   .kv-welcome {
     padding: 0 16px;
   }
@@ -697,6 +980,13 @@ html.light {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+
   .kv-menu[data-state='open'] {
     animation: none;
   }
