@@ -11,6 +11,7 @@ import {
   readJsonBody,
   withRateLimitHeaders,
 } from '@/lib/ai/rate-limit';
+import { planSpeed } from '@/lib/ai/speed-router';
 import { webSearchRateLimiter } from '@/server/search/web-search';
 import { validateChatRequest, type ValidatedChatRequest } from '@/lib/ai/validation';
 import type { ValidationIssue } from '@/lib/ai/types';
@@ -120,13 +121,23 @@ export async function POST(request: Request): Promise<Response> {
   const fetchImpl =
     !isServerProvidersEnabled() && !hasByok ? serverProviderBlockingFetch() : undefined;
 
+  const plan = planSpeed({
+    messages: validation.data.messages,
+    extendedThinking: Boolean(validation.data.extendedThinking),
+    modelId: validation.data.modelId,
+    webSearch: Boolean(validation.data.webSearch),
+  });
+
   // Trim redundant historical whitespace and add concise answer style guidance.
+  // Short, fast turns skip the long style prompt so the first token arrives sooner.
   const enhancedRequest: ValidatedChatRequest = {
     ...validation.data,
     messages: trimRedundantContext(validation.data.messages),
-    systemInstructions: [validation.data.systemInstructions, buildEnhancedSystemPrompt('')]
-      .filter((section): section is string => Boolean(section && section.trim()))
-      .join('\n\n'),
+    systemInstructions: plan.slimPrompt
+      ? validation.data.systemInstructions
+      : [validation.data.systemInstructions, buildEnhancedSystemPrompt('')]
+          .filter((section): section is string => Boolean(section && section.trim()))
+          .join('\n\n'),
   };
 
   const stream = createChatStream(enhancedRequest, {
