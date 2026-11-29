@@ -1,0 +1,43 @@
++ echo '== GET /api/threads =='
+== GET /api/threads ==
++ curl -sS -o /tmp/t.json -w 'status:%{http_code}\n' -H 'accept: application/json' https://kavora-lyart.vercel.app/api/threads
+status:200
++ head -c 600 /tmp/t.json
+{"items":[],"nextCursor":null,"hasMore":false,"total":0,"limit":20,"query":{"q":"","group":null,"limit":20,"cursor":null}}+ echo
+
++ echo '== POST /api/chat hii =='
+== POST /api/chat hii ==
++ curl -sS --compressed -N -m 90 -o /tmp/c.txt -w 'status:%{http_code} type:%{content_type}\n' -H 'content-type: application/json' -H 'accept: text/event-stream' -H 'user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' -H 'x-forwarded-for: 203.0.113.117' -d '{"messages":[{"role":"user","content":"hii"}],"modelId":"kavora"}' https://kavora-lyart.vercel.app/api/chat
+status:200 type:text/event-stream; charset=utf-8
++ grep -o '"type":"[a-z]*"' /tmp/c.txt
++ sort
++ uniq -c
++ head
+      2 "type":"delta"
+      1 "type":"done"
+      1 "type":"meta"
++ grep -o '"error":{[^}]*}' /tmp/c.txt
++ head -3
++ echo '== POST /api/chat webSearch =='
+== POST /api/chat webSearch ==
++ curl -sS --compressed -N -m 120 -o /tmp/s.txt -w 'status:%{http_code} type:%{content_type}\n' -H 'content-type: application/json' -H 'accept: text/event-stream' -H 'user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' -H 'x-forwarded-for: 203.0.113.11' -d '{"messages":[{"role":"user","content":"latest news on solar cycle 25"}],"modelId":"kavora","webSearch":true}' https://kavora-lyart.vercel.app/api/chat
+status:200 type:text/event-stream; charset=utf-8
++ grep -o '"type":"[a-z]*"' /tmp/s.txt
++ sort
++ uniq -c
++ head
+      1 "type":"done"
+      1 "type":"error"
+      3 "type":"search"
++ grep -o '"status":"[a-z]*"' /tmp/s.txt
++ sort
++ uniq -c
++ head
+      1 "status":"error"
+      1 "status":"searching"
+      1 "status":"synthesizing"
++ grep -o '"error":{[^}]*}' /tmp/s.txt
++ head -3
+"error":{"code":"synthesis_failed","message":"Sources were found, but the answer could not be completed."}
++ grep -o '"mode":"[a-z]*"' /tmp/s.txt
++ head -3
