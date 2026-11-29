@@ -65,7 +65,7 @@ describe('editorial conversation workspace', () => {
     render(<WorkspaceShell />);
     startThread();
     expect(
-      screen.getByRole('heading', { name: 'What are we building today?' }),
+      screen.getByRole('heading', { name: 'Where should we begin?' }),
     ).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Starter prompts')).not.toBeInTheDocument();

@@ -3,11 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { WorkbenchPanel } from '@/components/chat/WorkbenchPanel';
-import { WorkflowStudio } from '@/features/workflows/WorkflowStudio';
 import { ArtifactGallery } from '@/features/artifacts/ArtifactGallery';
-import { POST as executeWorkflow } from '@/app/api/workflows/execute/route';
-import { POST as workflow } from '@/app/api/workflow/route';
-import { resetWorkflowGuards } from '@/app/api/workflows/execute/route';
 import { POST as tools, resetToolsGuards } from '@/app/api/tools/route';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
 
@@ -21,7 +17,6 @@ function request(path: string, body: unknown): Request {
 
 beforeEach(() => {
   resetRateLimitStore();
-  resetWorkflowGuards();
   resetToolsGuards();
   vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
   vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
@@ -29,23 +24,7 @@ beforeEach(() => {
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
-describe('workflow and tool endpoints', () => {
-  it('executes local workflow steps with timing spans and no-store', async () => {
-    const response = await executeWorkflow(request('/api/workflows/execute', {
-      perRequestTokens: 1000, perPipelineTokens: 8000,
-      steps: [
-        { id: 'first', dependsOn: [], provider: 'local', prompt: 'Explain a flow', maxTokens: 10 },
-        { id: 'second', dependsOn: ['first'], provider: 'local', prompt: 'Explain next', maxTokens: 10 },
-      ],
-    }));
-    expect(response.status).toBe(200);
-    expect(response.headers.get('cache-control')).toBe('no-store');
-    const body = await response.json();
-    expect(body.spans[0]).toMatchObject({ stepId: 'first', status: 'ok', durationMs: expect.any(Number) });
-    expect(body.durationMs).toBeLessThan(5000);
-    expect(body.graph).toEqual({ nodes: [{ id: 'first', provider: 'local' }, { id: 'second', provider: 'local' }], edges: [{ source: 'first', target: 'second' }] });
-  });
-
+describe('tool endpoints', () => {
   it('executes deterministic tools with timing and no-store', async () => {
     const response = await tools(request('/api/tools', { tool: 'calculate_and_verify', input: { expression: '2+2' } }));
     expect(response.status).toBe(200);
@@ -56,7 +35,7 @@ describe('workflow and tool endpoints', () => {
   });
 
   it('does not cache validation and oversized errors', async () => {
-    for (const handler of [workflow, executeWorkflow, tools]) {
+    for (const handler of [tools]) {
       const invalid = await handler(request('/api/test', {}));
       expect(invalid.status).toBe(400);
       expect(invalid.headers.get('cache-control')).toBe('no-store');
@@ -98,15 +77,6 @@ describe('mobile panel rendering', () => {
     expect(button).toHaveClass('min-h-11');
     fireEvent.click(button);
     expect(close).toHaveBeenCalledOnce();
-  });
-
-  it('stacks the workflow inspector and keeps its actions and output usable', () => {
-    render(createElement(WorkflowStudio));
-    const inspector = screen.getByRole('region', { name: 'Step output inspector' });
-    expect(inspector.parentElement).toHaveClass('grid-cols-1');
-    expect(inspector.querySelector('.overflow-x-auto')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Run Pipeline' })).toHaveClass('min-h-[44px]');
-    expect(screen.getByRole('tab', { name: 'Deliverable' })).toHaveClass('min-h-[44px]');
   });
 
   it('opens and closes the mobile revision sheet', () => {

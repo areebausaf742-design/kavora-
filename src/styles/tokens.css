@@ -1,17 +1,21 @@
 @layer base {
   :root {
     color-scheme: dark;
-    --bg: #0a0a0a;
-    --surface: #111110;
-    --elevated: #1a1a19;
-    --border: #222220;
-    --hairline: #222220;
-    --text: #f4f3ef;
-    --text-muted: #8e8d87;
-    --text-faint: #77766f;
-    --accent: #f4f3ef;
+    --bg: #0e0e0d;
+    --surface: #141413;
+    --elevated: #1b1b1a;
+    --border: #262625;
+    --hairline: #1f1f1e;
+    --text: #f2f1ec;
+    --text-muted: #a3a199;
+    --text-faint: #8a8982;
+    --hover: rgb(255 255 255 / 0.05);
+    --active: rgb(255 255 255 / 0.08);
+    --accent: #f2f1ec;
     --accent-hover: #dcdad3;
-    --accent-contrast: #0a0a0a;
+    --accent-contrast: #0e0e0d;
+    --kv-web: #56b8a8;
+    --kv-think: #d9ae62;
     --danger: #f87171;
     --success: #34d399;
     --warning: #fbbf24;
@@ -19,7 +23,8 @@
     --radius-md: 12px;
     --radius-lg: 16px;
     --radius-media: 12px;
-    --radius-card: 16px;
+    --radius-card: 12px;
+    --radius-composer: 24px;
     --duration-fast: 150ms;
     --duration-skeleton: 1.6s;
     --duration-spin: 0.9s;
@@ -29,6 +34,14 @@
     --sidebar-width: 260px;
     --sidebar-rail-width: 56px;
     --header-height: 48px;
+    --kv-sidebar-header-height: 56px;
+    --kv-footer-height: 56px;
+    --kv-row-height: 36px;
+    --kv-icon-button: 32px;
+    --kv-row-menu-button: 28px;
+    --kv-menu-width: 280px;
+    --kv-menu-row-height: 52px;
+    --kv-touch-target: 40px;
     --control-target: 44px;
     --tracking-wide: 0.16em;
     --letter-spacing-tight: -0.025em;
@@ -45,6 +58,7 @@
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.08);
     --shadow-md: 0 4px 12px rgb(0 0 0 / 0.12);
     --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.16);
+    --shadow-menu: 0 8px 24px -4px rgb(0 0 0 / 0.5);
     --z-base: 0;
     --z-sticky: 10;
     --z-dock: 20;
@@ -77,8 +91,10 @@
     --space-24: 96px;
     --font-inter: 'Inter Variable';
     --font-jetbrains: 'JetBrains Mono Variable';
+    --font-newsreader: 'Newsreader Variable';
     --font-ui: var(--font-inter), sans-serif;
     --font-code: var(--font-jetbrains), monospace;
+    --font-greeting: var(--font-newsreader), Georgia, 'Times New Roman', serif;
     --background: var(--bg);
     --foreground: var(--text);
     --card: var(--surface);
@@ -115,14 +131,17 @@
     --focus: 2px;
     --raised: var(--elevated);
     --shell-muted: var(--text-muted);
-    --hover: var(--elevated);
     --on-accent: var(--accent-contrast);
-    --overlay: rgb(0 0 0 / 0.4);
+    --overlay: rgb(0 0 0 / 0.5);
     --composer-shadow: 0 8px 40px rgb(0 0 0 / 0.08), 0 2px 8px rgb(0 0 0 / 0.04);
     --composer-max-height: 200px;
     --workbench-width: clamp(440px, 42vw, 720px);
     --chat-leading: 1.75;
     --greeting-size: clamp(28px, 4vw, 40px);
+    --kv-greeting-size: 40px;
+    --kv-greeting-leading: 48px;
+    --kv-greeting-size-mobile: 32px;
+    --kv-greeting-leading-mobile: 40px;
     --chat-title-size: 20px;
     --pill-radius: 999px;
     --chat-motion: 220ms;
@@ -140,28 +159,34 @@
     --duration-focus: 120ms;
     --duration-search-status: 160ms;
     --duration-search-panel: 180ms;
+    --duration-menu: 140ms;
   }
 
   [data-theme="light"],
   .light {
     color-scheme: light;
-    --bg: #faf9f5;
-    --surface: #f2f0e8;
+    --bg: #f6f6f3;
+    --surface: #efefea;
     --elevated: #ffffff;
-    --border: #e5e2d9;
-    --hairline: #e5e2d9;
-    --text: #141413;
-    --text-muted: #615f59;
-    --text-faint: #77746d;
-    --accent: #141413;
+    --border: #deded8;
+    --hairline: #e7e7e2;
+    --text: #111110;
+    --text-muted: #5f5e58;
+    --text-faint: #6e6d66;
+    --hover: rgb(17 17 16 / 0.05);
+    --active: rgb(17 17 16 / 0.08);
+    --accent: #111110;
     --accent-hover: #2c2b29;
-    --accent-contrast: #faf9f5;
+    --accent-contrast: #f6f6f3;
+    --kv-web: #0b7a6c;
+    --kv-think: #8f5f0a;
     --danger: #b42318;
     --success: #047857;
     --warning: #b45309;
-    --shadow-sm: 0 1px 2px rgb(20 22 26 / 0.04);
-    --shadow-md: 0 4px 12px rgb(20 22 26 / 0.06);
-    --shadow-lg: 0 12px 32px rgb(20 22 26 / 0.08);
+    --shadow-sm: 0 1px 2px rgb(17 17 16 / 0.04);
+    --shadow-md: 0 4px 12px rgb(17 17 16 / 0.06);
+    --shadow-lg: 0 12px 32px rgb(17 17 16 / 0.08);
+    --shadow-menu: 0 8px 24px -6px rgb(17 17 16 / 0.14);
   }
 
   * {

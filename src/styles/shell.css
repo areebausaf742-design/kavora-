@@ -1,0 +1,703 @@
+/* ==========================================================================
+   Kavora shell — kv- design system
+   Imported from globals.css after workspace.css; wins ties by source order.
+   All shell geometry lives here so component sources stay token-only.
+   ========================================================================== */
+
+/* Palette re-assertion: workspace.css redefines --hover/--active with
+   color-mix(); the shell contract is the exact rgb values from tokens.css.
+   chat.css also re-declares --kv-web on :root, so the light-theme accents
+   use an html-qualified selector to stay authoritative in either order. */
+:root {
+  --hover: rgb(255 255 255 / 0.05);
+  --active: rgb(255 255 255 / 0.08);
+  --kv-web: #56b8a8;
+  --kv-think: #d9ae62;
+}
+
+[data-theme='light'],
+.light {
+  --hover: rgb(17 17 16 / 0.05);
+  --active: rgb(17 17 16 / 0.08);
+}
+
+html[data-theme='light'],
+html.light {
+  --kv-web: #0b7a6c;
+  --kv-think: #8f5f0a;
+}
+
+/* --------------------------------------------------------------------------
+   Type scale
+   -------------------------------------------------------------------------- */
+.kv-caption {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+
+.kv-control {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.kv-ui {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+}
+
+.kv-body {
+  font-size: 16px;
+  line-height: 28px;
+  font-weight: 400;
+}
+
+.kv-h3 {
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 600;
+}
+
+.kv-h2 {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}
+
+.kv-h1 {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+/* The .kv-welcome descendant selector outranks workspace.css's .welcome h2. */
+.kv-greeting,
+.kv-welcome .kv-greeting {
+  font-family: var(--font-greeting);
+  font-size: var(--kv-greeting-size);
+  line-height: var(--kv-greeting-leading);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  text-align: center;
+  margin: 0 0 28px;
+}
+
+/* --------------------------------------------------------------------------
+   Shared controls
+   -------------------------------------------------------------------------- */
+.kv-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--kv-icon-button);
+  height: var(--kv-icon-button);
+  padding: 0;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  transition:
+    background-color var(--duration-focus) var(--ease-standard),
+    color var(--duration-focus) var(--ease-standard);
+}
+
+.kv-icon-button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.kv-icon-button:active {
+  background: var(--active);
+}
+
+.kv-icon-button svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+}
+
+/* --------------------------------------------------------------------------
+   Sidebar — 260 wide (rail 56), single 1px right divider, no other borders
+   -------------------------------------------------------------------------- */
+.kv-shell .desktop-sidebar {
+  border-right: 0;
+  background: var(--surface);
+}
+
+.kv-sidebar {
+  width: var(--sidebar-width);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 8px;
+  gap: 2px;
+  background: var(--surface);
+  border-right: 1px solid var(--hairline);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.kv-sidebar.is-collapsed {
+  width: var(--sidebar-rail-width);
+  padding: 0 0 8px;
+  align-items: center;
+  border-right: 0;
+}
+
+.kv-sidebar .sidebar-header {
+  height: var(--kv-sidebar-header-height);
+  min-height: var(--kv-sidebar-header-height);
+  padding: 0 12px;
+  margin: 0;
+  gap: 8px;
+  justify-content: space-between;
+  border-bottom: 0;
+}
+
+.kv-sidebar.is-collapsed .sidebar-header {
+  padding: 0;
+  justify-content: center;
+}
+
+.kv-wordmark {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.kv-sidebar .action {
+  height: var(--kv-row-height);
+  min-height: var(--kv-row-height);
+  width: calc(100% - 16px);
+  margin: 0 8px;
+  padding: 0 10px;
+  gap: 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+}
+
+.kv-sidebar .action:hover {
+  background: var(--hover);
+}
+
+.kv-sidebar .action:active {
+  background: var(--active);
+}
+
+.kv-sidebar .action svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+  color: var(--text-muted);
+}
+
+.kv-sidebar .sidebar-new-thread,
+.kv-sidebar .sidebar-new-thread:hover {
+  background: transparent;
+  border: 0;
+  font-weight: 400;
+}
+
+.kv-sidebar .sidebar-new-thread:hover {
+  background: var(--hover);
+}
+
+.kv-sidebar.is-collapsed .action {
+  width: var(--kv-icon-button);
+  height: var(--kv-icon-button);
+  min-height: var(--kv-icon-button);
+  margin: 0;
+  padding: 0;
+  justify-content: center;
+}
+
+.kv-sidebar .scroll {
+  padding: 0 8px;
+}
+
+.kv-sidebar.is-collapsed .scroll {
+  padding: 0;
+}
+
+.kv-sidebar .group-label {
+  margin: 20px 10px 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-faint);
+}
+
+.kv-sidebar section:first-child > .group-label {
+  margin-top: 20px;
+}
+
+.kv-sidebar .empty {
+  margin: 20px 10px 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-faint);
+}
+
+.kv-sidebar .row {
+  position: relative;
+  height: var(--kv-row-height);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+}
+
+.kv-sidebar .row:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.kv-sidebar .row.active,
+.kv-sidebar .row.active:hover {
+  background: var(--active);
+  color: var(--text);
+}
+
+.kv-sidebar .row-button {
+  height: 100%;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+}
+
+.kv-sidebar .row-button:hover {
+  background: transparent;
+}
+
+.kv-sidebar .row-menu {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  width: var(--kv-row-menu-button);
+  height: var(--kv-row-menu-button);
+  margin: 0;
+  transform: translateY(-50%);
+  border-radius: 6px;
+  opacity: 0;
+  transition: opacity var(--duration-focus) var(--ease-standard);
+}
+
+.kv-sidebar .row:hover .row-menu,
+.kv-sidebar .row:focus-within .row-menu,
+.kv-sidebar .row-menu[data-state='open'] {
+  opacity: 1;
+}
+
+.kv-sidebar .footer {
+  height: var(--kv-footer-height);
+  min-height: var(--kv-footer-height);
+  margin: 0;
+  padding: 0 12px;
+  border-top: 0;
+  flex-wrap: nowrap;
+}
+
+.kv-sidebar .footer > div {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 4px;
+}
+
+.kv-sidebar .footer button {
+  width: var(--kv-icon-button);
+  height: var(--kv-icon-button);
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+}
+
+.kv-sidebar .footer button[aria-label='Change theme'] {
+  order: 0;
+  margin-left: 0;
+}
+
+.kv-sidebar.is-collapsed .footer {
+  height: auto;
+  min-height: 0;
+  padding: 8px 0 0;
+}
+
+.kv-sidebar.is-collapsed .footer > div {
+  flex-direction: column;
+  align-items: center;
+}
+
+/* --------------------------------------------------------------------------
+   Topbar — 48 high, no border, padding 0 12
+   -------------------------------------------------------------------------- */
+.kv-topbar {
+  height: var(--header-height);
+  min-height: calc(var(--header-height) + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) 12px 0;
+  border: 0;
+  gap: 8px;
+  background: var(--bg);
+}
+
+.kv-topbar .kv-icon-button {
+  width: var(--kv-icon-button);
+  height: var(--kv-icon-button);
+}
+
+/* Scoped to outrank workspace.css's .topbar .action rules. */
+.kv-topbar .kv-model-picker {
+  height: var(--kv-icon-button);
+  min-height: var(--kv-icon-button);
+  padding: 0 10px;
+  gap: 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.kv-topbar .kv-model-picker:hover {
+  background: var(--hover);
+}
+
+.kv-topbar .kv-model-picker[data-state='open'] {
+  background: var(--active);
+}
+
+.kv-topbar .kv-model-picker .kv-model-chevron {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.5;
+  color: var(--text-faint);
+}
+
+/* --------------------------------------------------------------------------
+   Menus — padding 4, radius 12, hairline border, menu shadow, 140ms entrance
+   -------------------------------------------------------------------------- */
+.kv-menu {
+  z-index: var(--z-menu);
+  min-width: 180px;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--elevated);
+  box-shadow: var(--shadow-menu);
+}
+
+.kv-menu[data-state='open'] {
+  animation: kv-menu-in var(--duration-menu) var(--ease-standard) both;
+}
+
+@keyframes kv-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.kv-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: var(--kv-row-height);
+  min-height: var(--kv-row-height);
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
+  outline: none;
+}
+
+.kv-menu-item:hover,
+.kv-menu-item[data-highlighted] {
+  background: var(--hover);
+}
+
+/* Model picker menu: width 280, rows 52 (name 14/500, description 12/16). */
+.kv-menu:has(.kv-model-option) {
+  width: var(--kv-menu-width);
+}
+
+.kv-menu-item:has(.kv-model-option) {
+  height: var(--kv-menu-row-height);
+  min-height: var(--kv-menu-row-height);
+}
+
+.kv-model-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.kv-model-name {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.kv-model-option small {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.kv-model-check {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+  color: var(--text);
+}
+
+/* --------------------------------------------------------------------------
+   Dialogs — radius 16, padding 24, width min(480px, 100vw - 32px)
+   -------------------------------------------------------------------------- */
+.kv-overlay {
+  background: rgb(0 0 0 / 0.5);
+}
+
+.kv-dialog {
+  width: min(480px, calc(100vw - 32px));
+  padding: 24px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-lg);
+}
+
+.kv-dialog-title {
+  margin: 0 32px 16px 0;
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.kv-dialog .kv-icon-button.dialog-close {
+  top: 16px;
+  right: 16px;
+}
+
+/* Mobile navigation drawer. */
+.kv-dialog.kv-drawer {
+  top: 0;
+  width: min(300px, 86vw);
+  height: 100dvh;
+  padding: 0;
+  border-radius: 0;
+  border-top: 0;
+  border-bottom: 0;
+  border-left: 0;
+}
+
+.kv-drawer .kv-sidebar {
+  width: 100%;
+  border-right: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Settings rows
+   -------------------------------------------------------------------------- */
+.kv-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.kv-settings-row:last-child {
+  border-bottom: 0;
+}
+
+.kv-settings-label {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.kv-settings-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+}
+
+.kv-settings-button {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  transition: background-color var(--duration-focus) var(--ease-standard);
+}
+
+.kv-settings-button:hover {
+  background: var(--hover);
+}
+
+.kv-settings-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--kv-row-height);
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 20px;
+  text-decoration: none;
+}
+
+.kv-settings-link:hover {
+  background: var(--hover);
+}
+
+.kv-settings-link svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+  color: var(--text-muted);
+}
+
+/* --------------------------------------------------------------------------
+   Empty state — greeting + composer block, max 720, shifted up 6vh
+   -------------------------------------------------------------------------- */
+.kv-welcome {
+  width: 100%;
+  max-width: var(--reading-width);
+  margin: auto;
+  padding: 0 24px;
+  transform: translateY(-6vh);
+  overflow: visible;
+}
+
+.kv-welcome-inner {
+  width: 100%;
+}
+
+/* With messages: dock area padding 8 24 16. */
+.kv-dock {
+  padding: 8px 24px 16px;
+}
+
+/* The composer (kv-composer-*) and chat column (kv-msg-*) own their own
+   styles; both consume --kv-web / --kv-think and the 24px composer radius
+   from the shell tokens above. */
+
+/* --------------------------------------------------------------------------
+   Tooltips
+   -------------------------------------------------------------------------- */
+.kv-tooltip {
+  z-index: var(--z-menu);
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--text);
+  color: var(--bg);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  box-shadow: var(--shadow-md);
+  max-width: var(--tooltip-max-width);
+}
+
+/* --------------------------------------------------------------------------
+   Responsive
+   -------------------------------------------------------------------------- */
+@media (max-width: 767px) {
+  .kv-welcome {
+    padding: 0 16px;
+  }
+
+  .kv-dock {
+    padding: 8px 12px max(12px, env(safe-area-inset-bottom));
+  }
+
+  .kv-topbar {
+    padding: env(safe-area-inset-top, 0px) 12px 0;
+  }
+
+  .kv-sidebar .row-menu {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 639px) {
+  .kv-greeting,
+  .kv-welcome .kv-greeting {
+    font-size: var(--kv-greeting-size-mobile);
+    line-height: var(--kv-greeting-leading-mobile);
+  }
+}
+
+/* Touch: every control gets a 40px hit area. */
+@media (pointer: coarse) {
+  .kv-shell button,
+  .kv-shell [role='button'],
+  .kv-shell a,
+  .kv-shell input,
+  .kv-shell select,
+  .kv-shell textarea,
+  .kv-dialog button,
+  .kv-dialog input,
+  .kv-dialog select,
+  .kv-dialog textarea,
+  .kv-dialog a,
+  .kv-menu-item {
+    min-height: var(--kv-touch-target);
+    min-width: var(--kv-touch-target);
+  }
+
+  .kv-shell .row-button {
+    min-width: 0;
+  }
+
+  .kv-sidebar .row-menu {
+    opacity: 1;
+  }
+}
+
+@media (hover: none) {
+  .kv-sidebar .row-menu {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-menu[data-state='open'] {
+    animation: none;
+  }
+}

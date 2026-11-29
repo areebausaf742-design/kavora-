@@ -41,13 +41,13 @@ export const TopBar = memo(function TopBar({
 }: TopBarProps) {
   return (
     <header
-      className="topbar flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--bg)] px-3 pt-[env(safe-area-inset-top)]"
+      className="topbar kv-topbar flex h-12 shrink-0 items-center justify-between gap-2 bg-[var(--bg)] px-3 pt-[env(safe-area-inset-top)]"
       aria-label="Workspace controls"
     >
       <div className="topbar-side flex items-center gap-1.5">
         <Tooltip label="Toggle sidebar · ⌘B">
           <Button
-            className={`icon ${collapsed ? '' : 'mobile-only'}`}
+            className={`icon kv-icon-button ${collapsed ? '' : 'mobile-only'}`}
             aria-label="Open sidebar"
             onClick={toggle}
           >
@@ -56,23 +56,20 @@ export const TopBar = memo(function TopBar({
         </Tooltip>
         <DropdownMenu
           trigger={
-            <Button className="action flex items-center gap-1.5" aria-label="Select model">
+            <Button className="action kv-model-picker flex items-center" aria-label="Select model">
               <span className="truncate">{models.find((m) => m.id === modelId)?.name}</span>
-              <ChevronDown
-                className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
-                aria-hidden="true"
-              />
+              <ChevronDown className="kv-model-chevron h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </Button>
           }
         >
           {models.map((m) => (
             <MenuItem key={m.id} onSelect={() => selectModel(m.id)}>
-              <span>
-                {m.name}
+              <span className="kv-model-option">
+                <span className="kv-model-name">{m.name}</span>
                 <small>{m.description}</small>
               </span>
               {m.id === modelId && (
-                <Check className="h-4 w-4 shrink-0" aria-label="Selected" />
+                <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
               )}
             </MenuItem>
           ))}
@@ -90,7 +87,7 @@ export const TopBar = memo(function TopBar({
         {messages.length > 0 && (
           <DropdownMenu
             trigger={
-              <Button className="icon" aria-label="Export thread">
+              <Button className="icon kv-icon-button" aria-label="Export thread">
                 <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
               </Button>
             }
