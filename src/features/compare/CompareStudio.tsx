@@ -18,16 +18,24 @@ import {
   type ComparisonResult,
 } from '@/features/compare/compare-engine';
 
+const STUDIO_NAV_LINKS: ReadonlyArray<{ href: string; label: string }> = [
+  { href: '/', label: 'Workspace' },
+  { href: '/compare', label: 'Compare' },
+  { href: '/workflows', label: 'Workflows' },
+  { href: '/memory', label: 'Memory' },
+  { href: '/artifacts', label: 'Artifacts' },
+] as const;
+
 const ALL_MODELS: ComparisonModelId[] = ['kavora', 'kavora-pro', 'kavora-light'];
 
 function formatTokens(result: ComparisonResult): number {
   return result.promptTokens + result.completionTokens;
 }
 
-function modelDescription(modelId: ComparisonModelId): string {
-  if (modelId === 'kavora-pro') return 'Deep analysis';
-  if (modelId === 'kavora-light') return 'Fast and focused';
-  return 'Balanced reasoning';
+function modelProviderLabel(modelId: ComparisonModelId): string {
+  if (modelId === 'kavora-pro') return 'Kavora · Deep analysis';
+  if (modelId === 'kavora-light') return 'Kavora · Fast and focused';
+  return 'Kavora · Balanced reasoning';
 }
 
 function durationOf(result: ComparisonResult): number {
@@ -55,7 +63,7 @@ function LatencyBadge({ result, fastest }: { result: ComparisonResult; fastest: 
   );
 }
 
-function WinnerBadge({ label, value, pickup }: { label: string; value: string; pickup?: boolean }) {
+function WinnerBadge({ label, value, pickup }: { label: string; value?: string; pickup?: boolean }) {
   return (
     <span
       className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
@@ -66,13 +74,14 @@ function WinnerBadge({ label, value, pickup }: { label: string; value: string; p
     >
       {pickup ? <Zap aria-hidden="true" className="size-3" /> : null}
       <span className="font-medium">{label}</span>
-      <span className="font-mono tabular-nums opacity-80">{value}</span>
+      {value ? <span className="font-mono tabular-nums opacity-80">{value}</span> : null}
     </span>
   );
 }
 
-function insigniaFor(modelId: string, insights: ComparisonInsight[]): ComparisonInsight[] {
-  return insights.filter((insight) => insight.modelId === modelId);
+function primaryStandoutFor(modelId: string, insights: ComparisonInsight[]): ComparisonInsight | undefined {
+  const matches = insights.filter((insight) => insight.modelId === modelId);
+  return matches.find((insight) => insight.label === 'Fastest') ?? matches[0];
 }
 
 function ResultColumn({
@@ -90,7 +99,7 @@ function ResultColumn({
 }) {
   const [copied, setCopied] = useState(false);
   const label = getModelLabel(result.modelId);
-  const badges = insigniaFor(result.modelId, insights);
+  const standout = primaryStandoutFor(result.modelId, insights);
   const visuals = useMemo(() => {
     const blocks = parseComparisonMarkdown(result.response);
     const tables = blocks.filter((block) => block.type === 'table').length;
@@ -118,48 +127,32 @@ function ResultColumn({
         winner ? 'border-primary bg-primary/5 ring-1 ring-primary/40' : 'border-border'
       }`}
     >
-      <header className="flex flex-wrap items-start justify-between gap-2">
+      <header data-slot="compare-card-header" className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="truncate text-base font-semibold tracking-tight text-foreground sm:text-lg">{label}</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">{modelDescription(result.modelId)}</p>
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">{modelProviderLabel(result.modelId)}</p>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          {winner && <WinnerBadge label="Picked winner" value="" pickup />}
+        <div
+          data-slot="compare-card-badges"
+          className="flex shrink-0 flex-wrap items-center justify-end gap-1.5"
+        >
+          {winner ? (
+            <WinnerBadge label="Picked winner" pickup />
+          ) : standout ? (
+            <WinnerBadge
+              label={standout.label}
+              value={standout.label === 'Fastest' ? undefined : String(standout.value)}
+            />
+          ) : null}
           <LatencyBadge result={result} fastest={fastest} />
         </div>
       </header>
-
-      {badges.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5" aria-label={`${label} standouts`}>
-          {badges.map((insight) => (
-            <WinnerBadge
-              key={insight.label}
-              label={insight.label}
-              value={insight.label === 'Fastest' ? formatLatency(insight.value) : String(insight.value)}
-            />
-          ))}
-        </div>
-      )}
 
       {result.timedOut && (
         <p role="status" className="mt-3 rounded-[var(--radius-md)] border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
           {result.response}
         </p>
       )}
-
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        {result.mode && <Telemetry label="Mode" value={result.mode === 'live' ? 'Live' : 'Synthesizer'} />}
-        <Telemetry label="Throughput" value={`${result.tokensPerSecond} tok/s`} />
-        <Telemetry label="Total tokens" value={String(formatTokens(result))} />
-        <Telemetry label="Score" value={String(overallScore(result.scorecard))} />
-        {visuals && (
-          <span data-testid="visual-marker" className="text-foreground">
-            {visuals.tables > 0 ? `${visuals.tables} table${visuals.tables > 1 ? 's' : ''}` : ''}
-            {visuals.tables > 0 && visuals.images > 0 ? ' · ' : ''}
-            {visuals.images > 0 ? `${visuals.images} image${visuals.images > 1 ? 's' : ''}` : ''}
-          </span>
-        )}
-      </div>
 
       <details className="group mt-4 border-y border-border/60 py-2.5">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm text-foreground">
@@ -175,33 +168,53 @@ function ResultColumn({
       </details>
 
       <div className="flex-1 space-y-3 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-medium text-foreground">Response</p>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+          {visuals && (
+            <span data-testid="visual-marker" className="text-xs text-muted-foreground">
+              {visuals.tables > 0 ? `${visuals.tables} table${visuals.tables > 1 ? 's' : ''}` : ''}
+              {visuals.tables > 0 && visuals.images > 0 ? ' · ' : ''}
+              {visuals.images > 0 ? `${visuals.images} image${visuals.images > 1 ? 's' : ''}` : ''}
+            </span>
+          )}
+        </div>
+        {!result.timedOut && <ComparisonAnswer content={result.response} />}
+      </div>
+
+      <footer className="space-y-3 border-t border-border/60 pt-3">
+        <div
+          data-slot="compare-card-telemetry"
+          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs tabular-nums text-muted-foreground"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {result.mode && <Telemetry label="Mode" value={result.mode === 'live' ? 'Live' : 'Synthesizer'} />}
+            <Telemetry label="Throughput" value={`${result.tokensPerSecond} tok/s`} />
+            <Telemetry label="Tokens" value={String(formatTokens(result))} />
+            <Telemetry label="Score" value={String(overallScore(result.scorecard))} />
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <Score label="Clarity" score={result.scorecard.clarityScore} />
             <Score label="Depth" score={result.scorecard.depthScore} />
             <Score label="Concise" score={result.scorecard.concisenessScore} />
           </div>
         </div>
-        {!result.timedOut && <ComparisonAnswer content={result.response} />}
-      </div>
-
-      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
-        <button
-          type="button"
-          onClick={copyResponse}
-          className="min-h-9 text-sm text-muted-foreground transition hover:text-foreground"
-        >
-          {copied ? 'Copied' : 'Copy response'}
-        </button>
-        <button
-          type="button"
-          onClick={() => onPick(result.modelId)}
-          aria-pressed={winner}
-          className="min-h-9 rounded-[var(--radius-md)] bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition hover:bg-primary-hover"
-        >
-          {winner ? 'Winner selected' : 'Pick winner'}
-        </button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={copyResponse}
+            className="min-h-9 text-sm text-muted-foreground transition hover:text-foreground"
+          >
+            {copied ? 'Copied' : 'Copy response'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onPick(result.modelId)}
+            aria-pressed={winner}
+            className="min-h-9 rounded-[var(--radius-md)] bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition hover:bg-primary-hover"
+          >
+            {winner ? 'Winner selected' : 'Pick winner'}
+          </button>
+        </div>
       </footer>
     </article>
   );
@@ -360,24 +373,41 @@ export function CompareStudio() {
     visibleResults.length >= 3 ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3' : 'grid-cols-1 md:grid-cols-2';
 
   return (
-    <main className="min-h-screen bg-background pb-40 text-foreground">
+    <main className="min-h-dvh bg-background pb-40 text-foreground">
       <header className="border-b border-border/60">
         <div className="mx-auto w-full max-w-screen-2xl px-4 py-6 sm:px-6">
-          <Link
-            href="/"
-            aria-label="← Workspace"
-            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition hover:text-foreground"
-          >
-            <ArrowLeft aria-hidden="true" className="size-3.5" />
-            Workspace
-          </Link>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <Link
+              href="/"
+              aria-label="← Workspace"
+              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition hover:text-foreground"
+            >
+              <ArrowLeft aria-hidden="true" className="size-3.5" />
+              Workspace
+            </Link>
+            <nav aria-label="Studio navigation" className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              {STUDIO_NAV_LINKS.map((link) => (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  aria-current={link.href === '/compare' ? 'page' : undefined}
+                  className="text-sm text-muted-foreground transition hover:text-foreground aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+                >
+                  {link.label}
+                </Link>
+              ))}
+            </nav>
+          </div>
           <div className="mt-6 flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
             <div className="min-w-0">
-              <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
-                Kavora Arena · Multi-Model Evaluation
+              <h1
+                aria-label="Kavora Arena · Multi-Model Evaluation"
+                className="text-xl font-semibold tracking-tight sm:text-2xl"
+              >
+                Compare
               </h1>
               <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-                One prompt, distinct perspectives. Compare quality, rationale, and runtime telemetry.
+                Run one prompt side by side across models and pick the clearest answer.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2" aria-label="Choose models to compare">

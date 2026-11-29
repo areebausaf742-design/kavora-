@@ -3,6 +3,7 @@
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import {
+  ArrowLeft,
   Check,
   Copy,
   Download,
@@ -40,6 +41,14 @@ import {
 } from '@/features/artifacts/artifact-store';
 
 type ViewMode = 'source' | 'diff' | 'spec';
+
+const STUDIO_NAV_LINKS: ReadonlyArray<{ href: string; label: string }> = [
+  { href: '/', label: 'Workspace' },
+  { href: '/compare', label: 'Compare' },
+  { href: '/workflows', label: 'Workflows' },
+  { href: '/memory', label: 'Memory' },
+  { href: '/artifacts', label: 'Artifacts' },
+] as const;
 
 const subscribeToThreadArtifacts = () => () => {};
 const getServerThreadSnapshot = (): readonly ArtifactItem[] => EMPTY_ARTIFACT_SNAPSHOT;
@@ -275,21 +284,43 @@ export function ArtifactGallery() {
   }
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
+    <main className="min-h-dvh bg-background text-foreground">
       <header className="border-b border-border/60 bg-background">
-        <div className="mx-auto flex w-full max-w-[var(--page-max-width)] flex-col gap-4 px-5 py-5 md:px-8">
-          <div className="flex items-center">
+        <div className="mx-auto flex w-full max-w-[var(--page-max-width)] flex-col gap-5 px-5 py-6 md:px-8">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <Link
               href="/"
-              className="text-xs text-muted-foreground transition hover:text-foreground"
+              aria-label="← Workspace"
+              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition hover:text-foreground"
             >
-              ← Workspace
+              <ArrowLeft aria-hidden="true" className="size-3.5" />
+              Workspace
             </Link>
+            <nav aria-label="Studio navigation" className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              {STUDIO_NAV_LINKS.map((link) => (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  aria-current={link.href === '/artifacts' ? 'page' : undefined}
+                  className="text-sm text-muted-foreground transition hover:text-foreground aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+                >
+                  {link.label}
+                </Link>
+              ))}
+            </nav>
           </div>
 
-          <h1 className="text-xl font-semibold tracking-tight">
-            Kavora Artifacts · Code &amp; Specification Workbench
-          </h1>
+          <div className="min-w-0">
+            <h1
+              aria-label="Kavora Artifacts · Code & Specification Workbench"
+              className="text-xl font-semibold tracking-tight sm:text-2xl"
+            >
+              Artifacts
+            </h1>
+            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+              Browse generated code, architecture specs, and version diffs from your workspace.
+            </p>
+          </div>
 
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Artifact categories">

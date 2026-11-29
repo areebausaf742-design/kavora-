@@ -39,7 +39,20 @@ import {
 
 type CategoryFilter = MemoryCategory | "All";
 
+const STUDIO_NAV_LINKS: ReadonlyArray<{ href: string; label: string }> = [
+  { href: "/", label: "Workspace" },
+  { href: "/compare", label: "Compare" },
+  { href: "/workflows", label: "Workflows" },
+  { href: "/memory", label: "Memory" },
+  { href: "/artifacts", label: "Artifacts" },
+] as const;
+
 const RETRIEVAL_BUDGET = DEFAULT_TOKEN_BUDGET;
+
+function formatRelevancePercent(fusedScore: number, vectorScore: number, bm25Score: number): number {
+  const signal = Math.max(vectorScore, bm25Score, Math.min(1, fusedScore * 30));
+  return Math.max(1, Math.min(99, Math.round(signal * 100)));
+}
 
 /** UI states for the vault sync banner. `off` is the local kill switch, not a server answer. */
 type SyncUiState = VaultSyncState | "off" | "syncing" | "idle";
@@ -219,24 +232,41 @@ export function MemoryVault() {
   const newContentTokens = newContent.trim() ? estimateMarkdownTokens(newContent) : 0;
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="min-h-dvh bg-background text-foreground">
       <header className="border-b border-border/60">
         <div className="mx-auto w-full max-w-[var(--page-max-width)] px-6 py-6">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition hover:text-foreground"
-            aria-label="← Workspace"
-          >
-            <ArrowLeft aria-hidden="true" className="size-3.5" />
-            <span>Workspace</span>
-          </Link>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition hover:text-foreground"
+              aria-label="← Workspace"
+            >
+              <ArrowLeft aria-hidden="true" className="size-3.5" />
+              <span>Workspace</span>
+            </Link>
+            <nav aria-label="Studio navigation" className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              {STUDIO_NAV_LINKS.map((link) => (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  aria-current={link.href === "/memory" ? "page" : undefined}
+                  className="text-sm text-muted-foreground transition hover:text-foreground aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+                >
+                  {link.label}
+                </Link>
+              ))}
+            </nav>
+          </div>
           <div className="mt-6 flex flex-wrap items-end justify-between gap-6">
             <div className="min-w-0">
-              <h1 className="text-2xl font-semibold tracking-tight">
-                {"Kavora Memory · Context & Knowledge Vault"}
+              <h1
+                aria-label="Kavora Memory · Context & Knowledge Vault"
+                className="text-2xl font-semibold tracking-tight"
+              >
+                Memory
               </h1>
               <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-                Pinned entries are retrieved as context on every request.
+                Save notes, rules, and reference context to ground future answers.
               </p>
               {visibleSyncStatus.state === "idle" ? null : (
                 <p
@@ -342,7 +372,7 @@ export function MemoryVault() {
                 hybridMode ? "bg-elevated text-foreground" : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              Hybrid RAG Search (BM25 + Vector)
+              Search Memory
             </Button>
             <Button size="sm" onClick={() => setDialogOpen(true)} className="gap-2">
               <Plus aria-hidden="true" />
@@ -350,17 +380,23 @@ export function MemoryVault() {
             </Button>
           </div>
           {hybridMode && searchQuery.trim() ? (
-            <div aria-label="Hybrid search results" className="flex flex-col gap-2 border-y border-border/60 py-3">
+            <div aria-label="Memory search results" className="flex flex-col gap-2 border-y border-border/60 py-3">
               {hybridResults.filter((result) => memories.some((entry) =>
                 (result.chunkId === entry.id || result.chunkId.startsWith(`${entry.id}:`)) && entry.content.includes(result.text) &&
                 (categoryFilter === "All" || entry.category === categoryFilter)
               )).slice(0, 5).map((result) => (
                 <article key={result.chunkId} className="py-1">
-                  <h3 className="text-sm font-medium">{result.title}</h3>
-                  {result.source === "local" ? <p className="text-xs text-muted-foreground">Local keyword fallback; relevance scores unavailable</p> : (
-                    <p className="tabular-nums text-xs text-muted-foreground">BM25 {result.bm25Score.toFixed(3)} · Vector {result.vectorScore.toFixed(3)} · RRF {result.fusedScore.toFixed(3)}</p>
-                  )}
-                  <p className="whitespace-pre-wrap text-sm text-muted-foreground">{result.text}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-medium">{result.title}</h3>
+                    {result.source === "local" ? (
+                      <span className="text-xs text-muted-foreground">Keyword match</span>
+                    ) : (
+                      <span className="rounded-full border border-border bg-elevated px-2 py-0.5 tabular-nums text-xs text-muted-foreground">
+                        {formatRelevancePercent(result.fusedScore, result.vectorScore, result.bm25Score)}% match
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{result.text}</p>
                 </article>
               ))}
             </div>
@@ -499,13 +535,14 @@ export function MemoryVault() {
         </section>
 
         <section
-          aria-label="Live Context Simulator"
+          aria-label="Context Preview"
           className="flex flex-col gap-5 border-t border-border/60 pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0"
         >
           <div className="flex flex-col gap-1.5 border-b border-border/60 pb-4">
-            <h2 className="text-base font-semibold tracking-tight">Live Context Simulator</h2>
+            <h2 className="text-base font-semibold tracking-tight">Context Preview</h2>
+            <span className="sr-only">Live Context Simulator</span>
             <p className="text-sm text-muted-foreground">
-              Chunk Inspector for the selected memory. Ask a question to preview retrieval.
+              Chunk Inspector for the selected memory. Ask a question to preview which passages will be included.
             </p>
           </div>
 
@@ -517,12 +554,12 @@ export function MemoryVault() {
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
                 <span>{selectedMemory.tokenCount} tokens</span>
-                <span>{selectedChunks.length} chunks</span>
+                <span>{selectedChunks.length} passages</span>
               </div>
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">
-              Select a memory to inspect its chunks.
+              Select a memory to inspect its passages.
             </p>
           )}
 
@@ -535,7 +572,7 @@ export function MemoryVault() {
               onChange={(event) => setRetrievalQuery(event.target.value)}
             />
             <p className="tabular-nums text-xs text-muted-foreground">
-              Retrieval budget {RETRIEVAL_BUDGET} tokens · top 5 chunks
+              Retrieval budget {RETRIEVAL_BUDGET} tokens · top 5 passages
             </p>
           </div>
 
@@ -551,11 +588,11 @@ export function MemoryVault() {
                 </span>
               </div>
               <p className="tabular-nums text-xs text-muted-foreground">
-                Total injected: {retrievalCost} tokens across {retrievalResults.length} chunks
+                Total injected: {retrievalCost} tokens across {retrievalResults.length} passages
               </p>
               {retrievalResults.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  No relevant chunks found for this query.
+                  No matching passages found for this query.
                 </p>
               ) : (
                 <ul className="flex flex-col gap-2">
@@ -583,9 +620,9 @@ export function MemoryVault() {
           <div className="border-t border-border/60" />
 
           <div className="flex flex-col gap-3">
-            <h3 className="text-sm font-medium">Semantic chunks</h3>
+            <h3 className="text-sm font-medium">Excerpts</h3>
             {selectedChunks.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No chunks to inspect.</p>
+              <p className="text-sm text-muted-foreground">No excerpts to inspect.</p>
             ) : (
               <ol className="flex flex-col gap-3">
                 {selectedChunks.map((chunk) => {
@@ -604,7 +641,7 @@ export function MemoryVault() {
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-medium">
-                          Chunk {chunk.index + 1} · {chunk.heading}
+                          Passage {chunk.index + 1} · {chunk.heading}
                         </span>
                         <span className="flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
                           <span>{chunk.tokenCount} tokens</span>
