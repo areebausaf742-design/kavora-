@@ -46,28 +46,28 @@ export const CodeBlock = memo(function CodeBlock({
   };
 
   return (
-    <figure className="code-block my-5 overflow-hidden rounded-[var(--radius-md)] border border-border/60 bg-background text-left">
-      <figcaption className="flex items-center justify-between gap-3 border-b border-border/40 bg-surface px-4 py-2">
+    <figure className="code-block my-5 overflow-hidden rounded-[var(--radius-md)] border border-[var(--hairline)] bg-[var(--surface)] text-left">
+      <figcaption className="flex items-center justify-between gap-3 border-b border-[var(--hairline)] bg-[var(--surface)] px-4 py-2">
         <span className="code-language font-mono text-xs text-muted-foreground">{language}</span>
         <span className="code-actions flex items-center gap-1">
           <Button
-            className="inline-flex! items-center! gap-1.5! rounded-[var(--radius-sm)]! border-0! bg-transparent! px-2! py-1! text-xs! text-muted-foreground! transition-colors! hover:bg-elevated! hover:text-foreground!"
+            className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border-0 bg-transparent px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-elevated hover:text-foreground"
             onClick={() => void handleCopy()}
           >
             {copied ? (
-              <Check className="size-3.5!" aria-hidden="true" />
+              <Check className="size-3.5" aria-hidden="true" />
             ) : (
-              <Copy className="size-3.5!" aria-hidden="true" />
+              <Copy className="size-3.5" aria-hidden="true" />
             )}
             <span>{copied ? 'Copied' : 'Copy'}</span>
           </Button>
           {onOpen && (
             <Button
-              className="inline-flex! items-center! gap-1.5! rounded-[var(--radius-sm)]! border-0! bg-transparent! px-2! py-1! text-xs! text-muted-foreground! transition-colors! hover:bg-elevated! hover:text-foreground!"
+              className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border-0 bg-transparent px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-elevated hover:text-foreground"
               aria-label="Open in Artifact Panel"
               onClick={() => onOpen(artifact)}
             >
-              <PanelRightOpen className="size-3.5!" aria-hidden="true" />
+              <PanelRightOpen className="size-3.5" aria-hidden="true" />
               <span>Open in Workbench</span>
             </Button>
           )}
@@ -76,7 +76,7 @@ export const CodeBlock = memo(function CodeBlock({
       <pre
         tabIndex={0}
         aria-label={artifact.title}
-        className="m-0 overflow-x-auto bg-background p-4 font-mono text-sm leading-relaxed"
+        className="m-0 overflow-x-auto bg-[var(--surface)] p-4 font-mono text-sm leading-relaxed"
       >
         <code>{artifact.code}</code>
       </pre>

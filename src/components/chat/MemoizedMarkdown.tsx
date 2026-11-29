@@ -1,10 +1,21 @@
 'use client';
 import { memo, useMemo, useRef, useState } from 'react';
 import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
-import { VisualExplanationCard, isSafeImageUrl } from './VisualExplanationCard';
+import {
+  VisualExplanationCard,
+  VisualExplanationStrip,
+  isSafeImageUrl,
+  type VisualExplanationImage,
+} from './VisualExplanationCard';
 
 const STREAMING_SPLIT_THRESHOLD = 1000;
 const MIN_BLOCK_CHUNK_CHARS = 600;
+
+/** Optional source metadata used to label inline citation pills on hover. */
+export interface CitationSource {
+  domain?: string;
+  title?: string;
+}
 
 function CopyablePre({ children }: { children?: React.ReactNode }) {
   const ref = useRef<HTMLPreElement>(null);
@@ -18,51 +29,115 @@ function CopyablePre({ children }: { children?: React.ReactNode }) {
     }
   }
   return (
-    <pre ref={ref} className="relative max-w-full overflow-x-auto pr-20">
-      <button type="button" onClick={copy} className="sticky left-full top-2 z-10 min-h-11 min-w-11 rounded-md bg-zinc-800 px-3 text-xs text-white hover:bg-zinc-700" aria-label={status}>{status}</button>
+    <pre ref={ref} className="relative max-w-full overflow-x-auto border border-[var(--hairline)] bg-[var(--surface)] pr-20">
+      <button type="button" onClick={copy} className="sticky left-full top-2 z-10 min-h-11 min-w-11 rounded-md border border-[var(--hairline)] bg-[var(--elevated)] px-3 text-xs text-[var(--text)] hover:bg-[var(--surface)]" aria-label={status}>{status}</button>
       {children}
     </pre>
   );
 }
 
-export const markdownComponents: Components = {
-  p: ({ node, children, ...props }) =>
-    node?.children.some((child) => child.type === 'element' && child.tagName === 'img')
-      ? <div {...props}>{children}</div>
-      : <p {...props}>{children}</p>,
-  img: ({ node, src, alt, title }) => {
-    void node;
-    const imageSrc = typeof src === 'string' ? src : '';
-    return <VisualExplanationCard key={imageSrc} src={imageSrc} alt={alt} title={title ?? undefined} />;
-  },
-  pre: ({ node, children }) => {
-    void node;
-    return <CopyablePre>{children}</CopyablePre>;
-  },
-  table: (props) => {
-    const { node, ...rest } = props;
-    void node;
-    return (
-      <div className="kavora-table-wrap overflow-x-auto max-w-full">
-        <table {...rest} />
-      </div>
-    );
-  },
-  a: (props) => {
-    const { node, ...rest } = props;
-    void node;
-    const href = typeof rest.href === 'string' ? rest.href : '';
-    if (href.startsWith('#source-')) {
-      // In-page citation pointing at a source card; no new tab.
-      return <a {...rest} className="citation-ref" />;
+/**
+ * When a paragraph contains only images (plus whitespace), return the image
+ * list so the caller can render a hero plus grid gallery. Mixed text and
+ * image paragraphs return null and render normally.
+ */
+function paragraphImages(node: unknown): VisualExplanationImage[] | null {
+  if (!node || typeof node !== 'object') return null;
+  const children = (node as { children?: unknown[] }).children;
+  if (!Array.isArray(children)) return null;
+  const images: VisualExplanationImage[] = [];
+  for (const child of children) {
+    if (!child || typeof child !== 'object') return null;
+    const record = child as {
+      type?: string;
+      tagName?: string;
+      value?: string;
+      properties?: Record<string, unknown>;
+    };
+    if (record.type === 'text') {
+      if (typeof record.value === 'string' && record.value.trim() !== '') return null;
+      continue;
     }
-    const external = /^https?:\/\//i.test(href);
-    return external ? <a {...rest} target="_blank" rel="noopener noreferrer" /> : <a {...rest} />;
-  },
-};
+    if (record.type === 'element' && record.tagName === 'img') {
+      const props = record.properties ?? {};
+      const src = typeof props.src === 'string' ? props.src : '';
+      const alt = typeof props.alt === 'string' ? props.alt : undefined;
+      const title = typeof props.title === 'string' ? props.title : undefined;
+      images.push({ src, alt, title });
+      continue;
+    }
+    return null;
+  }
+  return images.length > 1 ? images : null;
+}
 
-const MemoMarkdownBlock = memo(function MemoMarkdownBlock({ content }: { content: string }) {
-  return <Markdown components={markdownComponents} urlTransform={(url, key, node) => node.tagName === 'img' && key === 'src' ? (isSafeImageUrl(url) ? url : '') : defaultUrlTransform(url)}>{content}</Markdown>;
+function citationTitle(sources: CitationSource[] | undefined, href: string): string {
+  const match = /(\d+)$/.exec(href);
+  const index = match ? Number(match[1]) : Number.NaN;
+  const source =
+    sources && Number.isFinite(index) ? sources[index - 1] : undefined;
+  const domain = source?.domain?.trim() ?? '';
+  const title = source?.title?.trim() ?? '';
+  if (domain || title) return [domain, title].filter(Boolean).join(' — ');
+  return 'View source';
+}
+
+function createMarkdownComponents(
+  sources?: CitationSource[],
+): Components {
+  return {
+    p: ({ node, children, ...props }) => {
+      const images = paragraphImages(node);
+      if (images) {
+        return <VisualExplanationStrip images={images} />;
+      }
+      return node?.children.some((child) => child.type === 'element' && child.tagName === 'img')
+        ? <div {...props}>{children}</div>
+        : <p {...props}>{children}</p>;
+    },
+    img: ({ node, src, alt, title }) => {
+      void node;
+      const imageSrc = typeof src === 'string' ? src : '';
+      return <VisualExplanationCard key={imageSrc} src={imageSrc} alt={alt} title={title ?? undefined} />;
+    },
+    pre: ({ node, children }) => {
+      void node;
+      return <CopyablePre>{children}</CopyablePre>;
+    },
+    table: (props) => {
+      const { node, ...rest } = props;
+      void node;
+      return (
+        <div className="kavora-table-wrap overflow-x-auto max-w-full">
+          <table {...rest} />
+        </div>
+      );
+    },
+    a: (props) => {
+      const { node, ...rest } = props;
+      void node;
+      const href = typeof rest.href === 'string' ? rest.href : '';
+      if (href.startsWith('#source-')) {
+        // In-page citation pointing at a source card; no new tab.
+        return (
+          <a
+            {...rest}
+            className="citation-ref inline-flex min-h-6 min-w-6 items-center justify-center"
+            title={citationTitle(sources, href)}
+          />
+        );
+      }
+      const external = /^https?:\/\//i.test(href);
+      return external ? <a {...rest} target="_blank" rel="noopener noreferrer" /> : <a {...rest} />;
+    },
+  };
+}
+
+export const markdownComponents: Components = createMarkdownComponents();
+
+const MemoMarkdownBlock = memo(function MemoMarkdownBlock({ content, sources }: { content: string; sources?: CitationSource[] }) {
+  const components = useMemo(() => createMarkdownComponents(sources), [sources]);
+  return <Markdown components={components} urlTransform={(url, key, node) => node.tagName === 'img' && key === 'src' ? (isSafeImageUrl(url) ? url : '') : defaultUrlTransform(url)}>{content}</Markdown>;
 });
 
 function isUnsafeBoundaryLine(line: string): boolean {
@@ -154,9 +229,11 @@ export function splitStreamingMarkdownBlocks(markdown: string): string[] {
 export const MemoizedMarkdown = memo(function MemoizedMarkdown({
   content,
   streaming = false,
+  sources,
 }: {
   content: string;
   streaming?: boolean;
+  sources?: CitationSource[];
 }) {
   const blocks = useMemo(
     () => (streaming ? splitStreamingMarkdownBlocks(content) : [content]),
@@ -164,13 +241,13 @@ export const MemoizedMarkdown = memo(function MemoizedMarkdown({
   );
 
   if (blocks.length === 1) {
-    return <MemoMarkdownBlock content={blocks[0]!} />;
+    return <MemoMarkdownBlock content={blocks[0]!} sources={sources} />;
   }
 
   return (
     <>
       {blocks.map((block, index) => (
-        <MemoMarkdownBlock key={index} content={block} />
+        <MemoMarkdownBlock key={index} content={block} sources={sources} />
       ))}
     </>
   );
