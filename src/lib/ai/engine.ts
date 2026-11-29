@@ -160,7 +160,11 @@ export function resolveProviderChain(
 
   if (!allowServerProviders) return [];
 
-  const tier = plan.tier === 'deep' ? 'deep' : 'fast';
+  // Web-search synthesis has no failover lane of its own, so it must start on
+  // the deep ordering (best-known models first). The cheap fast-tier models are
+  // not callable with every provider key (restricted Groq keys reject
+  // `llama-3.1-8b-instant`), which used to fail every grounded answer.
+  const tier = plan.tier === 'deep' || request.webSearch ? 'deep' : 'fast';
   let order = [...SPEED_LANE_ORDER[tier]];
   if (tier === 'deep') {
     const configuredPrimary = process.env.KAVORA_PRIMARY_PROVIDER?.trim();

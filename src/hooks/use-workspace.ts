@@ -86,6 +86,42 @@ class SearchRequestFailed extends Error {
   }
 }
 
+/** The chat endpoint answered, but without a usable event stream. */
+class ChatStreamUnavailable extends Error {
+  constructor(readonly status: number) {
+    super(
+      status > 0
+        ? `The chat service is temporarily unavailable (HTTP ${status}). Please try again.`
+        : 'The chat stream is unavailable. Please try again.',
+    );
+  }
+}
+
+/** One short pause before re-sending a request that never opened a stream. */
+const STREAM_RETRY_DELAY_MS = 600;
+
+function delayUnlessAborted(signal: AbortSignal, ms: number): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** Retrying is pointless while the browser reports itself offline. */
+function canRetryRequest(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
 async function searchRequestFailureCode(response: Response): Promise<WebSearchErrorCode> {
   if (response.status === 429) return 'rate_limited';
   const body: unknown = await response.json().catch(() => null);
@@ -929,24 +965,42 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       try {
         if (webSearch) resetIdleWatchdog();
         else startFirstByteWatchdog();
-        const response = await raceWithAbort(
-          fetch('/api/chat', {
-            method: 'POST',
-            headers: requestHeaders,
-            body: JSON.stringify({
-              messages: history,
-              modelId,
-              extendedThinking: extended,
-              ...(webSearch ? { webSearch: true } : {}),
-              ...(combinedSystemInstructions
-                ? { systemInstructions: combinedSystemInstructions }
-                : {}),
-              ...(providerConfig ? { providerConfig } : {}),
-            }),
-            signal: controller.signal,
+        const chatInit: RequestInit = {
+          method: 'POST',
+          headers: requestHeaders,
+          body: JSON.stringify({
+            messages: history,
+            modelId,
+            extendedThinking: extended,
+            ...(webSearch ? { webSearch: true } : {}),
+            ...(combinedSystemInstructions
+              ? { systemInstructions: combinedSystemInstructions }
+              : {}),
+            ...(providerConfig ? { providerConfig } : {}),
           }),
-          controller.signal,
-        );
+          signal: controller.signal,
+        };
+        const sendChat = () => raceWithAbort(fetch('/api/chat', chatInit), controller.signal);
+        // A cold deploy, a dropped keep-alive, or a transient 5xx used to end the
+        // turn with "Could not reach the server." even though one retry succeeds.
+        // Retry once, only before any stream content, and never for 400/429.
+        const retryAllowed = () =>
+          canRetryRequest() && generationRef.current === gen && !controller.signal.aborted;
+        let response: Response;
+        try {
+          response = await sendChat();
+          if (!response.ok && response.status >= 500 && retryAllowed()) {
+            await delayUnlessAborted(controller.signal, STREAM_RETRY_DELAY_MS);
+            if (generationRef.current !== gen) return;
+            response = await sendChat();
+          }
+        } catch (fetchError) {
+          const retryable = fetchError instanceof TypeError && retryAllowed();
+          if (!retryable) throw fetchError;
+          await delayUnlessAborted(controller.signal, STREAM_RETRY_DELAY_MS);
+          if (generationRef.current !== gen) return;
+          response = await sendChat();
+        }
 
         if (generationRef.current !== gen || controller.signal.aborted) return;
 
@@ -970,7 +1024,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         const contentType = response.headers.get('content-type') ?? '';
         if (!response.ok || !response.body || !contentType.includes('text/event-stream')) {
           if (webSearch) throw new SearchRequestFailed(await searchRequestFailureCode(response));
-          throw new Error('The chat stream is unavailable.');
+          throw new ChatStreamUnavailable(response.ok ? 0 : response.status);
         }
 
         if (webSearch) resetIdleWatchdog();
@@ -1144,7 +1198,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           patchMessage(threadId, replyId, (m) => ({
             ...m,
             status: 'error',
-            error: { code: 'network', message: 'Could not reach the server.' },
+            error: {
+              code: 'network',
+              message:
+                error instanceof ChatStreamUnavailable
+                  ? error.message
+                  : 'Could not reach the server.',
+            },
           }));
           clearJob();
           return;

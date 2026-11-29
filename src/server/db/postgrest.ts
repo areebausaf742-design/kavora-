@@ -59,7 +59,12 @@ const PAGE_SIZE = 1_000;
 const MAX_SNAPSHOT_ATTEMPTS = 3;
 
 function getConfig(): SupabaseConfig | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim().replace(/\/+$/, '');
+  // Accept either documented name so readiness checks (which already accept
+  // `SUPABASE_URL`) and persistence agree: hosts like Vercel often carry only
+  // the server-side `SUPABASE_URL`, which must not read as "unconfigured".
+  const url = (
+    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || ''
+  ).replace(/\/+$/, '');
   // Match the credentials already used by this repository's server-side
   // Supabase client. The anon-key fallback will be rejected by the migration's
   // service_role-only grants, producing a 503 rather than an in-memory write.

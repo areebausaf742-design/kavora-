@@ -357,6 +357,37 @@ describe('Network & runtime reliability hardening', () => {
     }
   });
 
+  it('retries once after a transient network failure instead of reporting an unreachable server', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('VITEST', '');
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(
+        new Response(
+          createSseStream([
+            'data: {"type":"delta","content":"Recovered reply."}\n\n',
+            'data: {"type":"done"}\n\n',
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        ),
+      );
+
+    const { result } = renderHook(() => useWorkspace({ sync: false }));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    await act(async () => {
+      expect(result.current.send('Retry the request', false)).toBe(true);
+    });
+    await waitFor(() => expect(result.current.streaming).toBe(false), { timeout: 3_000 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const activeId = result.current.state.activeId!;
+    const assistant = result.current.state.conversations[activeId]?.at(-1);
+    expect(assistant?.status).toBe('complete');
+    expect(assistant?.content).toBe('Recovered reply.');
+  });
+
   it('aborts non-search turns after 20s without a first SSE frame and transitions to 30s idle timeout afterwards', async () => {
     const encoder = new TextEncoder();
     const fetchMock = vi
