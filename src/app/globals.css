@@ -31,6 +31,8 @@
   --color-secondary-foreground: var(--text);
   --color-muted: var(--elevated);
   --color-muted-foreground: var(--text-muted);
+  --color-faint: var(--text-faint);
+  --color-hairline: var(--hairline);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-contrast);
   --color-destructive: var(--danger);
@@ -239,7 +241,7 @@
   display: block;
   max-width: 100%;
   height: auto;
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-media, var(--radius-md, 12px));
 }
 
 .kavora-table-wrap {
