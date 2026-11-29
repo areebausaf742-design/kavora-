@@ -10,6 +10,7 @@ type PaletteAction = {
   id: string;
   title: string;
   section: PaletteSection;
+  shortcut?: string;
   keywords?: string;
   run: () => void;
 };
@@ -45,8 +46,8 @@ export function CommandPalette({
   const [index, setIndex] = useState(0);
   const normalizedQuery = query.trim().toLowerCase();
   const allActions: PaletteAction[] = [
-    { id: 'new', title: 'New thread', section: 'Actions', run: newThread },
-    { id: 'toggle', title: 'Toggle sidebar', section: 'Actions', run: toggle },
+    { id: 'new', title: 'New thread', section: 'Actions', shortcut: '⌘N', run: newThread },
+    { id: 'toggle', title: 'Toggle sidebar', section: 'Actions', shortcut: '⌘B', run: toggle },
     {
       id: 'export-md',
       title: 'Export active thread as Markdown (.md)',
@@ -60,8 +61,14 @@ export function CommandPalette({
       run: onExportJson,
     },
     { id: 'import', title: 'Import JSON Session', section: 'Actions', run: onImportSession },
-    { id: 'settings', title: 'Settings', section: 'Actions', run: openSettings },
-    { id: 'shortcuts', title: 'Keyboard shortcuts', section: 'Actions', run: openShortcuts },
+    { id: 'settings', title: 'Settings', section: 'Actions', shortcut: '⌘,', run: openSettings },
+    {
+      id: 'shortcuts',
+      title: 'Keyboard shortcuts',
+      section: 'Actions',
+      shortcut: '⌘/',
+      run: openShortcuts,
+    },
     ...['Dark', 'Light', 'System'].map((theme) => ({
       id: theme,
       title: `Switch to ${theme} theme`,
@@ -103,10 +110,10 @@ export function CommandPalette({
       open={open}
       onOpenChange={close}
       title="Search workspace"
-      contentClassName="overflow-hidden! rounded-[var(--radius-lg)]! border! border-border/60! bg-elevated! p-0! shadow-[var(--shadow-lg)]! [&>.dialog-title]:sr-only! [&>.dialog-close]:top-3! [&>.dialog-close]:right-3! [&>.dialog-close]:text-muted-foreground!"
+      contentClassName="overflow-hidden! rounded-2xl border border-[var(--hairline)] bg-[var(--elevated)] p-0! text-[var(--text)] shadow-[var(--shadow-lg)] [&>.dialog-title]:sr-only! [&>.dialog-close]:top-3! [&>.dialog-close]:right-3! [&>.dialog-close]:text-[var(--text-muted)]!"
     >
-      <div className="flex items-center gap-3 border-b border-border/50 px-4 py-3 pr-11">
-        <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      <div className="flex items-center gap-3 border-b border-[var(--hairline)] bg-[var(--elevated)] px-4 py-3 pr-12">
+        <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
         <Input
           autoFocus
           aria-label="Search threads and actions"
@@ -116,7 +123,7 @@ export function CommandPalette({
           aria-expanded={true}
           aria-controls="command-results"
           aria-activedescendant={actions[index] ? `command-${actions[index].id}` : undefined}
-          className="h-auto! w-full! rounded-none! border-0! bg-transparent! p-0! text-sm! text-foreground! shadow-none! placeholder:text-muted-foreground! focus-visible:outline-none! focus-visible:shadow-none!"
+          className="h-auto! w-full! flex-1! rounded-none! border-0! bg-transparent! p-0! text-sm! text-[var(--text)]! shadow-none! placeholder:text-[var(--text-muted)]! focus-visible:outline-none! focus-visible:shadow-none!"
           onChange={(e) => {
             setQuery(e.target.value);
             setIndex(0);
@@ -136,6 +143,12 @@ export function CommandPalette({
             }
           }}
         />
+        <kbd
+          aria-hidden="true"
+          className="shrink-0 rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-muted)]"
+        >
+          Esc
+        </kbd>
       </div>
       <div
         className="max-h-[var(--palette-height)] overflow-y-auto p-2"
@@ -148,11 +161,11 @@ export function CommandPalette({
             key={group.section}
             role="group"
             aria-labelledby={`command-group-${group.section.toLowerCase()}`}
-            className="mb-1.5 last:mb-0"
+            className="mb-1.5 border-t border-[var(--hairline)] pt-1.5 first:border-t-0 first:pt-0 last:mb-0"
           >
             <p
               id={`command-group-${group.section.toLowerCase()}`}
-              className="px-2.5 pb-1 pt-1.5 text-xs font-medium text-muted-foreground"
+              className="px-2.5 pb-1 pt-1 text-xs font-medium text-[var(--text-muted)]"
             >
               {group.section}
             </p>
@@ -160,18 +173,28 @@ export function CommandPalette({
               <Button
                 role="option"
                 aria-selected={index === flatIndex}
+                aria-label={a.title}
                 id={`command-${a.id}`}
                 key={a.id}
-                className="flex! w-full! items-center! justify-start! rounded-[var(--radius-sm)]! border-0! bg-transparent! px-2.5! py-2! text-left! text-sm! font-normal! text-foreground! transition-colors! hover:bg-foreground/5! aria-selected:bg-foreground/10!"
+                className="flex! w-full! items-center! justify-between! gap-3! rounded-lg! border-0! bg-transparent! px-2.5! py-2! text-left! text-sm! font-normal! text-[var(--text)]! transition-colors! hover:bg-[var(--hover)]! aria-selected:bg-[var(--surface)]!"
                 onClick={() => run(a)}
               >
                 <span className="truncate">{a.title}</span>
+                {a.shortcut && (
+                  <kbd
+                    aria-hidden="true"
+                    data-slot="command-shortcut"
+                    className="ml-auto shrink-0 rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-muted)]"
+                  >
+                    {a.shortcut}
+                  </kbd>
+                )}
               </Button>
             ))}
           </div>
         ))}
         {!actions.length && (
-          <p className="py-8 text-center text-sm text-muted-foreground" role="status">
+          <p className="py-8 text-center text-sm text-[var(--text-muted)]" role="status">
             No matching threads or actions
           </p>
         )}

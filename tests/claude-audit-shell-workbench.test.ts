@@ -6,10 +6,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopBar } from '@/components/layout/TopBar';
+import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
+import { SettingsDialog } from '@/components/layout/SettingsDialog';
+import { CommandPalette } from '@/components/layout/CommandPalette';
 import { WorkbenchPanel } from '@/components/chat/WorkbenchPanel';
 import { MessageList } from '@/components/chat/MessageList';
 import { MessageTurn } from '@/components/chat/MessageTurn';
-import type { Artifact, Message } from '@/types/workspace';
+import type { Artifact, Message, Thread } from '@/types/workspace';
 
 afterEach(() => {
   cleanup();
@@ -370,6 +373,253 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       expect(source).toContain('What can I help with?');
       expect(source).toContain('WorkbenchPanel');
       expect(source).toContain('ComposerDock');
+    });
+
+    it('vertically centers empty-state greeting + composer, docks active-state composer, and wires w-14 collapsed rail + overlay backdrop', () => {
+      const source = readFileSync(
+        resolve(process.cwd(), 'src/components/layout/WorkspaceShell.tsx'),
+        'utf8',
+      );
+      expect(source).toContain('md:w-14!');
+      expect(source).toContain('md:w-[var(--sidebar-width)]!');
+      expect(source).toContain('bg-[var(--overlay)]');
+      expect(source).toContain(
+        'welcome my-auto flex min-h-0 w-full flex-1 flex-col items-center justify-center',
+      );
+      expect(source).toContain('welcome-inner flex w-full max-w-3xl flex-col items-center gap-6');
+      expect(source).toContain('dock-anchor mt-auto w-full shrink-0 bg-[var(--bg)]');
+    });
+
+    it('renders active docked state and empty centered state, collapses desktop sidebar to w-14 rail, and renders mobile drawer overlay backdrop', () => {
+      const originalInnerWidth = window.innerWidth;
+      Object.defineProperty(window, 'innerWidth', {
+        value: 1280,
+        writable: true,
+        configurable: true,
+      });
+
+      const { container } = render(createElement(WorkspaceShell));
+
+      const main = container.querySelector('main.chat-main');
+      expect(main?.className).toContain('has-messages');
+      expect(main?.className).toContain('overflow-hidden');
+      const dockAnchor = container.querySelector('.dock-anchor');
+      expect(dockAnchor?.className).toContain('mt-auto');
+      expect(dockAnchor?.className).toContain('shrink-0');
+
+      const aside = container.querySelector('aside.desktop-sidebar') as HTMLElement;
+      expect(aside.className).toContain('md:w-[var(--sidebar-width)]!');
+
+      fireEvent.click(within(aside).getByRole('button', { name: 'New thread' }));
+      expect(main?.className).toContain('is-empty');
+      const welcome = container.querySelector('.welcome');
+      expect(welcome).toBeTruthy();
+      expect(
+        within(welcome as HTMLElement).getByRole('heading', { name: 'What can I help with?' }),
+      ).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Close sidebar' }));
+      expect(aside.className).toContain('md:w-14!');
+      const nav = within(aside).getByRole('navigation', { name: 'Threads' });
+      expect(nav.className).toContain('w-14');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
+      expect(aside.className).toContain('md:w-[var(--sidebar-width)]!');
+
+      Object.defineProperty(window, 'innerWidth', {
+        value: 375,
+        writable: true,
+        configurable: true,
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
+      const backdrop = screen.getByTestId('mobile-drawer-backdrop');
+      expect(backdrop.className).toContain('bg-[var(--overlay)]');
+
+      Object.defineProperty(window, 'innerWidth', {
+        value: originalInnerWidth,
+        writable: true,
+        configurable: true,
+      });
+    });
+  });
+
+  describe('Sidebar geometry & active thread monochrome styling (Audit 2.1)', () => {
+    const sampleThreads: Thread[] = [
+      {
+        id: 'thread-active',
+        title: 'Design system review',
+        group: 'Today',
+        updatedAt: '2026-11-29T00:00:00.000Z',
+        modelId: 'kavora',
+      },
+      {
+        id: 'thread-idle',
+        title: 'API latency notes',
+        group: 'Today',
+        updatedAt: '2026-11-29T00:00:00.000Z',
+        modelId: 'kavora',
+      },
+    ];
+
+    it('uses var(--sidebar-width) when expanded, w-14 when collapsed, h-4 w-4 icons, and neutral elevated active thread state', () => {
+      const { container, rerender } = render(
+        createElement(Sidebar, {
+          threads: sampleThreads,
+          activeId: 'thread-active',
+          collapsed: false,
+          toggle: noop,
+          newThread: noop,
+          search: noop,
+          select: noop,
+          pin: noop,
+          rename: noop,
+          remove: noop,
+          setTheme: noop,
+          exportThread: noop,
+          openSettings: noop,
+          openShortcuts: noop,
+        }),
+      );
+
+      const nav = screen.getByRole('navigation', { name: 'Threads' });
+      expect(nav.className).toContain('w-[var(--sidebar-width)]');
+      expect(nav.className).toContain('border-[var(--hairline)]');
+
+      const activeRow = container.querySelector('.row.active');
+      expect(activeRow).toBeTruthy();
+      expect(activeRow?.className).toContain('bg-[var(--elevated)]');
+      expect(activeRow?.className).toContain('text-[var(--text)]');
+
+      const icons = Array.from(nav.querySelectorAll('svg'));
+      expect(icons.length).toBeGreaterThan(0);
+      for (const icon of icons) {
+        const cls = icon.getAttribute('class') ?? '';
+        expect(cls).toContain('h-4');
+        expect(cls).toContain('w-4');
+      }
+
+      rerender(
+        createElement(Sidebar, {
+          threads: sampleThreads,
+          activeId: 'thread-active',
+          collapsed: true,
+          toggle: noop,
+          newThread: noop,
+          search: noop,
+          select: noop,
+          pin: noop,
+          rename: noop,
+          remove: noop,
+          setTheme: noop,
+          exportThread: noop,
+          openSettings: noop,
+          openShortcuts: noop,
+        }),
+      );
+
+      expect(nav.className).toContain('w-14');
+      expect(nav.getAttribute('data-collapsed')).toBe('true');
+      expect(container.querySelector('nav.sidebar > .sidebar-header')).toBeTruthy();
+      expect(container.querySelector('nav.sidebar > .footer')).toBeTruthy();
+      expect(within(nav).getByRole('button', { name: 'Expand sidebar' })).toBeTruthy();
+      expect(within(nav).getByRole('link', { name: 'Compare' })).toBeTruthy();
+    });
+  });
+
+  describe('SettingsDialog & CommandPalette monochrome surface unification (Audit 2.5)', () => {
+    const bannedPalettePattern =
+      /\b(?:indigo|violet|purple|blue|cyan|emerald|amber|zinc|slate)-[0-9]{2,3}\b/;
+
+    it('renders SettingsDialog on the unified neutral elevated surface without decorative color classes', () => {
+      const settingsSource = readFileSync(
+        resolve(process.cwd(), 'src/components/layout/SettingsDialog.tsx'),
+        'utf8',
+      );
+      expect(settingsSource).not.toMatch(bannedPalettePattern);
+
+      render(
+        createElement(SettingsDialog, {
+          open: true,
+          onOpenChange: noop,
+          settings: {
+            systemInstructions: 'Keep answers concise.',
+            defaultExtendedThinking: true,
+          },
+          onChange: noop,
+          onExportAll: noop,
+          onImport: noop,
+          onReset: noop,
+        }),
+      );
+
+      const dialog = screen.getByRole('dialog', { name: 'Settings' });
+      expect(dialog.className).toContain('bg-[var(--elevated)]');
+      expect(dialog.className).toContain('border');
+      expect(dialog.className).toContain('border-[var(--hairline)]');
+      expect(dialog.className).toContain('rounded-2xl');
+      expect(dialog.className).toContain('text-[var(--text)]');
+      expect(dialog.innerHTML).not.toMatch(bannedPalettePattern);
+    });
+
+    it('renders CommandPalette on the unified neutral elevated surface with search input, grouped commands, shortcuts, and empty state', () => {
+      const paletteSource = readFileSync(
+        resolve(process.cwd(), 'src/components/layout/CommandPalette.tsx'),
+        'utf8',
+      );
+      expect(paletteSource).not.toMatch(bannedPalettePattern);
+
+      const threads: Thread[] = [
+        {
+          id: 't-1',
+          title: 'Architecture notes',
+          group: 'Today',
+          updatedAt: '2026-11-29T00:00:00.000Z',
+          modelId: 'kavora',
+        },
+      ];
+
+      render(
+        createElement(CommandPalette, {
+          open: true,
+          close: noop,
+          threads,
+          select: noop,
+          newThread: noop,
+          toggle: noop,
+          setTheme: noop,
+          onExportMarkdown: noop,
+          onExportJson: noop,
+          onImportSession: noop,
+          openSettings: noop,
+          openShortcuts: noop,
+        }),
+      );
+
+      const dialog = screen.getByRole('dialog', { name: 'Search workspace' });
+      expect(dialog.className).toContain('bg-[var(--elevated)]');
+      expect(dialog.className).toContain('border');
+      expect(dialog.className).toContain('border-[var(--hairline)]');
+      expect(dialog.className).toContain('rounded-2xl');
+      expect(dialog.className).toContain('text-[var(--text)]');
+      expect(dialog.innerHTML).not.toMatch(bannedPalettePattern);
+
+      const searchInput = within(dialog).getByRole('combobox', {
+        name: 'Search threads and actions',
+      });
+      expect(searchInput).toBeTruthy();
+
+      expect(within(dialog).getByRole('group', { name: 'Actions' })).toBeTruthy();
+      expect(within(dialog).getByRole('group', { name: 'Appearance' })).toBeTruthy();
+      expect(within(dialog).getByRole('group', { name: 'Threads' })).toBeTruthy();
+
+      const shortcuts = dialog.querySelectorAll('[data-slot="command-shortcut"]');
+      expect(shortcuts.length).toBeGreaterThanOrEqual(4);
+      expect(within(dialog).getByRole('option', { name: 'New thread' })).toBeTruthy();
+
+      fireEvent.change(searchInput, { target: { value: 'zzzz-nonexistent-query' } });
+      expect(within(dialog).getByRole('status').textContent).toContain(
+        'No matching threads or actions',
+      );
     });
   });
 });
