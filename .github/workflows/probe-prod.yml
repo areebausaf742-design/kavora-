@@ -19,32 +19,50 @@ jobs:
         run: |
           OUT=probe-output.txt
           : > "$OUT"
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
           {
-            echo "=== POST /api/chat hii ==="
-            curl -sS -m 45 -i -X POST https://kavora-lyart.vercel.app/api/chat \
+            echo "=== browser-exact POST /api/chat hii ==="
+            curl -sS -m 45 --compressed -i -X POST https://kavora-lyart.vercel.app/api/chat \
               -H 'Content-Type: application/json' \
               -H 'Accept: text/event-stream' \
+              -H "User-Agent: $UA" \
+              -H 'Origin: https://kavora-lyart.vercel.app' \
+              -H 'Referer: https://kavora-lyart.vercel.app/' \
+              -H 'sec-ch-ua: "Chromium";v="140", "Not?A_Brand";v="24"' \
+              -H 'sec-ch-ua-mobile: ?0' \
+              -H 'sec-ch-ua-platform: "Windows"' \
+              -H 'sec-fetch-mode: cors' \
+              -H 'sec-fetch-site: same-origin' \
+              -H 'sec-fetch-dest: empty' \
+              -H 'accept-language: en-US,en;q=0.9' \
               -d '{"messages":[{"role":"user","content":"hii"}],"modelId":"kavora","extendedThinking":false}' || echo "CURL_FAILED:$?"
             echo ""
-            echo "=== POST /api/chat extended ==="
-            curl -sS -m 45 -i -X POST https://kavora-lyart.vercel.app/api/chat \
+            echo "=== webSearch:true ==="
+            curl -sS -m 45 --compressed -i -X POST https://kavora-lyart.vercel.app/api/chat \
               -H 'Content-Type: application/json' \
               -H 'Accept: text/event-stream' \
-              -d '{"messages":[{"role":"user","content":"hii"}],"modelId":"kavora","extendedThinking":true}' || echo "CURL_FAILED:$?"
+              -H 'Origin: https://kavora-lyart.vercel.app' \
+              -d '{"messages":[{"role":"user","content":"hii"}],"modelId":"kavora","extendedThinking":false,"webSearch":true}' || echo "CURL_FAILED:$?"
             echo ""
-            echo "=== POST /api/chat normal question ==="
-            curl -sS -m 45 -i -X POST https://kavora-lyart.vercel.app/api/chat \
+            echo "=== BYOK groq headers (invalid key) ==="
+            curl -sS -m 45 --compressed -i -X POST https://kavora-lyart.vercel.app/api/chat \
               -H 'Content-Type: application/json' \
               -H 'Accept: text/event-stream' \
-              -d '{"messages":[{"role":"user","content":"what is lucknow?"}],"modelId":"kavora","extendedThinking":false}' || echo "CURL_FAILED:$?"
+              -H 'Origin: https://kavora-lyart.vercel.app' \
+              -H 'x-kavora-provider: groq' \
+              -H 'x-kavora-model: llama-3.3-70b-versatile' \
+              -H 'x-kavora-api-key: gsk_invalidkey12345678' \
+              -d '{"messages":[{"role":"user","content":"hii"}],"modelId":"kavora","extendedThinking":false,"providerConfig":{"provider":"groq","apiKey":"gsk_invalidkey12345678","upstreamModel":"llama-3.3-70b-versatile"}}' || echo "CURL_FAILED:$?"
             echo ""
-            echo "=== POST /api/threads ==="
-            curl -sS -m 30 -i -X POST https://kavora-lyart.vercel.app/api/threads \
+            echo "=== deep turn kavora-pro ==="
+            curl -sS -m 45 --compressed -i -X POST https://kavora-lyart.vercel.app/api/chat \
               -H 'Content-Type: application/json' \
-              -d '{"title":"probe"}' || echo "CURL_FAILED:$?"
+              -H 'Accept: text/event-stream' \
+              -H 'Origin: https://kavora-lyart.vercel.app' \
+              -d '{"messages":[{"role":"user","content":"Write a typed roadmap for a senior frontend engineer"}],"modelId":"kavora-pro","extendedThinking":true}' || echo "CURL_FAILED:$?"
             echo ""
-            echo "=== GET /api/health ==="
-            curl -sS -m 30 -i https://kavora-lyart.vercel.app/api/health || echo "CURL_FAILED:$?"
+            echo "=== GET /api/threads ==="
+            curl -sS -m 30 --compressed -i 'https://kavora-lyart.vercel.app/api/threads?limit=5' || echo "CURL_FAILED:$?"
             echo ""
           } > "$OUT" 2>&1
           cat "$OUT"
