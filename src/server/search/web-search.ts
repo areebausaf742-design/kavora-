@@ -5,13 +5,20 @@ import {
   type WebSearchErrorCode,
   type WebSource,
 } from '@/types/web-search';
-import { searchTavily, type ProviderHit, type ProviderImageHit } from './tavily';
+import {
+  DEFAULT_TAVILY_MAX_RESULTS,
+  DEFAULT_TAVILY_TIMEOUT_MS,
+  inferTavilyTopic,
+  searchTavily,
+  type ProviderHit,
+  type ProviderImageHit,
+} from './tavily';
 import { canonicalUrlKey, domainFromUrl, normalizeSourceUrl } from './url';
 
 /** Hard ceiling for one provider call, independent of the client connection. */
-export const WEB_SEARCH_TIMEOUT_MS = 8_000;
+export const WEB_SEARCH_TIMEOUT_MS = DEFAULT_TAVILY_TIMEOUT_MS;
 /** Results requested from the provider before filtering and ranking. */
-export const WEB_SEARCH_FETCH_COUNT = 10;
+export const WEB_SEARCH_FETCH_COUNT = DEFAULT_TAVILY_MAX_RESULTS;
 /** Longest query sent to the provider. */
 export const WEB_SEARCH_MAX_QUERY_LENGTH = 400;
 /** Maximum normalized visual results returned per search. */
@@ -46,16 +53,18 @@ export type WebSearchOutcome =
 export interface WebSearchOptions {
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
-  /** Overrides `TAVILY_SEARCH_API_KEY`; intended for tests. */
+  /** Overrides `TAVILY_SEARCH_API_KEY` / `TAVILY_API_KEY`; intended for tests. */
   apiKey?: string;
-  /** Request visual results alongside search sources (default: true). */
+  /** Request visual results alongside search sources (default: false). */
   includeImages?: boolean;
-  /** Enrich entity/explanatory queries via Wikipedia REST summary when upstream returns no images (default: true). */
+  /** Enrich entity/explanatory queries via Wikipedia REST summary when upstream returns no images (default: true when includeImages is true). */
   enrichImages?: boolean;
   /** Upstream search depth (default: 'basic'). */
   searchDepth?: 'basic' | 'advanced';
-  /** Upstream search topic (default: 'general'). */
+  /** Upstream search topic (default: 'news' for temporal queries, otherwise 'general'). */
   topic?: 'general' | 'news';
+  /** Upstream search time range (default: 'week' when topic is 'news'). */
+  timeRange?: 'day' | 'week' | 'month' | 'year';
   /** Maximum provider candidates requested before deduplication (default: WEB_SEARCH_FETCH_COUNT). */
   maxResults?: number;
   /** Read/write the bounded in-memory TTL LRU cache (default: true). */
@@ -254,16 +263,25 @@ export function buildSearchCacheKey(
   normalizedQuery: string,
   options: Pick<
     WebSearchOptions,
-    'includeImages' | 'enrichImages' | 'searchDepth' | 'topic' | 'maxResults'
+    'includeImages' | 'enrichImages' | 'searchDepth' | 'topic' | 'timeRange' | 'maxResults'
   > = {},
 ): string {
   const queryKey = normalizedQuery.replace(/\s+/g, ' ').trim().toLowerCase();
-  const includeImages = options.includeImages ?? true;
+  const includeImages = options.includeImages ?? false;
   const enrichImages = includeImages ? (options.enrichImages ?? true) : false;
   const searchDepth = options.searchDepth ?? 'basic';
-  const topic = options.topic ?? 'general';
+  const topic = options.topic ?? inferTavilyTopic(normalizedQuery);
+  const timeRange = options.timeRange ?? (topic === 'news' ? 'week' : undefined);
   const maxResults = options.maxResults ?? WEB_SEARCH_FETCH_COUNT;
-  return JSON.stringify([queryKey, searchDepth, topic, maxResults, includeImages, enrichImages]);
+  return JSON.stringify([
+    queryKey,
+    searchDepth,
+    topic,
+    timeRange ?? null,
+    maxResults,
+    includeImages,
+    enrichImages,
+  ]);
 }
 
 function queryTerms(query: string): string[] {
@@ -650,24 +668,29 @@ export async function runWebSearch(
   const validated = validateSearchQuery(rawQuery);
   if (!validated.ok) return fail('invalid_query', validated.message);
 
-  const apiKey = options.apiKey ?? process.env.TAVILY_SEARCH_API_KEY?.trim();
+  const apiKey = (
+    options.apiKey ??
+    (process.env.TAVILY_SEARCH_API_KEY?.trim() || process.env.TAVILY_API_KEY?.trim() || '')
+  ).trim();
   if (!apiKey) return fail('not_configured');
 
   if (options.signal?.aborted) return fail('interrupted');
 
   const startedAt = performance.now();
   const useCache = options.useCache ?? true;
-  const includeImages = options.includeImages ?? true;
+  const includeImages = options.includeImages ?? false;
   const enrichImages = includeImages ? (options.enrichImages ?? true) : false;
   const maxResults = options.maxResults ?? WEB_SEARCH_FETCH_COUNT;
   const searchDepth = options.searchDepth ?? 'basic';
-  const topic = options.topic ?? 'general';
+  const topic = options.topic ?? inferTavilyTopic(validated.query);
+  const timeRange = options.timeRange ?? (topic === 'news' ? 'week' : undefined);
   const wallNow = options.now ? options.now() : Date.now();
   const cacheKey = buildSearchCacheKey(validated.query, {
     includeImages,
     enrichImages,
     searchDepth,
     topic,
+    timeRange,
     maxResults,
   });
 
@@ -713,6 +736,7 @@ export async function runWebSearch(
       includeImages,
       searchDepth,
       topic,
+      timeRange,
       signal: options.signal,
       fetchImpl: options.fetchImpl,
     });

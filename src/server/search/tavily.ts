@@ -2,6 +2,13 @@ import type { WebSearchErrorCode } from '@/types/web-search';
 
 /** Tavily Search API endpoint (server-side only; authenticated by bearer token). */
 export const TAVILY_SEARCH_ENDPOINT = 'https://api.tavily.com/search';
+export const DEFAULT_TAVILY_MAX_RESULTS = 6;
+export const DEFAULT_TAVILY_TIMEOUT_MS = 10_000;
+export const NEWS_TOPIC_QUERY_PATTERN = /\b(?:latest|today|news|scores?|prices?|weather)\b/i;
+
+export function inferTavilyTopic(query: string): 'general' | 'news' {
+  return NEWS_TOPIC_QUERY_PATTERN.test(query) ? 'news' : 'general';
+}
 
 /** A provider result before any validation. Fields are `unknown` on purpose. */
 export interface ProviderHit {
@@ -27,11 +34,12 @@ export type ProviderSearchResult =
 
 export interface TavilySearchOptions {
   apiKey: string;
-  count: number;
-  timeoutMs: number;
+  count?: number;
+  timeoutMs?: number;
   includeImages?: boolean;
   searchDepth?: 'basic' | 'advanced';
   topic?: 'general' | 'news';
+  timeRange?: 'day' | 'week' | 'month' | 'year';
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }
@@ -76,10 +84,18 @@ export async function searchTavily(
   query: string,
   options: TavilySearchOptions,
 ): Promise<ProviderSearchResult> {
+  const apiKey = options.apiKey.trim();
+  if (!apiKey) return { ok: false, code: 'not_configured' };
+
   const fetcher = options.fetchImpl ?? globalThis.fetch;
-  const timeout = AbortSignal.timeout(options.timeoutMs);
+  const count = options.count ?? DEFAULT_TAVILY_MAX_RESULTS;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TAVILY_TIMEOUT_MS;
+  const timeout = AbortSignal.timeout(timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  const includeImages = options.includeImages ?? true;
+  const includeImages = options.includeImages ?? false;
+  const searchDepth = options.searchDepth ?? 'basic';
+  const topic = options.topic ?? inferTavilyTopic(query);
+  const timeRange = options.timeRange ?? (topic === 'news' ? 'week' : undefined);
 
   let response: Response;
   try {
@@ -88,13 +104,14 @@ export async function searchTavily(
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${options.apiKey}`,
+        Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         query,
-        search_depth: options.searchDepth ?? 'basic',
-        topic: options.topic ?? 'general',
-        max_results: options.count,
+        search_depth: searchDepth,
+        topic,
+        ...(timeRange ? { time_range: timeRange } : {}),
+        max_results: count,
         include_answer: false,
         include_raw_content: false,
         include_images: includeImages,
@@ -124,7 +141,7 @@ export async function searchTavily(
   const results = isRecord(payload) ? payload.results : undefined;
   if (!Array.isArray(results)) return { ok: false, code: 'provider_error' };
 
-  const hits: ProviderHit[] = results.slice(0, options.count).flatMap((item, rank) => {
+  const hits: ProviderHit[] = results.slice(0, count).flatMap((item, rank) => {
     if (!isRecord(item)) return [];
     return [
       {

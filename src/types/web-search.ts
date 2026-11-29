@@ -47,11 +47,11 @@ export const MAX_WEB_SOURCES = 5;
 
 /** User-facing, sanitized explanation for each failure. Provider details are never included. */
 export const WEB_SEARCH_ERROR_MESSAGES: Readonly<Record<WebSearchErrorCode, string>> = {
-  not_configured: 'Web search is not configured on this server.',
+  not_configured: 'Web search is not set up on this deployment.',
   invalid_query: 'Enter a search query before turning on Web Search.',
   timeout: 'The search provider took too long to respond.',
   rate_limited: 'Web search is busy right now. Wait a moment, then try again.',
-  quota_exhausted: 'This server has used its web search quota for now. Try again later.',
+  quota_exhausted: 'Web search quota is used up.',
   provider_error: 'The search provider returned an error.',
   network_error: 'Kavora could not reach the search provider.',
   empty: 'No web results matched this request.',

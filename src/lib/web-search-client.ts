@@ -49,9 +49,24 @@ export function formatPublishedAt(iso: string | undefined): string | null {
 const isWebSearchErrorCode = (value: unknown): value is WebSearchErrorCode =>
   typeof value === 'string' && (WEB_SEARCH_ERROR_CODES as readonly string[]).includes(value);
 
-/** Whether the user can retry a failed search. Invalid queries must be edited instead. */
+export const RETRYABLE_SEARCH_ERRORS: Readonly<Record<WebSearchErrorCode, boolean>> = {
+  not_configured: false,
+  invalid_query: false,
+  timeout: true,
+  rate_limited: true,
+  quota_exhausted: false,
+  provider_error: true,
+  network_error: true,
+  empty: false,
+  synthesis_failed: true,
+  model_unavailable: false,
+  interrupted: true,
+  offline: true,
+};
+
+/** Whether the user can retry a failed search. */
 export function isRetryableSearchError(code: WebSearchErrorCode): boolean {
-  return code !== 'invalid_query' && code !== 'quota_exhausted';
+  return RETRYABLE_SEARCH_ERRORS[code];
 }
 
 /** Sanitized copy for a failure code, used when the server message is missing. */

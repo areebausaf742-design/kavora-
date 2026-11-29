@@ -94,6 +94,7 @@ describe('Tavily visual search payload and image normalization', () => {
 
     const outcome = await runWebSearch('James Webb Space Telescope', {
       apiKey: TAVILY_KEY,
+      includeImages: true,
       fetchImpl,
     });
 
@@ -113,7 +114,7 @@ describe('Tavily visual search payload and image normalization', () => {
     });
   });
 
-  it('caps normalized images at MAX_WEB_IMAGES and honors includeImages: false', async () => {
+  it('caps normalized images at MAX_WEB_IMAGES and defaults include_images to false', async () => {
     const rawImages = Array.from({ length: MAX_WEB_IMAGES + 4 }, (_, index) => ({
       url: `https://cdn.example.org/photo-${index}.jpg`,
       description: `Photo ${index}`,
@@ -139,14 +140,21 @@ describe('Tavily visual search payload and image normalization', () => {
 
     const rawResult = await searchTavily('rust borrow checker', {
       apiKey: TAVILY_KEY,
-      count: 5,
-      timeoutMs: 2_000,
-      includeImages: false,
       fetchImpl,
     });
     expect(rawResult.ok).toBe(true);
     if (rawResult.ok) {
       expect(rawResult.images).toEqual([]);
+    }
+
+    const searchOutcome = await runWebSearch('rust borrow checker', {
+      apiKey: TAVILY_KEY,
+      useCache: false,
+      fetchImpl,
+    });
+    expect(searchOutcome.ok).toBe(true);
+    if (searchOutcome.ok) {
+      expect(searchOutcome.images).toBeUndefined();
     }
   });
 });
@@ -193,6 +201,7 @@ describe('Wikipedia REST summary visual enrichment fallback', () => {
 
     const outcome = await runWebSearch('What is the Golden Gate Bridge?', {
       apiKey: TAVILY_KEY,
+      includeImages: true,
       fetchImpl,
     });
 
@@ -297,6 +306,7 @@ describe('in-memory TTL LRU cache (5 minutes, max 100 entries) and clearResearch
 
     const first = await runWebSearch('  Quantum   Computing ', {
       apiKey: TAVILY_KEY,
+      includeImages: true,
       fetchImpl,
     });
     expect(first.ok).toBe(true);
@@ -313,6 +323,7 @@ describe('in-memory TTL LRU cache (5 minutes, max 100 entries) and clearResearch
     const start = performance.now();
     const second = await runWebSearch('quantum computing', {
       apiKey: TAVILY_KEY,
+      includeImages: true,
       fetchImpl,
     });
     const elapsedMs = performance.now() - start;

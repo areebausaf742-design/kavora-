@@ -23,6 +23,8 @@ function createSseStream(chunks: string[], delayMs = 0) {
 
 describe('Network & runtime reliability hardening', () => {
   afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     clearLiveIntelligenceCache();
     localStorage.clear();
@@ -285,5 +287,154 @@ describe('Network & runtime reliability hardening', () => {
       useCache: true,
     });
     expect(okFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('handles SSE error events cleanly, sets message.status and message.error, and stops streaming', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        createSseStream([
+          'data: {"type":"delta","content":"Partial text"}\n\n',
+          'data: {"type":"error","code":"provider_error","message":"Upstream model timed out."}\n\n',
+          'data: {"type":"delta","content":"Ignored trailing chunk"}\n\n',
+        ]),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        },
+      ),
+    );
+
+    const { result } = renderHook(() => useWorkspace({ transport: 'sse', sync: false }));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    await act(async () => {
+      expect(result.current.send('Trigger upstream error', false)).toBe(true);
+    });
+    await waitFor(() => expect(result.current.streaming).toBe(false));
+
+    const activeId = result.current.state.activeId!;
+    const assistant = result.current.state.conversations[activeId]?.at(-1);
+    expect(assistant?.role).toBe('assistant');
+    expect(assistant?.content).toBe('Partial text');
+    expect(assistant?.status).toBe('error');
+    expect(assistant?.error).toEqual({
+      code: 'provider_error',
+      message: 'Upstream model timed out.',
+    });
+  });
+
+  it('sets a network error in browser mode instead of falling back to local streaming', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('VITEST', '');
+    const originalOnLine = navigator.onLine;
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+
+    try {
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockRejectedValue(new TypeError('Failed to fetch'));
+
+      const { result } = renderHook(() => useWorkspace({ sync: false }));
+      await waitFor(() => expect(result.current.ready).toBe(true));
+
+      await act(async () => {
+        expect(result.current.send('Reach the server', false)).toBe(true);
+      });
+      await waitFor(() => expect(result.current.streaming).toBe(false));
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const activeId = result.current.state.activeId!;
+      const assistant = result.current.state.conversations[activeId]?.at(-1);
+      expect(assistant?.role).toBe('assistant');
+      expect(assistant?.content).toBe('');
+      expect(assistant?.status).toBe('error');
+      expect(assistant?.error).toEqual({
+        code: 'network',
+        message: 'Could not reach the server.',
+      });
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { value: originalOnLine, configurable: true });
+    }
+  });
+
+  it('aborts non-search turns after 20s without a first SSE frame and transitions to 30s idle timeout afterwards', async () => {
+    const encoder = new TextEncoder();
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start() {
+              // Deliberately send zero SSE frames to exercise the 20s first-byte watchdog.
+            },
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                encoder.encode('data: {"type":"delta","content":"Initial answer"}\n\n'),
+              );
+              // Leave stream open without further chunks to exercise the 30s idle watchdog.
+            },
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          },
+        ),
+      );
+
+    const { result } = renderHook(() => useWorkspace({ transport: 'sse', sync: false }));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    vi.useFakeTimers();
+
+    act(() => {
+      expect(result.current.send('First slow turn', false)).toBe(true);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(19_000);
+    });
+    expect(result.current.streaming).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_100);
+    });
+    expect(result.current.streaming).toBe(false);
+    const activeId = result.current.state.activeId!;
+    const firstAssistant = result.current.state.conversations[activeId]?.at(-1);
+    expect(firstAssistant?.status).toBe('error');
+    expect(firstAssistant?.error).toEqual({
+      code: 'timeout',
+      message: 'The server took too long to respond.',
+    });
+
+    // Second turn receives a first frame right away, then stalls past 20s (< 30s) and times out at 30s.
+    act(() => {
+      expect(result.current.send('Second stalling turn', false)).toBe(true);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(25_000);
+    });
+    expect(result.current.streaming).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_100);
+    });
+    expect(result.current.streaming).toBe(false);
+    const secondAssistant = result.current.state.conversations[activeId]?.at(-1);
+    expect(secondAssistant?.content).toBe('Initial answer');
+    expect(secondAssistant?.status).toBe('stopped');
   });
 });

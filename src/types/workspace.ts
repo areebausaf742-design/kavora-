@@ -15,13 +15,20 @@ export type Artifact = {
   language: string;
   code: string;
 };
+export type MessageError = {
+  code: string;
+  message: string;
+};
+
 export type Message = {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   thoughts?: string[];
   artifact?: Artifact;
-  status?: 'complete' | 'streaming' | 'stopped';
+  status?: 'complete' | 'streaming' | 'stopped' | 'error';
+  /** Structured error attached when a turn fails. */
+  error?: MessageError;
   /** User turns: the Web Search mode the turn was sent with (restored on edit/retry). */
   webSearch?: boolean;
   /** Assistant turns: web-search progress, retrieved sources, and any failure. */
