@@ -81,7 +81,7 @@ describe('shell palette tokens', () => {
     expect(darkBlock).toContain('--active: rgb(255 255 255 / 0.08);');
     expect(lightBlock).toContain('--hover: rgb(17 17 16 / 0.05);');
     expect(lightBlock).toContain('--active: rgb(17 17 16 / 0.08);');
-    // shell.css re-asserts them after workspace.css's color-mix overrides.
+    // shell.css re-asserts exact rgb hover/active values from tokens.css.
     expect(shell).toContain('--hover: rgb(255 255 255 / 0.05);');
     expect(shell).toContain('--active: rgb(17 17 16 / 0.08);');
   });
@@ -109,9 +109,10 @@ describe('shell palette tokens', () => {
 });
 
 describe('shell stylesheet contract', () => {
-  it('imports shell.css after workspace.css and only uses kv- class names', () => {
+  it('imports shell.css after shadcn/tailwind.css, removes workspace.css, and only uses kv- class names', () => {
+    expect(globals).not.toContain("../styles/workspace.css");
     expect(globals.indexOf("@import '../styles/shell.css';")).toBeGreaterThan(
-      globals.indexOf("@import '../styles/workspace.css';"),
+      globals.indexOf("@import 'shadcn/tailwind.css';"),
     );
     const withoutComments = shell.replace(/\/\*[\s\S]*?\*\//g, '');
     const classNames = [...withoutComments.matchAll(/\.([a-zA-Z][\w-]*)/g)].map((m) => m[1]);
@@ -325,6 +326,9 @@ describe('feature removal', () => {
       'src/features/prompts',
       'src/components/design',
       'src/features/research/ResearchStudio.tsx',
+      'src/styles/workspace.css',
+      'src/components/chat/PromptMinimap.tsx',
+      'src/components/chat/VisualExplanationCard.tsx',
     ]) {
       expect(existsSync(join(root, path)), path).toBe(false);
     }
@@ -337,7 +341,6 @@ describe('feature removal', () => {
       'src/app/providers/page.tsx',
       'src/app/api/research/route.ts',
       'src/features/research/research-engine.ts',
-      'src/components/chat/PromptMinimap.tsx',
     ]) {
       expect(existsSync(join(root, path)), path).toBe(true);
     }

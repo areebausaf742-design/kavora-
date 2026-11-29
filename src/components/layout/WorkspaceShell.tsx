@@ -384,7 +384,7 @@ export function WorkspaceShell() {
             {activeThread?.title ?? 'Start a new thread'}
           </h1>
           {storageError && (
-            <p className="storage-notice" role="status">
+            <p className="storage-notice kv-storage-notice" role="status">
               Local storage is unavailable or unreadable. Keep this tab open to retain your changes.
             </p>
           )}
@@ -485,7 +485,7 @@ export function WorkspaceShell() {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
-          <Button className="action primary" type="submit" disabled={!title.trim()}>
+          <Button className="action primary kv-dialog-primary" type="submit" disabled={!title.trim()}>
             Save changes
           </Button>
         </form>

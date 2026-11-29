@@ -61,12 +61,12 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
       "@import 'tailwindcss';",
       "@import 'tw-animate-css';",
       "@import 'shadcn/tailwind.css';",
-      "@import '../styles/workspace.css';",
       "@import '../styles/shell.css';",
     ];
     for (const imp of requiredImports) {
       expect(globalsCss).toContain(imp);
     }
+    expect(globalsCss).not.toContain("@import '../styles/workspace.css';");
 
     expect(globalsCss).toContain('@custom-variant dark (&:is(.dark *));');
     expect(globalsCss).toContain('@theme inline {');
@@ -132,13 +132,15 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
 
   it('removes dead multi-color chatbar bloat and uses unified monochrome tokens', () => {
     const tokensCss = readFileSync(join(projectRoot, 'src/styles/tokens.css'), 'utf8');
-    const workspaceCss = readFileSync(join(projectRoot, 'src/styles/workspace.css'), 'utf8');
+    const composerCss = readFileSync(join(projectRoot, 'src/styles/composer.css'), 'utf8');
 
     expect(globalsCss).not.toContain('.kavora-chatbar-glow');
     expect(globalsCss).not.toContain('.kavora-pill-amber');
-    expect(workspaceCss).not.toContain('kavoraAuraBreathe');
-    expect(workspaceCss).not.toContain('rgb(129 140 248)');
-    expect(workspaceCss).not.toContain('rgb(99 102 241)');
+    expect(globalsCss).not.toContain('kavoraChatbarPulse');
+    expect(globalsCss).not.toContain('.kavora-press');
+    expect(composerCss).not.toContain('kavoraAuraBreathe');
+    expect(composerCss).not.toContain('rgb(129 140 248)');
+    expect(composerCss).not.toContain('rgb(99 102 241)');
 
     for (const zToken of ['--z-sticky', '--z-dock', '--z-drawer', '--z-scrim', '--z-dialog', '--z-menu', '--z-toast', '--z-lightbox']) {
       expect(tokensCss).toContain(zToken);
@@ -146,15 +148,16 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
   });
 
   it('uses hardware-grade monochrome composer focus and GPU-accelerated workbench animation', () => {
-    const workspaceCss = readFileSync(join(projectRoot, 'src/styles/workspace.css'), 'utf8');
+    const composerCss = readFileSync(join(projectRoot, 'src/styles/composer.css'), 'utf8');
+    const chatCss = readFileSync(join(projectRoot, 'src/styles/chat.css'), 'utf8');
 
-    expect(workspaceCss).toContain('.kavora-composer-inner');
-    expect(workspaceCss).toMatch(/\.workbench\{width:clamp\(440px,42vw,720px\)/);
-    expect(workspaceCss).toMatch(/@keyframes workbench-in\{from\{opacity:0;transform:translateX\(/);
+    expect(composerCss).toContain('.kv-composer-box');
+    expect(chatCss).toMatch(/\.workbench\.kv-wb-panel\s*\{[\s\S]*?width:\s*clamp\(440px,\s*42vw,\s*720px\)/);
+    expect(chatCss).toMatch(/@keyframes workbench-in\s*\{[\s\S]*?transform:\s*translateX\(/);
     expect(globalsCss).toMatch(/translate3d\(/);
     expect(globalsCss).toMatch(/scale3d\(/);
     expect(globalsCss).toMatch(
-      /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.kavora-press[\s\S]*?animation:\s*none\s*!important/,
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.kavora-chip-enter[\s\S]*?animation:\s*none\s*!important/,
     );
   });
 
@@ -201,11 +204,11 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
 
   it('defines theme-scoped --text-faint and --hairline in dark and light themes plus 4px spacing & rail geometry tokens', () => {
     const tokensCss = readFileSync(join(projectRoot, 'src/styles/tokens.css'), 'utf8');
-    const workspaceCss = readFileSync(join(projectRoot, 'src/styles/workspace.css'), 'utf8');
+    const shellCss = readFileSync(join(projectRoot, 'src/styles/shell.css'), 'utf8');
 
     // No stray 1px width assignment to --hairline
     expect(tokensCss).not.toMatch(/--hairline:\s*1px/);
-    expect(workspaceCss).not.toMatch(/var\(--hairline\)\s+solid/);
+    expect(shellCss).not.toMatch(/var\(--hairline\)\s+solid/);
 
     // Dark :root block checks
     const rootMatch = tokensCss.match(/:root\s*\{([\s\S]*?)\}/);
@@ -256,8 +259,8 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     expect(rootBlock).toMatch(/--radius-media:\s*12px;/);
     expect(rootBlock).toMatch(/--radius-card:\s*12px;/);
 
-    // Collapsed sidebar rail and hairline borders in workspace.css
-    expect(workspaceCss).toContain('var(--sidebar-rail-width, 56px)');
-    expect(workspaceCss).toContain('var(--space-hairline) solid var(--hairline)');
+    // Collapsed sidebar rail and hairline borders in shell.css
+    expect(shellCss).toContain('var(--sidebar-rail-width, 56px)');
+    expect(shellCss).toContain('var(--space-hairline) solid var(--hairline)');
   });
 });

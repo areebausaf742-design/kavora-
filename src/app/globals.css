@@ -2,7 +2,6 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
-@import '../styles/workspace.css';
 @import '../styles/shell.css';
 
 @custom-variant dark (&:is(.dark *));
@@ -124,36 +123,8 @@
   backface-visibility: hidden;
 }
 
-.kavora-press {
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
-  transition:
-    transform 140ms var(--ease-standard),
-    opacity 140ms var(--ease-standard);
-}
-
-.kavora-press:hover:not(:disabled) {
-  transform: translate3d(0, -1px, 0);
-}
-
-.kavora-press:active:not(:disabled) {
-  transform: translate3d(0, 0, 0) scale3d(0.97, 0.97, 1);
-}
-
 .kavora-chip-enter {
   animation: kavoraChipEnter 180ms var(--ease-standard) both;
-}
-
-@keyframes kavoraChatbarPulse {
-  0%,
-  100% {
-    opacity: calc(var(--chatbar-glow-opacity) * 0.85);
-    transform: translate3d(0, 0, 0) scale3d(0.99, 0.99, 1);
-  }
-  50% {
-    opacity: calc(var(--chatbar-glow-opacity) * 1.2);
-    transform: translate3d(0, 0, 0) scale3d(1.015, 1.015, 1);
-  }
 }
 
 @keyframes kavoraChipEnter {
@@ -357,7 +328,6 @@ html[data-keyboard-open='true'] .composer-caption {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .kavora-press,
   .kavora-chip-enter {
     animation: none !important;
     transition: none !important;
