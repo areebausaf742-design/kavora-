@@ -41,10 +41,12 @@ export const BUILT_IN_LIVE_ENDPOINT = 'https://text.pollinations.ai/openai';
 export const BUILT_IN_LIVE_MODEL = 'openai';
 /** Retained for compatibility; live streams now use a per-chunk idle watchdog instead. */
 export const BUILT_IN_LIVE_TIMEOUT_MS = 15_000;
-/** Per-chunk idle window: a live stream aborts only when no chunk arrives for this long. */
+/** Time allowed for the first upstream chunk, including model thinking time. */
+export const STREAM_FIRST_CHUNK_TIMEOUT_MS = 45_000;
+/** Maximum idle time between upstream chunks. */
 export const STREAM_IDLE_TIMEOUT_MS = 15_000;
 /** Hard ceiling for one live stream attempt, measured from the moment fetch starts. */
-export const STREAM_TOTAL_CEILING_MS = 90_000;
+export const STREAM_TOTAL_CEILING_MS = 55_000;
 /** Upstream statuses that earn one automatic retry before the first token is emitted. */
 export const STREAM_RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503]);
 export const BUILT_IN_LIVE_MAX_CHARACTERS = 200_000;
@@ -203,15 +205,14 @@ type StreamWatchdog = {
 };
 
 /**
- * Per-chunk idle watchdog for live streams. The upstream is aborted when no
- * chunk arrives for `idleMs` (the countdown resets on every chunk) or when
- * `totalMs` has elapsed since the stream was opened — never after a flat
- * whole-stream timeout, so long live answers are no longer cut off mid-sentence.
+ * Allow `firstChunkMs` for the first chunk, then reset the `idleMs` countdown
+ * on each chunk. The `totalMs` ceiling applies across both phases.
  */
 function createStreamWatchdog(
   signal: AbortSignal | undefined,
   idleMs: number,
   totalMs: number,
+  firstChunkMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
 ): StreamWatchdog {
   const controller = new AbortController();
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -228,10 +229,10 @@ function createStreamWatchdog(
     controller.abort(new DOMException(message, 'TimeoutError'));
     clearTimers();
   };
-  const poke = () => {
+  const armIdleTimer = (delayMs: number) => {
     if (controller.signal.aborted) return;
     if (idleTimer !== undefined) clearTimeout(idleTimer);
-    idleTimer = setWatchdogTimer(() => abortWith('Live stream went idle.'), idleMs);
+    idleTimer = setWatchdogTimer(() => abortWith('Live stream went idle.'), delayMs);
   };
   const onCallerAbort = () => {
     if (controller.signal.aborted) return;
@@ -249,10 +250,10 @@ function createStreamWatchdog(
     () => abortWith('Live stream reached its total time ceiling.'),
     totalMs,
   );
-  poke();
+  armIdleTimer(firstChunkMs);
   return {
     signal: controller.signal,
-    poke,
+    poke: () => armIdleTimer(idleMs),
     cancel: () => {
       clearTimers();
       signal?.removeEventListener('abort', onCallerAbort);
@@ -426,7 +427,7 @@ export async function* iterateCompletionStream(
 /**
  * Built-in zero-key live streamer. Mirrors the OpenAI chat-completions
  * contract against a keyless upstream endpoint with a per-chunk idle watchdog
- * (15s without a chunk aborts; a 90s ceiling caps the whole attempt) and a
+ * (with extra time for the first chunk), a total time ceiling, and a
  * hard output cap, so a stalled or runaway upstream can never block Kavora:
  * the caller falls back to the local ReAct synthesizer. HTTP 429/502/503
  * responses are retried once before the first token is emitted.
@@ -712,8 +713,6 @@ export async function* streamProvider(
       },
     };
   }
-  // Per-chunk idle watchdog (15s without a chunk aborts; 90s ceiling overall),
-  // replacing the previous flat whole-stream timeout that cut long answers off.
   const watchdog = createStreamWatchdog(signal, STREAM_IDLE_TIMEOUT_MS, STREAM_TOTAL_CEILING_MS);
   try {
     const makeRequest = (requestBody: object) => ({

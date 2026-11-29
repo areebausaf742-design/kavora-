@@ -1220,7 +1220,7 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
     return {
       type: 'error',
       code: 'timeout',
-      message: 'The provider request timed out. Try again.',
+      message: 'The model took too long to start answering. Try again, or turn off Think.',
     };
   }
   return {

@@ -15,6 +15,10 @@ import { webSearchRateLimiter } from '@/server/search/web-search';
 import { validateChatRequest, type ValidatedChatRequest } from '@/lib/ai/validation';
 import type { ValidationIssue } from '@/lib/ai/types';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
 export const CHAT_MAX_BODY_BYTES = 512_000;
 
 function jsonError(message: string, errors?: ValidationIssue[]): Response {
@@ -134,11 +138,20 @@ export async function POST(request: Request): Promise<Response> {
 
   // Send a valid SSE comment immediately while the model request starts.
   let streamReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let keepAliveTimer: ReturnType<typeof setInterval>;
   const immediateStream = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(new TextEncoder().encode(': ready\n\n'));
+      const encoder = new TextEncoder();
+      controller.enqueue(encoder.encode(': ready\n\n'));
       const reader = stream.getReader();
       streamReader = reader;
+      keepAliveTimer = setInterval(() => {
+        try {
+          controller.enqueue(encoder.encode(': ping\n\n'));
+        } catch {
+          clearInterval(keepAliveTimer);
+        }
+      }, 10_000);
       void (async () => {
         try {
           while (true) {
@@ -149,10 +162,13 @@ export async function POST(request: Request): Promise<Response> {
           controller.close();
         } catch (error) {
           controller.error(error);
+        } finally {
+          clearInterval(keepAliveTimer);
         }
       })();
     },
     cancel(reason) {
+      clearInterval(keepAliveTimer);
       if (streamReader) void streamReader.cancel(reason);
       else void stream.cancel(reason);
     },
