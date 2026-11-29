@@ -1,0 +1,161 @@
+=== POST /api/chat hii ===
+HTTP/2 200 
+cache-control: no-store, no-transform
+content-type: text/event-stream; charset=utf-8
+date: Sun, 29 Nov 2026 19:18:19 GMT
+permissions-policy: camera=(), geolocation=(), payment=(), usb=(), microphone=(self)
+referrer-policy: strict-origin-when-cross-origin
+server: Vercel
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+x-accel-buffering: no
+x-content-type-options: nosniff
+x-frame-options: DENY
+x-kavora-default-live: openai
+x-matched-path: /api/chat
+x-ratelimit-limit: 30
+x-ratelimit-remaining: 29
+x-ratelimit-reset: 1795979960
+x-vercel-cache: MISS
+x-vercel-id: cle1::iad1::mrhnl-1795979898976-cfeba252f1be
+
+: ready
+
+data: {"type":"delta","content":"Hey! I'm Kavora. How can I help you today? We can research a topic, write or audit code, model system performance, or design an architecture"}
+
+data: {"type":"delta","content":" together."}
+
+data: {"type":"meta","usage":{"promptTokens":487,"completionTokens":38,"totalTokens":525,"latencyMs":2,"mode":"synthesizer","usageSource":"estimated"}}
+
+data: {"type":"done"}
+
+
+=== POST /api/chat extended ===
+HTTP/2 200 
+cache-control: no-store, no-transform
+content-type: text/event-stream; charset=utf-8
+date: Sun, 29 Nov 2026 19:18:19 GMT
+permissions-policy: camera=(), geolocation=(), payment=(), usb=(), microphone=(self)
+referrer-policy: strict-origin-when-cross-origin
+server: Vercel
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+x-accel-buffering: no
+x-content-type-options: nosniff
+x-frame-options: DENY
+x-kavora-default-live: openai
+x-matched-path: /api/chat
+x-ratelimit-limit: 30
+x-ratelimit-remaining: 28
+x-ratelimit-reset: 1795979960
+x-vercel-cache: MISS
+x-vercel-id: cle1::iad1::2zfbt-1795979899280-db1efd45a572
+
+: ready
+
+data: {"type":"delta","content":"Hi"}
+
+data: {"type":"delta","content":"."}
+
+data: {"type":"delta","content":" What"}
+
+data: {"type":"delta","content":" can"}
+
+data: {"type":"delta","content":" I"}
+
+data: {"type":"delta","content":" help"}
+
+data: {"type":"delta","content":" you"}
+
+data: {"type":"delta","content":" with"}
+
+data: {"type":"delta","content":"?"}
+
+data: {"type":"meta","usage":{"promptTokens":584,"completionTokens":8,"totalTokens":592,"latencyMs":2674,"mode":"live","usageSource":"estimated"}}
+
+data: {"type":"done"}
+
+
+=== POST /api/chat normal question ===
+HTTP/2 200 
+cache-control: no-store, no-transform
+content-type: text/event-stream; charset=utf-8
+date: Sun, 29 Nov 2026 19:18:22 GMT
+permissions-policy: camera=(), geolocation=(), payment=(), usb=(), microphone=(self)
+referrer-policy: strict-origin-when-cross-origin
+server: Vercel
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+x-accel-buffering: no
+x-content-type-options: nosniff
+x-frame-options: DENY
+x-kavora-default-live: openai
+x-matched-path: /api/chat
+x-ratelimit-limit: 30
+x-ratelimit-remaining: 27
+x-ratelimit-reset: 1795979960
+x-vercel-cache: MISS
+x-vercel-id: cle1::iad1::47qbm-1795979902147-ddbec278f27c
+
+: ready
+
+data: {"type":"delta","content":"Luck"}
+
+data: {"type":"delta","content":"now is a major city in northern India and the capital of the state of Uttar Pradesh. \n\n"}
+
+data: {"type":"delta","content":"Key details:\n* **Geography & Administration:** Located on the banks of the Gomti River, it serves as an"}
+
+data: {"type":"delta","content":" important administrative, political, and commercial hub in northern India.\n* **History & Culture:** Historically known as the \""}
+
+data: {"type":"delta","content":"City of Nawabs,\" Lucknow is renowned for its refined culture, intricate Urdu poetry, classical music, and the distinct *Awadhi* cuisine ("}
+
+data: {"type":"delta","content":"particularly *Galouti Kebabs* and *Biryani*).\n* **Architecture:** It features prominent Indo-Islamic"}
+
+data: {"type":"delta","content":" and British-era architecture, including historical monuments like the Bara Imambara, Chhota Imambara, and R"}
+
+data: {"type":"delta","content":"umi Darwaza.\n* **Economy & Education:** It is a growing center for manufacturing, commerce, healthcare, and education,"}
+
+data: {"type":"delta","content":" housing notable institutions like the University of Lucknow and the Indian Institute of Management (IIM) Lucknow."}
+
+data: {"type":"meta","usage":{"promptTokens":378,"completionTokens":193,"totalTokens":571,"latencyMs":1135,"mode":"live","usageSource":"provider"}}
+
+data: {"type":"done"}
+
+
+=== POST /api/threads ===
+HTTP/2 503 
+cache-control: no-store
+content-type: application/json
+date: Sun, 29 Nov 2026 19:18:23 GMT
+permissions-policy: camera=(), geolocation=(), payment=(), usb=(), microphone=(self)
+referrer-policy: strict-origin-when-cross-origin
+server: Vercel
+set-cookie: kavora_owner=a6d6f383-f4fd-41d0-a087-66696883ecf2.1827515903512.e7718ced2e8e68c7d1a0b5f2295c6e1cb8e5af9f3a5bb29f9709e2a0d48f91d6; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000; Expires=Mon, 29 Nov 2027 19:18:23 GMT
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+x-content-type-options: nosniff
+x-frame-options: DENY
+x-matched-path: /api/threads
+x-ratelimit-limit: 30
+x-ratelimit-remaining: 29
+x-ratelimit-reset: 1795979964
+x-vercel-cache: MISS
+x-vercel-id: cle1::iad1::8zwsr-1795979903467-b0a20e7ccd82
+
+{"error":{"code":"PERSISTENCE_UNAVAILABLE","message":"Persistent storage is not configured."}}
+=== GET /api/health ===
+HTTP/2 200 
+age: 0
+cache-control: no-store
+content-type: application/json
+date: Sun, 29 Nov 2026 19:18:23 GMT
+permissions-policy: camera=(), geolocation=(), payment=(), usb=(), microphone=(self)
+referrer-policy: strict-origin-when-cross-origin
+server: Vercel
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+x-content-type-options: nosniff
+x-frame-options: DENY
+x-matched-path: /api/health
+x-ratelimit-limit: 30
+x-ratelimit-remaining: 29
+x-ratelimit-reset: 1795979964
+x-vercel-cache: MISS
+x-vercel-id: cle1::iad1::dqrmx-1795979903686-c8c1035b3b11
+
+{"status":"ok","ready":true,"environment":"production","subsystems":{"ownerIdentity":true,"persistence":true,"distributedRateLimit":false,"ragServerSync":true,"secretHygiene":true},"issues":[],"warnings":["RATE_LIMIT_IN_MEMORY_FALLBACK"],"mode":"live","models":[{"id":"kavora","name":"Kavora","description":"Fast, balanced reasoning for everyday work.","maxTokens":4096,"contextWindow":128000,"temperature":0.35},{"id":"kavora-pro","name":"Kavora Pro","description":"Deeper reasoning for complex code and architecture.","maxTokens":8192,"contextWindow":128000,"temperature":0.2},{"id":"kavora-light","name":"Kavora Light","description":"Concise answers with a fast response profile.","maxTokens":2048,"contextWindow":128000,"temperature":0.3}]}
