@@ -15,7 +15,7 @@ export const providers = {
     name: 'Google Gemini',
     env: 'GEMINI_API_KEY',
     base: 'https://generativelanguage.googleapis.com/v1beta',
-    models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'],
+    models: ['gemini-3.8-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],
   },
   groq: {
     name: 'Groq',
@@ -27,7 +27,7 @@ export const providers = {
     name: 'OpenRouter',
     env: 'OPENROUTER_API_KEY',
     base: 'https://openrouter.ai/api/v1',
-    models: ['openai/gpt-4.1-mini', 'anthropic/claude-sonnet-4.6', 'google/gemini-2.5-flash-lite'],
+    models: ['openai/gpt-4.1-mini', 'anthropic/claude-sonnet-4.6', 'google/gemini-3.5-flash-lite'],
   },
 } as const;
 
@@ -552,6 +552,8 @@ export interface ProviderStreamOptions {
   /** Receives `length` when the provider stopped because of the output cap. */
   onFinish?: (reason: 'length' | 'stop' | 'other') => void;
   fetchImpl?: typeof fetch;
+  modelId?: 'kavora' | 'kavora-pro' | 'kavora-light';
+  extendedThinking?: boolean;
 }
 
 /**
@@ -696,35 +698,55 @@ export async function* streamProvider(
     };
   } else if (provider === 'gemini') {
     path = `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+    const thinkingLevel =
+      options.modelId === 'kavora-pro' || options.extendedThinking ? 'high' : 'low';
     body = {
       contents: turns.map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: m.content }],
       })),
       ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-      ...(maxOutputTokens === undefined && temperature === undefined
-        ? {}
-        : {
-            generationConfig: {
-              ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
-              ...(temperature === undefined ? {} : { temperature }),
-            },
-          }),
+      generationConfig: {
+        maxOutputTokens: Math.max(8192, maxOutputTokens ?? 0),
+        thinkingConfig: { thinkingLevel },
+      },
     };
   }
   // Per-chunk idle watchdog (15s without a chunk aborts; 90s ceiling overall),
   // replacing the previous flat whole-stream timeout that cut long answers off.
   const watchdog = createStreamWatchdog(signal, STREAM_IDLE_TIMEOUT_MS, STREAM_TOTAL_CEILING_MS);
   try {
-    const response = await fetchUpstreamWithRetry(fetchImpl, `${providers[provider].base}${path}`, {
+    const makeRequest = (requestBody: object) => ({
       method: 'POST',
       headers: { ...auth(connection), 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify(requestBody),
       signal: watchdog.signal,
-      redirect: 'error',
-      cache: 'no-store',
-      credentials: 'omit',
+      redirect: 'error' as const,
+      cache: 'no-store' as const,
+      credentials: 'omit' as const,
     });
+    let response = await fetchUpstreamWithRetry(
+      fetchImpl,
+      `${providers[provider].base}${path}`,
+      makeRequest(body),
+    );
+    if (
+      provider === 'gemini' &&
+      response.status === 400 &&
+      'generationConfig' in body &&
+      typeof body.generationConfig === 'object' &&
+      body.generationConfig !== null &&
+      'thinkingConfig' in body.generationConfig
+    ) {
+      await response.body?.cancel();
+      const generationConfig = { ...body.generationConfig } as Record<string, unknown>;
+      delete generationConfig.thinkingConfig;
+      response = await fetchUpstreamWithRetry(
+        fetchImpl,
+        `${providers[provider].base}${path}`,
+        makeRequest({ ...body, generationConfig }),
+      );
+    }
     if (!response.ok || !response.body) {
       await response.body?.cancel();
       throw new ProviderHttpError(response.status);

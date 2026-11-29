@@ -4,6 +4,7 @@ import {
   extractProviderUsage,
   ProviderHttpError,
   streamProvider,
+  providers,
 } from '@/lib/ai/provider-client';
 
 const sse = (frames: unknown[]) =>
@@ -118,13 +119,48 @@ describe('streamProvider request parameters and errors', () => {
     );
     await collect(
       streamProvider(
-        { provider: 'gemini', apiKey: 'gemini-test-key-0001', model: 'gemini-2.5-flash' },
+        { provider: 'gemini', apiKey: 'gemini-test-key-0001', model: 'gemini-3.8-flash' },
         [{ role: 'user', content: 'hi' }],
         undefined,
-        { maxOutputTokens: 1024, temperature: 0.2, fetchImpl: upstream },
+        { maxOutputTokens: 1024, temperature: 0.2, modelId: 'kavora', fetchImpl: upstream },
       ),
     );
-    expect(bodyOf(upstream).generationConfig).toEqual({ maxOutputTokens: 1024, temperature: 0.2 });
+    expect(bodyOf(upstream).generationConfig).toEqual({
+      maxOutputTokens: 8192,
+      thinkingConfig: { thinkingLevel: 'low' },
+    });
+  });
+
+  it('uses the stable Gemini model IDs for the three Kavora tiers', () => {
+    expect(providers.gemini.models).toEqual([
+      'gemini-3.8-flash',
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+    ]);
+  });
+
+  it('retries Gemini once without thinkingConfig after a 400 response', async () => {
+    const upstream = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('invalid thinking config', { status: 400 }))
+      .mockResolvedValueOnce(
+        sse([{ candidates: [{ content: { parts: [{ text: 'fallback' }] } }] }]),
+      );
+    await collect(
+      streamProvider(
+        { provider: 'gemini', apiKey: 'gemini-test-key-0002', model: 'gemini-3.8-flash' },
+        [{ role: 'user', content: 'hi' }],
+        undefined,
+        { maxOutputTokens: 2048, temperature: 0.2, modelId: 'kavora-pro', fetchImpl: upstream },
+      ),
+    );
+    expect(upstream).toHaveBeenCalledTimes(2);
+    expect(bodyOf(upstream, 0).generationConfig).toEqual({
+      maxOutputTokens: 8192,
+      thinkingConfig: { thinkingLevel: 'high' },
+    });
+    expect(bodyOf(upstream, 1).generationConfig).toEqual({ maxOutputTokens: 8192 });
+    expect(JSON.stringify(bodyOf(upstream, 0))).not.toMatch(/temperature|topP|topK/i);
   });
 
   it('raises a typed error carrying only the status, never the upstream body', async () => {

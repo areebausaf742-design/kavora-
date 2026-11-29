@@ -390,10 +390,14 @@ describe('Multi-step ReAct Tool Loop in src/lib/ai/engine.ts & POST /api/chat', 
     const events = await readSseEvents(response);
     const reasoningSteps = events.filter((e) => e.type === 'reasoning').map((e) => String(e.step));
 
-    expect(reasoningSteps.some((s) => s.includes('ReAct [Reason]'))).toBe(true);
-    expect(reasoningSteps.some((s) => s.includes('calculate_and_verify'))).toBe(true);
-    expect(reasoningSteps.some((s) => s.includes('query_knowledge_index'))).toBe(true);
-    expect(reasoningSteps.some((s) => s.includes('ReAct [Synthesize]'))).toBe(true);
+    expect(reasoningSteps.some((s) => s.includes('Selected relevant server-side checks'))).toBe(
+      true,
+    );
+    expect(reasoningSteps.some((s) => s.includes('server-side check'))).toBe(true);
+    expect(reasoningSteps.some((s) => s.includes('verified server-side observation'))).toBe(true);
+    expect(
+      reasoningSteps.some((s) => /calculate_and_verify|query_knowledge_index|ReAct/.test(s)),
+    ).toBe(false);
 
     const text = events
       .filter((e) => e.type === 'delta')
@@ -422,13 +426,14 @@ describe('Multi-step ReAct Tool Loop in src/lib/ai/engine.ts & POST /api/chat', 
             },
           ],
           modelId: 'kavora-pro',
+          extendedThinking: true,
         }),
       }),
     );
 
     const events = await readSseEvents(response);
     const reasoningSteps = events.filter((e) => e.type === 'reasoning').map((e) => String(e.step));
-    expect(reasoningSteps.some((s) => s.includes('analyze_code_structure'))).toBe(true);
+    expect(reasoningSteps.some((s) => s.includes('Completed a server-side check'))).toBe(true);
 
     const artifactEvents = events.filter((e) => e.type === 'artifact');
     expect(artifactEvents.length).toBeGreaterThanOrEqual(1);
@@ -462,7 +467,7 @@ describe('Multi-step ReAct Tool Loop in src/lib/ai/engine.ts & POST /api/chat', 
 
     const events = await readSseEvents(stream);
     const reasoningSteps = events.filter((e) => e.type === 'reasoning').map((e) => String(e.step));
-    expect(reasoningSteps.some((s) => s.includes('fetch_live_intelligence'))).toBe(true);
+    expect(reasoningSteps.some((s) => s.includes('Completed a server-side check'))).toBe(true);
 
     const text = events
       .filter((e) => e.type === 'delta')
@@ -505,6 +510,7 @@ describe('Multi-step ReAct Tool Loop in src/lib/ai/engine.ts & POST /api/chat', 
         },
         body: JSON.stringify({
           messages: [{ role: 'user', content: 'Calculate 64 * 64 for capacity sizing.' }],
+          extendedThinking: true,
         }),
       }),
     );
@@ -521,7 +527,9 @@ describe('Multi-step ReAct Tool Loop in src/lib/ai/engine.ts & POST /api/chat', 
     expect(sentPayload.messages[0]?.content).toContain('4096');
 
     expect(
-      events.some((e) => e.type === 'reasoning' && String(e.step).includes('calculate_and_verify')),
+      events.some(
+        (e) => e.type === 'reasoning' && String(e.step).includes('Completed a server-side check'),
+      ),
     ).toBe(true);
     expect(events).toContainEqual(
       expect.objectContaining({

@@ -68,4 +68,15 @@ export type ChatStreamEvent =
         usageSource: 'provider' | 'estimated';
       };
     }
+  | {
+      type: 'error';
+      code:
+        | 'provider_auth'
+        | 'provider_model'
+        | 'provider_quota'
+        | 'provider_unavailable'
+        | 'timeout'
+        | 'empty';
+      message: string;
+    }
   | { type: 'done' };

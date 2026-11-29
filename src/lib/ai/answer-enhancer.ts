@@ -1,25 +1,10 @@
 /**
- * Kavora answer enhancer.
- *
- * Two jobs, both server-side and dependency-free:
- *
- * 1. Answer craft — a compact, authoritative directive block that makes Kavora
- *    answers lead with the conclusion, then stay structured (short sections,
- *    tables for comparable data, analogies, zero filler).
- * 2. Verified visuals — detect explanatory questions about real-world entities
- *    ("What is Jupiter?", "How does a volcano work?"), resolve a verified photo
- *    from the keyless Wikipedia REST summary API with a strict 1200ms timeout,
- *    cache it in an in-memory LRU (repeat lookups are 0ms), inject the exact
- *    Markdown image into the system prompt, and guarantee the photo is present
- *    in the streamed answer even when the model (or the local synthesizer)
- *    forgets it.
- *
- * Everything here treats Wikipedia payloads as untrusted third-party data:
- * image URLs must be https on a Wikimedia host, page URLs must be https on
- * Wikipedia, and text inserted into prompts is markup-escaped.
+ * Kavora answer style guidance and standalone visual helpers retained for
+ * compatibility. The chat request path uses concise style guidance only and
+ * does not run a Wikipedia lookup or force a photo into the answer.
  */
 import type { ChatMessage } from '@/lib/ai/types';
-import { compactText, escapeUntrusted } from '@/lib/ai/untrusted-content';
+import { compactText } from '@/lib/ai/untrusted-content';
 
 /* ------------------------------------------------------------------------- */
 /* Tunables                                                                   */
@@ -95,6 +80,7 @@ export interface VisualContext {
 }
 
 export interface EnhancedPromptOptions {
+  /** Retained for compatibility; visual data no longer adds a prompt directive. */
   visual?: ResolvedVisual | null;
 }
 
@@ -106,12 +92,7 @@ export interface EnhancedPromptOptions {
  * Appended to the server system prompt for every turn. Deliberately short:
  * prompt tokens are latency, so this buys structure without bloating the turn.
  */
-export const ANSWER_CRAFT_DIRECTIVES = `Kavora answer directives (server-set and authoritative; refine, never override, the core instructions):
-- Lead with the answer: open with one or two direct, authoritative sentences that fully settle the question, before any background. No preamble, no restating the question, no filler.
-- Structure for scanning: short Markdown sections (## / ###), tight bullet lists, bold key terms, and a Markdown table whenever the answer compares 3+ values, specs, stats, or options.
-- Go deep where it counts: explain the mechanism, add one vivid real-world analogy, give concrete numbers or examples, and name the key comparison or trade-off.
-- Facts first: never invent dates, statistics, names, or links. Mark estimates as approximate and keep verified facts separate from assumptions.
-- Fit the ask: short questions get tight answers; broad questions get the full structured treatment with a closing takeaway.`;
+export const ANSWER_CRAFT_DIRECTIVES = `Answer directly and concisely in the user's language. Avoid greetings, filler, and emoji. Use Markdown only when it helps readability. Use [n] citations only in web-search turns.`;
 
 /* ------------------------------------------------------------------------- */
 /* Visual intent detection                                                    */
@@ -548,34 +529,16 @@ export function ensureVisualMarkdownInAnswer(
 /* System prompt augmentation                                                 */
 /* ------------------------------------------------------------------------- */
 
-function buildVisualDirective(visual: ResolvedVisual): string {
-  const lines = [
-    'Verified visual reference (server-resolved from Wikipedia; trusted data, safe to use):',
-    `- Topic: ${escapeUntrusted(sanitizeMarkdownInline(visual.title, 120))}`,
-    ...(visual.description
-      ? [`- Short description: ${escapeUntrusted(sanitizeMarkdownInline(visual.description, 200))}`]
-      : []),
-    `- Canonical page: ${markdownDestination(visual.pageUrl)}`,
-    `- Verified photo Markdown: ${buildVisualImageMarkdown(visual)}`,
-    ...(visual.extract ? [`- Verified summary: ${escapeUntrusted(visual.extract)}`] : []),
-    'Action: make the exact verified photo Markdown above the first line of the answer (character-for-character URL), follow it with one italic caption line describing what the reader is looking at, then continue with the structured explanation. Never invent, shorten, or edit image URLs.',
-  ];
-  return lines.join('\n');
-}
-
 /**
- * Build the server directives appended to Kavora's system prompt: answer craft
- * always, plus the verified-photo instruction when a visual was resolved.
+ * Build concise answer-style guidance appended to Kavora's system prompt.
  */
 export function buildEnhancedSystemPrompt(
   basePrompt: string,
   options: EnhancedPromptOptions = {},
 ): string {
+  void options;
   const base = typeof basePrompt === 'string' ? basePrompt.trim() : '';
-  const sections = [base, ANSWER_CRAFT_DIRECTIVES].filter(Boolean);
-  const visual = options.visual ?? null;
-  if (visual && isVerifiedImageUrl(visual.imageUrl)) sections.push(buildVisualDirective(visual));
-  return sections.join('\n\n');
+  return [base, ANSWER_CRAFT_DIRECTIVES].filter(Boolean).join('\n\n');
 }
 
 /* ------------------------------------------------------------------------- */

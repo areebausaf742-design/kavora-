@@ -54,11 +54,22 @@ function mockOpenAIStream(text: string) {
 }
 
 describe('POST /api/chat', () => {
+  it('writes the ready comment before the first chat event', async () => {
+    const response = await POST(
+      chatRequest({ messages: [{ role: 'user', content: 'Hello.' }] }, 'ready-comment-client'),
+    );
+    const reader = response.body!.getReader();
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toBe(': ready\n\n');
+    await reader.cancel();
+  });
+
   it('returns a streamed SSE response with reasoning, deltas, usage, and completion events', async () => {
     const response = await POST(
       chatRequest({
         messages: [{ role: 'user', content: 'Write a TypeScript binary search function.' }],
         modelId: 'kavora',
+        extendedThinking: true,
       }),
     );
 
@@ -90,6 +101,7 @@ describe('POST /api/chat', () => {
           {
             messages: [{ role: 'user', content: 'Return an example.' }],
             systemInstructions: 'Use TypeScript.',
+            extendedThinking: true,
           },
           'headers-test',
           {
@@ -111,15 +123,9 @@ describe('POST /api/chat', () => {
         { role: 'user', content: 'Return an example.' },
       ],
     });
-    expect(events.map(({ type }) => type)).toEqual([
-      'reasoning',
-      'delta',
-      'artifact',
-      'meta',
-      'done',
-    ]);
-    expect(events[1]).toMatchObject({ content: answer });
-    expect(events[3]).toMatchObject({ usage: { mode: 'live' } });
+    expect(events.map(({ type }) => type)).toEqual(['delta', 'artifact', 'meta', 'done']);
+    expect(events[0]).toMatchObject({ content: answer });
+    expect(events[2]).toMatchObject({ usage: { mode: 'live' } });
     expect(JSON.stringify(events)).not.toContain(key);
   });
 
@@ -262,5 +268,27 @@ describe('GET /api/health', () => {
     expect(body.mode).toBe('synthesizer');
     expect(body.models.map((model) => model.id)).toEqual(['kavora', 'kavora-pro', 'kavora-light']);
     expect(body.models.every((model) => model.contextWindow === 128000)).toBe(true);
+  });
+
+  it('probes the active Gemini model only for an authenticated owner and never returns its key', async () => {
+    const key = 'gemini-health-probe-key-0001';
+    vi.stubEnv('GEMINI_API_KEY', key);
+    vi.stubEnv('KAVORA_OWNER_SECRET', 'owner-health-secret-0001');
+    const upstream = vi.fn<typeof fetch>(async () => new Response('missing', { status: 404 }));
+    vi.stubGlobal('fetch', upstream);
+    const response = await GET(
+      new Request('http://localhost/api/health?probe=1', {
+        headers: { 'x-kavora-owner': 'owner-health-secret-0001' },
+      }),
+    );
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body).toEqual({
+      provider: 'gemini',
+      model: 'gemini-3.8-flash',
+      keyPresent: true,
+      status: 'model_not_found',
+    });
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(JSON.stringify(body)).not.toContain(key);
   });
 });

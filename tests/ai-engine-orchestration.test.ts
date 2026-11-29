@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createChatStream } from '@/lib/ai/engine';
+import { createChatStream, resolveProviderConnection } from '@/lib/ai/engine';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 
 type Event = { type: string; [key: string]: unknown };
@@ -40,11 +40,74 @@ const metaOf = (events: Event[]) =>
 
 beforeEach(() => {
   vi.stubEnv('OPENAI_API_KEY', '');
+  vi.stubEnv('GEMINI_API_KEY', '');
+  vi.stubEnv('KAVORA_PRIMARY_PROVIDER', '');
   vi.stubEnv('KAVORA_INPUT_TOKEN_BUDGET', '');
 });
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+describe('configured provider selection and surfaced failures', () => {
+  it('selects Gemini by default, honors an explicit primary provider, and prefers browser keys', () => {
+    vi.stubEnv('GEMINI_API_KEY', 'gemini-server-key-0001');
+    vi.stubEnv('OPENAI_API_KEY', 'openai-server-key-0001');
+    expect(resolveProviderConnection()?.provider).toBe('gemini');
+    vi.stubEnv('KAVORA_PRIMARY_PROVIDER', 'openai');
+    expect(resolveProviderConnection()?.provider).toBe('openai');
+    expect(
+      resolveProviderConnection('kavora', {
+        provider: 'groq',
+        apiKey: 'groq-browser-key-0001',
+      }),
+    ).toMatchObject({ provider: 'groq', apiKey: 'groq-browser-key-0001' });
+  });
+
+  it.each([
+    [401, 'provider_auth', 'Gemini rejected the API key.'],
+    [403, 'provider_auth', 'Gemini rejected the API key.'],
+    [404, 'provider_model', 'The model gemini-3.8-flash is not available for this key.'],
+    [429, 'provider_quota', 'Gemini quota reached. Try again in a minute.'],
+  ] as const)(
+    'maps Gemini HTTP %s to a safe error without synthesizing',
+    async (status, code, message) => {
+      const upstream = vi.fn<typeof fetch>(
+        async () => new Response('private upstream body', { status }),
+      );
+      vi.stubGlobal('fetch', upstream);
+      const events = await drain(
+        createChatStream(
+          request([{ role: 'user', content: 'Explain the request.' }], {
+            providerConfig: {
+              provider: 'gemini',
+              apiKey: 'gemini-browser-key-0001',
+            },
+          }),
+        ),
+      );
+      expect(events).toEqual([{ type: 'error', code, message }, { type: 'done' }]);
+      expect(textOf(events)).toBe('');
+      expect(JSON.stringify(events)).not.toContain('private upstream body');
+    },
+  );
+
+  it('emits an empty-response error instead of a local answer when a provider key exists', async () => {
+    const upstream = vi.fn<typeof fetch>(async () => sseResponse([]));
+    vi.stubGlobal('fetch', upstream);
+    const events = await drain(
+      createChatStream(
+        request([{ role: 'user', content: 'Write a Fibonacci function.' }], {
+          providerConfig: { provider: 'openai', apiKey: KEY },
+        }),
+      ),
+    );
+    expect(events).toEqual([
+      { type: 'error', code: 'empty', message: 'OpenAI returned no text. Try again.' },
+      { type: 'done' },
+    ]);
+    expect(textOf(events)).toBe('');
+  });
 });
 
 describe('retries and duplicate generation', () => {
@@ -68,7 +131,13 @@ describe('retries and duplicate generation', () => {
       createChatStream(request([{ role: 'user', content: 'Hello again.' }])),
     );
     expect(upstream).toHaveBeenCalledTimes(1);
-    expect(metaOf(events)).toMatchObject({ mode: 'synthesizer', usageSource: 'estimated' });
+    expect(events.find((event) => event.type === 'error')).toMatchObject({
+      code: 'provider_unavailable',
+      message: 'OpenAI is temporarily unavailable. Try again shortly.',
+    });
+    expect(events.at(-1)?.type).toBe('done');
+    expect(textOf(events)).toBe('');
+    expect(metaOf(events)).toBeUndefined();
   });
 });
 
@@ -201,7 +270,7 @@ describe('context budget at the orchestration level', () => {
       messages.push({ role: 'assistant', content: `Reply ${i} ${'detail '.repeat(300)}` });
     }
     messages.push({ role: 'user', content: 'Latest request stays intact.' });
-    const events = await drain(createChatStream(request(messages)));
+    const events = await drain(createChatStream(request(messages, { extendedThinking: true })));
     const body = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body)) as {
       messages: Array<{ role: string; content: string }>;
     };
@@ -219,14 +288,18 @@ describe('context budget at the orchestration level', () => {
     vi.stubGlobal('fetch', upstream);
     const events = await drain(
       createChatStream(
-        request([
-          { role: 'user', content: `Write a Python fibonacci function. ${'pad '.repeat(1500)}` },
-        ]),
+        request(
+          [{ role: 'user', content: `Write a Python fibonacci function. ${'pad '.repeat(1500)}` }],
+          { extendedThinking: true, providerConfig: undefined },
+        ),
       ),
     );
     expect(upstream).not.toHaveBeenCalled();
     expect(
-      events.some((e) => e.type === 'reasoning' && String(e.step).includes('input budget')),
+      events.some(
+        (e) =>
+          e.type === 'reasoning' && String(e.step).includes('Selecting a python implementation'),
+      ),
     ).toBe(true);
     expect(metaOf(events)).toMatchObject({ mode: 'synthesizer', usageSource: 'estimated' });
   });

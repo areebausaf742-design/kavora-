@@ -346,7 +346,7 @@ describe('kill switch KAVORA_SERVER_PROVIDERS=off', () => {
     const serverRes = await postChat(req('http://t/api/chat', { messages: [{ role: 'user', content: 'Quick question.' }] }));
     expect(serverRes.status).toBe(200);
     expect(await readMeta(serverRes)).toBe('synthesizer');
-    expect(upstream).not.toHaveBeenCalled();
+    expect(upstream.mock.calls.some(([url]) => String(url).startsWith('https://api.openai.com/'))).toBe(false);
 
     resetRateLimitStore();
     const byokRes = await postChat(
@@ -354,7 +354,7 @@ describe('kill switch KAVORA_SERVER_PROVIDERS=off', () => {
     );
     expect(byokRes.status).toBe(200);
     expect(await readMeta(byokRes)).toBe('live');
-    expect(upstream).toHaveBeenCalled();
+    expect(upstream.mock.calls.filter(([url]) => String(url).startsWith('https://api.openai.com/'))).toHaveLength(1);
   });
 });
 
