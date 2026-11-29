@@ -1354,8 +1354,12 @@ interface WebSearchTurnOptions {
   emit: (event: ChatStreamEvent) => void;
   /** Client messages after duplicate-preference removal. */
   messages: ChatMessage[];
-  credentials?: Connection;
+  /** Ordered provider lanes to try before the built-in keyless lane. */
+  connections: Connection[];
+  /** Allow the built-in keyless lane as the last resort. */
   builtInLive: boolean;
+  /** The client brought its own key, so grounding uses the BYOK framing. */
+  byok: boolean;
   fetchImpl?: typeof fetch;
 }
 
@@ -1379,11 +1383,16 @@ async function runWebSearchTurn(
   options: WebSearchTurnOptions,
 ): Promise<WebSearchTurnResult> {
   const { signal, emit } = options;
-  const modelAvailable = Boolean(options.credentials) || options.builtInLive;
+  const lanes: Array<Connection | 'builtin'> = [
+    ...options.connections,
+    ...(options.builtInLive ? (['builtin'] as const) : []),
+  ];
+  const primary = options.connections[0];
+  const modelAvailable = lanes.length > 0;
   const fail = (code: WebSearchErrorCode, message = WEB_SEARCH_ERROR_MESSAGES[code]) => {
     emit({ type: 'search', status: 'error', error: { code, message } });
     const providerError =
-      code === 'synthesis_failed' ? providerErrorEventFromFailure(options.credentials) : undefined;
+      code === 'synthesis_failed' ? providerErrorEventFromFailure(primary) : undefined;
     if (providerError) emit(providerError);
     return {
       text: '',
@@ -1416,7 +1425,7 @@ async function runWebSearchTurn(
       messages: options.messages,
       basePrompt: `${systemPromptFor(request)}\n\n${WEB_SEARCH_RULES}`,
       evidenceText: buildSearchGrounding(sources),
-      lane: options.credentials ? 'byok' : 'built-in',
+      lane: options.byok ? 'byok' : 'built-in',
     });
   } catch (error) {
     if (error instanceof ContextBudgetError) return fail('synthesis_failed');
@@ -1438,46 +1447,68 @@ async function runWebSearchTurn(
   let finalText = '';
   let providerUsage: ProviderUsage = {};
   let providerFinish: 'length' | 'stop' | 'other' | undefined;
-  try {
-    const chunks = options.credentials
-      ? streamProvider(options.credentials, providerMessages, signal, {
-          maxOutputTokens:
-            options.credentials.provider === 'gemini'
-              ? Math.max(8192, profile.maxTokens)
-              : profile.maxTokens,
-          temperature: profile.temperature,
-          modelId: request.modelId,
-          extendedThinking: request.extendedThinking,
-          fetchImpl: options.fetchImpl,
-          onUsage: (usage) => {
-            providerUsage = { ...providerUsage, ...definedUsage(usage) };
-          },
-          onFinish: (reason) => {
-            providerFinish = reason;
-          },
-        })
-      : streamBuiltInFreeProvider(providerMessages, prepared.systemPrompt, signal, {
-          fetchImpl: options.fetchImpl,
-        });
-    for await (const content of chunks) {
-      finalText += content;
-      emit({ type: 'delta', content });
+  for (let laneIndex = 0; laneIndex < lanes.length; laneIndex += 1) {
+    const lane = lanes[laneIndex]!;
+    const connection = typeof lane === 'string' ? undefined : lane;
+    const isLastLane = laneIndex === lanes.length - 1;
+    let laneEmitted = false;
+    try {
+      const chunks = connection
+        ? streamProvider(connection, providerMessages, signal, {
+            maxOutputTokens:
+              connection.provider === 'gemini'
+                ? Math.max(8192, profile.maxTokens)
+                : profile.maxTokens,
+            temperature: profile.temperature,
+            modelId: request.modelId,
+            extendedThinking: request.extendedThinking,
+            fetchImpl: options.fetchImpl,
+            onUsage: (usage) => {
+              providerUsage = { ...providerUsage, ...definedUsage(usage) };
+            },
+            onFinish: (reason) => {
+              providerFinish = reason;
+            },
+          })
+        : streamBuiltInFreeProvider(providerMessages, prepared.systemPrompt, signal, {
+            fetchImpl: options.fetchImpl,
+          });
+      for await (const content of chunks) {
+        laneEmitted = true;
+        finalText += content;
+        emit({ type: 'delta', content });
+      }
+    } catch (error) {
+      if (signal.aborted) return { text: finalText, mode: 'live' };
+      // One lane failing before it emitted anything must not end a grounded
+      // answer: a restricted or overloaded provider key is normal here, and the
+      // next lane writes the same evidence-grounded response.
+      if (!laneEmitted && !finalText.trim() && !isLastLane) {
+        providerUsage = {};
+        providerFinish = undefined;
+        continue;
+      }
+      emit({
+        type: 'search',
+        status: 'error',
+        error: { code: 'synthesis_failed', message: WEB_SEARCH_ERROR_MESSAGES.synthesis_failed },
+      });
+      const mapped = providerError(error, connection);
+      emit(mapped);
+      return { text: finalText, mode: 'live', providerError: mapped };
     }
-  } catch (error) {
-    if (signal.aborted) return { text: finalText, mode: 'live' };
-    emit({
-      type: 'search',
-      status: 'error',
-      error: { code: 'synthesis_failed', message: WEB_SEARCH_ERROR_MESSAGES.synthesis_failed },
-    });
-    const mapped = providerError(error, options.credentials);
-    emit(mapped);
-    return { text: finalText, mode: 'live', providerError: mapped };
+
+    if (!finalText.trim() && !isLastLane) {
+      providerUsage = {};
+      providerFinish = undefined;
+      continue;
+    }
+    break;
   }
 
   if (signal.aborted) return { text: finalText, mode: 'live' };
   if (!finalText.trim()) {
-    const mapped = providerError(undefined, options.credentials, true);
+    const mapped = providerError(undefined, primary, true);
     emit({
       type: 'search',
       status: 'error',
@@ -1590,13 +1621,16 @@ export function createChatStream(
 
           if (request.webSearch) {
             // Search-grounded turns never fall back to ungrounded synthesis.
-            liveAttempted = Boolean(credentials) || isDefaultLiveEnabled(options.headers);
+            const builtInSearchLive =
+              !request.providerConfig?.apiKey?.trim() && isDefaultLiveEnabled(options.headers);
+            liveAttempted = Boolean(credentials) || builtInSearchLive;
             const turn = await runWebSearchTurn(request, {
               signal: abortController.signal,
               emit,
               messages,
-              credentials,
-              builtInLive: !credentials && isDefaultLiveEnabled(options.headers),
+              connections: chain,
+              builtInLive: builtInSearchLive,
+              byok: Boolean(request.providerConfig?.apiKey?.trim()),
               fetchImpl: options.fetchImpl,
             });
             if (abortController.signal.aborted) return;
