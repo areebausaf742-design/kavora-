@@ -34,9 +34,11 @@ type RemoteArtifact = Artifact & {
 type Page<T> = { items: T[]; nextCursor: string | null };
 type Detail = { thread: RemoteThread; messages: RemoteMessage[]; artifacts: RemoteArtifact[] };
 
+const syncableStatus = (status: Message['status']): 'complete' | 'streaming' | 'stopped' =>
+  status === 'error' ? 'stopped' : (status ?? 'complete');
 const metadata = (t: Thread) => JSON.stringify([t.title, t.group, t.modelId]);
 const fingerprint = (m: Message) =>
-  JSON.stringify([m.role, m.content, m.thoughts ?? [], m.status ?? 'complete']);
+  JSON.stringify([m.role, m.content, m.thoughts ?? [], syncableStatus(m.status)]);
 const artifactFingerprint = (a: Artifact) => JSON.stringify([a.title, a.language, a.code]);
 // Browsers cap the aggregate keepalive request body to 64 KiB. Leave room for
 // other requests in flight, and fall back to an ordinary fetch for larger turns.
@@ -68,7 +70,7 @@ const messageInput = (m: Message) => ({
   role: m.role,
   content: m.content,
   thoughts: (m.thoughts ?? []).slice(0, 32),
-  status: m.status ?? 'complete',
+  status: syncableStatus(m.status),
 });
 const artifactFor = (a: RemoteArtifact): Artifact => ({
   id: a.id,

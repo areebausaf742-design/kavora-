@@ -1,18 +1,37 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { searchTavily, TAVILY_SEARCH_ENDPOINT } from '@/server/search/tavily';
+import {
+  DEFAULT_TAVILY_MAX_RESULTS,
+  DEFAULT_TAVILY_TIMEOUT_MS,
+  searchTavily,
+  TAVILY_SEARCH_ENDPOINT,
+} from '@/server/search/tavily';
 import {
   buildSearchGrounding,
   cleanText,
+  clearResearchCache,
   normalizeHits,
   queryFromUserContent,
   runWebSearch,
   validateSearchQuery,
   webSearchRateLimiter,
+  WEB_SEARCH_FETCH_COUNT,
   WEB_SEARCH_RATE_LIMIT,
+  WEB_SEARCH_TIMEOUT_MS,
 } from '@/server/search/web-search';
 import { canonicalUrlKey, domainFromUrl, normalizeSourceUrl } from '@/server/search/url';
-import { sanitizeSources, safeSourceUrl, sourceAnchorId } from '@/lib/web-search-client';
-import { MAX_WEB_SOURCES, type WebSource } from '@/types/web-search';
+import {
+  isRetryableSearchError,
+  RETRYABLE_SEARCH_ERRORS,
+  sanitizeSources,
+  safeSourceUrl,
+  sourceAnchorId,
+} from '@/lib/web-search-client';
+import {
+  MAX_WEB_SOURCES,
+  WEB_SEARCH_ERROR_CODES,
+  WEB_SEARCH_ERROR_MESSAGES,
+  type WebSource,
+} from '@/types/web-search';
 
 const KEY = 'tvly-test-key-0001';
 
@@ -33,9 +52,11 @@ const sampleResult = (overrides: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   webSearchRateLimiter.reset();
+  clearResearchCache();
 });
 
 afterEach(() => {
+  clearResearchCache();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -258,12 +279,88 @@ describe('Tavily adapter and runWebSearch', () => {
     expect(JSON.parse(String(init?.body))).toMatchObject({
       query: 'quantum computing',
       search_depth: 'basic',
-      max_results: 10,
+      topic: 'general',
+      max_results: 6,
       include_answer: false,
+      include_images: false,
+      include_image_descriptions: false,
     });
+    expect(JSON.parse(String(init?.body))).not.toHaveProperty('time_range');
     expect((init?.headers as Record<string, string>).Authorization).toBe(`Bearer ${KEY}`);
     expect(String(requestUrl)).not.toContain(KEY);
     expect(String(init?.body)).not.toContain(KEY);
+  });
+
+  it('uses TAVILY_API_KEY alias when TAVILY_SEARCH_API_KEY is unset and defaults timeout/count', async () => {
+    vi.stubEnv('TAVILY_SEARCH_API_KEY', '');
+    vi.stubEnv('TAVILY_API_KEY', 'tvly-alias-key');
+
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(tavilyResponse([sampleResult()]));
+    const outcome = await runWebSearch('typescript generics', { useCache: false, fetchImpl });
+
+    expect(outcome.ok).toBe(true);
+    expect(WEB_SEARCH_TIMEOUT_MS).toBe(10_000);
+    expect(DEFAULT_TAVILY_TIMEOUT_MS).toBe(10_000);
+    expect(WEB_SEARCH_FETCH_COUNT).toBe(6);
+    expect(DEFAULT_TAVILY_MAX_RESULTS).toBe(6);
+
+    const [, init] = fetchImpl.mock.calls[0];
+    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tvly-alias-key');
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      search_depth: 'basic',
+      max_results: 6,
+      include_images: false,
+      topic: 'general',
+    });
+
+    vi.stubEnv('TAVILY_SEARCH_API_KEY', 'tvly-primary-key');
+    await runWebSearch('typescript generics', { useCache: false, fetchImpl });
+    const [, secondInit] = fetchImpl.mock.calls[1];
+    expect((secondInit?.headers as Record<string, string>).Authorization).toBe(
+      'Bearer tvly-primary-key',
+    );
+  });
+
+  it.each([
+    'latest semiconductor regulations',
+    'weather in Tokyo',
+    'Bitcoin price USD',
+    'election news',
+    'NBA score',
+    'markets today',
+  ])('sends topic "news" and time_range "week" for temporal query %j', async (query) => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(tavilyResponse([sampleResult()]));
+    const outcome = await runWebSearch(query, { apiKey: KEY, useCache: false, fetchImpl });
+
+    expect(outcome.ok).toBe(true);
+    const [, init] = fetchImpl.mock.calls[0];
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      topic: 'news',
+      time_range: 'week',
+      max_results: 6,
+      include_images: false,
+      search_depth: 'basic',
+    });
+  });
+
+  it('defines copy and explicit retryability for every WebSearchErrorCode', () => {
+    expect(WEB_SEARCH_ERROR_MESSAGES.not_configured).toBe(
+      'Web search is not set up on this deployment.',
+    );
+    expect(WEB_SEARCH_ERROR_MESSAGES.quota_exhausted).toBe('Web search quota is used up.');
+
+    for (const code of WEB_SEARCH_ERROR_CODES) {
+      expect(typeof RETRYABLE_SEARCH_ERRORS[code]).toBe('boolean');
+      expect(isRetryableSearchError(code)).toBe(RETRYABLE_SEARCH_ERRORS[code]);
+    }
+    expect(isRetryableSearchError('not_configured')).toBe(false);
+    expect(isRetryableSearchError('quota_exhausted')).toBe(false);
+    expect(isRetryableSearchError('invalid_query')).toBe(false);
+    expect(isRetryableSearchError('empty')).toBe(false);
+    expect(isRetryableSearchError('model_unavailable')).toBe(false);
+    expect(isRetryableSearchError('timeout')).toBe(true);
+    expect(isRetryableSearchError('network_error')).toBe(true);
+    expect(isRetryableSearchError('rate_limited')).toBe(true);
   });
 
   it('reports empty when the provider returns no usable results', async () => {

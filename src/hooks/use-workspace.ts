@@ -103,6 +103,7 @@ async function searchRequestFailureCode(response: Response): Promise<WebSearchEr
 }
 
 const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
+const CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS = 20_000;
 const CLIENT_STREAM_IDLE_TIMEOUT_MS = 30_000;
 
 const seededState = (): WorkspaceSnapshot => ({
@@ -174,12 +175,7 @@ export function buildSystemInstructionsWithMemory(baseInstructions: string): str
 
 /** True when the runtime looks like a unit test (vitest/jest) environment. */
 function isUnitTestEnvironment(): boolean {
-  try {
-    if (typeof process === 'undefined' || !process.env) return false;
-    return process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
-  } catch {
-    return false;
-  }
+  return !isBrowserRuntime();
 }
 
 /** Decide, synchronously, whether to attempt the live SSE transport. */
@@ -187,9 +183,30 @@ function shouldUseSse(transport: StreamTransport): boolean {
   if (transport === 'local') return false;
   if (typeof fetch !== 'function') return false;
   if (transport === 'sse') return true;
+  if (isBrowserRuntime()) return true;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   if (isUnitTestEnvironment()) return false;
   return true;
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 function updateMessageById(
@@ -278,12 +295,16 @@ async function readSseStream(
     buffer = buffer.replace(/\r\n/g, '\n');
     let pendingDelta = '';
     const flushDelta = () => {
-      if (!pendingDelta) return;
+      if (!pendingDelta || signal.aborted) {
+        pendingDelta = '';
+        return;
+      }
       onEvent({ type: 'delta', content: pendingDelta });
       pendingDelta = '';
     };
 
     const handleFrame = (frame: string) => {
+      if (signal.aborted) return;
       const event = parseFrame(frame);
       if (!event) return;
       if (event.type === 'delta') {
@@ -296,30 +317,40 @@ async function readSseStream(
 
     let separator = buffer.indexOf('\n\n');
     while (separator >= 0) {
+      if (signal.aborted) return;
       const frame = buffer.slice(0, separator);
       buffer = buffer.slice(separator + 2);
       if (frame.trim()) handleFrame(frame);
       separator = buffer.indexOf('\n\n');
     }
-    if (flush && buffer.trim()) {
+    if (flush && !signal.aborted && buffer.trim()) {
       handleFrame(buffer);
       buffer = '';
     }
     flushDelta();
   };
 
+  const onAbort = () => {
+    void reader.cancel(signal.reason).catch(() => undefined);
+  };
+  if (signal.aborted) onAbort();
+  else signal.addEventListener('abort', onAbort, { once: true });
+
   try {
     while (true) {
-      if (signal.aborted) throw new Error('The chat stream was aborted.');
+      if (signal.aborted) throw signal.reason ?? new Error('The chat stream was aborted.');
       const { done, value } = await reader.read();
+      if (signal.aborted) throw signal.reason ?? new Error('The chat stream was aborted.');
       if (done) break;
       onChunk?.();
       buffer += decoder.decode(value, { stream: true });
       pump(false);
+      if (signal.aborted) throw signal.reason ?? new Error('The chat stream was aborted.');
     }
     buffer += decoder.decode();
     pump(true);
   } finally {
+    signal.removeEventListener('abort', onAbort);
     reader.releaseLock();
   }
 }
@@ -395,9 +426,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const cleanMode = providerState.cleanMode;
   const isLiveMode = Boolean(activeProvider) || telemetry?.mode === 'live';
   const modeLabel: 'LIVE AI' | 'Kavora AI' = isLiveMode ? 'LIVE AI' : 'Kavora AI';
-  const activeMessageCount = state.activeId
-    ? (state.conversations[state.activeId]?.length ?? 0)
-    : 0;
 
   useEffect(() => {
     let disposed = false;
@@ -493,16 +521,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       abortRef.current?.abort();
     };
   }, [setState, syncEnabled, queueSync]);
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const labels = document.querySelectorAll('.demo-label');
-    for (const node of labels) {
-      if (node.textContent !== modeLabel) {
-        node.textContent = modeLabel;
-      }
-    }
-  }, [modeLabel, state.activeId, activeMessageCount]);
 
   // Register pagehide/visibilitychange persistence listeners once on ready.
   useEffect(() => {
@@ -721,15 +739,26 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       }));
 
       let receivedText = false;
+      let hasFirstFrame = false;
+      let errored = false;
+      let timedOut = false;
       let openedArtifact = false;
       let accumulatedText = '';
       let pendingDelta = '';
       let rafId: number | null = null;
+      let firstByteTimer: ReturnType<typeof setTimeout> | null = null;
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
       // Collected through the event callback; read back after the stream ends.
       const metas: StreamTelemetry[] = [];
 
       const canBatchRaf = !isUnitTestEnvironment() && typeof requestAnimationFrame === 'function';
+
+      const clearFirstByteWatchdog = () => {
+        if (firstByteTimer !== null) {
+          clearTimeout(firstByteTimer);
+          firstByteTimer = null;
+        }
+      };
 
       const clearIdleWatchdog = () => {
         if (idleTimer !== null) {
@@ -738,16 +767,37 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         }
       };
 
+      const clearWatchdogs = () => {
+        clearFirstByteWatchdog();
+        clearIdleWatchdog();
+      };
+
+      const abortForTimeout = (reason: string) => {
+        if (controller.signal.aborted || errored) return;
+        timedOut = true;
+        controller.abort(new DOMException(reason, 'TimeoutError'));
+      };
+
+      const startFirstByteWatchdog = () => {
+        if (webSearch || hasFirstFrame) return;
+        clearFirstByteWatchdog();
+        firstByteTimer = setTimeout(() => {
+          abortForTimeout('Stream timed out waiting for the first event.');
+        }, CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS);
+      };
+
       const resetIdleWatchdog = () => {
-        if (isUnitTestEnvironment()) return;
         clearIdleWatchdog();
         idleTimer = setTimeout(() => {
-          if (!controller.signal.aborted) {
-            controller.abort(
-              new DOMException('Stream timed out waiting for data.', 'TimeoutError'),
-            );
-          }
+          abortForTimeout('Stream timed out waiting for data.');
         }, CLIENT_STREAM_IDLE_TIMEOUT_MS);
+      };
+
+      const markFirstFrame = () => {
+        if (hasFirstFrame) return;
+        hasFirstFrame = true;
+        clearFirstByteWatchdog();
+        resetIdleWatchdog();
       };
 
       const flushPendingDelta = () => {
@@ -755,7 +805,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           cancelAnimationFrame(rafId);
           rafId = null;
         }
-        if (!pendingDelta || generationRef.current !== gen || controller.signal.aborted) {
+        if (
+          !pendingDelta ||
+          generationRef.current !== gen ||
+          controller.signal.aborted ||
+          errored
+        ) {
           pendingDelta = '';
           return;
         }
@@ -765,7 +820,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       };
 
       const scheduleDelta = (chunk: string) => {
-        if (!chunk) return;
+        if (!chunk || errored || controller.signal.aborted) return;
         pendingDelta += chunk;
         if (!canBatchRaf) {
           flushPendingDelta();
@@ -790,7 +845,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
       const finish = () => {
         flushPendingDelta();
-        if (generationRef.current !== gen) return;
+        if (generationRef.current !== gen || errored) return;
         patchMessage(threadId, replyId, (m) => ({ ...m, status: 'complete' }));
         clearJob();
         const meta = metas[0];
@@ -823,23 +878,29 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       });
       const combinedSystemInstructions = buildSystemInstructionsWithMemory(systemInstructions);
 
+      controller.signal.addEventListener('abort', clearWatchdogs, { once: true });
+
       try {
-        resetIdleWatchdog();
-        const response = await fetch('/api/chat', {
-          method: 'POST',
-          headers: requestHeaders,
-          body: JSON.stringify({
-            messages: history,
-            modelId,
-            extendedThinking: extended,
-            ...(webSearch ? { webSearch: true } : {}),
-            ...(combinedSystemInstructions
-              ? { systemInstructions: combinedSystemInstructions }
-              : {}),
-            ...(providerConfig ? { providerConfig } : {}),
+        if (webSearch) resetIdleWatchdog();
+        else startFirstByteWatchdog();
+        const response = await raceWithAbort(
+          fetch('/api/chat', {
+            method: 'POST',
+            headers: requestHeaders,
+            body: JSON.stringify({
+              messages: history,
+              modelId,
+              extendedThinking: extended,
+              ...(webSearch ? { webSearch: true } : {}),
+              ...(combinedSystemInstructions
+                ? { systemInstructions: combinedSystemInstructions }
+                : {}),
+              ...(providerConfig ? { providerConfig } : {}),
+            }),
+            signal: controller.signal,
           }),
-          signal: controller.signal,
-        });
+          controller.signal,
+        );
 
         if (generationRef.current !== gen || controller.signal.aborted) return;
 
@@ -866,12 +927,45 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           throw new Error('The chat stream is unavailable.');
         }
 
-        resetIdleWatchdog();
+        if (webSearch) resetIdleWatchdog();
         await readSseStream(
           response,
           controller.signal,
           (event) => {
-            if (controller.signal.aborted || generationRef.current !== gen) return;
+            if (controller.signal.aborted || generationRef.current !== gen || errored) return;
+            markFirstFrame();
+            if ((event as { type: string }).type === 'error') {
+              flushPendingDelta();
+              errored = true;
+              clearWatchdogs();
+              const raw = event as {
+                type: string;
+                code?: unknown;
+                message?: unknown;
+                error?: { code?: unknown; message?: unknown };
+              };
+              const code =
+                typeof raw.code === 'string' && raw.code.trim()
+                  ? raw.code.trim()
+                  : typeof raw.error?.code === 'string' && raw.error.code.trim()
+                    ? raw.error.code.trim()
+                    : 'stream_error';
+              const message =
+                typeof raw.message === 'string' && raw.message.trim()
+                  ? raw.message.trim()
+                  : typeof raw.error?.message === 'string' && raw.error.message.trim()
+                    ? raw.error.message.trim()
+                    : 'Something went wrong while generating the response.';
+              const nextError = { code, message };
+              patchMessage(threadId, replyId, (m) => ({
+                ...m,
+                status: 'error',
+                error: nextError,
+              }));
+              clearJob();
+              controller.abort(new DOMException(message, 'AbortError'));
+              return;
+            }
             switch (event.type) {
               case 'reasoning':
                 flushPendingDelta();
@@ -930,16 +1024,46 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 break;
             }
           },
-          resetIdleWatchdog,
+          () => {
+            if (hasFirstFrame || webSearch) resetIdleWatchdog();
+          },
         );
 
-        if (controller.signal.aborted || generationRef.current !== gen) return;
+        if (errored || controller.signal.aborted || generationRef.current !== gen) return;
         finish();
       } catch (error) {
         flushPendingDelta();
         if (generationRef.current !== gen) return;
+        if (errored) {
+          clearJob();
+          return;
+        }
+        if (timedOut) {
+          if (receivedText) {
+            patchMessage(threadId, replyId, (m) => ({ ...m, status: 'stopped' }));
+          } else if (webSearch) {
+            patchMessage(threadId, replyId, (m) => ({
+              ...m,
+              status: 'error',
+              error: { code: 'timeout', message: WEB_SEARCH_ERROR_MESSAGES.timeout },
+              search: {
+                status: 'error',
+                ...(m.search?.sources ? { sources: m.search.sources } : {}),
+                error: { code: 'timeout', message: WEB_SEARCH_ERROR_MESSAGES.timeout },
+              },
+            }));
+          } else {
+            patchMessage(threadId, replyId, (m) => ({
+              ...m,
+              status: 'error',
+              error: { code: 'timeout', message: 'The server took too long to respond.' },
+            }));
+          }
+          clearJob();
+          return;
+        }
         if (controller.signal.aborted) {
-          // If aborted by idle timeout after partial text, keep partial progress stopped cleanly.
+          // If aborted externally after partial text, keep partial progress stopped cleanly.
           if (receivedText) {
             patchMessage(threadId, replyId, (m) => ({ ...m, status: 'stopped' }));
           }
@@ -970,7 +1094,16 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           finish();
           return;
         }
-        // Could not reach /api/chat — fall back to local streaming synthesis if thread still exists.
+        if (isBrowserRuntime()) {
+          patchMessage(threadId, replyId, (m) => ({
+            ...m,
+            status: 'error',
+            error: { code: 'network', message: 'Could not reach the server.' },
+          }));
+          clearJob();
+          return;
+        }
+        // Test runtime only: fall back to local streaming synthesis if thread still exists.
         if (abortRef.current === controller) abortRef.current = null;
         job.current = null;
         const stillExists = Boolean(stateRef.current.conversations[threadId]);
@@ -987,7 +1120,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         }));
         runLocalStream(threadId, prompt, extended, base);
       } finally {
-        clearIdleWatchdog();
+        controller.signal.removeEventListener('abort', clearWatchdogs);
+        clearWatchdogs();
         if (rafId !== null && typeof cancelAnimationFrame === 'function') {
           cancelAnimationFrame(rafId);
         }
