@@ -381,3 +381,47 @@ export async function runWorkflow(
     recorder.record(trace);
   }
 }
+
+/** One node in a generic DAG, used by stage planners (e.g. deep-research hops). */
+export interface DagNode {
+  id: string;
+  dependsOn: string[];
+}
+
+/**
+ * Group node ids into parallel execution stages using Kahn's algorithm.
+ * Nodes whose dependencies all appear in earlier stages are batched together.
+ * Throws when the graph has a cycle or an unknown dependency — callers decide
+ * how to surface that (the deep-research engine maps it to a skipped stage).
+ */
+export function computeDagStages(nodes: readonly DagNode[]): string[][] {
+  const ids = new Set(nodes.map((node) => node.id));
+  const indegree = new Map<string, number>();
+  const dependents = new Map<string, string[]>();
+  for (const node of nodes) {
+    const deps = node.dependsOn.filter((dep) => dep !== node.id);
+    if (deps.some((dep) => !ids.has(dep))) {
+      throw new Error(`DAG node "${node.id}" depends on an unknown node.`);
+    }
+    indegree.set(node.id, new Set(deps).size);
+    for (const dep of deps) {
+      dependents.set(dep, [...(dependents.get(dep) ?? []), node.id]);
+    }
+  }
+  const stages: string[][] = [];
+  const remaining = new Map(indegree);
+  while (remaining.size > 0) {
+    const ready = [...remaining.entries()].filter(([, degree]) => degree === 0).map(([id]) => id);
+    if (ready.length === 0) {
+      throw new Error('DAG contains a cycle.');
+    }
+    stages.push(ready.sort());
+    for (const id of ready) {
+      remaining.delete(id);
+      for (const dependent of dependents.get(id) ?? []) {
+        remaining.set(dependent, (remaining.get(dependent) ?? 1) - 1);
+      }
+    }
+  }
+  return stages;
+}

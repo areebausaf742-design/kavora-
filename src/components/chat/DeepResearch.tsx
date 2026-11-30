@@ -1,0 +1,321 @@
+'use client';
+import '@/styles/deep-research.css';
+import { memo, useCallback, useMemo, useState, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  Ban,
+  Check,
+  ChevronDown,
+  ExternalLink,
+  HelpCircle,
+  Loader2,
+  Quote,
+  ShieldCheck,
+  Square,
+  Microscope,
+} from 'lucide-react';
+import { faviconUrl } from './WebSearch';
+import { safeDeepResearchUrl, type ResearchState, type SteeringAction, type VerifiedClaim } from '@/types/deep-research';
+import { DEEP_RESEARCH_STATUS_LABELS } from '@/lib/deep-research-client';
+
+/** Formats when a source page was fetched, locale-stable enough for SSR + hydration. */
+function formatRetrieved(iso: string): string {
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return '';
+  return new Intl.DateTimeFormat('en', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'UTC',
+  }).format(new Date(time));
+}
+
+const hopLabel = (research: ResearchState): string => {
+  if (research.status === 'complete') return 'Research complete';
+  if (research.status === 'error') return 'Research interrupted';
+  return research.hopLabel ?? DEEP_RESEARCH_STATUS_LABELS[research.status] ?? 'Deep research';
+};
+
+export const DeepResearchPanel = memo(function DeepResearchPanel({
+  research,
+  busy,
+  onBanDomain,
+  onAddHint,
+  onSkipBranch,
+  onStopEarly,
+}: {
+  research: ResearchState;
+  busy: boolean;
+  onBanDomain: (domain: string) => void;
+  onAddHint: (hint: string) => void;
+  onSkipBranch: (subQueryId: string) => void;
+  onStopEarly: () => void;
+}) {
+  const [hintDraft, setHintDraft] = useState('');
+  const inFlight =
+    research.status === 'planning' ||
+    research.status === 'running' ||
+    research.status === 'verifying' ||
+    research.status === 'synthesizing';
+  const domains = research.domains ?? [];
+  const subQueries = research.subQueries ?? [];
+  const banned = research.bannedDomains ?? [];
+  const hints = research.hints ?? [];
+
+  const submitHint = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const hint = hintDraft.replace(/\s+/g, ' ').trim();
+      if (hint.length >= 3) {
+        onAddHint(hint);
+        setHintDraft('');
+      }
+    },
+    [hintDraft, onAddHint],
+  );
+
+  if (!inFlight) {
+    if (research.status !== 'complete') return null;
+    const parts = [
+      `${research.sourcesRead ?? research.sources?.length ?? 0} sources read`,
+      `${research.searchesUsed ?? 0} searches`,
+    ];
+    if (research.stoppedEarly) parts.push('stopped early');
+    if ((research.conflictCount ?? 0) > 0) parts.push(`${research.conflictCount} conflict${research.conflictCount === 1 ? '' : 's'}`);
+    if ((research.unverifiedCount ?? 0) > 0) parts.push(`${research.unverifiedCount} unverified`);
+    return (
+      <div className="kv-dr-summary" data-testid="deep-research-summary" role="status">
+        <Microscope aria-hidden="true" />
+        <span>Deep research · {parts.join(' · ')}</span>
+      </div>
+    );
+  }
+
+  return (
+    <section
+      className="kv-dr-panel"
+      data-testid="deep-research-panel"
+      aria-label="Deep research progress"
+      aria-live="polite"
+    >
+      <div className="kv-dr-head">
+        <span className="kv-dr-pulse" aria-hidden="true" />
+        <Microscope aria-hidden="true" className="kv-dr-head-icon" />
+        <span className="kv-dr-head-label">{hopLabel(research)}</span>
+        {typeof research.searchesUsed === 'number' && (
+          <span className="kv-dr-budget" title="Searches used out of the per-run budget of 6">
+            {research.searchesUsed}/6 searches
+          </span>
+        )}
+      </div>
+
+      {subQueries.length > 0 && (
+        <ul className="kv-dr-subqueries" aria-label="Sub-queries">
+          {subQueries.map((sub) => (
+            <li
+              key={sub.id}
+              className={`kv-dr-chip${sub.skipped ? ' is-skipped' : ''}`}
+              title={sub.question}
+            >
+              <span className="kv-dr-chip-text">{sub.question}</span>
+              {sub.skipped ? (
+                <span className="kv-dr-chip-skipped">Skipped</span>
+              ) : (
+                <button
+                  type="button"
+                  className="kv-dr-chip-action"
+                  onClick={() => onSkipBranch(sub.id)}
+                  disabled={!busy}
+                  aria-label={`Skip sub-query: ${sub.question}`}
+                  title="Skip this branch"
+                >
+                  Skip
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {domains.length > 0 && (
+        <ul className="kv-dr-domains" aria-label="Domains being read">
+          {domains.map((entry) => (
+            <li key={`${entry.citationIndex ?? 0}-${entry.domain}`} className={`kv-dr-domain is-${entry.status}`}>
+              <img
+                src={faviconUrl(entry.domain)}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                width={16}
+                height={16}
+              />
+              <span className="kv-dr-domain-name" title={entry.title ?? entry.domain}>
+                {entry.domain}
+              </span>
+              {entry.status === 'banned' ? (
+                <span className="kv-dr-domain-banned">
+                  <Ban aria-hidden="true" /> Banned
+                </span>
+              ) : (
+                <>
+                  <Check aria-hidden="true" className="kv-dr-domain-read" aria-label="Read" />
+                  <button
+                    type="button"
+                    className="kv-dr-domain-ban"
+                    onClick={() => onBanDomain(entry.domain)}
+                    disabled={!busy}
+                    aria-label={`Ban ${entry.domain} from this run`}
+                    title="Ban domain and discard its evidence"
+                  >
+                    <Ban aria-hidden="true" />
+                  </button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {hints.length > 0 && (
+        <ul className="kv-dr-hints" aria-label="Your hints">
+          {hints.map((hint, index) => (
+            <li key={`${index}-${hint}`} className="kv-dr-hint-chip" title={hint}>
+              “{hint}”
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="kv-dr-controls">
+        <form className="kv-dr-hint-form" onSubmit={submitHint}>
+          <label className="sr-only" htmlFor="kv-dr-hint-input">
+            Add a hint for the researcher
+          </label>
+          <input
+            id="kv-dr-hint-input"
+            className="kv-dr-hint-input"
+            type="text"
+            value={hintDraft}
+            onChange={(event) => setHintDraft(event.target.value)}
+            placeholder="Add a hint — e.g. “prefer primary sources”"
+            maxLength={280}
+            disabled={!busy}
+            autoComplete="off"
+          />
+          <button type="submit" className="kv-dr-hint-submit" disabled={!busy || hintDraft.trim().length < 3}>
+            Add hint
+          </button>
+        </form>
+        <button
+          type="button"
+          className="kv-dr-stop"
+          onClick={onStopEarly}
+          disabled={!busy}
+          title="Stop researching and synthesize the brief from evidence collected so far"
+        >
+          <Square aria-hidden="true" fill="currentColor" />
+          Stop &amp; synthesize
+        </button>
+      </div>
+
+      {banned.length > 0 && (
+        <p className="kv-dr-banned-note">
+          Ignoring {banned.length} banned domain{banned.length === 1 ? '' : 's'}: {banned.join(', ')}
+        </p>
+      )}
+    </section>
+  );
+});
+
+const STATUS_META: Record<VerifiedClaim['status'], { label: string; Icon: typeof ShieldCheck }> = {
+  verified: { label: 'Verified', Icon: ShieldCheck },
+  conflicting: { label: 'Conflicting', Icon: AlertTriangle },
+  unverified: { label: 'Unverified', Icon: HelpCircle },
+};
+
+const ClaimRow = memo(function ClaimRow({ claim }: { claim: VerifiedClaim }) {
+  const [open, setOpen] = useState(false);
+  const { label, Icon } = STATUS_META[claim.status];
+  const href = safeDeepResearchUrl(claim.sourceUrl);
+  return (
+    <li className={`kv-dr-claim is-${claim.status}`} data-testid="verified-claim">
+      <div className="kv-dr-claim-head">
+        <span className={`kv-dr-badge is-${claim.status}`} role="status">
+          <Icon aria-hidden="true" />
+          {label}
+        </span>
+        <p className="kv-dr-claim-text">{claim.claim}</p>
+      </div>
+      {claim.note && <p className="kv-dr-claim-note">{claim.note}</p>}
+      <div className="kv-dr-claim-foot">
+        <button
+          type="button"
+          className="kv-dr-quote-toggle"
+          aria-expanded={open}
+          aria-controls={`kv-dr-quote-${claim.id}`}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <Quote aria-hidden="true" />
+          {open ? 'Hide verbatim quote' : 'Show verbatim quote'}
+          <ChevronDown aria-hidden="true" className={`kv-dr-quote-chevron${open ? ' is-open' : ''}`} />
+        </button>
+        <span className="kv-dr-claim-source">
+          <span className="kv-dr-claim-index">[{claim.citationIndex}]</span>
+          {href ? (
+            <a className="kv-dr-claim-link" href={href} target="_blank" rel="noopener noreferrer">
+              {claim.sourceDomain}
+              <ExternalLink aria-hidden="true" />
+            </a>
+          ) : (
+            <span className="kv-dr-claim-link is-plain">{claim.sourceDomain}</span>
+          )}
+          {formatRetrieved(claim.retrievedAt) && (
+            <span className="kv-dr-claim-retrieved"> · read {formatRetrieved(claim.retrievedAt)}</span>
+          )}
+        </span>
+      </div>
+      {open && (
+        <blockquote id={`kv-dr-quote-${claim.id}`} className="kv-dr-quote">
+          “{claim.exactQuote}”
+          <footer className="kv-dr-quote-cite">
+            — {claim.sourceTitle} ({claim.sourceDomain})
+          </footer>
+        </blockquote>
+      )}
+    </li>
+  );
+});
+
+export const VerifiedClaims = memo(function VerifiedClaims({ claims }: { claims: VerifiedClaim[] }) {
+  const summary = useMemo(
+    () => ({
+      verified: claims.filter((claim) => claim.status === 'verified').length,
+      conflicting: claims.filter((claim) => claim.status === 'conflicting').length,
+      unverified: claims.filter((claim) => claim.status === 'unverified').length,
+    }),
+    [claims],
+  );
+  if (claims.length === 0) return null;
+  return (
+    <section className="kv-dr-claims" aria-label="Claim verification" data-testid="verified-claims">
+      <header className="kv-dr-claims-head">
+        <span className="kv-dr-claims-title">Claim verification</span>
+        <span className="kv-dr-claims-summary">
+          {summary.verified} verified · {summary.conflicting} conflicting · {summary.unverified} unverified
+        </span>
+      </header>
+      {claims.some((claim) => claim.status === 'unverified') && (
+        <p className="kv-dr-claims-warning">
+          <AlertTriangle aria-hidden="true" />
+          Unverified claims are shown for transparency. They were not matched against the fetched
+          pages and must not be treated as sourced facts.
+        </p>
+      )}
+      <ul className="kv-dr-claims-list">
+        {claims.map((claim) => (
+          <ClaimRow key={claim.id} claim={claim} />
+        ))}
+      </ul>
+    </section>
+  );
+});

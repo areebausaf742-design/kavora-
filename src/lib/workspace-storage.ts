@@ -8,6 +8,7 @@ import type {
 import { initialConversations, initialThreads } from '@/lib/mock-threads';
 import { sanitizeSearchState } from '@/lib/web-search-client';
 import { WEB_SEARCH_ERROR_MESSAGES, type SearchState } from '@/types/web-search';
+import { sanitizeResearchState, sanitizeVerifiedClaims } from '@/types/deep-research';
 export const STORAGE_KEY = 'kavora.workspace.v1';
 
 /** Upper bound for custom system instructions kept in local storage. */
@@ -186,7 +187,10 @@ function isMessage(value: unknown): value is Message {
     (!m.artifact || isArtifact(m.artifact)) &&
     (!m.thoughts || (Array.isArray(m.thoughts) && m.thoughts.every(text))) &&
     (m.webSearch === undefined || typeof m.webSearch === 'boolean') &&
-    (m.search === undefined || sanitizeSearchState(m.search) !== undefined)
+    (m.deepResearch === undefined || typeof m.deepResearch === 'boolean') &&
+    (m.search === undefined || sanitizeSearchState(m.search) !== undefined) &&
+    (m.research === undefined || sanitizeResearchState(m.research) !== undefined) &&
+    (m.verifiedClaims === undefined || Array.isArray(m.verifiedClaims))
   );
 }
 
@@ -202,6 +206,30 @@ function restoreSearch(search: SearchState | undefined): SearchState | undefined
       status: 'error',
       ...(sanitized.sources ? { sources: sanitized.sources } : {}),
       error: { code: 'interrupted', message: WEB_SEARCH_ERROR_MESSAGES.interrupted },
+    };
+  }
+  return sanitized;
+}
+
+/** Same treatment for a deep-research run that was mid-flight at save time. */
+function restoreResearch(
+  research: Message['research'],
+): Message['research'] {
+  const sanitized = sanitizeResearchState(research);
+  if (!sanitized) return undefined;
+  if (
+    sanitized.status === 'planning' ||
+    sanitized.status === 'running' ||
+    sanitized.status === 'verifying' ||
+    sanitized.status === 'synthesizing'
+  ) {
+    return {
+      ...sanitized,
+      status: 'error',
+      error: {
+        code: 'interrupted',
+        message: 'The deep research run was interrupted. Regenerate to start a fresh run.',
+      },
     };
   }
   return sanitized;
@@ -246,6 +274,16 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
           status: m.status === 'streaming' ? 'stopped' : m.status,
         };
         if (m.search !== undefined) restored.search = restoreSearch(m.search);
+        if (m.research !== undefined) {
+          const restoredResearch = restoreResearch(m.research);
+          if (restoredResearch) restored.research = restoredResearch;
+          else delete restored.research;
+        }
+        if (m.verifiedClaims !== undefined) {
+          const claims = sanitizeVerifiedClaims(m.verifiedClaims);
+          if (claims.length > 0) restored.verifiedClaims = claims;
+          else delete restored.verifiedClaims;
+        }
         return restored;
       });
     }

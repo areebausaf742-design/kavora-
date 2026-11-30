@@ -14,6 +14,11 @@ import {
   rateLimitResponse,
   readJsonBody,
 } from '@/lib/ai/rate-limit';
+import { withRequestOwner } from '@/server/db/request-owner';
+import { createDeepResearchCompleter } from '@/server/research/deep-research-completer';
+import { runDeepResearch } from '@/server/research/deep-research-engine';
+import { getSteeringStore } from '@/server/research/steering-store';
+import type { DeepResearchEvent } from '@/types/deep-research';
 import { canonicalUrlKey } from '@/server/search/url';
 import {
   RESEARCH_CACHE_MAX_ENTRIES,
@@ -35,6 +40,14 @@ export const researchRateLimiter = createRateLimiter({
   windowMs: 60_000,
   prefix: 'research',
 });
+/** Deep Research is expensive (Tavily quota + pages + a long model call), so it gets its own, tighter budget. */
+export const deepResearchRateLimiter = createRateLimiter({
+  limit: 6,
+  windowMs: 60_000,
+  prefix: 'deep-research',
+});
+export const DEEP_RESEARCH_MAX_QUERY_LENGTH = 4_000;
+export const DEEP_RESEARCH_MIN_QUERY_LENGTH = 12;
 
 const wikiEnrichmentCache = new Map<string, { expiresAt: number; images: WebSearchImage[] }>();
 registerResearchCacheClearer(() => {
@@ -43,7 +56,133 @@ registerResearchCacheClearer(() => {
 
 export function resetResearchGuards(): void {
   researchRateLimiter.reset();
+  deepResearchRateLimiter.reset();
   clearResearchCache();
+}
+
+function isDeepResearchPayload(payload: unknown): payload is Record<string, unknown> {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  const record = payload as Record<string, unknown>;
+  return record.mode === 'deep-research' || record.deepResearch === true;
+}
+
+/** Failure message for the SSE `error` event: honest, coded, and safe to show. */
+function deepResearchErrorEvent(message = 'Deep research could not finish. Please try again.'): DeepResearchEvent {
+  return { type: 'error', code: 'deep_research_failed', message };
+}
+
+/**
+ * Deep Research pipeline. Validates the query, scopes a server-generated runId
+ * to the request owner (steering is impossible for other owners), queues the
+ * run in the steering store, and streams plan/hop/source/delta/verified_claims/
+ * complete events as `text/event-stream`. The steering run is always deleted
+ * when the request settles or the client disconnects.
+ */
+async function handleDeepResearch(
+  request: Request,
+  ownerId: string,
+  payload: Record<string, unknown>,
+): Promise<Response> {
+  const limit = await deepResearchRateLimiter.checkAsync(getClientKey(request));
+  if (!limit.allowed) {
+    const response = rateLimitResponse(
+      limit,
+      'Too many deep research runs. Please wait before starting another.',
+    );
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
+  }
+
+  const query =
+    typeof payload.query === 'string' ? payload.query.replace(/\s+/g, ' ').trim() : '';
+  if (query.length < DEEP_RESEARCH_MIN_QUERY_LENGTH || query.length > DEEP_RESEARCH_MAX_QUERY_LENGTH) {
+    return Response.json(
+      {
+        error: 'Invalid deep research request.',
+        details: [
+          `query must be a string between ${DEEP_RESEARCH_MIN_QUERY_LENGTH} and ${DEEP_RESEARCH_MAX_QUERY_LENGTH} characters.`,
+        ],
+      },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
+  const byokTavilyKey =
+    request.headers.get('x-tavily-api-key')?.trim() ||
+    (typeof payload.tavilyApiKey === 'string' ? payload.tavilyApiKey.trim().slice(0, 512) : '');
+
+  const runId = crypto.randomUUID();
+  const store = getSteeringStore();
+  try {
+    await store.create({ runId, ownerId, query: query.slice(0, 200) });
+  } catch {
+    return Response.json(
+      { error: 'Deep research is temporarily unavailable. Please try again.' },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
+  const abortController = new AbortController();
+  const abortWith = () =>
+    abortController.abort(request.signal.reason ?? new DOMException('Client disconnected.', 'AbortError'));
+  if (request.signal.aborted) abortWith();
+  else request.signal.addEventListener('abort', abortWith, { once: true });
+
+  const completer = createDeepResearchCompleter(request.headers);
+  const encoder = new TextEncoder();
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let closed = false;
+      const send = (event: DeepResearchEvent) => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        } catch {
+          closed = true;
+        }
+      };
+      try {
+        await runDeepResearch({
+          runId,
+          query,
+          signal: abortController.signal,
+          ...(byokTavilyKey ? { tavilyApiKey: byokTavilyKey } : {}),
+          complete: completer,
+          pollSteering: async () => (await store.take(runId).catch(() => [])) ?? [],
+          emit: send,
+        });
+      } catch {
+        send(deepResearchErrorEvent());
+      } finally {
+        request.signal.removeEventListener('abort', abortWith);
+        await store.delete(runId).catch(() => undefined);
+        if (!closed) {
+          try {
+            controller.close();
+          } catch {
+            /* Stream already closed. */
+          }
+        }
+      }
+    },
+    cancel() {
+      // Client disconnected mid-run: stop the pipeline and drop the steering run.
+      abortController.abort(new DOMException('Client disconnected.', 'AbortError'));
+      void store.delete(runId).catch(() => undefined);
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'x-accel-buffering': 'no',
+      'x-kavora-run-id': runId,
+      Connection: 'keep-alive',
+    },
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -132,6 +271,19 @@ async function getCachedWikiImages(
 export async function POST(request: Request): Promise<Response> {
   if (contentLengthExceeds(request, RESEARCH_MAX_BODY_BYTES)) {
     return payloadTooLargeResponse();
+  }
+
+  // Deep Research streams SSE and needs the request owner for runId scoping;
+  // probe the body on a clone so the legacy JSON path below is untouched.
+  const probe = request.clone();
+  const probeParsed = await readJsonBody(probe, RESEARCH_MAX_BODY_BYTES);
+  if (probeParsed.ok && isDeepResearchPayload(probeParsed.value)) {
+    const deepPayload = probeParsed.value;
+    return withRequestOwner(
+      request,
+      (ownerId) => handleDeepResearch(request, ownerId, deepPayload),
+      { operation: 'write' },
+    );
   }
 
   const rateLimit = await researchRateLimiter.checkAsync(getClientKey(request));

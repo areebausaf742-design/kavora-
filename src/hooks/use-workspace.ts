@@ -38,7 +38,15 @@ import {
   WEB_SEARCH_ERROR_MESSAGES,
   type SearchState,
   type WebSearchErrorCode,
+  type WebSource,
 } from '@/types/web-search';
+import {
+  sanitizeDeepResearchEvent,
+  type DeepResearchEvent,
+  type ResearchState,
+  type SteeringAction,
+} from '@/types/deep-research';
+import { steerResearchRun } from '@/lib/deep-research-client';
 import type {
   Artifact,
   Message,
@@ -83,6 +91,8 @@ interface StartGenerationArgs {
   systemInstructions: string;
   /** Answer from live web-search evidence. Search turns always use the server stream. */
   webSearch?: boolean;
+  /** Answer from a Multi-Hop Deep Research run. Always uses the deep-research SSE stream. */
+  deepResearch?: boolean;
   /**
    * Leading text pre-computed while the user was typing. It is rendered at once
    * and stripped from the live stream; if the model's answer diverges from it,
@@ -103,6 +113,35 @@ class SearchRequestFailed extends Error {
   constructor(readonly code: WebSearchErrorCode) {
     super(WEB_SEARCH_ERROR_MESSAGES[code]);
   }
+}
+
+/** A deep-research request the server refused before streaming began. */
+class DeepResearchRequestFailed extends Error {
+  constructor(readonly status: number) {
+    super(
+      status === 429
+        ? 'Too many deep research runs. Please wait before starting another.'
+        : status === 400
+          ? 'Deep research needs a more specific question (at least a short sentence).'
+          : `Deep research could not start (HTTP ${status}). Please try again.`,
+    );
+    this.name = 'DeepResearchRequestFailed';
+  }
+}
+
+/** The fresh research state attached to an assistant message when a run starts. */
+function initialResearchState(): ResearchState {
+  return {
+    status: 'planning',
+    hopLabel: 'Planning the research',
+    subQueries: [],
+    domains: [],
+    bannedDomains: [],
+    hints: [],
+    searchesUsed: 0,
+    sourcesRead: 0,
+    startedAt: new Date().toISOString(),
+  };
 }
 
 /** The chat endpoint answered, but without a usable event stream. */
@@ -722,6 +761,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           // A search cut short by the user is an interruption, not an endless status line.
           const searchPending =
             m.search?.status === 'searching' || m.search?.status === 'synthesizing';
+          const researchPending =
+            m.research?.status === 'planning' ||
+            m.research?.status === 'running' ||
+            m.research?.status === 'verifying' ||
+            m.research?.status === 'synthesizing';
           return {
             ...m,
             status: 'stopped' as const,
@@ -734,6 +778,18 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                     error: {
                       code: 'interrupted' as const,
                       message: WEB_SEARCH_ERROR_MESSAGES.interrupted,
+                    },
+                  },
+                }
+              : {}),
+            ...(researchPending && m.research
+              ? {
+                  research: {
+                    ...m.research,
+                    status: 'error' as const,
+                    error: {
+                      code: 'interrupted',
+                      message: 'The deep research run was interrupted. Regenerate to start a fresh run.',
                     },
                   },
                 }
@@ -753,6 +809,78 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     job.current = null;
     setStreaming(false);
   }, [setState]);
+
+  /**
+   * Mid-flight steering for a running Deep Research run. The action is queued
+   * on the run (owner-scoped) and drained by the engine at hop boundaries; the
+   * local panel state is patched optimistically so ban/hint/skip feel instant.
+   */
+  const steerResearch = useCallback(
+    async (runId: string, action: SteeringAction): Promise<boolean> => {
+      const result = await steerResearchRun(runId, action);
+      if (!result.ok) {
+        setLastError({ code: 'steering_failed', message: result.message });
+        return false;
+      }
+      setState((s) => {
+        const threadId = s.activeId;
+        if (!threadId) return s;
+        const conversation = s.conversations[threadId];
+        if (!conversation) return s;
+        let targetIndex = -1;
+        for (let index = conversation.length - 1; index >= 0; index -= 1) {
+          const message = conversation[index]!;
+          if (
+            message.role === 'assistant' &&
+            message.research &&
+            ['planning', 'running', 'verifying', 'synthesizing'].includes(message.research.status)
+          ) {
+            targetIndex = index;
+            break;
+          }
+        }
+        if (targetIndex < 0) return s;
+        const next = conversation.slice();
+        const message = next[targetIndex]!;
+        const research = message.research!;
+        let patched: ResearchState = research;
+        if (action.action === 'banDomain') {
+          const domain = action.domain.toLowerCase().replace(/^www\./, '');
+          patched = {
+            ...research,
+            bannedDomains: [...new Set([...(research.bannedDomains ?? []), domain])].slice(0, 20),
+            domains: (research.domains ?? []).map((entry) =>
+              entry.domain === domain || entry.domain.endsWith(`.${domain}`)
+                ? { ...entry, status: 'banned' as const }
+                : entry,
+            ),
+          };
+        } else if (action.action === 'addHint') {
+          patched = {
+            ...research,
+            hints: [...(research.hints ?? []), action.hint.slice(0, 280)].slice(0, 10),
+          };
+        } else if (action.action === 'skipBranch') {
+          patched = {
+            ...research,
+            subQueries: (research.subQueries ?? []).map((branch) =>
+              branch.id === action.subQueryId ? { ...branch, skipped: true } : branch,
+            ),
+          };
+        }
+        next[targetIndex] = { ...message, research: patched };
+        return {
+          ...s,
+          conversations: {
+            ...s.conversations,
+            [threadId]: next,
+          },
+        };
+      });
+      return true;
+    },
+    [],
+  );
 
   /** Local streaming synthesis — the offline / test / no-fetch fallback. */
   const runLocalStream = useCallback(
@@ -830,6 +958,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       modelId,
       systemInstructions,
       webSearch = false,
+      deepResearch = false,
       speculativeHit,
     }: StartGenerationArgs) => {
       const gen = ++generationRef.current;
@@ -861,6 +990,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               content: speculativePrefix,
               status: 'streaming' as const,
               ...(webSearch ? { search: { status: 'searching' as const } } : {}),
+              ...(deepResearch ? { research: initialResearchState() } : {}),
             },
           ],
         },
@@ -880,6 +1010,15 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
       // Collected through the event callback; read back after the stream ends.
       const metas: StreamTelemetry[] = [];
+      // Deep Research: citation-ordered sources accumulated from source_read events.
+      const deepSources = new Map<number, WebSource>();
+      const researchSources = () =>
+        [...deepSources.entries()].sort((a, b) => a[0] - b[0]).map(([, source]) => source);
+      const mergeResearch = (fn: (current: ResearchState) => ResearchState) =>
+        patchMessage(threadId, replyId, (m) => ({
+          ...m,
+          research: fn({ ...initialResearchState(), ...(m.research ?? {}) }),
+        }));
 
       const canBatchRaf = !isUnitTestEnvironment() && typeof requestAnimationFrame === 'function';
 
@@ -908,8 +1047,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         controller.abort(new DOMException(reason, 'TimeoutError'));
       };
 
+      const deepResearchActive = deepResearch;
       const startFirstByteWatchdog = () => {
-        if (webSearch || hasFirstFrame) return;
+        if (webSearch || deepResearchActive || hasFirstFrame) return;
         clearFirstByteWatchdog();
         firstByteTimer = setTimeout(() => {
           abortForTimeout('Stream timed out waiting for the first event.');
@@ -1030,25 +1170,36 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       controller.signal.addEventListener('abort', clearWatchdogs, { once: true });
 
       try {
-        if (webSearch) resetIdleWatchdog();
+        if (webSearch || deepResearch) resetIdleWatchdog();
         else startFirstByteWatchdog();
+        // Deep research runs on its own SSE endpoint; single-turn chat stays on /api/chat.
+        const endpoint = deepResearch ? '/api/research' : '/api/chat';
+        const requestBody = deepResearch
+          ? {
+              mode: 'deep-research' as const,
+              query: prompt,
+              modelId,
+              extendedThinking: extended,
+              ...(providerConfig ? { providerConfig } : {}),
+            }
+          : {
+              messages: history,
+              modelId,
+              responseStyle: preference.chat.responseStyle,
+              extendedThinking: extended,
+              ...(webSearch ? { webSearch: true } : {}),
+              ...(combinedSystemInstructions
+                ? { systemInstructions: combinedSystemInstructions }
+                : {}),
+              ...(providerConfig ? { providerConfig } : {}),
+            };
         const chatInit: RequestInit = {
           method: 'POST',
           headers: requestHeaders,
-          body: JSON.stringify({
-            messages: history,
-            modelId,
-            responseStyle: preference.chat.responseStyle,
-            extendedThinking: extended,
-            ...(webSearch ? { webSearch: true } : {}),
-            ...(combinedSystemInstructions
-              ? { systemInstructions: combinedSystemInstructions }
-              : {}),
-            ...(providerConfig ? { providerConfig } : {}),
-          }),
+          body: JSON.stringify(requestBody),
           signal: controller.signal,
         };
-        const sendChat = () => raceWithAbort(fetch('/api/chat', chatInit), controller.signal);
+        const sendChat = () => raceWithAbort(fetch(endpoint, chatInit), controller.signal);
         // A cold deploy, a dropped keep-alive, or a transient 5xx used to end the
         // turn with "Could not reach the server." even though one retry succeeds.
         // Retry once, only before any stream content, and never for 400/429.
@@ -1092,10 +1243,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         const contentType = response.headers.get('content-type') ?? '';
         if (!response.ok || !response.body || !contentType.includes('text/event-stream')) {
           if (webSearch) throw new SearchRequestFailed(await searchRequestFailureCode(response));
+          if (deepResearch) throw new DeepResearchRequestFailed(response.ok ? 0 : response.status);
           throw new ChatStreamUnavailable(response.ok ? 0 : response.status);
         }
 
-        if (webSearch) resetIdleWatchdog();
+        if (webSearch || deepResearch) resetIdleWatchdog();
         await readSseStream(
           response,
           controller.signal,
@@ -1130,6 +1282,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 ...m,
                 status: 'error',
                 error: nextError,
+                ...(deepResearch
+                  ? { research: { ...initialResearchState(), ...(m.research ?? {}), status: 'error' as const, error: nextError } }
+                  : {}),
                 ...(prefixFilter ? { content: providerText } : {}),
               }));
               clearJob();
@@ -1212,13 +1367,123 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 }));
                 break;
               }
+              case 'plan':
+              case 'hop_start':
+              case 'source_read':
+              case 'disproof_start':
+              case 'verifying':
+              case 'verified_claims':
+              case 'complete': {
+                flushPendingDelta();
+                const drEvent = sanitizeDeepResearchEvent(event);
+                if (!drEvent) break;
+                switch (drEvent.type) {
+                  case 'plan':
+                    mergeResearch((current) => ({
+                      ...current,
+                      status: 'running',
+                      runId: drEvent.runId,
+                      hop: 1,
+                      hopLabel: 'Hop 1 · Plan & parallel search',
+                      subQueries: drEvent.subQueries.map((q) => ({ ...q })),
+                      domains: [],
+                      searchesUsed: 0,
+                      sourcesRead: 0,
+                    }));
+                    break;
+                  case 'hop_start': {
+                    const label =
+                      drEvent.skipped && drEvent.reason
+                        ? `${drEvent.label} — ${drEvent.reason}`
+                        : drEvent.skipped
+                          ? `${drEvent.label} (skipped)`
+                          : drEvent.label;
+                    mergeResearch((current) => ({ ...current, status: 'running', hop: drEvent.hop, hopLabel: label }));
+                    break;
+                  }
+                  case 'source_read': {
+                    if (drEvent.ok && drEvent.citationIndex > 0) {
+                      deepSources.set(drEvent.citationIndex, {
+                        title: drEvent.title || drEvent.domain,
+                        url: drEvent.url,
+                        domain: drEvent.domain,
+                        snippet: drEvent.snippet ?? '',
+                      });
+                    }
+                    mergeResearch((current) => {
+                      const domains = [...(current.domains ?? [])];
+                      if (drEvent.ok) {
+                        const entry = {
+                          domain: drEvent.domain,
+                          title: drEvent.title || drEvent.domain,
+                          citationIndex: drEvent.citationIndex,
+                          status: 'read' as const,
+                          ...(drEvent.branchId ? { branchId: drEvent.branchId } : {}),
+                        };
+                        const existing = domains.findIndex((item) => item.citationIndex === drEvent.citationIndex);
+                        if (existing >= 0) domains[existing] = entry;
+                        else domains.push(entry);
+                      }
+                      return { ...current, domains, sourcesRead: deepSources.size };
+                    });
+                    break;
+                  }
+                  case 'disproof_start':
+                    mergeResearch((current) => ({
+                      ...current,
+                      status: 'running',
+                      hop: 3,
+                      hopLabel: 'Hop 3 · Adversarial disproof (counter-queries)',
+                    }));
+                    break;
+                  case 'verifying':
+                    mergeResearch((current) => ({
+                      ...current,
+                      status: 'verifying',
+                      hopLabel: 'Verifying claims against fetched pages',
+                    }));
+                    break;
+                  case 'verified_claims':
+                    patchMessage(threadId, replyId, (m) => ({ ...m, verifiedClaims: drEvent.claims }));
+                    mergeResearch((current) => ({
+                      ...current,
+                      status: 'synthesizing',
+                      hopLabel: 'Writing the brief',
+                      verifiedCount: drEvent.summary.verified,
+                      conflictCount: drEvent.summary.conflicting,
+                      unverifiedCount: drEvent.summary.unverified,
+                      sources: researchSources(),
+                    }));
+                    break;
+                  case 'complete':
+                    mergeResearch((current) => ({
+                      ...current,
+                      status: 'complete',
+                      hopLabel: undefined,
+                      searchesUsed: drEvent.searchesUsed,
+                      sourcesRead: drEvent.sourcesRead,
+                      stoppedEarly: drEvent.stoppedEarly,
+                      completedAt: new Date().toISOString(),
+                      sources: researchSources(),
+                    }));
+                    break;
+                  case 'error':
+                    mergeResearch((current) => ({
+                      ...current,
+                      status: 'error',
+                      error: { code: drEvent.code, message: drEvent.message },
+                    }));
+                    break;
+                }
+                break;
+              }
               case 'done':
                 flushPendingDelta();
                 break;
             }
           },
           () => {
-            if (hasFirstFrame || webSearch) resetIdleWatchdog();
+            if (hasFirstFrame || webSearch || deepResearch) resetIdleWatchdog();
           },
         );
 
@@ -1296,6 +1561,31 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           finish();
           return;
         }
+        if (deepResearch) {
+          // Deep research turns must never fall back to an ungrounded local answer either.
+          const researchError = {
+            code: error instanceof DeepResearchRequestFailed ? 'request_failed' : 'network_error',
+            message:
+              error instanceof DeepResearchRequestFailed
+                ? error.message
+                : typeof navigator !== 'undefined' && navigator.onLine === false
+                  ? 'You appear to be offline. Reconnect and retry the research run.'
+                  : 'Deep research could not reach the server. Please try again.',
+          };
+          patchMessage(threadId, replyId, (m) => ({
+            ...m,
+            status: 'error',
+            error: researchError,
+            research: {
+              ...initialResearchState(),
+              ...(m.research ?? {}),
+              status: 'error' as const,
+              error: researchError,
+            },
+          }));
+          finish();
+          return;
+        }
         if (isBrowserRuntime()) {
           patchMessage(threadId, replyId, (m) => ({
             ...m,
@@ -1346,14 +1636,20 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
   const startGeneration = useCallback(
     (args: StartGenerationArgs) => {
-      if (args.webSearch || shouldUseSse(transportRef.current)) void runSseStream(args);
+      if (args.webSearch || args.deepResearch || shouldUseSse(transportRef.current)) void runSseStream(args);
       else runLocalStream(args.threadId, args.prompt, args.extended, args.base);
     },
     [runLocalStream, runSseStream],
   );
 
   const send = useCallback(
-    (content: string, extended: boolean, webSearch = false, speculativeHit?: SpeculationHit) => {
+    (
+      content: string,
+      extended: boolean,
+      webSearch = false,
+      speculativeHit?: SpeculationHit,
+      deepResearch = false,
+    ) => {
       if (!content.trim() || job.current || content.length > 20000) return false;
       const current = stateRef.current;
       const prompt = content.trim();
@@ -1365,6 +1661,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           role: 'user' as const,
           content: prompt,
           ...(webSearch ? { webSearch: true } : {}),
+          ...(deepResearch ? { deepResearch: true } : {}),
         },
       ];
       setState((s) => ({
@@ -1402,6 +1699,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         modelId: current.modelId,
         systemInstructions: current.settings.systemInstructions,
         webSearch,
+        deepResearch,
         speculativeHit,
       });
       return true;
@@ -1428,6 +1726,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         systemInstructions: current.settings.systemInstructions,
         // Edits and retries keep the mode the turn was originally sent with.
         webSearch: base[userIndex]!.webSearch === true,
+        deepResearch: base[userIndex]!.deepResearch === true,
       });
     },
     [startGeneration],
@@ -1522,6 +1821,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     updateSettings,
     send,
     stop,
+    steerResearch,
     revise,
     branch,
     newThread,

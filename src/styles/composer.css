@@ -82,6 +82,26 @@
     0 0 40px -12px color-mix(in srgb, var(--kv-web, #56b8a8) 16%, transparent);
 }
 
+/* Active deep-research mode tints the box with the deep research accent. */
+.kv-composer-box[data-composer-mode='research'] {
+  border-color: color-mix(in srgb, var(--kv-deep) 50%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.04),
+    0 12px 32px -12px rgb(0 0 0 / 0.55),
+    0 0 0 4px color-mix(in srgb, var(--kv-deep) 10%, transparent),
+    0 0 40px -12px color-mix(in srgb, var(--kv-deep) 28%, transparent);
+}
+
+[data-theme='light'] .kv-composer-box[data-composer-mode='research'],
+.light .kv-composer-box[data-composer-mode='research'] {
+  border-color: color-mix(in srgb, var(--kv-deep) 50%, transparent);
+  box-shadow:
+    0 1px 2px rgb(17 17 16 / 0.06),
+    0 12px 32px -14px rgb(17 17 16 / 0.16),
+    0 0 0 4px color-mix(in srgb, var(--kv-deep) 10%, transparent),
+    0 0 40px -12px color-mix(in srgb, var(--kv-deep) 16%, transparent);
+}
+
 /* Active think mode tints the box with the think accent. */
 .kv-composer-box[data-composer-mode='deep'] {
   border-color: color-mix(in srgb, var(--kv-think, #d9ae62) 50%, transparent);
@@ -100,6 +120,43 @@
     0 12px 32px -14px rgb(17 17 16 / 0.16),
     0 0 0 4px color-mix(in srgb, var(--kv-think, #d9ae62) 10%, transparent),
     0 0 40px -12px color-mix(in srgb, var(--kv-think, #d9ae62) 16%, transparent);
+}
+
+/* 1px ring sweep while a deep-research turn streams. */
+.kv-composer-box[data-streaming='true'][data-composer-mode='research']::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--kv-angle),
+    transparent 0 72%,
+    color-mix(in srgb, var(--kv-deep) 70%, transparent) 86%,
+    transparent 100%
+  );
+  -webkit-mask:
+    linear-gradient(white 0 0) content-box,
+    linear-gradient(white 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(white 0 0) content-box,
+    linear-gradient(white 0 0);
+  mask-composite: exclude;
+  animation: kv-composer-ring-sweep 3.2s linear infinite;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-composer-box[data-streaming='true'][data-composer-mode='research']::before {
+    animation: none;
+    background: conic-gradient(
+      from 0deg,
+      transparent 0 60%,
+      color-mix(in srgb, var(--kv-deep) 40%, transparent) 86%,
+      transparent 100%
+    );
+  }
 }
 
 /* 1px ring sweep while a web-search turn streams. */
@@ -245,6 +302,12 @@
   color: var(--kv-web, #56b8a8);
   background: color-mix(in srgb, var(--kv-web, #56b8a8) 12%, transparent);
   border-color: color-mix(in srgb, var(--kv-web, #56b8a8) 40%, transparent);
+}
+
+.kv-composer-pill-deep[aria-pressed='true'] {
+  color: var(--kv-deep);
+  background: color-mix(in srgb, var(--kv-deep) 12%, transparent);
+  border-color: color-mix(in srgb, var(--kv-deep) 40%, transparent);
 }
 
 .kv-composer-pill-think[aria-pressed='true'] {

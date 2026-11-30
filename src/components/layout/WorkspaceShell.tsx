@@ -33,6 +33,7 @@ export function WorkspaceShell() {
     streaming,
     send,
     stop,
+    steerResearch,
     revise,
     branch,
     newThread: createThread,
@@ -50,6 +51,7 @@ export function WorkspaceShell() {
   const [title, setTitle] = useState('');
   const [extended, setExtended] = useState(settings.defaultExtendedThinking);
   const [webSearch, setWebSearch] = useState(false);
+  const [deepResearch, setDeepResearch] = useState(false);
   const [trackedDefault, setTrackedDefault] = useState(settings.defaultExtendedThinking);
 
   // Speculative pre-execution: predicts the answer opening while the user types,
@@ -60,6 +62,7 @@ export function WorkspaceShell() {
       modelId,
       extendedThinking: extended,
       webSearch,
+      deepResearch,
       responseStyle: preferences.chat.responseStyle,
       threadId: activeId,
     }),
@@ -68,12 +71,19 @@ export function WorkspaceShell() {
   useEffect(() => {
     speculationRef.current = speculation;
   });
-  // The composer only forwards (text, extended, webSearch); the hit is attached here so
-  // `useWorkspace.send` keeps its 3-arg signature for every other caller.
+  // The composer only forwards (text, extended, webSearch, deepResearch); the hit is
+  // attached here so `useWorkspace.send` keeps its positional signature for other callers.
+  // Deep Research turns never consume speculation: the run streams from its own endpoint,
+  // so a chat-oriented speculative prefix must not be applied to it.
   const sendWithSpeculation = useCallback(
-    (content: string, sendExtended: boolean, sendWebSearch: boolean) => {
-      const hit = speculationRef.current.consume(content);
-      return send(content, sendExtended, sendWebSearch, hit ?? undefined);
+    (
+      content: string,
+      sendExtended: boolean,
+      sendWebSearch: boolean,
+      sendDeepResearch = false,
+    ) => {
+      const hit = sendDeepResearch ? null : speculationRef.current.consume(content);
+      return send(content, sendExtended, sendWebSearch, hit ?? undefined, sendDeepResearch);
     },
     [send],
   );
@@ -102,7 +112,13 @@ export function WorkspaceShell() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setExtended(preferences.chat.defaultExtendedThinking);
     setWebSearch(preferences.chat.webSearchDefault);
-  }, [preferences.chat.defaultExtendedThinking, preferences.chat.webSearchDefault]);
+    if (!preferences.chat.deepResearchDefault) setDeepResearch(false);
+    else setDeepResearch(true);
+  }, [
+    preferences.chat.defaultExtendedThinking,
+    preferences.chat.webSearchDefault,
+    preferences.chat.deepResearchDefault,
+  ]);
 
   const toggle = useCallback(() => {
     if (window.innerWidth < 768) setDrawer((v) => !v);
@@ -262,7 +278,15 @@ export function WorkspaceShell() {
       extended={extended}
       onExtendedChange={setExtended}
       webSearch={webSearch}
-      onWebSearchChange={setWebSearch}
+      onWebSearchChange={(value: boolean) => {
+        setWebSearch(value);
+        if (value) setDeepResearch(false);
+      }}
+      deepResearch={deepResearch}
+      onDeepResearchChange={(value: boolean) => {
+        setDeepResearch(value);
+        if (value) setWebSearch(false);
+      }}
     />
   );
 
@@ -331,6 +355,7 @@ export function WorkspaceShell() {
                 onOpen={setArtifact}
                 onRevise={handleRevise}
                 onBranch={handleBranch}
+                onSteerResearch={steerResearch}
               />
               <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">{composer}</div>
             </>

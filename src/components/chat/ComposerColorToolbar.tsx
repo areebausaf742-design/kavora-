@@ -19,7 +19,7 @@ import {
  * them by name; the rail itself renders Lucide glyphs directly.
  */
 
-export type ComposerColorMode = 'chat' | 'visual' | 'web' | 'deep' | 'fast';
+export type ComposerColorMode = 'chat' | 'visual' | 'web' | 'deep' | 'research' | 'fast';
 
 /** Vector icon identifiers shared by the composer and the follow-up surfaces. */
 export type ComposerIconName =
