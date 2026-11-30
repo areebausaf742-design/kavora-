@@ -15,7 +15,10 @@ import {
   readJsonBody,
 } from '@/lib/ai/rate-limit';
 import { withRequestOwner } from '@/server/db/request-owner';
-import { createDeepResearchCompleter } from '@/server/research/deep-research-completer';
+import {
+  createDeepResearchCompleter,
+  type DeepResearchProviderConfig,
+} from '@/server/research/deep-research-completer';
 import { runDeepResearch } from '@/server/research/deep-research-engine';
 import { getSteeringStore } from '@/server/research/steering-store';
 import type { DeepResearchEvent } from '@/types/deep-research';
@@ -64,6 +67,21 @@ function isDeepResearchPayload(payload: unknown): payload is Record<string, unkn
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
   const record = payload as Record<string, unknown>;
   return record.mode === 'deep-research' || record.deepResearch === true;
+}
+
+/** Read the same chat provider configuration `/api/chat` validates, for synthesis lane 2. */
+function readDeepResearchProviderConfig(
+  payload: Record<string, unknown>,
+): DeepResearchProviderConfig | undefined {
+  const raw = payload.providerConfig;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const config: DeepResearchProviderConfig = {
+    ...(typeof record.provider === 'string' ? { provider: record.provider } : {}),
+    ...(typeof record.apiKey === 'string' ? { apiKey: record.apiKey } : {}),
+    ...(typeof record.upstreamModel === 'string' ? { upstreamModel: record.upstreamModel } : {}),
+  };
+  return Object.keys(config).length > 0 ? config : undefined;
 }
 
 /** Failure message for the SSE `error` event: honest, coded, and safe to show. */
@@ -128,7 +146,10 @@ async function handleDeepResearch(
   if (request.signal.aborted) abortWith();
   else request.signal.addEventListener('abort', abortWith, { once: true });
 
-  const completer = createDeepResearchCompleter(request.headers);
+  const providerConfig = readDeepResearchProviderConfig(payload);
+  const completer = createDeepResearchCompleter(request.headers, {
+    ...(providerConfig ? { providerConfig } : {}),
+  });
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream<Uint8Array>({

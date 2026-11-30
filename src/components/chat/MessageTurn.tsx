@@ -185,14 +185,18 @@ export const MessageTurn = memo(function MessageTurn({
     research?.status === 'running' ||
     research?.status === 'verifying' ||
     research?.status === 'synthesizing';
-  const showResearchPanel = Boolean(research && (researchInFlight || research.status === 'complete'));
+  const showResearchPanel = Boolean(
+    research &&
+      (researchInFlight || research.status === 'complete' || research.status === 'error'),
+  );
   const showSearchIndicator = Boolean(activeSearch) && !research;
   const showThinkingIndicator = streaming && !hasContent && !showSearchIndicator && !researchInFlight;
   const showProseStreaming = streaming && hasContent;
   const messageError = readMessageError(message);
-  const showMessageError = Boolean(messageError && !search?.error);
+  const showMessageError = Boolean(messageError && !search?.error && !research?.error);
   const isSearchTurn = sources.length > 0 && !activeSearch && !streaming && !research;
-  const isDeepResearchTurn = Boolean(research) && !researchInFlight && !streaming;
+  const isDeepResearchTurn =
+    Boolean(research) && !researchInFlight && !streaming && research?.status === 'complete';
 
   return (
     <article

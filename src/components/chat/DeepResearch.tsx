@@ -15,7 +15,13 @@ import {
   Microscope,
 } from 'lucide-react';
 import { faviconUrl } from './WebSearch';
-import { safeDeepResearchUrl, type ResearchState, type SteeringAction, type VerifiedClaim } from '@/types/deep-research';
+import {
+  RESEARCH_SYNTHESIS_UNAVAILABLE_MESSAGE,
+  safeDeepResearchUrl,
+  type ResearchState,
+  type SteeringAction,
+  type VerifiedClaim,
+} from '@/types/deep-research';
 import { DEEP_RESEARCH_STATUS_LABELS } from '@/lib/deep-research-client';
 
 /** Formats when a source page was fetched, locale-stable enough for SSR + hydration. */
@@ -25,6 +31,17 @@ function formatRetrieved(iso: string): string {
   return new Intl.DateTimeFormat('en', {
     dateStyle: 'medium',
     timeStyle: 'short',
+    timeZone: 'UTC',
+  }).format(new Date(time));
+}
+
+/** Formats a provider publication date without substituting the retrieval time. */
+function formatPublished(iso: string | undefined): string {
+  if (!iso) return '';
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return '';
+  return new Intl.DateTimeFormat('en', {
+    dateStyle: 'medium',
     timeZone: 'UTC',
   }).format(new Date(time));
 }
@@ -74,6 +91,57 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
   );
 
   if (!inFlight) {
+    if (research.status === 'error') {
+      const sources = research.sources ?? [];
+      const metadata = [
+        `${research.sourcesRead ?? sources.length} sources read`,
+        `${research.searchesUsed ?? 0} searches`,
+      ];
+      if (research.stoppedEarly) metadata.push('stopped early');
+      return (
+        <section
+          className="kv-dr-error"
+          data-testid="deep-research-error"
+          role="alert"
+          aria-live="assertive"
+        >
+          <div className="kv-dr-error-head">
+            <AlertTriangle aria-hidden="true" />
+            <span>{RESEARCH_SYNTHESIS_UNAVAILABLE_MESSAGE}</span>
+          </div>
+          <p className="kv-dr-error-meta">
+            No live model wrote a brief, so nothing here is presented as a completed research
+            result. Fetched sources remain available below.
+          </p>
+          <p className="kv-dr-error-metadata">{metadata.join(' · ')}</p>
+          {sources.length > 0 && (
+            <ul className="kv-dr-error-sources" aria-label="Raw research sources">
+              {sources.map((source) => {
+                const href = safeDeepResearchUrl(source.url);
+                return (
+                  <li key={`${source.url}-${source.title}`}>
+                    {href ? (
+                      <a href={href} target="_blank" rel="noopener noreferrer">
+                        {source.title || source.domain}
+                        <ExternalLink aria-hidden="true" />
+                      </a>
+                    ) : (
+                      <span>{source.title || source.domain}</span>
+                    )}
+                    <span className="kv-dr-error-domain">{source.domain}</span>
+                    {source.publishedAt && (
+                      <span className="kv-dr-error-date">
+                        Published {formatPublished(source.publishedAt)}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      );
+    }
     if (research.status !== 'complete') return null;
     const parts = [
       `${research.sourcesRead ?? research.sources?.length ?? 0} sources read`,
