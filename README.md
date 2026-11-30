@@ -66,6 +66,23 @@ Apply tracked SQL migrations in lexical order before routing production traffic 
 1. `supabase/migrations/20261128000000_kavora_threads_storage.sql` — Creates `kavora_threads`, `kavora_messages`, `kavora_artifacts`, `kavora_repository_versions`, and `kavora_replace_thread_records` RPC; enables RLS and restricts access to `service_role`.
 2. `supabase/migrations/20261128000100_rag_owner_id.sql` — Adds `owner_id` and `kavora_rag_documents_owner_id_idx` to `public.kavora_rag_documents`.
 3. `supabase/migrations/20261129000100_rag_rls_and_grants.sql` — Enables and **forces** RLS on `public.kavora_rag_documents`, revokes all privileges from `PUBLIC`, `anon`, and `authenticated`, restricts policy/grants to `service_role`, and adds the `NOT VALID` non-empty `owner_id` check constraint (`kavora_rag_documents_owner_id_required_chk`).
+4. `supabase/migrations/20261130000000_user_settings.sql` — Creates per-user settings storage with RLS policies and an `updated_at` trigger. Apply it with `supabase db push` (or `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261130000000_user_settings.sql`) before deploying settings sync.
+
+### User Settings Migration Verification
+
+After applying `20261130000000_user_settings.sql`, run this read-only check in the Supabase SQL Editor (or `psql "$DATABASE_URL" -c '…'`) to verify RLS, the three owner-scoped policies, and the timestamp trigger:
+
+```sql
+SELECT c.relrowsecurity AS rls_enabled
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public' AND c.relname = 'user_settings';
+SELECT polname, polcmd FROM pg_policy
+WHERE polrelid = 'public.user_settings'::regclass;
+SELECT tgname FROM pg_trigger
+WHERE tgrelid = 'public.user_settings'::regclass AND NOT tgisinternal;
+```
+
+Expected: `rls_enabled = true`, SELECT/INSERT/UPDATE policies named `user_settings_*_own`, and trigger `user_settings_set_updated_at`.
 
 ### Live Supabase RLS & Grants Verification SQL
 

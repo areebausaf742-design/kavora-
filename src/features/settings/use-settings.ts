@@ -229,6 +229,7 @@ export interface UseSettingsResult {
   data: KavoraSettings;
   user: SettingsUser | null;
   ready: boolean;
+  isHydrated: boolean;
   update: (patch: SettingsPatch) => void;
   refreshUser: () => void;
 }
@@ -244,16 +245,31 @@ export interface UseSettingsResult {
  */
 export function useSettings(): UseSettingsResult {
   const { setTheme } = useTheme();
-  const [data, setData] = useState<KavoraSettings>(() => readCache() ?? DEFAULT_SETTINGS);
-  const [user, setUser] = useState<SettingsUser | null>(() => readSupabaseSession()?.user ?? null);
+  const [data, setData] = useState<KavoraSettings>(DEFAULT_SETTINGS);
+  const [user, setUser] = useState<SettingsUser | null>(null);
   const [ready, setReady] = useState(false);
+  const [isHydrated, setIsHydrated] = useState(false);
   const dataRef = useRef(data);
   const lastSyncedRef = useRef<KavoraSettings | null>(data);
   const modifiedRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mutationVersionRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
-  // Fetch the server copy once signed in; the cache already painted.
+  // Hydrate browser-only state after the deterministic server render.
   useEffect(() => {
+    const cached = readCache() ?? DEFAULT_SETTINGS;
+    dataRef.current = cached;
+    lastSyncedRef.current = cached;
+    setData(cached);
+    const session = readSupabaseSession();
+    setUser(session?.user ?? null);
+    setIsHydrated(true);
+  }, []);
+
+  // Fetch the server copy once signed in; preserve guest cache for first-time accounts.
+  useEffect(() => {
+    if (!isHydrated) return;
     const session = readSupabaseSession();
     if (!session) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -265,8 +281,20 @@ export function useSettings(): UseSettingsResult {
       headers: { Authorization: `Bearer ${current.accessToken}` },
     }) : null)
       .then((response) => (response?.ok ? response.json() : null))
-      .then((body: { data?: unknown } | null) => {
+      .then(async (body: { data?: unknown; updatedAt?: string | null } | null) => {
         if (cancelled || !body?.data || modifiedRef.current) return;
+        if (!body.updatedAt) {
+          const guest = readCache() ?? dataRef.current;
+          const response = await fetch('/api/settings', {
+            method: 'PATCH',
+            headers: { Authorization: `Bearer ${(await validSession())?.accessToken ?? session.accessToken}`, 'Content-Type': 'application/json', 'X-Client-Mutation-Id': `migration-${Date.now()}` },
+            body: JSON.stringify(guest),
+          });
+          if (!response.ok) return;
+          try { localStorage.removeItem('guest_settings_migrated'); } catch { /* storage unavailable */ }
+          const saved = await response.json();
+          body = { data: saved.data ?? guest, updatedAt: saved.updatedAt ?? new Date().toISOString() };
+        }
         const merged = parseStoredSettings(body.data);
         lastSyncedRef.current = merged;
         dataRef.current = merged;
@@ -282,7 +310,7 @@ export function useSettings(): UseSettingsResult {
     return () => {
       cancelled = true;
     };
-  }, [user?.id]);
+  }, [user?.id, isHydrated]);
 
   // Apply appearance preferences to the live app.
   useEffect(() => {
@@ -292,6 +320,7 @@ export function useSettings(): UseSettingsResult {
   }, [data.appearance.theme, data.appearance.textSize, setTheme]);
 
   const flush = useCallback(async () => {
+    const version = mutationVersionRef.current;
     const session = await validSession();
     if (!session) {
       if (readSupabaseSession()) toast.error('Your session expired. Sign in again to sync settings.');
@@ -299,18 +328,24 @@ export function useSettings(): UseSettingsResult {
     }
     const snapshot = dataRef.current;
     try {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
       const response = await fetch('/api/settings', {
         method: 'PATCH',
+        signal: controller.signal,
         headers: {
           Authorization: `Bearer ${session.accessToken}`,
           'Content-Type': 'application/json',
+          'X-Client-Mutation-Id': String(version),
         },
         body: JSON.stringify(snapshot),
       });
       if (!response.ok) throw new Error(`Settings save failed (${response.status}).`);
       const body = (await response.json()) as { data?: unknown };
-      lastSyncedRef.current = body?.data ? parseStoredSettings(body.data) : snapshot;
+      if (version === mutationVersionRef.current) lastSyncedRef.current = body?.data ? parseStoredSettings(body.data) : snapshot;
     } catch {
+      if (version !== mutationVersionRef.current) return;
       const synced = lastSyncedRef.current ?? readCache() ?? DEFAULT_SETTINGS;
       dataRef.current = synced;
       setData(synced);
@@ -322,6 +357,8 @@ export function useSettings(): UseSettingsResult {
   const update = useCallback(
     (patch: SettingsPatch) => {
       modifiedRef.current = true;
+      mutationVersionRef.current += 1;
+      abortRef.current?.abort();
       const next = mergeSettings(dataRef.current, patch);
       dataRef.current = next;
       setData(next);
