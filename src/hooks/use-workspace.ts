@@ -413,6 +413,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // Lets Stop synchronously commit the last frame-buffered text before invalidating its generation.
+  const flushStreamRef = useRef<(() => void) | null>(null);
   const job = useRef<{ threadId: string; messageId: string } | null>(null);
   const generationRef = useRef(0);
   const dirtyRef = useRef(false);
@@ -673,6 +675,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   );
 
   const stop = useCallback(() => {
+    // Commit already-received text before abort/generation invalidation; this is synchronous
+    // and ensures a Stop click never drops the tail waiting for the next animation frame.
+    flushStreamRef.current?.();
+    flushStreamRef.current = null;
     generationRef.current += 1;
     if (timer.current) clearInterval(timer.current);
     timer.current = null;
@@ -901,6 +907,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         pendingDelta = '';
         patchMessage(threadId, replyId, (m) => ({ ...m, content: m.content + chunk }));
       };
+
+      flushStreamRef.current = flushPendingDelta;
 
       const scheduleDelta = (chunk: string) => {
         if (!chunk || errored || controller.signal.aborted) return;
@@ -1241,6 +1249,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           cancelAnimationFrame(rafId);
         }
         if (abortRef.current === controller) abortRef.current = null;
+        if (generationRef.current === gen && flushStreamRef.current === flushPendingDelta) {
+          flushStreamRef.current = null;
+        }
       }
     },
     [clearJob, patchMessage, runLocalStream, setState],
