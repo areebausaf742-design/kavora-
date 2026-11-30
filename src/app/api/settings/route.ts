@@ -198,5 +198,5 @@ export async function PATCH(request: Request): Promise<Response> {
       { status: 503, headers },
     );
   }
-  return Response.json({ data: merged, version }, { headers });
+  return Response.json({ data: merged, version, updatedAt: new Date().toISOString() }, { headers });
 }
