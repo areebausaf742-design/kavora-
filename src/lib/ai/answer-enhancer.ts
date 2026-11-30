@@ -92,7 +92,7 @@ export interface EnhancedPromptOptions {
  * Appended to the server system prompt for every turn. Deliberately short:
  * prompt tokens are latency, so this buys structure without bloating the turn.
  */
-export const ANSWER_CRAFT_DIRECTIVES = `Answer directly and concisely in the user's language. Avoid greetings, filler, and emoji. Plain text only: no asterisks, no hash headings, no bold or italic markers. Code goes in code fences only. Use [n] citations only in web-search turns.`;
+export const ANSWER_CRAFT_DIRECTIVES = `Answer directly and concisely in the user's language. Avoid greetings, filler, and emoji. Plain text only: no asterisks, no hash headings, no bold or italic markers. Code goes in code fences only. Use [n] citations only in web-search turns. Never use LaTeX or dollar signs; write formulas in plain text. No section labels or verification steps unless asked.`;
 
 /* ------------------------------------------------------------------------- */
 /* Visual intent detection                                                    */
