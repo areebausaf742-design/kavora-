@@ -1,7 +1,6 @@
 import { memo } from 'react';
-import { Check, ChevronDown, Download, PanelLeftOpen } from 'lucide-react';
+import { Check, ChevronDown, PanelLeftOpen } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, Tooltip } from '@/components/ui';
-import type { ExportFormat } from '@/lib/session-io';
 import { models } from '@/lib/mock-threads';
 import type { Message } from '@/types/workspace';
 
@@ -12,8 +11,6 @@ type TopBarProps = {
   selectModel: (id: string) => void;
   threadTitle?: string;
   messages: Message[];
-  onExport: (format: ExportFormat) => void;
-  onImport: () => void;
 };
 
 function areTopBarPropsEqual(prev: TopBarProps, next: TopBarProps): boolean {
@@ -23,8 +20,6 @@ function areTopBarPropsEqual(prev: TopBarProps, next: TopBarProps): boolean {
     prev.threadTitle === next.threadTitle &&
     prev.toggle === next.toggle &&
     prev.selectModel === next.selectModel &&
-    prev.onExport === next.onExport &&
-    prev.onImport === next.onImport &&
     (prev.messages.length > 0) === (next.messages.length > 0)
   );
 }
@@ -36,8 +31,6 @@ export const TopBar = memo(function TopBar({
   selectModel,
   threadTitle,
   messages,
-  onExport,
-  onImport,
 }: TopBarProps) {
   return (
     <header
@@ -84,19 +77,7 @@ export const TopBar = memo(function TopBar({
         </span>
       )}
       <div className="topbar-side flex items-center justify-end gap-1.5">
-        {messages.length > 0 && (
-          <DropdownMenu
-            trigger={
-              <Button className="icon kv-icon-button" aria-label="Export thread">
-                <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-              </Button>
-            }
-          >
-            <MenuItem onSelect={() => onExport('markdown')}>Export as Markdown (.md)</MenuItem>
-            <MenuItem onSelect={() => onExport('json')}>Export as JSON (.json)</MenuItem>
-            <MenuItem onSelect={onImport}>Import JSON Session</MenuItem>
-          </DropdownMenu>
-        )}
+
       </div>
     </header>
   );

@@ -1,0 +1,558 @@
+/**
+ * Kavora settings area (mobile-first, 412px reference width).
+ *
+ * All colors come from CSS variables on :root (light) with a .dark override
+ * (next-themes sets the class on <html> for both dark and system-dark).
+ * Nothing below 14px is used anywhere in the settings UI.
+ */
+
+:root {
+  --kv-settings-bg: #f7f7f8;
+  --kv-settings-card-bg: #ffffff;
+  --kv-settings-border: #d9d9de;
+  --kv-settings-text: #111111;
+  --kv-settings-muted: #6b6b70;
+  --kv-settings-pressed: rgb(0 0 0 / 0.04);
+  --kv-settings-avatar-bg: #2b3d55;
+  --kv-settings-scrim: rgb(0 0 0 / 0.4);
+  --kv-settings-search-shadow: 0 4px 20px rgb(0 0 0 / 0.08);
+  --kv-settings-search-border: rgb(0 0 0 / 0.04);
+}
+
+.dark {
+  --kv-settings-bg: #0e0e10;
+  --kv-settings-card-bg: #1a1a1d;
+  --kv-settings-border: #2a2a2e;
+  --kv-settings-text: #ececef;
+  --kv-settings-muted: #9a9aa2;
+  --kv-settings-pressed: rgb(255 255 255 / 0.05);
+  --kv-settings-search-shadow: 0 4px 20px rgb(0 0 0 / 0.4);
+  --kv-settings-search-border: rgb(255 255 255 / 0.08);
+}
+
+.kv-settings-root {
+  min-height: 100dvh;
+  background: var(--kv-settings-bg);
+  color: var(--kv-settings-text);
+  font-family: var(--font-ui);
+  font-size: 17px;
+  line-height: 22px;
+}
+
+.kv-settings-page {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 120px;
+}
+
+/* Header: 42px row, 42px circular back button, centered title. */
+.kv-settings-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 42px;
+}
+
+.kv-settings-back {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  background: var(--kv-settings-card-bg);
+  border: 1px solid var(--kv-settings-border);
+  display: grid;
+  place-items: center;
+  color: var(--kv-settings-text);
+  transition: background 120ms ease;
+}
+
+.kv-settings-back:active {
+  background: var(--kv-settings-pressed);
+}
+
+.kv-settings-back-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.kv-settings-title {
+  margin: 0;
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--kv-settings-text);
+}
+
+/* Cards: 24px radius, 1px border, 32px gaps, 24px below the header. */
+.kv-settings-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  margin-top: 24px;
+}
+
+.kv-settings-card {
+  background: var(--kv-settings-card-bg);
+  border: 1px solid var(--kv-settings-border);
+  border-radius: 24px;
+  overflow: hidden;
+}
+
+/* Rows: 52px min-height, 16px side padding, 14px gap. */
+.kv-settings-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  width: 100%;
+  padding: 0 16px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  transition: background 120ms ease;
+}
+
+.kv-settings-card > .kv-settings-row + .kv-settings-row {
+  border-top: 1px solid var(--kv-settings-border);
+}
+
+button.kv-settings-row:active,
+a.kv-settings-row:active {
+  background: var(--kv-settings-pressed);
+}
+
+.kv-settings-row-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--kv-settings-text);
+}
+
+.kv-settings-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--kv-settings-avatar-bg);
+  color: #ffffff;
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.kv-settings-row-label {
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 400;
+  color: var(--kv-settings-text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-settings-row-end {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.kv-settings-row-value {
+  font-size: 16px;
+  line-height: 22px;
+  color: var(--kv-settings-muted);
+  max-width: 40vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-settings-row-chevron {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--kv-settings-muted);
+}
+
+.kv-settings-row.is-danger .kv-settings-row-label {
+  color: var(--danger);
+}
+
+.kv-settings-row.is-highlight .kv-settings-row-label {
+  color: var(--accent);
+}
+
+/* Feature card (Personalize): 66px tall, title + subtitle. */
+.kv-settings-feature {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 66px;
+  padding: 11px 16px;
+  color: inherit;
+  text-decoration: none;
+  transition: background 120ms ease;
+}
+
+.kv-settings-feature:active {
+  background: var(--kv-settings-pressed);
+}
+
+.kv-settings-feature-title {
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 400;
+  color: var(--kv-settings-text);
+}
+
+.kv-settings-feature-subtitle {
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--kv-settings-muted);
+}
+
+/* Floating search bar (mobile) + 96px fade behind it. */
+.kv-settings-search-wrap {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
+  display: flex;
+  justify-content: center;
+  z-index: 30;
+  pointer-events: none;
+}
+
+.kv-settings-search {
+  pointer-events: auto;
+  width: calc(100% - 64px);
+  height: 46px;
+  border-radius: 999px;
+  background: var(--kv-settings-card-bg);
+  border: 1px solid var(--kv-settings-search-border);
+  box-shadow: var(--kv-settings-search-shadow);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 16px;
+}
+
+.kv-settings-search-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--kv-settings-muted);
+}
+
+.kv-settings-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: transparent;
+  border: 0;
+  outline: none;
+  padding: 0;
+  font: inherit;
+  font-size: 17px;
+  line-height: 22px;
+  color: var(--kv-settings-text);
+}
+
+.kv-settings-search-input::placeholder {
+  color: var(--kv-settings-muted);
+}
+
+.kv-settings-search-clear {
+  width: 44px;
+  height: 44px;
+  margin-right: -16px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--kv-settings-muted);
+  flex-shrink: 0;
+}
+
+.kv-settings-search-clear-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.kv-settings-fade {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 96px;
+  background: linear-gradient(to top, var(--kv-settings-bg) 0%, transparent 100%);
+  z-index: 20;
+  pointer-events: none;
+}
+
+.kv-settings-empty {
+  margin: 0;
+  padding: 48px 16px;
+  text-align: center;
+  font-size: 17px;
+  line-height: 22px;
+  color: var(--kv-settings-muted);
+}
+
+/* Toggle: 46x28 track, 24px thumb, 2px inset, 18px travel. */
+.kv-settings-toggle {
+  width: 46px;
+  height: 44px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.kv-settings-toggle-track {
+  position: relative;
+  width: 46px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--kv-settings-border);
+  transition: background 160ms ease;
+}
+
+.kv-settings-toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--kv-settings-muted);
+  transition:
+    transform 160ms ease,
+    background 160ms ease;
+}
+
+.kv-settings-toggle[data-checked='true'] .kv-settings-toggle-track {
+  background: var(--kv-settings-text);
+}
+
+.kv-settings-toggle[data-checked='true'] .kv-settings-toggle-thumb {
+  transform: translateX(18px);
+  background: var(--kv-settings-card-bg);
+}
+
+/* Bottom sheet: 24px top radius, 36x4 handle, 52px option rows. */
+.kv-settings-sheet-root {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.kv-settings-sheet-scrim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--kv-settings-scrim);
+  border: 0;
+  padding: 0;
+}
+
+.kv-settings-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-width: 640px;
+  margin: 0 auto;
+  background: var(--kv-settings-card-bg);
+  border-radius: 24px 24px 0 0;
+  padding: 8px 16px calc(env(safe-area-inset-bottom, 0px) + 16px);
+  color: var(--kv-settings-text);
+}
+
+.kv-settings-sheet-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--kv-settings-border);
+  margin: 4px auto 12px;
+}
+
+.kv-settings-sheet-title {
+  margin: 0 0 8px;
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.kv-settings-sheet-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 16px;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--kv-settings-border);
+  font: inherit;
+  font-size: 17px;
+  line-height: 22px;
+  color: var(--kv-settings-text);
+  text-align: left;
+}
+
+.kv-settings-sheet-option:active {
+  background: var(--kv-settings-pressed);
+}
+
+.kv-settings-sheet-check {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--kv-settings-text);
+}
+
+.kv-settings-sheet-copy {
+  margin: 0;
+  padding: 8px 16px 16px;
+  font-size: 16px;
+  line-height: 22px;
+  color: var(--kv-settings-muted);
+}
+
+.kv-settings-sheet-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 16px 8px;
+}
+
+.kv-settings-sheet-button {
+  min-height: 52px;
+  border-radius: 16px;
+  border: 1px solid var(--kv-settings-border);
+  background: var(--kv-settings-card-bg);
+  color: var(--kv-settings-text);
+  font: inherit;
+  font-size: 17px;
+  line-height: 22px;
+}
+
+.kv-settings-sheet-button.is-danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.kv-settings-sheet-button:disabled {
+  opacity: 0.5;
+}
+
+/* Section copy, notes, and form fields. */
+.kv-settings-copy {
+  margin: 0;
+  padding: 16px;
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--kv-settings-text);
+}
+
+.kv-settings-note {
+  margin: 0;
+  padding: 0 16px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--kv-settings-muted);
+}
+
+.kv-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kv-settings-field-label {
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 400;
+  color: var(--kv-settings-text);
+}
+
+.kv-settings-field-hint {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--kv-settings-muted);
+}
+
+.kv-settings-textarea,
+.kv-settings-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--kv-settings-card-bg);
+  border: 1px solid var(--kv-settings-border);
+  border-radius: 16px;
+  padding: 12px 16px;
+  font: inherit;
+  font-size: 16px;
+  line-height: 22px;
+  color: var(--kv-settings-text);
+  outline: none;
+}
+
+.kv-settings-textarea {
+  resize: vertical;
+  min-height: 96px;
+}
+
+.kv-settings-textarea::placeholder,
+.kv-settings-input::placeholder {
+  color: var(--kv-settings-muted);
+}
+
+.kv-settings-submit {
+  min-height: 52px;
+  border-radius: 16px;
+  border: 1px solid var(--kv-settings-border);
+  background: var(--kv-settings-card-bg);
+  color: var(--kv-settings-text);
+  font: inherit;
+  font-size: 17px;
+  line-height: 22px;
+}
+
+.kv-settings-submit:disabled {
+  opacity: 0.5;
+}
+
+/* Desktop (768px+): same styles in a centered 640px column; the search bar
+   becomes static under the header and the fade goes away. */
+@media (min-width: 768px) {
+  .kv-settings-search-wrap {
+    position: static;
+    margin-top: 24px;
+  }
+
+  .kv-settings-search {
+    width: 100%;
+  }
+
+  .kv-settings-fade {
+    display: none;
+  }
+}

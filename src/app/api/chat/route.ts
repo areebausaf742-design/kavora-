@@ -133,11 +133,12 @@ export async function POST(request: Request): Promise<Response> {
   const enhancedRequest: ValidatedChatRequest = {
     ...validation.data,
     messages: trimRedundantContext(validation.data.messages),
-    systemInstructions: plan.slimPrompt
-      ? validation.data.systemInstructions
-      : [validation.data.systemInstructions, buildEnhancedSystemPrompt('')]
-          .filter((section): section is string => Boolean(section && section.trim()))
-          .join('\n\n'),
+    systemInstructions: [
+      plan.slimPrompt ? '' : buildEnhancedSystemPrompt(''),
+      validation.data.responseStyle === 'concise' ? 'Prefer concise answers when compatible with the higher-priority rules.' : '',
+      validation.data.responseStyle === 'detailed' ? 'Prefer detailed answers when compatible with the higher-priority rules.' : '',
+      validation.data.systemInstructions,
+    ].filter((section): section is string => Boolean(section && section.trim())).join('\n\n'),
   };
 
   const stream = createChatStream(enhancedRequest, {

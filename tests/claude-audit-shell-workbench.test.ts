@@ -7,7 +7,6 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopBar } from '@/components/layout/TopBar';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
-import { SettingsDialog } from '@/components/layout/SettingsDialog';
 import { CommandPalette } from '@/components/layout/CommandPalette';
 import { WorkbenchPanel } from '@/components/chat/WorkbenchPanel';
 import { MessageList } from '@/components/chat/MessageList';
@@ -35,7 +34,6 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
           rename: noop,
           remove: noop,
           setTheme: noop,
-          exportThread: noop,
           openSettings: noop,
           openShortcuts: noop,
         }),
@@ -91,8 +89,6 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
           selectModel: noop,
           threadTitle: 'UI Audit Review',
           messages,
-          onExport: noop,
-          onImport: noop,
         }),
       );
 
@@ -101,7 +97,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       expect(header.className).toContain('pt-[env(safe-area-inset-top)]');
       expect(within(header).getByRole('button', { name: 'Open sidebar' })).toBeTruthy();
       expect(within(header).getByTestId('topbar-thread-title').textContent).toBe('UI Audit Review');
-      expect(within(header).getByRole('button', { name: 'Export thread' })).toBeTruthy();
+      expect(within(header).queryByRole('button', { name: 'Export thread' })).toBeNull();
     });
   });
 
@@ -475,7 +471,6 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
           rename: noop,
           remove: noop,
           setTheme: noop,
-          exportThread: noop,
           openSettings: noop,
           openShortcuts: noop,
         }),
@@ -511,7 +506,6 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
           rename: noop,
           remove: noop,
           setTheme: noop,
-          exportThread: noop,
           openSettings: noop,
           openShortcuts: noop,
         }),
@@ -529,37 +523,6 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
   describe('SettingsDialog & CommandPalette monochrome surface unification (Audit 2.5)', () => {
     const bannedPalettePattern =
       /\b(?:indigo|violet|purple|blue|cyan|emerald|amber|zinc|slate)-[0-9]{2,3}\b/;
-
-    it('renders SettingsDialog on the unified neutral elevated surface without decorative color classes', () => {
-      const settingsSource = readFileSync(
-        resolve(process.cwd(), 'src/components/layout/SettingsDialog.tsx'),
-        'utf8',
-      );
-      expect(settingsSource).not.toMatch(bannedPalettePattern);
-
-      render(
-        createElement(SettingsDialog, {
-          open: true,
-          onOpenChange: noop,
-          settings: {
-            systemInstructions: 'Keep answers concise.',
-            defaultExtendedThinking: true,
-          },
-          onChange: noop,
-          onExportAll: noop,
-          onImport: noop,
-          onReset: noop,
-        }),
-      );
-
-      const dialog = screen.getByRole('dialog', { name: 'Settings' });
-      expect(dialog.className).toContain('bg-[var(--elevated)]');
-      expect(dialog.className).toContain('border');
-      expect(dialog.className).toContain('border-[var(--hairline)]');
-      expect(dialog.className).toContain('rounded-2xl');
-      expect(dialog.className).toContain('text-[var(--text)]');
-      expect(dialog.innerHTML).not.toMatch(bannedPalettePattern);
-    });
 
     it('renders CommandPalette on the unified neutral elevated surface with search input, grouped commands, shortcuts, and empty state', () => {
       const paletteSource = readFileSync(
@@ -587,9 +550,6 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
           newThread: noop,
           toggle: noop,
           setTheme: noop,
-          onExportMarkdown: noop,
-          onExportJson: noop,
-          onImportSession: noop,
           openSettings: noop,
           openShortcuts: noop,
         }),

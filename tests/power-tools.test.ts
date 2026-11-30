@@ -14,13 +14,9 @@ import {
 } from '@/hooks/use-shortcuts';
 import {
   createExportedSession,
-  exportSessionToJson,
   exportSessionToMarkdown,
   getExportFilename,
-  isExportedSession,
-  parseSessionJson,
   SESSION_EXPORT_VERSION,
-  validateExportedSession,
   type ExportedSession,
 } from '@/lib/session-export';
 import {
@@ -316,88 +312,14 @@ describe('session export', () => {
     expect(markdown).toContain('````markdown');
   });
 
-  it('round-trips through JSON export and import', () => {
-    const json = exportSessionToJson(sampleSession);
-    expect(() => JSON.parse(json)).not.toThrow();
-    const restored = parseSessionJson(json);
-    expect(restored).toEqual(sampleSession);
-  });
-
-  it('accepts raw Kavora input directly in both exporters', () => {
+  it('accepts raw Kavora input for Markdown export', () => {
     const markdown = exportSessionToMarkdown({ thread: sampleThread, messages: sampleMessages });
     expect(markdown).toContain('## User');
-    const json = exportSessionToJson({ thread: sampleThread, messages: sampleMessages });
-    expect(parseSessionJson(json)).not.toBeNull();
-  });
-
-  it('validates well-formed sessions and requires every schema field', () => {
-    expect(validateExportedSession(sampleSession)).toEqual({ valid: true, errors: [] });
-    expect(isExportedSession(sampleSession)).toBe(true);
-    expect(isExportedSession({ version: 1 })).toBe(false);
-    expect(validateExportedSession({ ...sampleSession, metadata: undefined }).valid).toBe(false);
-  });
-
-  it('rejects invalid JSON and non-object payloads', () => {
-    expect(parseSessionJson('not json')).toBeNull();
-    expect(parseSessionJson('')).toBeNull();
-    expect(validateExportedSession(null).valid).toBe(false);
-    expect(validateExportedSession('string').valid).toBe(false);
-    expect(validateExportedSession([]).valid).toBe(false);
-  });
-
-  it('rejects wrong versions and malformed threads', () => {
-    const wrongVersion = { ...sampleSession, version: 99 };
-    expect(validateExportedSession(wrongVersion).valid).toBe(false);
-    expect(parseSessionJson(JSON.stringify(wrongVersion))).toBeNull();
-    const badThread = { ...sampleSession, thread: { ...sampleSession.thread, id: '' } };
-    expect(validateExportedSession(badThread).valid).toBe(false);
-    const badDate = { ...sampleSession, exportedAt: 'not-a-date' };
-    expect(validateExportedSession(badDate).valid).toBe(false);
-    const badGroup = { ...sampleSession, thread: { ...sampleSession.thread, group: 'Nope' } };
-    expect(validateExportedSession(badGroup).valid).toBe(false);
-  });
-
-  it('rejects invalid messages, artifacts, and metadata', () => {
-    const badRole = {
-      ...sampleSession,
-      messages: [{ id: 'x', role: 'system', content: 'hi' }],
-    };
-    expect(validateExportedSession(badRole).valid).toBe(false);
-    const badArtifact = {
-      ...sampleSession,
-      messages: [{ id: 'x', role: 'assistant', content: 'hi', artifact: { id: 'a' } }],
-    };
-    expect(validateExportedSession(badArtifact).valid).toBe(false);
-    const badThoughts = {
-      ...sampleSession,
-      messages: [{ id: 'x', role: 'assistant', content: 'hi', thoughts: 'nope' }],
-    };
-    expect(validateExportedSession(badThoughts).valid).toBe(false);
-    const badMetadata = { ...sampleSession, metadata: { ...sampleSession.metadata, messageCount: 999 } };
-    expect(validateExportedSession(badMetadata).valid).toBe(false);
-    const tooMany = {
-      ...sampleSession,
-      messages: Array.from({ length: 501 }, (_, i) => ({ id: `m${i}`, role: 'user', content: 'x' })),
-      metadata: { messageCount: 501, userCount: 501, assistantCount: 0, artifactCount: 0 },
-    };
-    expect(validateExportedSession(tooMany).valid).toBe(false);
-  });
-
-  it('normalizes streaming status to stopped on import', () => {
-    const streaming = {
-      ...sampleSession,
-      messages: [{ id: 'x', role: 'assistant', content: 'partial', status: 'streaming' }],
-      metadata: { messageCount: 1, userCount: 0, assistantCount: 1, artifactCount: 0 },
-    };
-    const restored = parseSessionJson(JSON.stringify(streaming));
-    expect(restored?.messages[0].status).toBe('stopped');
   });
 
   it('builds filesystem-safe export filenames', () => {
     expect(getExportFilename('Hello World!', 'md')).toBe('hello-world.md');
-    expect(getExportFilename('  My   Chat  ', 'json')).toBe('my-chat.json');
     expect(getExportFilename('', 'md')).toBe('kavora-session.md');
-    expect(getExportFilename('!!!', 'json')).toBe('kavora-session.json');
   });
 });
 

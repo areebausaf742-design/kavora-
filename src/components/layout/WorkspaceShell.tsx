@@ -1,18 +1,10 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
+import { useSettings } from '@/features/settings/use-settings';
 import { toast } from 'sonner';
 import { Button, Dialog, Input } from '@/components/ui';
-import { createExportedSession } from '@/lib/session-export';
-import {
-  buildSessionExport,
-  buildWorkspaceExport,
-  downloadTextFile,
-  parseImportedSessions,
-  readTextFile,
-  toWorkspaceModelId,
-  type ExportFormat,
-} from '@/lib/session-io';
 import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { ComposerDock } from '@/components/chat/ComposerDock';
@@ -23,12 +15,12 @@ import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { CommandPalette } from './CommandPalette';
 import { OfflineBanner } from './OfflineBanner';
-import { SettingsDialog } from './SettingsDialog';
 import { ShortcutsDialog } from './ShortcutsDialog';
 
 const EMPTY_MESSAGES: Message[] = [];
 
 export function WorkspaceShell() {
+  const { data: preferences } = useSettings();
   const [artifact, setArtifact] = useState<Artifact | null>(null);
   const handleWorkspaceError = useCallback((error: WorkspaceError) => {
     toast.error(error.message);
@@ -45,7 +37,6 @@ export function WorkspaceShell() {
     newThread: createThread,
     reset: resetWorkspace,
     storageError,
-    updateSettings,
   } = engine;
   const { threads, activeId, modelId, settings } = state;
   const messages: Message[] = state.conversations[activeId ?? ''] ?? EMPTY_MESSAGES;
@@ -53,14 +44,12 @@ export function WorkspaceShell() {
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [editing, setEditing] = useState<Thread | null>(null);
   const [title, setTitle] = useState('');
   const [extended, setExtended] = useState(settings.defaultExtendedThinking);
   const [webSearch, setWebSearch] = useState(false);
   const [trackedDefault, setTrackedDefault] = useState(settings.defaultExtendedThinking);
-  const importInput = useRef<HTMLInputElement>(null);
 
   const extendedRef = useRef(extended);
   const stateRef = useRef(state);
@@ -79,6 +68,14 @@ export function WorkspaceShell() {
     setTrackedDefault(settings.defaultExtendedThinking);
     setExtended(settings.defaultExtendedThinking);
   }
+
+  // Apply local preferences immediately and again after account sync completes.
+  useEffect(() => {
+    // Synchronize composer defaults with the external settings store.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setExtended(preferences.chat.defaultExtendedThinking);
+    setWebSearch(preferences.chat.webSearchDefault);
+  }, [preferences.chat.defaultExtendedThinking, preferences.chat.webSearchDefault]);
 
   const toggle = useCallback(() => {
     if (window.innerWidth < 768) setDrawer((v) => !v);
@@ -103,13 +100,28 @@ export function WorkspaceShell() {
     else toast('No artifact in this thread yet.');
   }, []);
 
+  // Settings lives at /settings. useRouter throws outside the App Router
+  // (unit tests render the shell without one), so fall back to a hard
+  // navigation there instead of crashing.
+  let router: ReturnType<typeof useRouter> | null = null;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    router = useRouter();
+  } catch {
+    router = null;
+  }
+  const openSettings = useCallback(() => {
+    if (router) router.push('/settings');
+    else window.location.assign('/settings');
+  }, [router]);
+
   useShortcuts({
     'command-palette': () => setPalette((v) => !v),
     'toggle-sidebar': toggle,
     'new-chat': newThread,
     'toggle-workbench': toggleWorkbench,
     'shortcuts-dialog': () => setShortcutsOpen(true),
-    'settings-dialog': () => setSettingsOpen(true),
+    'settings-dialog': openSettings,
     'toggle-extended': () => setExtended((v) => !v),
     'stop-generation': stop,
   });
@@ -127,113 +139,10 @@ export function WorkspaceShell() {
     [setState],
   );
 
-  const exportSession = useCallback((thread: Thread, format: ExportFormat) => {
-    try {
-      const built = buildSessionExport(
-        { thread, messages: stateRef.current.conversations[thread.id] ?? [] },
-        format,
-      );
-      downloadTextFile(built.filename, built.content, built.mimeType);
-      toast.success(`Exported ${built.filename}`);
-    } catch {
-      toast.error('Could not export this thread.');
-    }
-  }, []);
-
-  const exportActiveThread = useCallback(
-    (format: ExportFormat) => {
-      const current = stateRef.current;
-      const thread = current.threads.find((t) => t.id === current.activeId);
-      if (!thread) {
-        toast.error('Open a thread to export.');
-        return;
-      }
-      exportSession(thread, format);
-    },
-    [exportSession],
-  );
-
-  const exportAllSessions = useCallback(() => {
-    try {
-      const current = stateRef.current;
-      const sessions = current.threads.map((thread) =>
-        createExportedSession({ thread, messages: current.conversations[thread.id] ?? [] }),
-      );
-      downloadTextFile(
-        'kavora-workspace.json',
-        buildWorkspaceExport(sessions),
-        'application/json; charset=utf-8',
-      );
-      toast.success('Workspace exported');
-    } catch {
-      toast.error('Could not export the workspace.');
-    }
-  }, []);
-
-  const importSessions = useCallback(
-    async (file: File) => {
-      try {
-        const raw = await readTextFile(file);
-        const sessions = parseImportedSessions(raw);
-        if (!sessions) {
-          toast.error('That file is not a valid Kavora session export.');
-          return;
-        }
-        setState((s) => {
-          let nextThreads = [...s.threads];
-          const conversations = { ...s.conversations };
-          for (const session of sessions) {
-            if (nextThreads.length >= 100) break;
-            let id = session.thread.id;
-            if (nextThreads.some((t) => t.id === id) || conversations[id]) {
-              id = crypto.randomUUID();
-            }
-            nextThreads = [
-              {
-                id,
-                title: session.thread.title || 'Imported conversation',
-                group: 'Today',
-                updatedAt: session.thread.updatedAt,
-                modelId: toWorkspaceModelId(session.thread.modelId),
-              },
-              ...nextThreads,
-            ];
-            conversations[id] = session.messages.map((m): Message => ({
-              id: m.id,
-              role: m.role,
-              content: m.content,
-              ...(m.thoughts && m.thoughts.length > 0 ? { thoughts: m.thoughts } : {}),
-              ...(m.artifact
-                ? {
-                    artifact: {
-                      id: m.artifact.id,
-                      title: m.artifact.title,
-                      language: m.artifact.language,
-                      code: m.artifact.code,
-                    },
-                  }
-                : {}),
-              ...(m.status ? { status: m.status } : {}),
-            }));
-          }
-          return { ...s, threads: nextThreads, conversations };
-        });
-        toast.success(
-          sessions.length === 1 ? 'Session imported' : `${sessions.length} sessions imported`,
-        );
-      } catch {
-        toast.error('Could not read that file.');
-      }
-    },
-    [setState],
-  );
-
-  const openImportPicker = useCallback(() => importInput.current?.click(), []);
   const openSearchPalette = useCallback(() => {
     setDrawer(false);
     setPalette(true);
   }, []);
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
   const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
   const pinThread = useCallback(
     (id: string) =>
@@ -311,7 +220,6 @@ export function WorkspaceShell() {
       remove={removeThread}
       reset={resetThreads}
       setTheme={setTheme}
-      exportThread={exportSession}
       openSettings={openSettings}
       openShortcuts={openShortcuts}
     />
@@ -374,8 +282,6 @@ export function WorkspaceShell() {
           selectModel={selectModel}
           threadTitle={activeThreadTitle}
           messages={messages}
-          onExport={exportActiveThread}
-          onImport={openImportPicker}
         />
         <main
           className={`chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden ${messages.length ? 'has-messages' : 'is-empty'}`}
@@ -420,41 +326,11 @@ export function WorkspaceShell() {
           newThread={newThread}
           toggle={toggle}
           setTheme={setTheme}
-          onExportMarkdown={() => exportActiveThread('markdown')}
-          onExportJson={() => exportActiveThread('json')}
-          onImportSession={openImportPicker}
           openSettings={openSettings}
           openShortcuts={openShortcuts}
         />
       )}
-      <SettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        settings={settings}
-        onChange={updateSettings}
-        onExportAll={exportAllSessions}
-        onImport={importSessions}
-        onReset={() => {
-          resetWorkspace();
-          setArtifact(null);
-          setSettingsOpen(false);
-          toast.success('Workspace reset');
-        }}
-      />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
-      <input
-        ref={importInput}
-        className="sr-only"
-        type="file"
-        tabIndex={-1}
-        aria-label="Import JSON session file"
-        accept=".json,application/json"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (file) void importSessions(file);
-        }}
-      />
       <Dialog
         open={!!editing}
         onOpenChange={(open) => {
