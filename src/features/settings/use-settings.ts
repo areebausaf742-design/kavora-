@@ -256,11 +256,14 @@ export function useSettings(): UseSettingsResult {
   const mutationVersionRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Hydrate browser-only state after the deterministic server render.
+  // Hydrate browser-only state after the deterministic server render. This
+  // mount-only effect intentionally seeds state from localStorage so the first
+  // painted frame matches the persisted cache.
   useEffect(() => {
     const cached = readCache() ?? DEFAULT_SETTINGS;
     dataRef.current = cached;
     lastSyncedRef.current = cached;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setData(cached);
     const session = readSupabaseSession();
     setUser(session?.user ?? null);
@@ -390,5 +393,5 @@ export function useSettings(): UseSettingsResult {
     setUser(session?.user ?? null);
   }, []);
 
-  return { data, user, ready, update, refreshUser };
+  return { data, user, ready, isHydrated, update, refreshUser };
 }
