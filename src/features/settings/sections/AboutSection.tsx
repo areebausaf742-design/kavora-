@@ -6,9 +6,14 @@ import { SettingsCard } from '../SettingsCard';
 import { SettingsHeader } from '../SettingsHeader';
 import { SettingsRow } from '../SettingsRow';
 import { ShortcutsDialog } from '@/components/layout/ShortcutsDialog';
+import { useShortcuts } from '@/hooks/use-shortcuts';
 
 export function AboutSection({ version }: { version: string }) {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  useShortcuts({
+    'shortcuts-dialog': () => setShortcutsOpen((open) => !open),
+  });
 
   return (
     <div className="kv-settings-page">
