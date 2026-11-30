@@ -113,6 +113,7 @@ export async function recordUXFrictionEvents(events: readonly UXFrictionEvent[])
   if (events.length === 0) return;
   const config = getSupabaseConfig();
   if (!config) {
+    if (process.env.NODE_ENV === 'production') throw storageUnavailable();
     for (const event of events) addToMemory(event);
     return;
   }
@@ -154,7 +155,7 @@ function parseDatabaseAggregate(value: unknown): UXFrictionAggregate | null {
     selector: row.selector,
     viewport: row.viewport_bucket,
     count: 1,
-    ...(Number(row.max_latency_ms) > 0 ? { latencyMs: Number(row.max_latency_ms) } : {}),
+    ...(row.event_type === 'latency_spike' ? { latencyMs: Number(row.max_latency_ms) } : {}),
   });
   if (!normalized) return null;
   const eventCount = parseCounter(row.event_count, 1);
@@ -227,7 +228,7 @@ function severityScore(aggregate: UXFrictionAggregate): number {
     Math.max(0, aggregate.interactionCount - aggregate.eventCount),
   );
   const latencyBonus = Math.min(20, Math.floor(aggregate.maxLatencyMs / 150));
-  return aggregate.eventCount * weights[aggregate.type] + repeatedInteractionBonus + latencyBonus;
+  return Math.min(MAX_COUNTER, aggregate.eventCount * weights[aggregate.type] + repeatedInteractionBonus + latencyBonus);
 }
 
 function rankHotspots(aggregates: readonly UXFrictionAggregate[]): UXFrictionHotspot[] {
@@ -248,6 +249,7 @@ function rankHotspots(aggregates: readonly UXFrictionAggregate[]): UXFrictionHot
 /** Read a stable, privacy-safe ranked summary for diagnostics and automation. */
 export async function getUXFrictionHotspots(): Promise<UXFrictionHotspot[]> {
   const config = getSupabaseConfig();
+  if (!config && process.env.NODE_ENV === 'production') throw storageUnavailable();
   const aggregates = config
     ? await readDatabaseAggregates(config)
     : Array.from(inMemoryAggregates.values(), (aggregate) => ({ ...aggregate }));

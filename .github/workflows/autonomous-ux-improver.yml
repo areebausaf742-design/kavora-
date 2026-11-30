@@ -31,7 +31,13 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npx vitest run tests/ux-telemetry.test.ts
+      - run: npm test
       - run: npm run build
+      - name: Prepare review evidence
+        run: |
+          printf 'Automated source audit; human review required.\n\nChecks: typecheck, lint, focused tests, full tests, build passed. Browser checks were not run.\n\n```json\n' > ux-pr-body.md
+          cat ux-remediation-report.json >> ux-pr-body.md
+          printf '\n```\n' >> ux-pr-body.md
       - name: Create pull request for verified fixes
         id: pr
         uses: peter-evans/create-pull-request@v7
@@ -43,10 +49,4 @@ jobs:
             src/features/**
           commit-message: 'fix: apply verified UX accessibility improvements'
           title: 'fix: apply verified UX accessibility improvements'
-          body: 'Conservative accessibility fixes from the scheduled UX audit. Typecheck, lint, focused tests and build passed.'
-      - name: Squash merge verified pull request
-        if: steps.pr.outputs.pull-request-number != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
-        run: gh pr merge "$PR_NUMBER" --squash
+          body-path: ux-pr-body.md
