@@ -166,7 +166,11 @@ export function resolveProviderChain(
 ): Connection[] {
   const byok = request.providerConfig?.apiKey?.trim();
   if (byok) {
-    const connection = resolveProviderConnection(request.modelId, request.providerConfig, allowServerProviders);
+    const connection = resolveProviderConnection(
+      request.modelId,
+      request.providerConfig,
+      allowServerProviders,
+    );
     return connection ? [connection] : [];
   }
 
@@ -1629,7 +1633,9 @@ export function createChatStream(
           const tail = streamSanitizer.push('', true);
           if (tail) {
             try {
-              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'delta', content: tail })}\n\n`));
+              controller.enqueue(
+                encoder.encode(`data: ${JSON.stringify({ type: 'delta', content: tail })}\n\n`),
+              );
             } catch {
               cancelled = true;
             }
@@ -1847,10 +1853,7 @@ export function createChatStream(
                 } catch (error) {
                   if (abortController.signal.aborted) return;
                   const canFailOver =
-                    !laneEmitted &&
-                    !emittedAny &&
-                    !isLastLane &&
-                    now() - startedAt < 40_000;
+                    !laneEmitted && !emittedAny && !isLastLane && now() - startedAt < 40_000;
                   if (canFailOver) {
                     // Nothing reached the user yet: try the next lane promptly.
                     providerUsage = {};

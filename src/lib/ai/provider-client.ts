@@ -73,7 +73,10 @@ type Message = {
 
 export type ProviderChatMessage = Message;
 
-export function connectionSupportsVision(connection: { provider: Provider; model: string }): boolean {
+export function connectionSupportsVision(connection: {
+  provider: Provider;
+  model: string;
+}): boolean {
   const model = connection.model.toLowerCase();
   if (connection.provider === 'gemini') return true;
   if (connection.provider === 'openai') return true;

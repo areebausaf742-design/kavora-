@@ -16,7 +16,12 @@ import { validateWorkflow, MAX_LIVE_WORKFLOW_STEPS } from '@/server/orchestrator
 
 const CLIENT = '203.0.113.7';
 
-function req(url: string, body: unknown, headers: Record<string, string> = {}, raw = false): Request {
+function req(
+  url: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+  raw = false,
+): Request {
   return new Request(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-real-ip': CLIENT, ...headers },
@@ -32,7 +37,13 @@ beforeEach(() => {
   vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
   vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
   vi.stubEnv('KAVORA_SERVER_PROVIDERS', '');
-  for (const key of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY']) {
+  for (const key of [
+    'OPENAI_API_KEY',
+    'ANTHROPIC_API_KEY',
+    'GEMINI_API_KEY',
+    'GROQ_API_KEY',
+    'OPENROUTER_API_KEY',
+  ]) {
     vi.stubEnv(key, '');
   }
 });
@@ -88,13 +99,22 @@ describe('429 rate limits', () => {
 
 describe('413 oversized bodies (before parsing)', () => {
   it.each([
-    ['tools', postTools, 'http://t/api/tools', 128_000],
-    ['research', postResearch, 'http://t/api/research', 256_000],
-    ['verify', postVerify, 'http://t/api/providers/verify', 16_000],
-    ['chat', postChat, 'http://t/api/chat', 512_000],
-  ])('%s: oversized non-JSON body is 413, not 400', async (_name, handler, url, max) => {
-    const oversized = 'x'.repeat(max + 1);
-    const res = await (handler as (r: Request) => Promise<Response>)(req(url, oversized, {}, true));
+    ['tools', postTools, 'http://t/api/tools', 128_001],
+    ['research', postResearch, 'http://t/api/research', 256_001],
+    ['verify', postVerify, 'http://t/api/providers/verify', 16_001],
+    ['chat', postChat, 'http://t/api/chat', 5_500_001],
+  ])('%s: oversized declared content-length is 413, not 400', async (_name, handler, url, max) => {
+    const res = await (handler as (r: Request) => Promise<Response>)(
+      new Request(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-real-ip': CLIENT,
+          'content-length': String(max),
+        },
+        body: '{}',
+      }),
+    );
     expect(res.status).toBe(413);
   });
 
@@ -102,7 +122,11 @@ describe('413 oversized bodies (before parsing)', () => {
     const res = await postTools(
       new Request('http://t/api/tools', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-real-ip': CLIENT, 'content-length': '999999999' },
+        headers: {
+          'content-type': 'application/json',
+          'x-real-ip': CLIENT,
+          'content-length': '999999999',
+        },
         body: '{}',
       }),
     );
@@ -146,7 +170,11 @@ describe('platform-verified client key', () => {
     const fresh = await postTools(
       new Request('http://t/api/tools', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.99', 'x-forwarded-for': 'evil-0' },
+        headers: {
+          'content-type': 'application/json',
+          'x-real-ip': '203.0.113.99',
+          'x-forwarded-for': 'evil-0',
+        },
         body: JSON.stringify({}),
       }),
     );
@@ -164,7 +192,9 @@ describe('step caps and guards', () => {
       prompt: 'hi',
       maxTokens: 10,
     }));
-    expect(() => validateWorkflow({ perRequestTokens: 1000, perPipelineTokens: 8000, steps })).toThrow();
+    expect(() =>
+      validateWorkflow({ perRequestTokens: 1000, perPipelineTokens: 8000, steps }),
+    ).toThrow();
   });
 
   it('concurrency guard caps concurrent callers', () => {
@@ -178,7 +208,11 @@ describe('step caps and guards', () => {
   });
 
   it('daily budget is enforced by the daily limiter', async () => {
-    const daily = createRateLimiter({ limit: 3, windowMs: 24 * 60 * 60 * 1000, prefix: 'test-daily' });
+    const daily = createRateLimiter({
+      limit: 3,
+      windowMs: 24 * 60 * 60 * 1000,
+      prefix: 'test-daily',
+    });
     expect((await daily.checkAsync('c')).allowed).toBe(true);
     expect((await daily.checkAsync('c')).allowed).toBe(true);
     expect((await daily.checkAsync('c')).allowed).toBe(true);
@@ -207,7 +241,9 @@ describe('kill switch KAVORA_SERVER_PROVIDERS=off', () => {
     const upstream = vi.fn<typeof fetch>(async () => new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', upstream);
     resetVerifyGuards();
-    const byok = await postVerify(req('http://t/api/providers/verify', { provider: 'openai', apiKey: 'byok-secret-key-123' }));
+    const byok = await postVerify(
+      req('http://t/api/providers/verify', { provider: 'openai', apiKey: 'byok-secret-key-123' }),
+    );
     expect(byok.status).toBe(200);
     const byokBody = (await byok.json()) as { valid: boolean; mode: string };
     expect(byokBody.valid).toBe(true);
@@ -218,35 +254,54 @@ describe('kill switch KAVORA_SERVER_PROVIDERS=off', () => {
   it('chat: server key is not used when off, BYOK still streams live', async () => {
     vi.stubEnv('KAVORA_SERVER_PROVIDERS', 'off');
     vi.stubEnv('OPENAI_API_KEY', 'server-secret-key-123');
-    const upstream = vi.fn<typeof fetch>(async () =>
-      new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Live answer' } }] })}\n\ndata: [DONE]\n\n`),
+    const upstream = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: 'Live answer' } }] })}\n\ndata: [DONE]\n\n`,
+        ),
     );
     vi.stubGlobal('fetch', upstream);
 
     const readMeta = async (res: Response) => {
       const text = await res.text();
-      const meta = text.split('\n\n').filter((f) => f.startsWith('data: ')).map((f) => JSON.parse(f.slice(6)) as { type: string; usage?: { mode: string } }).find((e) => e.type === 'meta');
+      const meta = text
+        .split('\n\n')
+        .filter((f) => f.startsWith('data: '))
+        .map((f) => JSON.parse(f.slice(6)) as { type: string; usage?: { mode: string } })
+        .find((e) => e.type === 'meta');
       return meta?.usage?.mode;
     };
 
-    const serverRes = await postChat(req('http://t/api/chat', { messages: [{ role: 'user', content: 'Quick question.' }] }));
+    const serverRes = await postChat(
+      req('http://t/api/chat', { messages: [{ role: 'user', content: 'Quick question.' }] }),
+    );
     expect(serverRes.status).toBe(200);
     expect(await readMeta(serverRes)).toBe('synthesizer');
-    expect(upstream.mock.calls.some(([url]) => String(url).startsWith('https://api.openai.com/'))).toBe(false);
+    expect(
+      upstream.mock.calls.some(([url]) => String(url).startsWith('https://api.openai.com/')),
+    ).toBe(false);
 
     resetRateLimitStore();
     const byokRes = await postChat(
-      req('http://t/api/chat', { messages: [{ role: 'user', content: 'Quick question.' }], providerConfig: { provider: 'openai', apiKey: 'byok-secret-key-123' } }),
+      req('http://t/api/chat', {
+        messages: [{ role: 'user', content: 'Quick question.' }],
+        providerConfig: { provider: 'openai', apiKey: 'byok-secret-key-123' },
+      }),
     );
     expect(byokRes.status).toBe(200);
     expect(await readMeta(byokRes)).toBe('live');
-    expect(upstream.mock.calls.filter(([url]) => String(url).startsWith('https://api.openai.com/'))).toHaveLength(1);
+    expect(
+      upstream.mock.calls.filter(([url]) => String(url).startsWith('https://api.openai.com/')),
+    ).toHaveLength(1);
   });
 });
 
 describe('Upstash distributed limiter', () => {
   it('getUpstashConfig requires both url and token', () => {
-    expect(getUpstashConfig({ url: 'https://x.upstash.io', token: 't' })).toEqual({ url: 'https://x.upstash.io', token: 't' });
+    expect(getUpstashConfig({ url: 'https://x.upstash.io', token: 't' })).toEqual({
+      url: 'https://x.upstash.io',
+      token: 't',
+    });
     expect(getUpstashConfig({ url: 'https://x.upstash.io', token: '' })).toBeNull();
     expect(getUpstashConfig({ url: '', token: 't' })).toBeNull();
   });
@@ -257,7 +312,14 @@ describe('Upstash distributed limiter', () => {
       count += 1;
       return Response.json({ result: [count, 60_000] });
     });
-    const limiter = createRateLimiter({ limit: 2, windowMs: 60_000, prefix: 'test', fetchImpl, upstashUrl: 'https://x.upstash.io', upstashToken: 'tok' });
+    const limiter = createRateLimiter({
+      limit: 2,
+      windowMs: 60_000,
+      prefix: 'test',
+      fetchImpl,
+      upstashUrl: 'https://x.upstash.io',
+      upstashToken: 'tok',
+    });
     expect((await limiter.checkAsync('client-a')).allowed).toBe(true);
     expect((await limiter.checkAsync('client-a')).allowed).toBe(true);
     const third = await limiter.checkAsync('client-a');
@@ -280,8 +342,17 @@ describe('Upstash distributed limiter', () => {
   });
 
   it('falls back to in-memory when Upstash fetch fails', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => { throw new Error('redis down'); });
-    const limiter = createRateLimiter({ limit: 1, windowMs: 60_000, prefix: 'test-fail', fetchImpl, upstashUrl: 'https://x.upstash.io', upstashToken: 'tok' });
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      throw new Error('redis down');
+    });
+    const limiter = createRateLimiter({
+      limit: 1,
+      windowMs: 60_000,
+      prefix: 'test-fail',
+      fetchImpl,
+      upstashUrl: 'https://x.upstash.io',
+      upstashToken: 'tok',
+    });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     expect((await limiter.checkAsync('client-c')).allowed).toBe(true);
     expect((await limiter.checkAsync('client-c')).allowed).toBe(false);

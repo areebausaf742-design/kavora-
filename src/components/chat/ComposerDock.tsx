@@ -1,7 +1,17 @@
 'use client';
 import '@/styles/composer.css';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, Globe, Lightbulb, Microscope, Paperclip, Plus, Square, X } from 'lucide-react';
+import {
+  ArrowUp,
+  Check,
+  Globe,
+  Lightbulb,
+  Microscope,
+  Paperclip,
+  Plus,
+  Square,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Input } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
@@ -28,11 +38,14 @@ const WEB_SEARCH_HINT_ID = 'composer-web-search-hint';
 const DEEP_RESEARCH_HINT_ID = 'composer-deep-research-hint';
 
 function newAttachmentId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `att-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return (
+    globalThis.crypto?.randomUUID?.() ?? `att-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
 }
 
 async function fileToImageAttachment(file: File): Promise<WorkspaceAttachment> {
-  const mime = normalizeImageMime(file.type) ?? normalizeImageMime(`image/${file.name.split('.').pop()}`);
+  const mime =
+    normalizeImageMime(file.type) ?? normalizeImageMime(`image/${file.name.split('.').pop()}`);
   if (!mime) throw new Error('unsupported');
   const buffer = await file.arrayBuffer();
   if (buffer.byteLength > MAX_SINGLE_IMAGE_BYTES) throw new Error('too-large');
@@ -102,7 +115,11 @@ const CommandMenu = memo(function CommandMenu({
         onClick={onAttach}
         className="kv-composer-menu-item"
       >
-        <Paperclip className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" focusable="false" />
+        <Paperclip
+          className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+          aria-hidden="true"
+          focusable="false"
+        />
         <span>Attach file</span>
       </button>
       <button
@@ -114,7 +131,11 @@ const CommandMenu = memo(function CommandMenu({
         onClick={onToggleExtended}
         className="kv-composer-menu-item"
       >
-        <Lightbulb className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" focusable="false" />
+        <Lightbulb
+          className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+          aria-hidden="true"
+          focusable="false"
+        />
         <span>Think longer</span>
         {extended && (
           <Check className="kv-composer-menu-check h-4 w-4" aria-hidden="true" focusable="false" />
@@ -241,7 +262,13 @@ export const ComposerDock = memo(function ComposerDock({
 
   // Mode priority: deep research > web > think > chat. Only one of web/deep can be
   // active at a time (the shell enforces the pair), so the box takes the matching color.
-  const mode: ComposerColorMode = deepResearch ? 'research' : webSearch ? 'web' : extended ? 'deep' : 'chat';
+  const mode: ComposerColorMode = deepResearch
+    ? 'research'
+    : webSearch
+      ? 'web'
+      : extended
+        ? 'deep'
+        : 'chat';
 
   const updateDraft = useCallback((next: string) => {
     setDraft(next);
@@ -271,7 +298,12 @@ export const ComposerDock = memo(function ComposerDock({
           deepResearchRef.current,
           activeImages,
         )
-      : onSendRef.current(payload, extendedRef.current, webSearchRef.current, deepResearchRef.current);
+      : onSendRef.current(
+          payload,
+          extendedRef.current,
+          webSearchRef.current,
+          deepResearchRef.current,
+        );
     if (sent) {
       updateDraft('');
       setContext(null);
@@ -362,7 +394,9 @@ export const ComposerDock = memo(function ComposerDock({
                   <button
                     type="button"
                     aria-label={`Remove ${image.name}`}
-                    onClick={() => setImages((current) => current.filter((item) => item.id !== image.id))}
+                    onClick={() =>
+                      setImages((current) => current.filter((item) => item.id !== image.id))
+                    }
                   >
                     <X className="h-3 w-3" aria-hidden="true" />
                   </button>
@@ -385,11 +419,18 @@ export const ComposerDock = memo(function ComposerDock({
             e.target.value = '';
             if (files.length === 0) return;
             for (const file of files) {
-              const mime = normalizeImageMime(file.type) || (/\.(png|jpe?g|webp)$/i.test(file.name)
-                ? normalizeImageMime(`image/${file.name.toLowerCase().endsWith('.jpg') ? 'jpeg' : file.name.split('.').pop()}`)
-                : undefined);
+              const mime =
+                normalizeImageMime(file.type) ||
+                (/\.(png|jpe?g|webp)$/i.test(file.name)
+                  ? normalizeImageMime(
+                      `image/${file.name.toLowerCase().endsWith('.jpg') ? 'jpeg' : file.name.split('.').pop()}`,
+                    )
+                  : undefined);
               if (mime) {
-                if (imagesRef.current.filter((item) => item.kind === 'image').length >= MAX_IMAGES_PER_MESSAGE) {
+                if (
+                  imagesRef.current.filter((item) => item.kind === 'image').length >=
+                  MAX_IMAGES_PER_MESSAGE
+                ) {
                   toast.error(`Attach at most ${MAX_IMAGES_PER_MESSAGE} images.`);
                   continue;
                 }
@@ -399,10 +440,19 @@ export const ComposerDock = memo(function ComposerDock({
                 }
                 try {
                   const attachment = await fileToImageAttachment(file);
-                  const nextBytes = imagesRef.current
-                    .filter((item): item is Extract<WorkspaceAttachment, { kind: 'image' }> => item.kind === 'image')
-                    .reduce((sum, item) => sum + Math.floor(((item.data?.length ?? 0) * 3) / 4), 0)
-                    + Math.floor(((attachment.data?.length ?? 0) * 3) / 4);
+                  const nextBytes =
+                    imagesRef.current
+                      .filter(
+                        (item): item is Extract<WorkspaceAttachment, { kind: 'image' }> =>
+                          item.kind === 'image',
+                      )
+                      .reduce(
+                        (sum, item) => sum + Math.floor(((item.data?.length ?? 0) * 3) / 4),
+                        0,
+                      ) +
+                    Math.floor(
+                      ((attachment.kind === 'image' ? (attachment.data?.length ?? 0) : 0) * 3) / 4,
+                    );
                   if (nextBytes > MAX_COMBINED_IMAGE_BYTES) {
                     toast.error('Combined images exceed 4 MB.');
                     continue;
@@ -420,7 +470,9 @@ export const ComposerDock = memo(function ComposerDock({
               try {
                 setContext({ name: file.name, text: await file.text() });
               } catch {
-                toast.error('Could not read this file. Try a plain text file or PNG/JPEG/WebP image.');
+                toast.error(
+                  'Could not read this file. Try a plain text file or PNG/JPEG/WebP image.',
+                );
               }
             }
           }}
@@ -478,7 +530,12 @@ export const ComposerDock = memo(function ComposerDock({
               onClick={handleToggleDeepResearch}
               className="kv-composer-pill kv-composer-pill-deep"
             >
-              <Microscope className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" focusable="false" />
+              <Microscope
+                className="h-4 w-4"
+                strokeWidth={1.75}
+                aria-hidden="true"
+                focusable="false"
+              />
               <span className="kv-composer-pill-label">Deep Research</span>
             </button>
             <span id={DEEP_RESEARCH_HINT_ID} className="sr-only">
@@ -494,7 +551,12 @@ export const ComposerDock = memo(function ComposerDock({
               onClick={handleToggleExtended}
               className="kv-composer-pill kv-composer-pill-think"
             >
-              <Lightbulb className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" focusable="false" />
+              <Lightbulb
+                className="h-4 w-4"
+                strokeWidth={1.75}
+                aria-hidden="true"
+                focusable="false"
+              />
               <span className="kv-composer-pill-label">Think</span>
             </button>
           </div>
@@ -510,7 +572,12 @@ export const ComposerDock = memo(function ComposerDock({
                 onClick={onStop}
                 className="kv-composer-send"
               >
-                <Square className="h-3 w-3" fill="currentColor" aria-hidden="true" focusable="false" />
+                <Square
+                  className="h-3 w-3"
+                  fill="currentColor"
+                  aria-hidden="true"
+                  focusable="false"
+                />
               </button>
             ) : (
               <button
@@ -520,7 +587,12 @@ export const ComposerDock = memo(function ComposerDock({
                 disabled={!canSend}
                 className="kv-composer-send"
               >
-                <ArrowUp className="h-4 w-4" strokeWidth={2.25} aria-hidden="true" focusable="false" />
+                <ArrowUp
+                  className="h-4 w-4"
+                  strokeWidth={2.25}
+                  aria-hidden="true"
+                  focusable="false"
+                />
               </button>
             )}
           </div>

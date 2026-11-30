@@ -48,16 +48,19 @@ export function combinedImageBytes(parts: readonly ChatImagePart[]): number {
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export function isBase64Payload(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= MAX_BASE64_CHARS && BASE64_RE.test(value);
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= MAX_BASE64_CHARS &&
+    BASE64_RE.test(value)
+  );
 }
 
 function decodePrefix(data: string, bytes = 16): Uint8Array | null {
   try {
     const slice = data.slice(0, 24);
     const binary =
-      typeof atob === 'function'
-        ? atob(slice)
-        : Buffer.from(slice, 'base64').toString('binary');
+      typeof atob === 'function' ? atob(slice) : Buffer.from(slice, 'base64').toString('binary');
     const out = new Uint8Array(Math.min(bytes, binary.length));
     for (let i = 0; i < out.length; i += 1) out[i] = binary.charCodeAt(i) & 0xff;
     return out;
@@ -89,7 +92,9 @@ export function imageMagicMatches(mime: ImageMime, data: string): boolean {
   );
 }
 
-export function parseChatImages(raw: unknown): { ok: true; images: ChatImagePart[] } | { ok: false; message: string } {
+export function parseChatImages(
+  raw: unknown,
+): { ok: true; images: ChatImagePart[] } | { ok: false; message: string } {
   if (raw === undefined) return { ok: true, images: [] };
   if (!Array.isArray(raw)) return { ok: false, message: 'images must be an array.' };
   if (raw.length > MAX_IMAGES_PER_MESSAGE) {
@@ -103,7 +108,11 @@ export function parseChatImages(raw: unknown): { ok: true; images: ChatImagePart
     const record = item as Record<string, unknown>;
     const mime = normalizeImageMime(record.mime ?? record.mimeType);
     const data = record.data;
-    if (!mime) return { ok: false, message: 'Image MIME type must be image/png, image/jpeg, or image/webp.' };
+    if (!mime)
+      return {
+        ok: false,
+        message: 'Image MIME type must be image/png, image/jpeg, or image/webp.',
+      };
     if (!isBase64Payload(data)) return { ok: false, message: 'Image data must be base64.' };
     if (imagePartBytes({ mime, data }) > MAX_SINGLE_IMAGE_BYTES) {
       return { ok: false, message: 'An image exceeds the 4 MB limit.' };
@@ -125,7 +134,9 @@ export function dataUrlFor(part: ChatImagePart): string {
 }
 
 export function stripDataUrl(dataUrl: string): ChatImagePart | null {
-  const match = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/]+={0,2})$/i.exec(dataUrl.trim());
+  const match = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/]+={0,2})$/i.exec(
+    dataUrl.trim(),
+  );
   if (!match) return null;
   const mime = normalizeImageMime(match[1]);
   if (!mime || !isBase64Payload(match[2])) return null;
@@ -157,20 +168,30 @@ export function persistableAttachments(
   if (!attachments?.length) return undefined;
   return attachments.map((item) => {
     if (item.kind !== 'image') return item;
-    const preview = item.previewUrl && item.previewUrl.length <= 24_000 ? item.previewUrl : undefined;
+    const preview =
+      item.previewUrl && item.previewUrl.length <= 24_000 ? item.previewUrl : undefined;
     return { id: item.id, name: item.name, kind: 'image', mime: item.mime, previewUrl: preview };
   });
 }
 
 export function imagesFromAttachments(
-  attachments: readonly WorkspaceAttachment[] | undefined,
+  attachments:
+    | readonly {
+        kind?: string;
+        mime?: string;
+        data?: string;
+        previewUrl?: string;
+        name?: string;
+      }[]
+    | undefined,
 ): ChatImagePart[] {
   if (!attachments) return [];
   const images: ChatImagePart[] = [];
   for (const item of attachments) {
     if (item.kind !== 'image') continue;
-    if (item.data && isBase64Payload(item.data) && isImageMime(item.mime)) {
-      images.push({ mime: item.mime, data: item.data, name: item.name });
+    const mime = item.mime && isImageMime(item.mime) ? item.mime : undefined;
+    if (item.data && isBase64Payload(item.data) && mime) {
+      images.push({ mime, data: item.data, name: item.name });
       continue;
     }
     if (item.previewUrl) {

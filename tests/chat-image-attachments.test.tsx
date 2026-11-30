@@ -13,9 +13,9 @@ import type { ValidatedChatRequest } from '@/lib/ai/validation';
 
 const PNG_B64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-const JPEG_B64 = Buffer.from(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01])).toString(
-  'base64',
-);
+const JPEG_B64 = Buffer.from(
+  new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]),
+).toString('base64');
 const WEBP_B64 = Buffer.from(
   Uint8Array.from([
     0x52, 0x49, 0x46, 0x46, 0x18, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
@@ -69,7 +69,12 @@ describe('image attachment validation', () => {
     expect(parseChatImages([{ mime: 'image/png', data: 'not-base64!!' }]).ok).toBe(false);
     expect(parseChatImages([{ mime: 'image/png', data: JPEG_B64 }]).ok).toBe(false);
     expect(
-      parseChatImages(Array.from({ length: MAX_IMAGES_PER_MESSAGE + 1 }, () => ({ mime: 'image/png', data: PNG_B64 }))),
+      parseChatImages(
+        Array.from({ length: MAX_IMAGES_PER_MESSAGE + 1 }, () => ({
+          mime: 'image/png',
+          data: PNG_B64,
+        })),
+      ),
     ).toMatchObject({ ok: false });
     const huge = 'A'.repeat(6_000_000);
     expect(parseChatImages([{ mime: 'image/png', data: huge }]).ok).toBe(false);
@@ -135,17 +140,23 @@ describe('live Gemini image requests', () => {
       sse([{ candidates: [{ content: { parts: [{ text: 'A login form.' }] } }] }]),
     );
     vi.stubGlobal('fetch', upstream);
-    const events = await drain(createChatStream(request, { fetchImpl: upstream, headers: new Headers() }));
+    const events = await drain(
+      createChatStream(request, { fetchImpl: upstream, headers: new Headers() }),
+    );
     expect(upstream).toHaveBeenCalled();
     const body = bodyOf(upstream);
     const contents = body.contents as Array<{ parts: Array<Record<string, unknown>> }>;
     const parts = contents.at(-1)?.parts ?? [];
     expect(parts.some((part) => part.text === 'Describe this UI')).toBe(true);
-    expect(parts.some((part) => {
-      const inline = part.inlineData as { mimeType?: string; data?: string } | undefined;
-      return inline?.mimeType === 'image/png' && inline.data === PNG_B64;
-    })).toBe(true);
-    expect(events.some((event) => event.type === 'delta' && event.content === 'A login form.')).toBe(true);
+    expect(
+      parts.some((part) => {
+        const inline = part.inlineData as { mimeType?: string; data?: string } | undefined;
+        return inline?.mimeType === 'image/png' && inline.data === PNG_B64;
+      }),
+    ).toBe(true);
+    expect(
+      events.some((event) => event.type === 'delta' && event.content === 'A login form.'),
+    ).toBe(true);
   });
 
   it('fails over from a temporary Gemini outage to a vision-capable OpenAI lane', async () => {
@@ -168,14 +179,15 @@ describe('live Gemini image requests', () => {
         { fetchImpl: upstream, headers: new Headers({ 'x-kavora-default-live': 'false' }) },
       ),
     );
-    const openaiCall = upstream.mock.calls.find((call) => String(call[0]).includes('api.openai.com'));
+    const openaiCall = upstream.mock.calls.find((call) =>
+      String(call[0]).includes('api.openai.com'),
+    );
     expect(openaiCall).toBeTruthy();
     const body = JSON.parse(String(openaiCall?.[1]?.body ?? '{}')) as {
       messages: Array<{ content: unknown }>;
     };
-    const content = body.messages.find((message) => Array.isArray(message.content))?.content as Array<
-      Record<string, unknown>
-    >;
+    const content = body.messages.find((message) => Array.isArray(message.content))
+      ?.content as Array<Record<string, unknown>>;
     expect(content?.some((part) => part.type === 'image_url')).toBe(true);
     expect(events.some((event) => event.type === 'delta')).toBe(true);
   });
