@@ -1,9 +1,18 @@
 /**
- * Kavora settings area (mobile-first, 412px reference width).
+ * Kavora settings area (mobile-first, 390px–412px reference width).
  *
  * All colors come from CSS variables on :root (light) with a .dark override
  * (next-themes sets the class on <html> for both dark and system-dark).
- * Nothing below 14px is used anywhere in the settings UI.
+ * Both themes are strictly matte and neutral: no neon or oversaturated
+ * gradients, crisp 1px subtle borders, high-contrast legible foregrounds.
+ *
+ * Typography is fully scalable in rem (1rem = 16px at base) so the
+ * "Text Size" setting (Small / Default / Large via html font-size) scales
+ * every heading, label, and secondary value proportionally:
+ * - Page title: 1.25rem / 1.625rem
+ * - Row label: 0.9375rem / 1.375rem
+ * - Secondary value: 0.8125rem / 1.25rem
+ * - Section heading: 0.8125rem / 1.125rem
  */
 
 :root {
@@ -35,29 +44,34 @@
   background: var(--kv-settings-bg);
   color: var(--kv-settings-text);
   font-family: var(--font-ui);
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+}
+
+.kv-settings-root :focus-visible {
+  outline: 2px solid var(--kv-settings-text);
+  outline-offset: 2px;
 }
 
 .kv-settings-page {
-  max-width: 640px;
+  max-width: 720px;
   margin: 0 auto;
-  padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 120px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 20px 40px;
 }
 
-/* Header: 42px row, 42px circular back button, centered title. */
+/* Header: 48px row, 42px circular back button, centered title. */
 .kv-settings-header {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 42px;
+  height: 48px;
 }
 
 .kv-settings-back {
   position: absolute;
   left: 0;
-  top: 0;
+  top: 3px;
   width: 42px;
   height: 42px;
   border-radius: 999px;
@@ -74,39 +88,54 @@
 }
 
 .kv-settings-back-icon {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 
 .kv-settings-title {
   margin: 0;
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 1.25rem;
+  line-height: 1.625rem;
   font-weight: 600;
   color: var(--kv-settings-text);
 }
 
-/* Cards: 24px radius, 1px border, 32px gaps, 24px below the header. */
+/* Cards: 16px radius, 1px border, 24px gaps, 24px below the header/search. */
 .kv-settings-cards {
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 24px;
   margin-top: 24px;
+}
+
+.kv-settings-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kv-settings-card-heading {
+  margin: 0 0 8px;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  font-weight: 600;
+  color: var(--kv-settings-muted);
 }
 
 .kv-settings-card {
   background: var(--kv-settings-card-bg);
   border: 1px solid var(--kv-settings-border);
-  border-radius: 24px;
+  border-radius: 16px;
   overflow: hidden;
 }
 
-/* Rows: 52px min-height, 16px side padding, 14px gap. */
+/* Rows: 56px min-height, 16px side padding, 14px gap. */
 .kv-settings-row {
   display: flex;
   align-items: center;
   gap: 14px;
-  min-height: 52px;
+  min-height: 56px;
   width: 100%;
   padding: 0 16px;
   background: transparent;
@@ -128,8 +157,8 @@ a.kv-settings-row:active {
 }
 
 .kv-settings-row-icon {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
   color: var(--kv-settings-text);
 }
@@ -140,7 +169,7 @@ a.kv-settings-row:active {
   border-radius: 999px;
   background: var(--kv-settings-avatar-bg);
   color: #ffffff;
-  font-size: 10px;
+  font-size: 0.625rem;
   line-height: 1;
   font-weight: 600;
   display: grid;
@@ -149,8 +178,8 @@ a.kv-settings-row:active {
 }
 
 .kv-settings-row-label {
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
   font-weight: 400;
   color: var(--kv-settings-text);
   min-width: 0;
@@ -168,8 +197,8 @@ a.kv-settings-row:active {
 }
 
 .kv-settings-row-value {
-  font-size: 16px;
-  line-height: 22px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
   color: var(--kv-settings-muted);
   max-width: 40vw;
   overflow: hidden;
@@ -178,8 +207,8 @@ a.kv-settings-row:active {
 }
 
 .kv-settings-row-chevron {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
   color: var(--kv-settings-muted);
 }
@@ -209,36 +238,32 @@ a.kv-settings-row:active {
 }
 
 .kv-settings-feature-title {
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
   font-weight: 400;
   color: var(--kv-settings-text);
 }
 
 .kv-settings-feature-subtitle {
   margin-top: 2px;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
   font-weight: 500;
   color: var(--kv-settings-muted);
 }
 
-/* Floating search bar (mobile) + 96px fade behind it. */
+/* Search: static in normal top page flow directly below the header on all
+   viewports, so it never overlaps content or the virtual keyboard. */
 .kv-settings-search-wrap {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
+  position: static;
   display: flex;
   justify-content: center;
-  z-index: 30;
-  pointer-events: none;
+  margin-top: 24px;
 }
 
 .kv-settings-search {
-  pointer-events: auto;
-  width: calc(100% - 64px);
-  height: 46px;
+  width: 100%;
+  height: 44px;
   border-radius: 999px;
   background: var(--kv-settings-card-bg);
   border: 1px solid var(--kv-settings-search-border);
@@ -250,8 +275,8 @@ a.kv-settings-row:active {
 }
 
 .kv-settings-search-icon {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
   color: var(--kv-settings-muted);
 }
@@ -265,8 +290,8 @@ a.kv-settings-row:active {
   outline: none;
   padding: 0;
   font: inherit;
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
   color: var(--kv-settings-text);
 }
 
@@ -287,27 +312,21 @@ a.kv-settings-row:active {
 }
 
 .kv-settings-search-clear-icon {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 
 .kv-settings-fade {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 96px;
-  background: linear-gradient(to top, var(--kv-settings-bg) 0%, transparent 100%);
-  z-index: 20;
-  pointer-events: none;
+  display: none;
 }
 
 .kv-settings-empty {
   margin: 0;
   padding: 48px 16px;
   text-align: center;
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
   color: var(--kv-settings-muted);
 }
 
@@ -354,7 +373,7 @@ a.kv-settings-row:active {
   background: var(--kv-settings-card-bg);
 }
 
-/* Bottom sheet: 24px top radius, 36x4 handle, 52px option rows. */
+/* Bottom sheet: 16px top radius, 36x4 handle, 56px option rows. */
 .kv-settings-sheet-root {
   position: fixed;
   inset: 0;
@@ -376,10 +395,10 @@ a.kv-settings-row:active {
   left: 0;
   right: 0;
   bottom: 0;
-  max-width: 640px;
+  max-width: 520px;
   margin: 0 auto;
   background: var(--kv-settings-card-bg);
-  border-radius: 24px 24px 0 0;
+  border-radius: 16px 16px 0 0;
   padding: 8px 16px calc(env(safe-area-inset-bottom, 0px) + 16px);
   color: var(--kv-settings-text);
 }
@@ -394,8 +413,8 @@ a.kv-settings-row:active {
 
 .kv-settings-sheet-title {
   margin: 0 0 8px;
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
   font-weight: 600;
   text-align: center;
 }
@@ -405,14 +424,14 @@ a.kv-settings-row:active {
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  min-height: 52px;
+  min-height: 56px;
   padding: 0 16px;
   background: transparent;
   border: 0;
   border-top: 1px solid var(--kv-settings-border);
   font: inherit;
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
   color: var(--kv-settings-text);
   text-align: left;
 }
@@ -422,8 +441,8 @@ a.kv-settings-row:active {
 }
 
 .kv-settings-sheet-check {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
   color: var(--kv-settings-text);
 }
@@ -431,8 +450,8 @@ a.kv-settings-row:active {
 .kv-settings-sheet-copy {
   margin: 0;
   padding: 8px 16px 16px;
-  font-size: 16px;
-  line-height: 22px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
   color: var(--kv-settings-muted);
 }
 
@@ -450,8 +469,8 @@ a.kv-settings-row:active {
   background: var(--kv-settings-card-bg);
   color: var(--kv-settings-text);
   font: inherit;
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
 }
 
 .kv-settings-sheet-button.is-danger {
@@ -467,16 +486,16 @@ a.kv-settings-row:active {
 .kv-settings-copy {
   margin: 0;
   padding: 16px;
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
   color: var(--kv-settings-text);
 }
 
 .kv-settings-note {
   margin: 0;
   padding: 0 16px;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
   color: var(--kv-settings-muted);
 }
 
@@ -487,16 +506,16 @@ a.kv-settings-row:active {
 }
 
 .kv-settings-field-label {
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
   font-weight: 400;
   color: var(--kv-settings-text);
 }
 
 .kv-settings-field-hint {
   margin: 0;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
   color: var(--kv-settings-muted);
 }
 
@@ -507,17 +526,22 @@ a.kv-settings-row:active {
   background: var(--kv-settings-card-bg);
   border: 1px solid var(--kv-settings-border);
   border-radius: 16px;
-  padding: 12px 16px;
   font: inherit;
-  font-size: 16px;
-  line-height: 22px;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
   color: var(--kv-settings-text);
   outline: none;
 }
 
+.kv-settings-input {
+  min-height: 44px;
+  padding: 10px 16px;
+}
+
 .kv-settings-textarea {
   resize: vertical;
-  min-height: 96px;
+  min-height: 132px;
+  padding: 12px 16px;
 }
 
 .kv-settings-textarea::placeholder,
@@ -532,17 +556,22 @@ a.kv-settings-row:active {
   background: var(--kv-settings-card-bg);
   color: var(--kv-settings-text);
   font: inherit;
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
 }
 
 .kv-settings-submit:disabled {
   opacity: 0.5;
 }
 
-/* Desktop (768px+): same styles in a centered 640px column; the search bar
-   becomes static under the header and the fade goes away. */
+/* Desktop (768px+): centered 720px column with 40px top and 32px side
+   padding; the search bar stays static in flow under the header. */
 @media (min-width: 768px) {
+  .kv-settings-page {
+    max-width: 720px;
+    padding: 40px 32px 40px;
+  }
+
   .kv-settings-search-wrap {
     position: static;
     margin-top: 24px;
@@ -554,5 +583,9 @@ a.kv-settings-row:active {
 
   .kv-settings-fade {
     display: none;
+  }
+
+  .kv-settings-sheet {
+    max-width: 520px;
   }
 }
