@@ -1300,7 +1300,7 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
     if (error.status === 400) {
       return {
         type: 'error',
-        code: 'provider_model',
+        code: 'provider_unavailable',
         message:
           provider === 'gemini'
             ? 'Gemini rejected the request. The model or image payload may be unsupported.'
