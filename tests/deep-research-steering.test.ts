@@ -270,6 +270,26 @@ describe('POST /api/research (deep-research mode)', () => {
         const body = JSON.parse(String(init?.body ?? '{}')) as { query?: string };
         return tavilyPayloadFor(body.query ?? '');
       }
+      if (url === 'https://api.openai.com/v1/chat/completions') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { max_tokens?: number };
+        const content =
+          (body.max_tokens ?? 0) <= 300
+            ? JSON.stringify({
+                subQueries: [
+                  { id: 'sq-a', question: `${query}: key facts, data, and primary sources` },
+                  { id: 'sq-b', question: `${query}: criticism, limitations, and open risks` },
+                ],
+              })
+            : '## Executive Brief\nGrounded summary. [1]\n\n' +
+              '## Sub-question Answers\n1. Answered. [1]\n\n' +
+              '## Evidence Matrix\n| Finding | Source(s) | Verified |\n| --- | --- | --- |\n\n' +
+              '## Conflicts / Limitations\n- None.\n\n' +
+              '<verified_claims>[]</verified_claims>';
+        return new Response(
+          `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      }
       if (url.startsWith('https://alpha-source.com/') || url.startsWith('https://beta-lab.org/') || url.startsWith('https://gamma-coast.example.com/')) {
         return new Response(
           `<!doctype html><html><head><title>source</title></head><body><main><p>${url.includes('beta-lab') ? betaText : alphaText}</p></main></body></html>`,
@@ -286,7 +306,15 @@ describe('POST /api/research (deep-research mode)', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const response = await researchPOST(
-      makeRequest('/api/research', { body: { mode: 'deep-research', query }, ip: '203.0.113.67' }),
+      makeRequest('/api/research', {
+        body: { mode: 'deep-research', query },
+        ip: '203.0.113.67',
+        headers: {
+          'x-kavora-provider': 'openai',
+          'x-kavora-model': 'gpt-4.1-mini',
+          'x-kavora-api-key': 'sk-test-key-1234',
+        },
+      }),
     );
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toContain('text/event-stream');

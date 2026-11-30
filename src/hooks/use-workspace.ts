@@ -1325,7 +1325,15 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 status: 'error',
                 error: nextError,
                 ...(deepResearch
-                  ? { research: { ...initialResearchState(), ...(m.research ?? {}), status: 'error' as const, error: nextError } }
+                  ? {
+                      research: {
+                        ...initialResearchState(),
+                        ...(m.research ?? {}),
+                        status: 'error' as const,
+                        error: nextError,
+                        sources: researchSources(),
+                      },
+                    }
                   : {}),
                 ...(prefixFilter ? { content: providerText } : {}),
               }));
@@ -1450,6 +1458,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                         url: drEvent.url,
                         domain: drEvent.domain,
                         snippet: drEvent.snippet ?? '',
+                        ...(drEvent.publishedAt ? { publishedAt: drEvent.publishedAt } : {}),
                       });
                     }
                     mergeResearch((current) => {
@@ -1623,6 +1632,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               ...(m.research ?? {}),
               status: 'error' as const,
               error: researchError,
+              sources: researchSources(),
             },
           }));
           finish();

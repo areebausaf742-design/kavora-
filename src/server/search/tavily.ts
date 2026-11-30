@@ -52,6 +52,20 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
+ * Preserve the provider's publication date as a normalized ISO timestamp.
+ * Retrieval time is tracked separately by the caller, so an absent or invalid
+ * provider date stays absent instead of being replaced with "now".
+ */
+export function normalizePublishedDate(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const parsed = Date.parse(trimmed);
+  if (Number.isNaN(parsed)) return undefined;
+  return new Date(parsed).toISOString();
+}
+
+/**
  * Map a Tavily HTTP status onto Kavora's error codes. 432 and 433 are the
  * plan and pay-as-you-go usage limits; 429 is request-rate throttling.
  */
@@ -154,7 +168,7 @@ export async function searchTavily(
         title: item.title,
         url: item.url,
         snippet: item.content,
-        pageDate: item.published_date,
+        pageDate: normalizePublishedDate(item.published_date),
         ...(item.score !== undefined ? { score: item.score } : {}),
         ...(item.raw_content !== undefined ? { rawContent: item.raw_content } : {}),
       },
