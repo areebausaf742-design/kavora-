@@ -29,7 +29,7 @@ function readSpeculationId(headers: Headers): string | null {
 }
 export const maxDuration = 60;
 
-export const CHAT_MAX_BODY_BYTES = 512_000;
+export const CHAT_MAX_BODY_BYTES = 5_500_000;
 
 function jsonError(message: string, errors?: ValidationIssue[]): Response {
   return Response.json(

@@ -1,3 +1,6 @@
+import type { ChatImagePart } from '@/lib/ai/image-attachments';
+import { dataUrlFor } from '@/lib/ai/image-attachments';
+
 export const providers = {
   openai: {
     name: 'OpenAI',
@@ -61,7 +64,61 @@ export type Verification = {
   latencyMs: number;
   message: string;
 };
-type Message = { role: 'system' | 'user' | 'assistant'; content: string };
+
+type Message = {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+  images?: ChatImagePart[];
+};
+
+export type ProviderChatMessage = Message;
+
+export function connectionSupportsVision(connection: { provider: Provider; model: string }): boolean {
+  const model = connection.model.toLowerCase();
+  if (connection.provider === 'gemini') return true;
+  if (connection.provider === 'openai') return true;
+  if (connection.provider === 'anthropic') return true;
+  if (connection.provider === 'openrouter') {
+    return /gpt-4|claude|gemini|vision|omni/i.test(model);
+  }
+  if (connection.provider === 'groq') {
+    return /vision|llama-4|scout|maverick/i.test(model);
+  }
+  return false;
+}
+
+export function geminiPartsFor(message: Message): Array<Record<string, unknown>> {
+  const parts: Array<Record<string, unknown>> = [];
+  if (message.content.trim()) parts.push({ text: message.content });
+  for (const image of message.images ?? []) {
+    parts.push({ inlineData: { mimeType: image.mime, data: image.data } });
+  }
+  if (parts.length === 0) parts.push({ text: 'The user sent an image.' });
+  return parts;
+}
+
+export function openAiContentFor(message: Message): unknown {
+  if (!message.images?.length) return message.content;
+  const parts: Array<Record<string, unknown>> = [];
+  if (message.content.trim()) parts.push({ type: 'text', text: message.content });
+  for (const image of message.images) {
+    parts.push({ type: 'image_url', image_url: { url: dataUrlFor(image) } });
+  }
+  return parts;
+}
+
+export function anthropicContentFor(message: Message): unknown {
+  if (!message.images?.length) return message.content;
+  const parts: Array<Record<string, unknown>> = [];
+  if (message.content.trim()) parts.push({ type: 'text', text: message.content });
+  for (const image of message.images) {
+    parts.push({
+      type: 'image',
+      source: { type: 'base64', media_type: image.mime, data: image.data },
+    });
+  }
+  return parts;
+}
 export const isProvider = (value: unknown): value is Provider =>
   typeof value === 'string' && Object.hasOwn(providers, value);
 export const isModel = (value: unknown): value is string =>
@@ -697,7 +754,10 @@ export async function* streamProvider(
   let path = '/chat/completions';
   let body: object = {
     model,
-    messages,
+    messages: messages.map((m) => ({
+      role: m.role,
+      content: openAiContentFor(m),
+    })),
     stream: true,
     ...(maxOutputTokens === undefined ? {} : { max_tokens: maxOutputTokens }),
     ...sampling,
@@ -706,7 +766,10 @@ export async function* streamProvider(
     path = '/messages';
     body = {
       model,
-      messages: turns,
+      messages: turns.map((m) => ({
+        role: m.role,
+        content: anthropicContentFor(m),
+      })),
       ...(system ? { system } : {}),
       stream: true,
       // Anthropic requires an explicit output cap; 4096 is the historical default.
@@ -721,7 +784,7 @@ export async function* streamProvider(
     body = {
       contents: turns.map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }],
+        parts: geminiPartsFor(m),
       })),
       ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
       generationConfig: {

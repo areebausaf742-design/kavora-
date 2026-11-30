@@ -9,13 +9,49 @@ import { VoiceButton } from './VoiceButton';
 import type { LiveTranscript } from '@/features/voice/live-protocol';
 import type { ComposerColorMode } from './ComposerColorToolbar';
 
+import {
+  MAX_COMBINED_IMAGE_BYTES,
+  MAX_IMAGES_PER_MESSAGE,
+  MAX_SINGLE_IMAGE_BYTES,
+  normalizeImageMime,
+  type WorkspaceAttachment,
+} from '@/lib/ai/image-attachments';
+
 const MAX_DRAFT_LENGTH = 10000;
 const MAX_CONTEXT_FILE_BYTES = 10000;
 const MAX_TOTAL_SEND_LENGTH = 20000;
+const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp';
+const TEXT_ACCEPT = '.txt,.md,.json,.csv,.ts,.tsx,.js,.py';
 const TEXTAREA_MAX_HEIGHT_PX = 192;
 const VOICE_ENABLED = process.env.NEXT_PUBLIC_KAVORA_VOICE === 'on';
 const WEB_SEARCH_HINT_ID = 'composer-web-search-hint';
 const DEEP_RESEARCH_HINT_ID = 'composer-deep-research-hint';
+
+function newAttachmentId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `att-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function fileToImageAttachment(file: File): Promise<WorkspaceAttachment> {
+  const mime = normalizeImageMime(file.type) ?? normalizeImageMime(`image/${file.name.split('.').pop()}`);
+  if (!mime) throw new Error('unsupported');
+  const buffer = await file.arrayBuffer();
+  if (buffer.byteLength > MAX_SINGLE_IMAGE_BYTES) throw new Error('too-large');
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  const data = btoa(binary);
+  return {
+    id: newAttachmentId(),
+    name: file.name,
+    kind: 'image',
+    mime,
+    data,
+    previewUrl: `data:${mime};base64,${data}`,
+  };
+}
 
 const ComposerContextChip = memo(function ComposerContextChip({
   name,
@@ -103,7 +139,13 @@ export const ComposerDock = memo(function ComposerDock({
   onDraftChange,
 }: {
   streaming: boolean;
-  onSend: (text: string, extended: boolean, webSearch: boolean, deepResearch: boolean) => boolean;
+  onSend: (
+    text: string,
+    extended: boolean,
+    webSearch: boolean,
+    deepResearch: boolean,
+    attachments?: WorkspaceAttachment[],
+  ) => boolean;
   onStop: () => void;
   initialDraft?: string;
   extended: boolean;
@@ -127,6 +169,7 @@ export const ComposerDock = memo(function ComposerDock({
 }) {
   const [draft, setDraft] = useState(initialDraft);
   const [context, setContext] = useState<{ name: string; text: string } | null>(null);
+  const [images, setImages] = useState<WorkspaceAttachment[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -135,6 +178,7 @@ export const ComposerDock = memo(function ComposerDock({
 
   const draftRef = useRef(draft);
   const contextRef = useRef(context);
+  const imagesRef = useRef(images);
   const extendedRef = useRef(extended);
   const webSearchRef = useRef(webSearch);
   const deepResearchRef = useRef(deepResearch);
@@ -149,6 +193,7 @@ export const ComposerDock = memo(function ComposerDock({
   useEffect(() => {
     draftRef.current = draft;
     contextRef.current = context;
+    imagesRef.current = images;
     extendedRef.current = extended;
     webSearchRef.current = webSearch;
     deepResearchRef.current = deepResearch;
@@ -192,7 +237,7 @@ export const ComposerDock = memo(function ComposerDock({
     };
   }, [menuOpen]);
 
-  const canSend = draft.trim().length > 0 || context !== null;
+  const canSend = draft.trim().length > 0 || context !== null || images.length > 0;
 
   // Mode priority: deep research > web > think > chat. Only one of web/deep can be
   // active at a time (the shell enforces the pair), so the box takes the matching color.
@@ -205,6 +250,7 @@ export const ComposerDock = memo(function ComposerDock({
 
   const send = useCallback(() => {
     const activeContext = contextRef.current;
+    const activeImages = imagesRef.current.filter((item) => item.kind === 'image' && item.data);
     const text = [
       draftRef.current.trim(),
       activeContext ? `Attached context (${activeContext.name}):\n${activeContext.text}` : '',
@@ -215,9 +261,21 @@ export const ComposerDock = memo(function ComposerDock({
       toast.error('Shorten the message or remove some context before sending.');
       return;
     }
-    if (text && onSendRef.current(text, extendedRef.current, webSearchRef.current, deepResearchRef.current)) {
+    if (!text && activeImages.length === 0) return;
+    const payload = text || 'Please analyze the attached image.';
+    const sent = activeImages.length
+      ? onSendRef.current(
+          payload,
+          extendedRef.current,
+          webSearchRef.current,
+          deepResearchRef.current,
+          activeImages,
+        )
+      : onSendRef.current(payload, extendedRef.current, webSearchRef.current, deepResearchRef.current);
+    if (sent) {
       updateDraft('');
       setContext(null);
+      setImages([]);
       textarea.current?.focus();
     }
   }, [updateDraft]);
@@ -295,26 +353,75 @@ export const ComposerDock = memo(function ComposerDock({
             }
           }}
         />
-        {context && <ComposerContextChip name={context.name} onRemove={handleRemoveContext} />}
+        {(context || images.length > 0) && (
+          <div className="kv-composer-attachments">
+            {images.map((image) =>
+              image.kind === 'image' && image.previewUrl ? (
+                <div key={image.id} className="kv-composer-image-chip">
+                  <img src={image.previewUrl} alt={image.name} />
+                  <button
+                    type="button"
+                    aria-label={`Remove ${image.name}`}
+                    onClick={() => setImages((current) => current.filter((item) => item.id !== image.id))}
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null,
+            )}
+            {context && <ComposerContextChip name={context.name} onRemove={handleRemoveContext} />}
+          </div>
+        )}
         <Input
           ref={fileInput}
           className="sr-only"
           tabIndex={-1}
           type="file"
+          multiple
           aria-label="Context file"
-          accept=".txt,.md,.json,.csv,.ts,.tsx,.js,.py"
+          accept={`${TEXT_ACCEPT},${IMAGE_ACCEPT}`}
           onChange={async (e) => {
-            const file = e.target.files?.[0];
+            const files = Array.from(e.target.files ?? []);
             e.target.value = '';
-            if (!file) return;
-            if (file.size > MAX_CONTEXT_FILE_BYTES) {
-              toast.error('Choose a text file smaller than 10 KB.');
-              return;
-            }
-            try {
-              setContext({ name: file.name, text: await file.text() });
-            } catch {
-              toast.error('Could not read this file. Try a plain text file.');
+            if (files.length === 0) return;
+            for (const file of files) {
+              const mime = normalizeImageMime(file.type) || (/\.(png|jpe?g|webp)$/i.test(file.name)
+                ? normalizeImageMime(`image/${file.name.toLowerCase().endsWith('.jpg') ? 'jpeg' : file.name.split('.').pop()}`)
+                : undefined);
+              if (mime) {
+                if (imagesRef.current.filter((item) => item.kind === 'image').length >= MAX_IMAGES_PER_MESSAGE) {
+                  toast.error(`Attach at most ${MAX_IMAGES_PER_MESSAGE} images.`);
+                  continue;
+                }
+                if (file.size > MAX_SINGLE_IMAGE_BYTES) {
+                  toast.error('Choose an image smaller than 4 MB.');
+                  continue;
+                }
+                try {
+                  const attachment = await fileToImageAttachment(file);
+                  const nextBytes = imagesRef.current
+                    .filter((item): item is Extract<WorkspaceAttachment, { kind: 'image' }> => item.kind === 'image')
+                    .reduce((sum, item) => sum + Math.floor(((item.data?.length ?? 0) * 3) / 4), 0)
+                    + Math.floor(((attachment.data?.length ?? 0) * 3) / 4);
+                  if (nextBytes > MAX_COMBINED_IMAGE_BYTES) {
+                    toast.error('Combined images exceed 4 MB.');
+                    continue;
+                  }
+                  setImages((current) => [...current, attachment]);
+                } catch {
+                  toast.error('Could not read this image.');
+                }
+                continue;
+              }
+              if (file.size > MAX_CONTEXT_FILE_BYTES) {
+                toast.error('Choose a text file smaller than 10 KB.');
+                continue;
+              }
+              try {
+                setContext({ name: file.name, text: await file.text() });
+              } catch {
+                toast.error('Could not read this file. Try a plain text file or PNG/JPEG/WebP image.');
+              }
             }
           }}
         />

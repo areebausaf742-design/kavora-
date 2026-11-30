@@ -21,10 +21,22 @@ export type MessageError = {
   message: string;
 };
 
+export type MessageAttachment = {
+  id: string;
+  name: string;
+  kind: 'text' | 'image';
+  mime?: string;
+  text?: string;
+  /** In-memory / session image bytes (base64, no prefix). */
+  data?: string;
+  previewUrl?: string;
+};
+
 export type Message = {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  attachments?: MessageAttachment[];
   thoughts?: string[];
   artifact?: Artifact;
   status?: 'complete' | 'streaming' | 'stopped' | 'error';

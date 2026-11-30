@@ -190,7 +190,17 @@ function isMessage(value: unknown): value is Message {
     (m.deepResearch === undefined || typeof m.deepResearch === 'boolean') &&
     (m.search === undefined || sanitizeSearchState(m.search) !== undefined) &&
     (m.research === undefined || sanitizeResearchState(m.research) !== undefined) &&
-    (m.verifiedClaims === undefined || Array.isArray(m.verifiedClaims))
+    (m.verifiedClaims === undefined || Array.isArray(m.verifiedClaims)) &&
+    (m.attachments === undefined ||
+      (Array.isArray(m.attachments) &&
+        m.attachments.every(
+          (item) =>
+            item &&
+            typeof item === 'object' &&
+            typeof item.id === 'string' &&
+            typeof item.name === 'string' &&
+            (item.kind === 'text' || item.kind === 'image'),
+        )))
   );
 }
 

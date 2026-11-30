@@ -30,6 +30,11 @@ import {
 } from '@/lib/workspace-storage';
 import type { ChatMessage, ChatStreamEvent } from '@/lib/ai/types';
 import {
+  imagesFromAttachments,
+  persistableAttachments,
+  type WorkspaceAttachment,
+} from '@/lib/ai/image-attachments';
+import {
   createSpeculativePrefixFilter,
   speculationHeaders,
   type SpeculationHit,
@@ -89,6 +94,7 @@ interface StartGenerationArgs {
   base: Message[];
   modelId: string;
   systemInstructions: string;
+  attachments?: WorkspaceAttachment[];
   /** Answer from live web-search evidence. Search turns always use the server stream. */
   webSearch?: boolean;
   /** Answer from a Multi-Hop Deep Research run. Always uses the deep-research SSE stream. */
@@ -1153,8 +1159,15 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           ? [{ role: 'system' as const, content: systemInstructions.trim() }]
           : []),
         ...base
-          .filter((message) => message.content.trim())
-          .map((message) => ({ role: message.role, content: message.content })),
+          .filter((message) => message.content.trim() || imagesFromAttachments(message.attachments).length > 0)
+          .map((message) => {
+            const images = imagesFromAttachments(message.attachments);
+            return {
+              role: message.role,
+              content: message.content,
+              ...(images.length > 0 ? { images } : {}),
+            };
+          }),
       ];
 
       const finish = () => {
@@ -1691,17 +1704,28 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       webSearch = false,
       speculativeHit?: SpeculationHit,
       deepResearch = false,
+      attachments?: WorkspaceAttachment[],
     ) => {
-      if (!content.trim() || job.current || content.length > 20000) return false;
+      const imageParts = imagesFromAttachments(attachments);
+      if ((!content.trim() && imageParts.length === 0) || job.current || content.length > 20000) return false;
       const current = stateRef.current;
-      const prompt = content.trim();
+      const prompt = content.trim() || 'Please analyze the attached image.';
       const threadId = current.activeId ?? crypto.randomUUID();
+      const storedAttachments = attachments?.map((item) =>
+        item.kind === 'image'
+          ? {
+              ...item,
+              previewUrl: item.previewUrl ?? (item.data ? `data:${item.mime};base64,${item.data}` : undefined),
+            }
+          : item,
+      );
       const base = [
         ...(current.conversations[threadId] ?? []),
         {
           id: crypto.randomUUID(),
           role: 'user' as const,
           content: prompt,
+          ...(storedAttachments?.length ? { attachments: storedAttachments } : {}),
           ...(webSearch ? { webSearch: true } : {}),
           ...(deepResearch ? { deepResearch: true } : {}),
         },
