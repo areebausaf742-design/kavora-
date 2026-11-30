@@ -1,7 +1,7 @@
 'use client';
 import '@/styles/composer.css';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, Globe, Lightbulb, Paperclip, Plus, Square, X } from 'lucide-react';
+import { ArrowUp, Check, Globe, Lightbulb, Microscope, Paperclip, Plus, Square, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Input } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
@@ -15,6 +15,7 @@ const MAX_TOTAL_SEND_LENGTH = 20000;
 const TEXTAREA_MAX_HEIGHT_PX = 192;
 const VOICE_ENABLED = process.env.NEXT_PUBLIC_KAVORA_VOICE === 'on';
 const WEB_SEARCH_HINT_ID = 'composer-web-search-hint';
+const DEEP_RESEARCH_HINT_ID = 'composer-deep-research-hint';
 
 const ComposerContextChip = memo(function ComposerContextChip({
   name,
@@ -96,17 +97,22 @@ export const ComposerDock = memo(function ComposerDock({
   onExtendedChange,
   webSearch = false,
   onWebSearchChange,
+  deepResearch = false,
+  onDeepResearchChange,
   onVoiceTranscript,
   onDraftChange,
 }: {
   streaming: boolean;
-  onSend: (text: string, extended: boolean, webSearch: boolean) => boolean;
+  onSend: (text: string, extended: boolean, webSearch: boolean, deepResearch: boolean) => boolean;
   onStop: () => void;
   initialDraft?: string;
   extended: boolean;
   onExtendedChange: (extended: boolean) => void;
   webSearch?: boolean;
   onWebSearchChange?: (webSearch: boolean) => void;
+  /** Multi-Hop Deep Research mode — mutually exclusive with Web Search. */
+  deepResearch?: boolean;
+  onDeepResearchChange?: (deepResearch: boolean) => void;
   /**
    * Receives the final transcript of every finished voice turn. The workspace
    * shell can append it to the active thread.
@@ -131,10 +137,12 @@ export const ComposerDock = memo(function ComposerDock({
   const contextRef = useRef(context);
   const extendedRef = useRef(extended);
   const webSearchRef = useRef(webSearch);
+  const deepResearchRef = useRef(deepResearch);
   const streamingRef = useRef(streaming);
   const onSendRef = useRef(onSend);
   const onExtendedChangeRef = useRef(onExtendedChange);
   const onWebSearchChangeRef = useRef(onWebSearchChange);
+  const onDeepResearchChangeRef = useRef(onDeepResearchChange);
   const onVoiceTranscriptRef = useRef(onVoiceTranscript);
   const onDraftChangeRef = useRef(onDraftChange);
 
@@ -143,10 +151,12 @@ export const ComposerDock = memo(function ComposerDock({
     contextRef.current = context;
     extendedRef.current = extended;
     webSearchRef.current = webSearch;
+    deepResearchRef.current = deepResearch;
     streamingRef.current = streaming;
     onSendRef.current = onSend;
     onExtendedChangeRef.current = onExtendedChange;
     onWebSearchChangeRef.current = onWebSearchChange;
+    onDeepResearchChangeRef.current = onDeepResearchChange;
     onVoiceTranscriptRef.current = onVoiceTranscript;
     onDraftChangeRef.current = onDraftChange;
   });
@@ -184,9 +194,9 @@ export const ComposerDock = memo(function ComposerDock({
 
   const canSend = draft.trim().length > 0 || context !== null;
 
-  // Mode priority: web > think > chat. Both pills can be active; the box
-  // always takes the web color when web search is on.
-  const mode: ComposerColorMode = webSearch ? 'web' : extended ? 'deep' : 'chat';
+  // Mode priority: deep research > web > think > chat. Only one of web/deep can be
+  // active at a time (the shell enforces the pair), so the box takes the matching color.
+  const mode: ComposerColorMode = deepResearch ? 'research' : webSearch ? 'web' : extended ? 'deep' : 'chat';
 
   const updateDraft = useCallback((next: string) => {
     setDraft(next);
@@ -205,7 +215,7 @@ export const ComposerDock = memo(function ComposerDock({
       toast.error('Shorten the message or remove some context before sending.');
       return;
     }
-    if (text && onSendRef.current(text, extendedRef.current, webSearchRef.current)) {
+    if (text && onSendRef.current(text, extendedRef.current, webSearchRef.current, deepResearchRef.current)) {
       updateDraft('');
       setContext(null);
       textarea.current?.focus();
@@ -217,7 +227,15 @@ export const ComposerDock = memo(function ComposerDock({
   }, []);
 
   const handleToggleWebSearch = useCallback(() => {
-    onWebSearchChangeRef.current?.(!webSearchRef.current);
+    const next = !webSearchRef.current;
+    onWebSearchChangeRef.current?.(next);
+    if (next && deepResearchRef.current) onDeepResearchChangeRef.current?.(false);
+  }, []);
+
+  const handleToggleDeepResearch = useCallback(() => {
+    const next = !deepResearchRef.current;
+    onDeepResearchChangeRef.current?.(next);
+    if (next && webSearchRef.current) onWebSearchChangeRef.current?.(false);
   }, []);
 
   const handleAttachClick = useCallback(() => {
@@ -342,6 +360,24 @@ export const ComposerDock = memo(function ComposerDock({
               {webSearch
                 ? 'Web search is on. Your next message will retrieve current web sources and cite them.'
                 : 'Web search is off. Turn it on to retrieve current web sources for your next message.'}
+            </span>
+            <button
+              type="button"
+              aria-label="Deep Research"
+              aria-pressed={deepResearch}
+              aria-describedby={DEEP_RESEARCH_HINT_ID}
+              data-testid="deep-research-toggle"
+              disabled={streaming}
+              onClick={handleToggleDeepResearch}
+              className="kv-composer-pill kv-composer-pill-deep"
+            >
+              <Microscope className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" focusable="false" />
+              <span className="kv-composer-pill-label">Deep Research</span>
+            </button>
+            <span id={DEEP_RESEARCH_HINT_ID} className="sr-only">
+              {deepResearch
+                ? 'Deep Research is on. Your next message will run a multi-hop investigation with full-page reads, adversarial verification and claim-level citations.'
+                : 'Deep Research is off. Turn it on for a thorough, source-checked investigation of your next message.'}
             </span>
             <button
               type="button"

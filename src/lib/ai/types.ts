@@ -1,4 +1,5 @@
 import type { WebSearchErrorCode, WebSource } from '@/types/web-search';
+import type { DeepResearchEvent } from '@/types/deep-research';
 
 export const MODEL_IDS = ['kavora', 'kavora-pro', 'kavora-light'] as const;
 
@@ -35,6 +36,7 @@ export interface ValidationIssue {
 }
 
 export type ChatStreamEvent =
+  | DeepResearchEvent
   | { type: 'reasoning'; step: string }
   | {
       type: 'search';

@@ -18,6 +18,8 @@ export interface ProviderHit {
   snippet: unknown;
   pageDate: unknown;
   score?: unknown;
+  /** Full page text when the request opted into `include_raw_content`; otherwise undefined. */
+  rawContent?: unknown;
 }
 
 /** A provider image hit before URL and text normalization. */
@@ -40,6 +42,8 @@ export interface TavilySearchOptions {
   searchDepth?: 'basic' | 'advanced';
   topic?: 'general' | 'news';
   timeRange?: 'day' | 'week' | 'month' | 'year';
+  /** Ask Tavily to include full page text (`include_raw_content`). Defaults to false. */
+  includeRawContent?: boolean;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }
@@ -93,6 +97,7 @@ export async function searchTavily(
   const timeout = AbortSignal.timeout(timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   const includeImages = options.includeImages ?? false;
+  const includeRawContent = options.includeRawContent ?? false;
   const searchDepth = options.searchDepth ?? 'basic';
   const topic = options.topic ?? inferTavilyTopic(query);
   const timeRange = options.timeRange ?? (topic === 'news' ? 'week' : undefined);
@@ -113,7 +118,7 @@ export async function searchTavily(
         ...(timeRange ? { time_range: timeRange } : {}),
         max_results: count,
         include_answer: false,
-        include_raw_content: false,
+        include_raw_content: includeRawContent,
         include_images: includeImages,
         include_image_descriptions: includeImages,
       }),
@@ -151,6 +156,7 @@ export async function searchTavily(
         snippet: item.content,
         pageDate: item.published_date,
         ...(item.score !== undefined ? { score: item.score } : {}),
+        ...(item.raw_content !== undefined ? { rawContent: item.raw_content } : {}),
       },
     ];
   });

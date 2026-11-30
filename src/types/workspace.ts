@@ -1,4 +1,5 @@
 import type { SearchState } from '@/types/web-search';
+import type { ResearchState, VerifiedClaim } from '@/types/deep-research';
 
 export type Thread = {
   id: string;
@@ -31,8 +32,14 @@ export type Message = {
   error?: MessageError;
   /** User turns: the Web Search mode the turn was sent with (restored on edit/retry). */
   webSearch?: boolean;
+  /** User turns: the Deep Research mode the turn was sent with (restored on edit/retry). */
+  deepResearch?: boolean;
   /** Assistant turns: web-search progress, retrieved sources, and any failure. */
   search?: SearchState;
+  /** Assistant turns: deep-research progress + persisted run summary (badges survive reloads). */
+  research?: ResearchState;
+  /** Assistant turns: programmatically verified claims with verbatim quotes. */
+  verifiedClaims?: VerifiedClaim[];
 };
 
 /** User-owned workspace preferences edited through the Settings dialog. */

@@ -35,6 +35,7 @@ export interface KavoraSettings {
     responseStyle: ResponseStyle;
     defaultExtendedThinking: boolean;
     webSearchDefault: boolean;
+    deepResearchDefault: boolean;
     systemInstructions: string;
   };
 }
@@ -46,6 +47,7 @@ export const DEFAULT_SETTINGS: KavoraSettings = {
     responseStyle: 'balanced',
     defaultExtendedThinking: false,
     webSearchDefault: false,
+    deepResearchDefault: false,
     systemInstructions: '',
   },
 };
@@ -66,6 +68,7 @@ export const settingsPatchSchema = z.strictObject({
       responseStyle: z.enum(RESPONSE_STYLE_VALUES).optional(),
       defaultExtendedThinking: z.boolean().optional(),
       webSearchDefault: z.boolean().optional(),
+      deepResearchDefault: z.boolean().optional(),
       systemInstructions: z.string().max(SETTINGS_MAX_SYSTEM_INSTRUCTIONS).optional(),
     })
     .optional(),

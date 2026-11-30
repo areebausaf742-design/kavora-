@@ -182,7 +182,7 @@ describe('ComposerDock removed controls stay removed', () => {
 });
 
 describe('ComposerDock sending and streaming', () => {
-  it('sends with (text, extended, webSearch), clears the draft, keeps Shift+Enter', () => {
+  it('sends with (text, extended, webSearch, deepResearch), clears the draft, keeps Shift+Enter', () => {
     const { onSend } = renderDock({ extended: true, webSearch: true });
     const textarea = screen.getByLabelText('Message Kavora');
     fireEvent.change(textarea, { target: { value: 'Hello world' } });
@@ -190,7 +190,7 @@ describe('ComposerDock sending and streaming', () => {
     expect(onSend).not.toHaveBeenCalled();
     fireEvent.keyDown(textarea, { key: 'Enter' });
     expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onSend).toHaveBeenCalledWith('Hello world', true, true);
+    expect(onSend).toHaveBeenCalledWith('Hello world', true, true, false);
     expect((textarea as HTMLTextAreaElement).value).toBe('');
   });
 

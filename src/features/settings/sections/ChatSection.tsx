@@ -1,6 +1,6 @@
 'use client';
 
-import { BrainCircuit, Globe } from 'lucide-react';
+import { BrainCircuit, Globe, Microscope } from 'lucide-react';
 import { SettingsCard } from '../SettingsCard';
 import { SettingsHeader } from '../SettingsHeader';
 import { SettingsRow } from '../SettingsRow';
@@ -28,6 +28,14 @@ export function ChatSection() {
             toggle={{
               checked: data.chat.webSearchDefault,
               onChange: (checked) => update({ chat: { webSearchDefault: checked } }),
+            }}
+          />
+          <SettingsRow
+            label="Default Deep Research"
+            icon={Microscope}
+            toggle={{
+              checked: data.chat.deepResearchDefault,
+              onChange: (checked) => update({ chat: { deepResearchDefault: checked } }),
             }}
           />
         </SettingsCard>

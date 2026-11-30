@@ -7,6 +7,7 @@ import {
   Copy,
   GitBranch,
   Globe,
+  Microscope,
   Pencil,
   RotateCcw,
   PanelRightOpen,
@@ -20,9 +21,11 @@ import {
 } from '@/lib/web-search-client';
 import type { WebSearchErrorCode } from '@/types/web-search';
 import type { Artifact, Message } from '@/types/workspace';
+import type { SteeringAction } from '@/types/deep-research';
 import { CodeBlock, copyText } from './CodeBlock';
 import { MemoizedMarkdown } from './MemoizedMarkdown';
 import { linkCitations, SearchErrorNotice, SearchStatusLine, SourceList } from './WebSearch';
+import { DeepResearchPanel, VerifiedClaims } from './DeepResearch';
 
 const COPY_FEEDBACK_MS = 1600;
 
@@ -66,6 +69,7 @@ export const MessageTurn = memo(function MessageTurn({
   onOpen,
   onRevise,
   onBranch,
+  onSteerResearch,
 }: {
   message: Message;
   busy: boolean;
@@ -74,6 +78,8 @@ export const MessageTurn = memo(function MessageTurn({
   onOpen: (artifact: Artifact) => void;
   onRevise: (id: string, text?: string) => void;
   onBranch: (id: string) => void;
+  /** Queues a mid-flight steering action for a deep-research run owned by the requester. */
+  onSteerResearch?: (runId: string, action: SteeringAction) => void | Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
@@ -95,7 +101,12 @@ export const MessageTurn = memo(function MessageTurn({
   };
 
   const search = message.search;
-  const sources = search?.sources ?? [];
+  const research = message.research;
+  const sources = search?.sources ?? research?.sources ?? [];
+  const steer = (action: SteeringAction) => {
+    const runId = research?.runId;
+    if (runId && onSteerResearch) void onSteerResearch(runId, action);
+  };
 
   const markdown = useMemo(() => {
     if (message.role !== 'assistant') return message.content;
@@ -169,12 +180,19 @@ export const MessageTurn = memo(function MessageTurn({
   const hasContent = message.content.trim().length > 0;
   const activeSearch =
     search?.status === 'searching' || search?.status === 'synthesizing' ? search.status : null;
-  const showSearchIndicator = Boolean(activeSearch);
-  const showThinkingIndicator = streaming && !hasContent && !showSearchIndicator;
-  const showProseStreaming = streaming && hasContent && !showSearchIndicator;
+  const researchInFlight =
+    research?.status === 'planning' ||
+    research?.status === 'running' ||
+    research?.status === 'verifying' ||
+    research?.status === 'synthesizing';
+  const showResearchPanel = Boolean(research && (researchInFlight || research.status === 'complete'));
+  const showSearchIndicator = Boolean(activeSearch) && !research;
+  const showThinkingIndicator = streaming && !hasContent && !showSearchIndicator && !researchInFlight;
+  const showProseStreaming = streaming && hasContent;
   const messageError = readMessageError(message);
   const showMessageError = Boolean(messageError && !search?.error);
-  const isSearchTurn = sources.length > 0 && !activeSearch && !streaming;
+  const isSearchTurn = sources.length > 0 && !activeSearch && !streaming && !research;
+  const isDeepResearchTurn = Boolean(research) && !researchInFlight && !streaming;
 
   return (
     <article
@@ -186,6 +204,18 @@ export const MessageTurn = memo(function MessageTurn({
       {showSearchIndicator && activeSearch && (
         <div data-streaming-indicator="true">
           <SearchStatusLine status={activeSearch} sourceCount={sources.length} />
+        </div>
+      )}
+      {showResearchPanel && research && (
+        <div data-streaming-indicator={researchInFlight ? 'true' : undefined}>
+          <DeepResearchPanel
+            research={research}
+            busy={researchInFlight && busy}
+            onBanDomain={(domain) => steer({ action: 'banDomain', domain })}
+            onAddHint={(hint) => steer({ action: 'addHint', hint })}
+            onSkipBranch={(subQueryId) => steer({ action: 'skipBranch', subQueryId })}
+            onStopEarly={() => steer({ action: 'stopEarly' })}
+          />
         </div>
       )}
       {showThinkingIndicator && (
@@ -249,6 +279,9 @@ export const MessageTurn = memo(function MessageTurn({
           onRetry={isRetryableCode(messageError.code) ? () => onRevise(message.id) : undefined}
         />
       )}
+      {message.verifiedClaims && message.verifiedClaims.length > 0 && (
+        <VerifiedClaims claims={message.verifiedClaims} />
+      )}
       {message.artifact && <CodeBlock artifact={message.artifact} onOpen={onOpen} />}
       {sources.length > 0 && <SourceList messageId={message.id} sources={sources} />}
       {message.status === 'stopped' && (
@@ -258,6 +291,12 @@ export const MessageTurn = memo(function MessageTurn({
         <p className="kv-msg-searched">
           <Globe aria-hidden="true" />
           <span>Searched the web</span>
+        </p>
+      )}
+      {isDeepResearchTurn && (
+        <p className="kv-msg-searched">
+          <Microscope aria-hidden="true" />
+          <span>Researched with Multi-Hop Deep Research</span>
         </p>
       )}
       <div className={`response-actions kv-msg-actions${isLatest ? ' is-latest' : ''}`}>
