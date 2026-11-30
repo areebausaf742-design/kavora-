@@ -23,6 +23,7 @@ import type { ChatMessage, ChatStreamEvent, EngineMode, ModelId } from '@/lib/ai
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 import type { LiveIntelligenceResult } from '@/server/tools/live-intelligence';
 import { estimateTokens } from '@/lib/token-estimator';
+import { PlainTextSanitizer, sanitizePlainText } from '@/lib/ai/plain-text';
 import { WEB_SEARCH_ERROR_MESSAGES, type WebSearchErrorCode } from '@/types/web-search';
 import {
   buildSearchGrounding,
@@ -1547,11 +1548,18 @@ export function createChatStream(
   if (externalSignal?.aborted) abortFromRequest();
   else externalSignal?.addEventListener('abort', abortFromRequest, { once: true });
 
+  const streamSanitizer = new PlainTextSanitizer();
+
   return new ReadableStream<Uint8Array>({
     start(controller) {
       const emit = (incoming: ChatStreamEvent) => {
         if (cancelled || abortController.signal.aborted) return;
         if (incoming.type === 'reasoning' && !request.extendedThinking) return;
+        if (incoming.type === 'delta') {
+          const clean = streamSanitizer.push(incoming.content);
+          if (!clean) return;
+          incoming = { ...incoming, content: clean };
+        }
         const event =
           incoming.type === 'reasoning'
             ? { ...incoming, step: conciseReasoningSentence(incoming.step) }
@@ -1565,6 +1573,16 @@ export function createChatStream(
       };
 
       const finish = () => {
+        if (!cancelled && !abortController.signal.aborted) {
+          const tail = streamSanitizer.push('', true);
+          if (tail) {
+            try {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'delta', content: tail })}\n\n`));
+            } catch {
+              cancelled = true;
+            }
+          }
+        }
         externalSignal?.removeEventListener('abort', abortFromRequest);
         if (!cancelled) {
           try {
@@ -1828,6 +1846,7 @@ export function createChatStream(
 
           if (abortController.signal.aborted) return;
 
+          finalText = sanitizePlainText(finalText);
           for (const artifact of artifactsFromResponse(finalText)) {
             emit({ type: 'artifact', artifact });
           }
