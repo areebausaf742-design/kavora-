@@ -18,6 +18,15 @@ import type { ValidationIssue } from '@/lib/ai/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const SPECULATION_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** Reads the client's optional speculative-execution id; unknown/malformed values are ignored. */
+function readSpeculationId(headers: Headers): string | null {
+  const raw = headers.get('x-kavora-speculation-id')?.trim();
+  if (!raw || !SPECULATION_ID_PATTERN.test(raw)) return null;
+  return raw;
+}
 export const maxDuration = 60;
 
 export const CHAT_MAX_BODY_BYTES = 512_000;
@@ -120,6 +129,11 @@ export async function POST(request: Request): Promise<Response> {
   );
   const fetchImpl =
     !isServerProvidersEnabled() && !hasByok ? serverProviderBlockingFetch() : undefined;
+  // Informational only: the client already rendered a speculative prefix and is
+  // filtering it out of this stream itself. Nothing in the SSE contract depends on it,
+  // so an absent or malformed value must never change the response.
+  const speculationId = readSpeculationId(request.headers);
+  if (speculationId) headers.set('X-Kavora-Speculation-Accepted', speculationId);
 
   const plan = planSpeed({
     messages: validation.data.messages,

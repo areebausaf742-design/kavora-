@@ -30,6 +30,11 @@ import {
 } from '@/lib/workspace-storage';
 import type { ChatMessage, ChatStreamEvent } from '@/lib/ai/types';
 import {
+  createSpeculativePrefixFilter,
+  speculationHeaders,
+  type SpeculationHit,
+} from '@/hooks/useSpeculativeInput';
+import {
   WEB_SEARCH_ERROR_MESSAGES,
   type SearchState,
   type WebSearchErrorCode,
@@ -78,6 +83,19 @@ interface StartGenerationArgs {
   systemInstructions: string;
   /** Answer from live web-search evidence. Search turns always use the server stream. */
   webSearch?: boolean;
+  /**
+   * Leading text pre-computed while the user was typing. It is rendered at once
+   * and stripped from the live stream; if the model's answer diverges from it,
+   * the speculative text is rolled back to the authoritative stream.
+   */
+  speculativeHit?: SpeculationHit;
+}
+
+/** The running job's speculative prefix, so Stop can settle it to the server's actual text. */
+interface SpeculativeJob {
+  messageId: string;
+  /** Exactly what the server has sent so far (empty until the speculation is confirmed). */
+  providerText: string;
 }
 
 /** A search request the server refused before streaming began. */
@@ -415,6 +433,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const abortRef = useRef<AbortController | null>(null);
   // Lets Stop synchronously commit the last frame-buffered text before invalidating its generation.
   const flushStreamRef = useRef<(() => void) | null>(null);
+  // The running job's speculative prefix, so Stop can drop it if the server never confirmed it.
+  const speculativeJobRef = useRef<SpeculativeJob | null>(null);
   const job = useRef<{ threadId: string; messageId: string } | null>(null);
   const generationRef = useRef(0);
   const dirtyRef = useRef(false);
@@ -686,6 +706,14 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     abortRef.current = null;
     activeAbort?.abort();
     const current = job.current;
+    // A speculative job settles to exactly what the server sent: an unconfirmed
+    // prefix is not a real answer and is dropped on Stop.
+    const speculativeJob = speculativeJobRef.current;
+    const settledSpeculativeText =
+      current && speculativeJob && speculativeJob.messageId === current.messageId
+        ? speculativeJob.providerText
+        : null;
+    speculativeJobRef.current = null;
     if (current) {
       setState((s) => {
         const existing = s.conversations[current.threadId];
@@ -697,6 +725,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           return {
             ...m,
             status: 'stopped' as const,
+            ...(settledSpeculativeText !== null ? { content: settledSpeculativeText } : {}),
             ...(searchPending && m.search
               ? {
                   search: {
@@ -801,6 +830,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       modelId,
       systemInstructions,
       webSearch = false,
+      speculativeHit,
     }: StartGenerationArgs) => {
       const gen = ++generationRef.current;
       const controller = new AbortController();
@@ -808,6 +838,15 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       const startedAt = Date.now();
       const replyId = crypto.randomUUID();
       job.current = { threadId, messageId: replyId };
+      // Speculative pre-execution: the leading chunk computed while the user was
+      // typing is shown immediately; the live stream then has that prefix (and
+      // only that prefix) removed. If the model's answer differs, the speculative
+      // text is rolled back to the authoritative stream on the first divergence.
+      const speculativePrefix = speculativeHit?.firstChunk ?? '';
+      const prefixFilter = speculativePrefix
+        ? createSpeculativePrefixFilter(speculativePrefix)
+        : null;
+      speculativeJobRef.current = prefixFilter ? { messageId: replyId, providerText: '' } : null;
       setStreaming(true);
       setLastError(null);
       setState((s) => ({
@@ -819,7 +858,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             {
               id: replyId,
               role: 'assistant' as const,
-              content: '',
+              content: speculativePrefix,
               status: 'streaming' as const,
               ...(webSearch ? { search: { status: 'searching' as const } } : {}),
             },
@@ -832,7 +871,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       let errored = false;
       let timedOut = false;
       let openedArtifact = false;
-      let accumulatedText = '';
+      let accumulatedText = speculativePrefix;
+      // Everything the server sent, kept verbatim so a diverging answer can replace the speculative prefix exactly.
+      let providerText = '';
       let pendingDelta = '';
       let rafId: number | null = null;
       let firstByteTimer: ReturnType<typeof setTimeout> | null = null;
@@ -937,7 +978,14 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       const finish = () => {
         flushPendingDelta();
         if (generationRef.current !== gen || errored) return;
-        patchMessage(threadId, replyId, (m) => ({ ...m, status: 'complete' }));
+        patchMessage(threadId, replyId, (m) => ({
+          ...m,
+          status: 'complete',
+          // With a speculative prefix shown, the final answer is exactly what the
+          // server sent (which may be shorter than the speculation, or differ from it).
+          ...(prefixFilter ? { content: providerText } : {}),
+        }));
+        if (prefixFilter) accumulatedText = providerText;
         clearJob();
         const meta = metas[0];
         if (meta) {
@@ -967,6 +1015,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       providerHeaders.forEach((value, key) => {
         requestHeaders[key] = value;
       });
+      if (speculativeHit) {
+        Object.assign(requestHeaders, speculationHeaders(speculativeHit));
+      }
       let preference = parseStoredSettings({});
       try {
         const cached = localStorage.getItem(SETTINGS_CACHE_KEY);
@@ -1074,10 +1125,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                     ? raw.error.message.trim()
                     : 'Something went wrong while generating the response.';
               const nextError = { code, message };
+              // With speculation shown, only the server's actual text is kept as the failed answer.
               patchMessage(threadId, replyId, (m) => ({
                 ...m,
                 status: 'error',
                 error: nextError,
+                ...(prefixFilter ? { content: providerText } : {}),
               }));
               clearJob();
               controller.abort(new DOMException(message, 'AbortError'));
@@ -1091,11 +1144,34 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                   thoughts: [...(m.thoughts ?? []), event.step],
                 }));
                 break;
-              case 'delta':
+              case 'delta': {
+                const content = event.content;
+                if (!content) break;
+                providerText += content;
+                if (prefixFilter) {
+                  const visible = prefixFilter(content);
+                  if (speculativeJobRef.current) speculativeJobRef.current.providerText = providerText;
+                  if (prefixFilter.diverged) {
+                    // The real answer differs from the speculation: replace the
+                    // speculative text with exactly what the server has sent.
+                    flushPendingDelta();
+                    accumulatedText = providerText;
+                    receivedText = true;
+                    patchMessage(threadId, replyId, (m) => ({ ...m, content: providerText }));
+                    break;
+                  }
+                  // The server echoed the speculation (fully or in part): it is confirmed.
+                  receivedText = true;
+                  if (!visible) break; // still inside the already-rendered prefix
+                  accumulatedText += visible;
+                  scheduleDelta(visible);
+                  break;
+                }
                 receivedText = true;
-                accumulatedText += event.content;
-                scheduleDelta(event.content);
+                accumulatedText += content;
+                scheduleDelta(content);
                 break;
+              }
               case 'artifact': {
                 flushPendingDelta();
                 const artifact: Artifact = {
@@ -1157,7 +1233,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         }
         if (timedOut) {
           if (receivedText) {
-            patchMessage(threadId, replyId, (m) => ({ ...m, status: 'stopped' }));
+            patchMessage(threadId, replyId, (m) => ({
+              ...m,
+              status: 'stopped',
+              ...(prefixFilter ? { content: providerText } : {}),
+            }));
           } else if (webSearch) {
             patchMessage(threadId, replyId, (m) => ({
               ...m,
@@ -1174,6 +1254,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               ...m,
               status: 'error',
               error: { code: 'timeout', message: 'The server took too long to respond.' },
+              ...(prefixFilter ? { content: providerText } : {}),
             }));
           }
           clearJob();
@@ -1182,7 +1263,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         if (controller.signal.aborted) {
           // If aborted externally after partial text, keep partial progress stopped cleanly.
           if (receivedText) {
-            patchMessage(threadId, replyId, (m) => ({ ...m, status: 'stopped' }));
+            patchMessage(threadId, replyId, (m) => ({
+              ...m,
+              status: 'stopped',
+              ...(prefixFilter ? { content: providerText } : {}),
+            }));
           }
           clearJob();
           return;
@@ -1222,6 +1307,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                   ? error.message
                   : 'Could not reach the server.',
             },
+            ...(prefixFilter ? { content: providerText } : {}),
           }));
           clearJob();
           return;
@@ -1249,6 +1335,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           cancelAnimationFrame(rafId);
         }
         if (abortRef.current === controller) abortRef.current = null;
+        if (speculativeJobRef.current?.messageId === replyId) speculativeJobRef.current = null;
         if (generationRef.current === gen && flushStreamRef.current === flushPendingDelta) {
           flushStreamRef.current = null;
         }
@@ -1266,7 +1353,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   );
 
   const send = useCallback(
-    (content: string, extended: boolean, webSearch = false) => {
+    (content: string, extended: boolean, webSearch = false, speculativeHit?: SpeculationHit) => {
       if (!content.trim() || job.current || content.length > 20000) return false;
       const current = stateRef.current;
       const prompt = content.trim();
@@ -1315,6 +1402,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         modelId: current.modelId,
         systemInstructions: current.settings.systemInstructions,
         webSearch,
+        speculativeHit,
       });
       return true;
     },

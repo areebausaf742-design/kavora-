@@ -97,6 +97,7 @@ export const ComposerDock = memo(function ComposerDock({
   webSearch = false,
   onWebSearchChange,
   onVoiceTranscript,
+  onDraftChange,
 }: {
   streaming: boolean;
   onSend: (text: string, extended: boolean, webSearch: boolean) => boolean;
@@ -111,6 +112,12 @@ export const ComposerDock = memo(function ComposerDock({
    * shell can append it to the active thread.
    */
   onVoiceTranscript?: (text: string) => void;
+  /**
+   * Observes every draft change (keystrokes and the reset after send) so the
+   * workspace shell can run speculative pre-execution while the user types.
+   * Purely observational: it never alters the draft or the send flow.
+   */
+  onDraftChange?: (draft: string) => void;
 }) {
   const [draft, setDraft] = useState(initialDraft);
   const [context, setContext] = useState<{ name: string; text: string } | null>(null);
@@ -129,6 +136,7 @@ export const ComposerDock = memo(function ComposerDock({
   const onExtendedChangeRef = useRef(onExtendedChange);
   const onWebSearchChangeRef = useRef(onWebSearchChange);
   const onVoiceTranscriptRef = useRef(onVoiceTranscript);
+  const onDraftChangeRef = useRef(onDraftChange);
 
   useEffect(() => {
     draftRef.current = draft;
@@ -140,6 +148,7 @@ export const ComposerDock = memo(function ComposerDock({
     onExtendedChangeRef.current = onExtendedChange;
     onWebSearchChangeRef.current = onWebSearchChange;
     onVoiceTranscriptRef.current = onVoiceTranscript;
+    onDraftChangeRef.current = onDraftChange;
   });
 
   // Browsers without field-sizing: content grow the textarea from scrollHeight.
@@ -179,6 +188,11 @@ export const ComposerDock = memo(function ComposerDock({
   // always takes the web color when web search is on.
   const mode: ComposerColorMode = webSearch ? 'web' : extended ? 'deep' : 'chat';
 
+  const updateDraft = useCallback((next: string) => {
+    setDraft(next);
+    onDraftChangeRef.current?.(next);
+  }, []);
+
   const send = useCallback(() => {
     const activeContext = contextRef.current;
     const text = [
@@ -192,11 +206,11 @@ export const ComposerDock = memo(function ComposerDock({
       return;
     }
     if (text && onSendRef.current(text, extendedRef.current, webSearchRef.current)) {
-      setDraft('');
+      updateDraft('');
       setContext(null);
       textarea.current?.focus();
     }
-  }, []);
+  }, [updateDraft]);
 
   const handleToggleExtended = useCallback(() => {
     onExtendedChangeRef.current(!extendedRef.current);
@@ -243,7 +257,7 @@ export const ComposerDock = memo(function ComposerDock({
           placeholder="Message Kavora"
           maxLength={MAX_DRAFT_LENGTH}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => updateDraft(e.target.value)}
           onCompositionStart={() => {
             isComposingRef.current = true;
           }}
