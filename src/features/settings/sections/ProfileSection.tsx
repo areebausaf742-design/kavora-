@@ -17,11 +17,13 @@ export function ProfileSection() {
 
   const saveDisplayName = async (event: FormEvent) => {
     event.preventDefault();
-    if (!displayName.trim()) return;
+    const trimmed = displayName.trim();
+    if (!trimmed || busy) return;
     setBusy(true);
     try {
-      await updateDisplayName(displayName);
+      await updateDisplayName(trimmed);
       refreshUser();
+      setDisplayName('');
       toast.success('Display name saved');
     } catch {
       toast.error('Could not save your display name.');
@@ -32,12 +34,14 @@ export function ProfileSection() {
 
   const signIn = async (event: FormEvent) => {
     event.preventDefault();
-    if (!email.trim() || !password) return;
+    if (!email.trim() || !password || busy) return;
     setBusy(true);
     try {
-      await signInWithPassword(email, password);
+      await signInWithPassword(email.trim(), password);
       refreshUser();
+      setEmail('');
       setPassword('');
+      setDisplayName('');
       toast.success('Signed in');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Sign-in failed.');
@@ -47,20 +51,36 @@ export function ProfileSection() {
   };
 
   const handleSignOut = async () => {
-    await signOut();
-    refreshUser();
-    toast.success('Signed out');
+    if (busy) return;
+    setBusy(true);
+    try {
+      await signOut();
+      refreshUser();
+      setDisplayName('');
+      setEmail('');
+      setPassword('');
+      toast.success('Signed out');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not sign out.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <div className="kv-settings-page">
       <SettingsHeader title="Profile" backHref="/settings" />
-      <div className="kv-settings-cards">
+      <div className="kv-settings-cards" aria-busy={busy}>
         {user ? (
-          <>
+          <div key="authenticated-profile" className="kv-settings-cards">
             <SettingsCard label="Account">
-              <SettingsRow label="Email" value={user.email ?? '—'} />
-              <SettingsRow label="Sign out" icon={LogOut} onClick={() => void handleSignOut()} />
+              <SettingsRow label="Status" value="Signed in" />
+              <SettingsRow label="Account" value={user.email ?? user.displayName ?? '—'} />
+              <SettingsRow
+                label={busy ? 'Signing out…' : 'Sign out'}
+                icon={LogOut}
+                onClick={() => void handleSignOut()}
+              />
             </SettingsCard>
             <form className="kv-settings-field" onSubmit={(event) => void saveDisplayName(event)}>
               <label className="kv-settings-field-label" htmlFor="display-name">
@@ -84,41 +104,46 @@ export function ProfileSection() {
                 Save display name
               </button>
             </form>
-          </>
+          </div>
         ) : (
-          <form className="kv-settings-field" onSubmit={(event) => void signIn(event)}>
-            <p className="kv-settings-copy">
-              Sign in to sync your settings across devices. Without an account, settings are stored
-              on this device only.
-            </p>
-            <label className="kv-settings-field-label" htmlFor="sign-in-email">
-              Email
-            </label>
-            <input
-              id="sign-in-email"
-              className="kv-settings-input"
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-            />
-            <label className="kv-settings-field-label" htmlFor="sign-in-password">
-              Password
-            </label>
-            <input
-              id="sign-in-password"
-              className="kv-settings-input"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-            <button type="submit" className="kv-settings-submit" disabled={busy}>
-              {busy ? 'Signing in…' : 'Sign in'}
-            </button>
-          </form>
+          <div key="guest-profile" className="kv-settings-cards">
+            <SettingsCard label="Account">
+              <SettingsRow label="Status" value="Guest (this device only)" />
+            </SettingsCard>
+            <form className="kv-settings-field" onSubmit={(event) => void signIn(event)}>
+              <p className="kv-settings-copy">
+                Sign in to sync your settings across devices. Without an account, settings are stored
+                on this device only.
+              </p>
+              <label className="kv-settings-field-label" htmlFor="sign-in-email">
+                Email
+              </label>
+              <input
+                id="sign-in-email"
+                className="kv-settings-input"
+                type="email"
+                autoComplete="email"
+                required
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+              <label className="kv-settings-field-label" htmlFor="sign-in-password">
+                Password
+              </label>
+              <input
+                id="sign-in-password"
+                className="kv-settings-input"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+              <button type="submit" className="kv-settings-submit" disabled={busy}>
+                {busy ? 'Signing in…' : 'Sign in'}
+              </button>
+            </form>
+          </div>
         )}
       </div>
     </div>
