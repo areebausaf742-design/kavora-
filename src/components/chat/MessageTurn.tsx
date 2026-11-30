@@ -115,6 +115,7 @@ export const MessageTurn = memo(function MessageTurn({
         {editing ? (
           <form
             className="edit-message"
+            data-ux-action="prompt-retry"
             onSubmit={(e) => {
               e.preventDefault();
               if (draft.trim()) {
@@ -270,6 +271,7 @@ export const MessageTurn = memo(function MessageTurn({
         <Button
           className="icon kv-msg-action-btn"
           aria-label="Regenerate response"
+          data-ux-action="prompt-retry"
           disabled={busy}
           onClick={() => onRevise(message.id)}
         >

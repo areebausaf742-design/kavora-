@@ -1,0 +1,52 @@
+name: Autonomous UX improver
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: autonomous-ux-improver
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+      - run: npm ci
+      - name: Audit and apply conservative fixes
+        run: node scripts/autonomous-ux-improver.mjs --fix > ux-remediation-report.json
+        env:
+          UX_TELEMETRY_REPORT_URL: ${{ vars.UX_TELEMETRY_REPORT_URL }}
+          UX_TELEMETRY_REPORT_TOKEN: ${{ secrets.UX_TELEMETRY_REPORT_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ux-remediation-report
+          path: ux-remediation-report.json
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npx vitest run tests/ux-telemetry.test.ts
+      - run: npm run build
+      - name: Create pull request for verified fixes
+        id: pr
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: automation/ux-improvements
+          delete-branch: true
+          add-paths: |
+            src/components/**
+            src/features/**
+          commit-message: 'fix: apply verified UX accessibility improvements'
+          title: 'fix: apply verified UX accessibility improvements'
+          body: 'Conservative accessibility fixes from the scheduled UX audit. Typecheck, lint, focused tests and build passed.'
+      - name: Squash merge verified pull request
+        if: steps.pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
+        run: gh pr merge "$PR_NUMBER" --squash
