@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { Dialog } from '@/components/ui';
 import {
   formatShortcutDisplay,
@@ -8,6 +8,8 @@ import {
   SHORTCUT_REGISTRY,
   type ShortcutDefinition,
 } from '@/hooks/use-shortcuts';
+
+const emptySubscribe = () => () => {};
 
 /** Registry-driven reference sheet for every Kavora keyboard shortcut. */
 export function ShortcutsDialog({
@@ -17,7 +19,8 @@ export function ShortcutsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const isMac = isMacPlatform();
+  const isMac = useSyncExternalStore(emptySubscribe, isMacPlatform, () => false);
+
   const groups = useMemo(() => {
     const byCategory = new Map<string, ShortcutDefinition[]>();
     for (const definition of SHORTCUT_REGISTRY) {
@@ -35,7 +38,7 @@ export function ShortcutsDialog({
       title="Keyboard shortcuts"
       contentClassName="kv-shortcuts-dialog"
     >
-      <div className="flex flex-col gap-5">
+      <div className="flex max-h-[70vh] flex-col gap-5 overflow-y-auto pr-1">
         {groups.map(([category, definitions]) => (
           <section key={category} className="flex flex-col gap-2">
             <h3 className="text-xs font-medium text-muted-foreground">{category}</h3>
