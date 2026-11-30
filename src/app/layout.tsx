@@ -8,6 +8,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { ThemeProvider } from '@/components/layout/theme-provider';
 import { MobileViewportController } from '@/components/layout/MobileViewportController';
 import { Toaster } from '@/components/ui/sonner';
+import { UXFrictionTelemetry } from '@/components/telemetry/UXFrictionTelemetry';
 
 import './globals.css';
 
@@ -57,6 +58,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en" suppressHydrationWarning>
       <body>
         <MobileViewportController />
+        <UXFrictionTelemetry />
         <ThemeProvider>
           <TooltipProvider>
             {children}

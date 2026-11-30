@@ -165,3 +165,14 @@ Follow these steps to inspect, purge, and finalize constraint validation once yo
 - `npm run format` — format code with Prettier
 - `npm run format:check` — check formatting with Prettier
 - `npm run check` — run typecheck, lint, test, and build in order
+
+### UX friction diagnostics
+
+The invisible UX collector sends only allowlisted route categories, generic control types,
+viewport buckets and numeric metrics. It does not send text, element IDs, URLs or user
+identifiers. Run the UX migration to persist aggregates in Supabase; without Supabase,
+aggregates are ephemeral and process-local (not suitable for serverless diagnostics).
+Set the server-only `UX_TELEMETRY_REPORT_TOKEN` to protect GET `/api/telemetry/ux`.
+For the scheduled audit configure repository secrets `UX_TELEMETRY_REPORT_TOKEN` and
+variable `UX_TELEMETRY_REPORT_URL` (the HTTPS URL of that endpoint). The runner audits
+source statically; findings are review hints, not proof of browser layout or UX defects.
