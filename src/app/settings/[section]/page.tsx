@@ -3,8 +3,8 @@ import { notFound } from 'next/navigation';
 import { AppearanceSection } from '@/features/settings/sections/AppearanceSection';
 import { ChatSection } from '@/features/settings/sections/ChatSection';
 import { PersonalizeSection } from '@/features/settings/sections/PersonalizeSection';
-import { DataSection } from '@/features/settings/sections/DataSection';
-import { PrivacySection } from '@/features/settings/sections/PrivacySection';
+import { DataControlsSection } from '@/components/settings/DataControlsSection';
+import { PrivacySection } from '@/components/settings/PrivacySection';
 import { AboutSection } from '@/features/settings/sections/AboutSection';
 import { ProfileSection } from '@/features/settings/sections/ProfileSection';
 import { PlanSection } from '@/features/settings/sections/PlanSection';
@@ -16,7 +16,7 @@ const SECTIONS = {
   chat: { title: 'Thinking and search', render: () => <ChatSection /> },
   personalize: { title: 'Personalize Kavora', render: () => <PersonalizeSection /> },
   voice: { title: 'Voice', render: () => <VoiceSection /> },
-  data: { title: 'Data controls', render: () => <DataSection /> },
+  data: { title: 'Data controls', render: () => <DataControlsSection /> },
   privacy: { title: 'Privacy', render: () => <PrivacySection /> },
   about: { title: 'About and help', render: () => <AboutSection version={pkg.version} /> },
   profile: { title: 'Profile', render: () => <ProfileSection /> },
