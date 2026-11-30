@@ -9,7 +9,11 @@
  */
 import type { WebSource } from '@/types/web-search';
 
-/** Maximum sources persisted on one research message (citation anchors [1]–[8]). */
+/** Exact user-facing message when live synthesis is unavailable. Never report this as complete. */
+export const RESEARCH_SYNTHESIS_UNAVAILABLE_MESSAGE =
+  'Research synthesis unavailable — showing raw sources';
+
+/** Maximum sources persisted on one research message (citation anchors [1]-[8]). */
 export const MAX_RESEARCH_SOURCES_PERSISTED = 8;
 
 /** Minimum normalized length of a verbatim quote a claim may cite (anti-gaming floor). */
@@ -133,7 +137,10 @@ export type DeepResearchEvent =
       ok: boolean;
       /** Bytes of extracted full-page text kept for verification. */
       chars: number;
+      /** When this run fetched the page (separate from the provider publication date). */
       retrievedAt: string;
+      /** Provider-supplied publication date, when one was supplied. */
+      publishedAt?: string;
       branchId?: string;
     }
   | { type: 'disproof_start'; queries: string[] }
@@ -444,6 +451,10 @@ export function sanitizeDeepResearchEvent(raw: unknown): DeepResearchEvent | nul
       const snippet = stringOrUndefined(raw.snippet, MAX_CLAIM_SOURCE_CHARS);
       const branchId = stringOrUndefined(raw.branchId, 64);
       const chars = intOrUndefined(raw.chars, 10_000_000) ?? 0;
+      const publishedAt =
+        typeof raw.publishedAt === 'string' && !Number.isNaN(Date.parse(raw.publishedAt))
+          ? new Date(raw.publishedAt).toISOString()
+          : undefined;
       return {
         type: 'source_read',
         citationIndex,
@@ -455,6 +466,7 @@ export function sanitizeDeepResearchEvent(raw: unknown): DeepResearchEvent | nul
         chars,
         retrievedAt,
         ...(snippet ? { snippet } : {}),
+        ...(publishedAt ? { publishedAt } : {}),
         ...(branchId ? { branchId } : {}),
       };
     }

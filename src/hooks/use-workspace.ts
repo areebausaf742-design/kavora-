@@ -1346,6 +1346,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                         ...(m.research ?? {}),
                         status: 'error' as const,
                         error: nextError,
+                        sources: researchSources(),
                       },
                     }
                   : {}),
@@ -1478,6 +1479,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                         url: drEvent.url,
                         domain: drEvent.domain,
                         snippet: drEvent.snippet ?? '',
+                        ...(drEvent.publishedAt ? { publishedAt: drEvent.publishedAt } : {}),
                       });
                     }
                     mergeResearch((current) => {
@@ -1656,6 +1658,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               ...(m.research ?? {}),
               status: 'error' as const,
               error: researchError,
+              sources: researchSources(),
             },
           }));
           finish();

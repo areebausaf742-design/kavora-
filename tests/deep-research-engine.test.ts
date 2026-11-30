@@ -136,6 +136,19 @@ function collectEvents(): { events: DeepResearchEvent[]; emit: (event: DeepResea
   return { events, emit: (event) => events.push(event) };
 }
 
+/** Minimal successful synthesis lane; an unparsable plan reply keeps the deterministic sub-queries. */
+const briefCompleter: DeepResearchComplete = async (_messages, options) => {
+  if (options.maxTokens <= 300) return '{}';
+  const brief =
+    '## Executive Brief\nGrounded summary. [1]\n\n' +
+    '## Sub-question Answers\n1. Answered. [1]\n\n' +
+    '## Evidence Matrix\n| Finding | Source(s) | Verified |\n| --- | --- | --- |\n\n' +
+    '## Conflicts / Limitations\n- None.\n\n' +
+    '<verified_claims>[]</verified_claims>';
+  options.onDelta?.(brief);
+  return brief;
+};
+
 function makeOptions(
   overrides: Partial<DeepResearchEngineOptions> & Pick<DeepResearchEngineOptions, 'runId'>,
 ): DeepResearchEngineOptions {
@@ -160,7 +173,7 @@ describe('runDeepResearch — multi-hop with budgeted searches', () => {
       fetchImpl: fetchMock,
       lookup: PUBLIC_LOOKUP,
       now: NOW,
-      complete: null,
+      complete: briefCompleter,
       emit,
     });
 
@@ -176,10 +189,10 @@ describe('runDeepResearch — multi-hop with budgeted searches', () => {
     expect(disproof).toBeDefined();
     expect(events.at(-1)?.type).toBe('complete');
     expect(events.some((event) => event.type === 'verified_claims')).toBe(true);
-    // The deterministic offline brief is honest about the missing model.
-    expect(result.markdown).toContain('Deep Research Brief');
+    expect(result.markdown).toContain('Executive Brief');
     expect(result.sources.length).toBeGreaterThan(0);
     expect(result.aborted).toBe(false);
+    expect(result.status).toBe('complete');
   });
 
   it('fires the gap follow-up for an uncovered branch and never exceeds the 6-search cap', async () => {
@@ -271,7 +284,7 @@ describe('runDeepResearch — steering actions', () => {
       fetchImpl: fetchMock,
       lookup: PUBLIC_LOOKUP,
       now: NOW,
-      complete: null,
+      complete: briefCompleter,
       pollSteering: async () => (polls++ === 0 ? [stopEarlySignal] : []),
       emit,
     });
