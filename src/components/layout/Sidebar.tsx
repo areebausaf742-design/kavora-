@@ -10,7 +10,6 @@ import {
   SunMoon,
 } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, ScrollArea, Tooltip } from '@/components/ui';
-import type { ExportFormat } from '@/lib/session-io';
 import { isBrowserRuntime, isDemoThread } from '@/lib/workspace-storage';
 import type { Thread } from '@/types/workspace';
 
@@ -44,7 +43,6 @@ export const Sidebar = memo(function Sidebar({
   rename,
   remove,
   setTheme,
-  exportThread,
   openSettings,
 }: {
   threads: Thread[];
@@ -60,7 +58,6 @@ export const Sidebar = memo(function Sidebar({
   /** No longer rendered; kept optional so existing callers stay valid. */
   reset?: () => void;
   setTheme: (theme: string) => void;
-  exportThread: (thread: Thread, format: ExportFormat) => void;
   openSettings: () => void;
   /** Shortcuts stay reachable via the palette and the global shortcut. */
   openShortcuts: () => void;
@@ -162,12 +159,6 @@ export const Sidebar = memo(function Sidebar({
                         {t.group === 'Pinned' ? 'Unpin' : 'Pin'}
                       </MenuItem>
                       <MenuItem onSelect={() => rename(t)}>Rename</MenuItem>
-                      <MenuItem onSelect={() => exportThread(t, 'markdown')}>
-                        Export as Markdown (.md)
-                      </MenuItem>
-                      <MenuItem onSelect={() => exportThread(t, 'json')}>
-                        Export as JSON (.json)
-                      </MenuItem>
                       <MenuItem onSelect={() => remove(t.id)}>Delete</MenuItem>
                     </DropdownMenu>
                   </div>

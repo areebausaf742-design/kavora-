@@ -10,7 +10,6 @@ import {
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { useWorkspace } from '@/hooks/use-workspace';
-import { exportSessionToJson } from '@/lib/session-export';
 import { STORAGE_KEY } from '@/lib/workspace-storage';
 import type { Artifact } from '@/types/workspace';
 
@@ -162,85 +161,6 @@ describe('workspace integration', () => {
     expect(messages[messages.length - 1].status).toBe('stopped');
   });
 
-  it('exports the active thread as Markdown and JSON from the TopBar', async () => {
-    const blobs: Blob[] = [];
-    const filenames: string[] = [];
-    URL.createObjectURL = vi.fn((object: Blob | MediaSource) => {
-      blobs.push(object as Blob);
-      return 'blob:kavora-test';
-    });
-    URL.revokeObjectURL = vi.fn();
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
-      this: HTMLAnchorElement,
-    ) {
-      filenames.push(this.download);
-    });
-
-    render(<WorkspaceShell />);
-
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Export thread' }), {
-      button: 0,
-      ctrlKey: false,
-    });
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Export as Markdown (.md)' }));
-    expect(blobs).toHaveLength(1);
-    const markdown = await blobs[0].text();
-    expect(markdown).toContain('# Product launch roadmap');
-    expect(markdown).toContain('Exported from Kavora');
-    expect(markdown).toContain('## User');
-    expect(markdown).toContain('## Assistant');
-
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Export thread' }), {
-      button: 0,
-      ctrlKey: false,
-    });
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Export as JSON (.json)' }));
-    expect(blobs).toHaveLength(2);
-    const parsed = JSON.parse(await blobs[1].text()) as {
-      version: number;
-      thread: { title: string; modelId: string };
-      messages: unknown[];
-    };
-    expect(parsed.version).toBe(1);
-    expect(parsed.thread.title).toBe('Product launch roadmap');
-    expect(parsed.thread.modelId).toBe('pro');
-    expect(parsed.messages).toHaveLength(4);
-    expect(filenames).toEqual(['product-launch-roadmap.md', 'product-launch-roadmap.json']);
-  });
-
-  it('imports a JSON session back into the workspace', async () => {
-    const json = exportSessionToJson({
-      thread: {
-        id: 'imported-thread',
-        title: 'Imported planning thread',
-        modelId: 'kavora-pro',
-        updatedAt: '2026-11-28T06:00:00.000Z',
-        group: 'Today',
-      },
-      messages: [
-        { id: 'imp-user', role: 'user', content: 'Plan my quarter.' },
-        {
-          id: 'imp-reply',
-          role: 'assistant',
-          content: 'Here is a focused quarter plan.',
-          status: 'complete',
-        },
-      ],
-    });
-
-    render(<WorkspaceShell />);
-    const input = screen.getByLabelText('Import JSON session file');
-    const file = new File([json], 'backup.json', { type: 'application/json' });
-    fireEvent.change(input, { target: { files: [file] } });
-
-    expect(
-      await screen.findByRole('button', { name: 'Imported planning thread' }),
-    ).toBeInTheDocument();
-    await waitFor(() =>
-      expect(localStorage.getItem(STORAGE_KEY)).toContain('Imported planning thread'),
-    );
-  });
-
   it('opens Settings and Shortcuts dialogs via their global shortcuts', async () => {
     render(<WorkspaceShell />);
     expect(screen.getByRole('button', { name: /^Settings/ })).toBeInTheDocument();
@@ -252,20 +172,6 @@ describe('workspace integration', () => {
     expect(shortcutsHeading).toBeInTheDocument();
     const shortcutsDialog = await screen.findByRole('dialog');
     expect(within(shortcutsDialog).getAllByRole('listitem')).toHaveLength(8);
-    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
-
-    // Settings dialog via its global shortcut.
-    fireEvent.keyDown(window, { key: ',', ctrlKey: true });
-    const settingsDialog = await screen.findByRole('dialog');
-    expect(settingsDialog).toHaveTextContent('Custom System Instructions for Kavora');
-    const instructions = screen.getByLabelText('Custom System Instructions for Kavora');
-    fireEvent.change(instructions, { target: { value: 'Always be concise.' } });
-    expect(instructions).toHaveValue('Always be concise.');
-    const thinkingToggle = screen.getByRole('button', { name: 'Default Extended Thinking' });
-    expect(thinkingToggle).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(thinkingToggle);
-    expect(thinkingToggle).toHaveAttribute('aria-pressed', 'false');
-    await waitFor(() => expect(localStorage.getItem(STORAGE_KEY)).toContain('Always be concise.'));
     fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
 
     // The prompt minimap is no longer part of the shell.
@@ -281,12 +187,6 @@ describe('workspace integration', () => {
     expect(await screen.findByRole('heading', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
 
-    fireEvent.keyDown(window, { key: 'k', metaKey: true });
-    const searchAgain = await screen.findByRole('combobox');
-    fireEvent.change(searchAgain, { target: { value: 'settings' } });
-    fireEvent.click(screen.getByRole('option', { name: 'Settings' }));
-    expect(await screen.findByRole('dialog')).toHaveTextContent(
-      'Custom System Instructions for Kavora',
-    );
+
   });
 });

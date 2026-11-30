@@ -96,9 +96,6 @@ describe('clean sidebar and command palette without studio navigation', () => {
         newThread={vi.fn()}
         toggle={vi.fn()}
         setTheme={vi.fn()}
-        onExportMarkdown={vi.fn()}
-        onExportJson={vi.fn()}
-        onImportSession={vi.fn()}
         openSettings={vi.fn()}
         openShortcuts={vi.fn()}
       />,
@@ -107,12 +104,6 @@ describe('clean sidebar and command palette without studio navigation', () => {
     const results = screen.getByRole('listbox', { name: 'Search results' });
     expect(within(results).getByRole('option', { name: 'New thread' })).toBeInTheDocument();
     expect(within(results).getByRole('option', { name: 'Toggle sidebar' })).toBeInTheDocument();
-    expect(
-      within(results).getByRole('option', { name: 'Export active thread as Markdown (.md)' }),
-    ).toBeInTheDocument();
-    expect(
-      within(results).getByRole('option', { name: 'Export active thread as JSON (.json)' }),
-    ).toBeInTheDocument();
     expect(within(results).getByRole('option', { name: 'Settings' })).toBeInTheDocument();
     expect(within(results).getByRole('option', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
     expect(
@@ -150,9 +141,6 @@ describe('clean sidebar and command palette without studio navigation', () => {
         newThread={newThread}
         toggle={vi.fn()}
         setTheme={vi.fn()}
-        onExportMarkdown={vi.fn()}
-        onExportJson={vi.fn()}
-        onImportSession={vi.fn()}
         openSettings={vi.fn()}
         openShortcuts={vi.fn()}
       />,

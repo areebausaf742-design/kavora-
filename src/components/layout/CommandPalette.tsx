@@ -23,9 +23,6 @@ export function CommandPalette({
   newThread,
   toggle,
   setTheme,
-  onExportMarkdown,
-  onExportJson,
-  onImportSession,
   openSettings,
   openShortcuts,
 }: {
@@ -36,9 +33,6 @@ export function CommandPalette({
   newThread: () => void;
   toggle: () => void;
   setTheme: (theme: string) => void;
-  onExportMarkdown: () => void;
-  onExportJson: () => void;
-  onImportSession: () => void;
   openSettings: () => void;
   openShortcuts: () => void;
 }) {
@@ -48,19 +42,6 @@ export function CommandPalette({
   const allActions: PaletteAction[] = [
     { id: 'new', title: 'New thread', section: 'Actions', shortcut: '⌘N', run: newThread },
     { id: 'toggle', title: 'Toggle sidebar', section: 'Actions', shortcut: '⌘B', run: toggle },
-    {
-      id: 'export-md',
-      title: 'Export active thread as Markdown (.md)',
-      section: 'Actions',
-      run: onExportMarkdown,
-    },
-    {
-      id: 'export-json',
-      title: 'Export active thread as JSON (.json)',
-      section: 'Actions',
-      run: onExportJson,
-    },
-    { id: 'import', title: 'Import JSON Session', section: 'Actions', run: onImportSession },
     { id: 'settings', title: 'Settings', section: 'Actions', shortcut: '⌘,', run: openSettings },
     {
       id: 'shortcuts',

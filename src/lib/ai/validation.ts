@@ -5,8 +5,12 @@ import type { ChatMessage, ChatRequest, ModelId, ValidationIssue } from '@/lib/a
 
 export const MAX_MESSAGE_LENGTH = 32_000;
 
+export type ResponseStylePreference = 'concise' | 'balanced' | 'detailed';
+
 export type ValidatedChatRequest = ChatRequest & {
   systemInstructions?: string;
+  /** User response-style preference (lower priority than the server rules). */
+  responseStyle?: ResponseStylePreference;
   providerConfig?: { provider: Provider; apiKey?: string; upstreamModel?: string };
 };
 
@@ -185,6 +189,23 @@ export function validateChatRequest(
     });
   }
 
+  const RESPONSE_STYLES: readonly ResponseStylePreference[] = ['concise', 'balanced', 'detailed'];
+  let responseStyle: ResponseStylePreference | undefined;
+  if (payload.responseStyle !== undefined) {
+    if (
+      typeof payload.responseStyle !== 'string' ||
+      !RESPONSE_STYLES.includes(payload.responseStyle as ResponseStylePreference)
+    ) {
+      errors.push({
+        path: 'responseStyle',
+        code: 'invalid_response_style',
+        message: 'Response style must be one of: concise, balanced, detailed.',
+      });
+    } else {
+      responseStyle = payload.responseStyle as ResponseStylePreference;
+    }
+  }
+
   const config = payload.providerConfig;
   const body = isRecord(config) ? config : undefined;
   const headerProvider = headers.get('x-kavora-provider');
@@ -226,6 +247,7 @@ export function validateChatRequest(
       extendedThinking,
       webSearch,
       systemInstructions: typeof instruction === 'string' ? instruction.trim() : undefined,
+      responseStyle,
       providerConfig: isProvider(provider)
         ? {
             provider,

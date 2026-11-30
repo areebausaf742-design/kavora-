@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { SETTINGS_CACHE_KEY, parseStoredSettings } from '@/features/settings/settings-schema';
 import type { SetStateAction } from 'react';
 import { createWorkspaceApiSync } from './workspace-api-sync';
 import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
@@ -958,7 +959,14 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       providerHeaders.forEach((value, key) => {
         requestHeaders[key] = value;
       });
-      const combinedSystemInstructions = buildSystemInstructionsWithMemory(systemInstructions);
+      let preference = parseStoredSettings({});
+      try {
+        const cached = localStorage.getItem(SETTINGS_CACHE_KEY);
+        if (cached) preference = parseStoredSettings(JSON.parse(cached).data);
+      } catch { /* Ignore a malformed local cache. */ }
+      const combinedSystemInstructions = buildSystemInstructionsWithMemory(
+        [systemInstructions, preference.chat.systemInstructions].filter(Boolean).join('\n\n'),
+      );
 
       controller.signal.addEventListener('abort', clearWatchdogs, { once: true });
 
@@ -971,6 +979,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           body: JSON.stringify({
             messages: history,
             modelId,
+            responseStyle: preference.chat.responseStyle,
             extendedThinking: extended,
             ...(webSearch ? { webSearch: true } : {}),
             ...(combinedSystemInstructions

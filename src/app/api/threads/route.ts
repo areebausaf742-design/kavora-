@@ -100,3 +100,23 @@ export async function POST(request: Request): Promise<Response> {
     { operation: 'write' },
   );
 }
+
+/** Delete all threads owned by this workspace in one persisted operation. */
+export async function DELETE(request: Request): Promise<Response> {
+  return withRequestOwner(request, async (ownerId) => {
+    const database = await getDatabaseForRequest(ownerId);
+    const query = parseThreadQuery(new URLSearchParams('limit=100'));
+    if (!query.ok) return validationResponse('Invalid thread query.', query.issues);
+    let deleted = 0;
+    for (;;) {
+      const page = database.listThreads(ownerId, query.value);
+      if (!page.items.length) break;
+      for (const thread of page.items) {
+        database.deleteThread(ownerId, thread.id);
+        deleted++;
+      }
+    }
+    await persistDatabase(database, ownerId);
+    return Response.json({ deleted }, { headers: NO_STORE_HEADERS });
+  }, { operation: 'write' });
+}

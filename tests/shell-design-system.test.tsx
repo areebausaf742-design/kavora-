@@ -7,7 +7,6 @@ import { viewport } from '@/app/layout';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopBar } from '@/components/layout/TopBar';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
-import { SettingsDialog } from '@/components/layout/SettingsDialog';
 import {
   PROVIDER_STORAGE_KEY,
   readProviderState,
@@ -49,7 +48,6 @@ const sidebarProps = {
   rename: noop,
   remove: noop,
   setTheme: noop,
-  exportThread: noop,
   openSettings: noop,
   openShortcuts: noop,
 };
@@ -225,8 +223,6 @@ describe('shell components', () => {
         toggle: noop,
         selectModel: noop,
         messages,
-        onExport: noop,
-        onImport: noop,
       }),
     );
     const trigger = screen.getByRole('button', { name: 'Select model' });
@@ -247,62 +243,6 @@ describe('shell components', () => {
       'Deeper reasoning',
       'Lowest latency',
     ]);
-  });
-});
-
-describe('settings dialog', () => {
-  const settingsProps = {
-    open: true,
-    onOpenChange: noop,
-    settings: { systemInstructions: '', defaultExtendedThinking: true },
-    onChange: noop,
-    onExportAll: noop,
-    onImport: noop,
-    onReset: noop,
-  };
-
-  it('clears browser-saved provider keys from PROVIDER_STORAGE_KEY', () => {
-    localStorage.setItem(
-      PROVIDER_STORAGE_KEY,
-      JSON.stringify({
-        activeProvider: 'openai',
-        keys: { openai: 'sk-saved-test-key' },
-        rememberKeys: { openai: true },
-        models: {},
-      }),
-    );
-    window.sessionStorage.setItem(
-      'kavora.provider-session-keys.v1',
-      JSON.stringify({ groq: 'gsk-session-test-key' }),
-    );
-    expect(readProviderState(localStorage).keys.openai).toBe('sk-saved-test-key');
-
-    render(createElement(SettingsDialog, settingsProps));
-    const dialog = screen.getByRole('dialog', { name: 'Settings' });
-    expect(within(dialog).getByText('Saved API keys')).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear' }));
-
-    const state = readProviderState(localStorage);
-    expect(state.keys).toEqual({});
-    expect(state.activeProvider).toBe('openai');
-    const saved = JSON.parse(localStorage.getItem(PROVIDER_STORAGE_KEY)!) as {
-      keys: Record<string, string>;
-    };
-    expect(saved.keys).toEqual({});
-    expect(window.sessionStorage.getItem('kavora.provider-session-keys.v1')).toBeNull();
-    window.sessionStorage.clear();
-  });
-
-  it('links Memory, Artifacts, and Providers from Settings', () => {
-    render(createElement(SettingsDialog, settingsProps));
-    const nav = screen.getByRole('navigation', { name: 'Workspace pages' });
-    for (const [label, href] of [
-      ['Memory', '/memory'],
-      ['Artifacts', '/artifacts'],
-      ['Providers', '/providers'],
-    ] as const) {
-      expect(within(nav).getByRole('link', { name: label })).toHaveAttribute('href', href);
-    }
   });
 });
 
@@ -353,7 +293,6 @@ describe('feature removal', () => {
       'src/components/layout/Sidebar.tsx',
       'src/components/layout/TopBar.tsx',
       'src/components/layout/WorkspaceShell.tsx',
-      'src/components/layout/SettingsDialog.tsx',
       'src/components/layout/CommandPalette.tsx',
       'src/components/layout/ShortcutsDialog.tsx',
       'src/components/ui/index.tsx',
