@@ -220,7 +220,9 @@ const emptyState = (): WorkspaceSnapshot => ({
 
 /** Browser sessions never seed demo threads; tests keep the seeded fixtures. */
 const initialState = (): WorkspaceSnapshot =>
-  isBrowserRuntime() ? stripDemoThreadsForBrowser(emptyState()) : seededState();
+  isBrowserRuntime()
+    ? { ...stripDemoThreadsForBrowser(emptyState()), activeId: null }
+    : seededState();
 
 function stripDemoThreads(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
   const threads = snapshot.threads.filter((thread) => !isDemoThread(thread));
@@ -455,8 +457,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
   const [state, setStateRaw] = useState<WorkspaceSnapshot>(initialState);
   const stateRef = useRef<WorkspaceSnapshot>(state);
+  const navigationRef = useRef(0);
+  const persistedNavigationRef = useRef(0);
   const setState = useCallback((update: SetStateAction<WorkspaceSnapshot>) => {
     const next = typeof update === 'function' ? update(stateRef.current) : update;
+    if (next.activeId !== stateRef.current.activeId) navigationRef.current += 1;
     stateRef.current = next;
     setStateRaw(next);
   }, []);
@@ -527,6 +532,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
   useEffect(() => {
     let disposed = false;
+    const initialNavigation = navigationRef.current;
 
     const hydrateFromStorage = (initial = false) => {
       if (disposed) return;
@@ -557,13 +563,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         }
         if (next) {
           if (initial) {
-            const sourceConversations = next.conversations;
-            const threads = next.threads.filter(
-              (thread) => (sourceConversations[thread.id]?.length ?? 0) > 0,
-            );
-            const conversations = Object.fromEntries(
-              threads.map(({ id }) => [id, sourceConversations[id] ?? []]),
-            );
+            const threads = next.threads;
             const activeThreadId = next.activeId;
             let settings = next.settings;
             let modelId = next.modelId;
@@ -591,18 +591,74 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             }
             next = {
               ...next,
-              activeId: null,
+              activeId:
+                navigationRef.current === initialNavigation ? null : stateRef.current.activeId,
               threads: modelThreads,
-              conversations,
               settings,
               modelId,
             };
+          }
+          // Storage refreshes must not restore another tab's selection, or drop a
+          // newly created thread before this tab has had a chance to persist it.
+          if (!initial || navigationRef.current !== initialNavigation) {
+            const current = stateRef.current;
+            const id = current.activeId;
+            const pendingThread =
+              id && navigationRef.current !== persistedNavigationRef.current
+                ? current.threads.find((thread) => thread.id === id)
+                : undefined;
+            if (pendingThread && !next.threads.some((thread) => thread.id === id)) {
+              next = {
+                ...next,
+                threads: [pendingThread, ...next.threads],
+                conversations: {
+                  ...next.conversations,
+                  [pendingThread.id]: current.conversations[pendingThread.id] ?? [],
+                },
+              };
+            }
+            next = { ...next, activeId: id };
           }
           setState(next);
         }
       } catch {
         setStorageError(true);
       }
+    };
+
+    const hydrateRemote = () => {
+      let readSnapshot = stateRef.current;
+      return apiRef
+        .current!.hydrate(() => (readSnapshot = stateRef.current))
+        .then((merged) => {
+          if (disposed) return;
+          const current = stateRef.current;
+          if (current !== readSnapshot) {
+            // Preserve changes made after the remote merge read local state.
+            const threads = new Map(merged.threads.map((thread) => [thread.id, thread]));
+            const before = new Map(readSnapshot.threads.map((thread) => [thread.id, thread]));
+            for (const thread of current.threads) {
+              if (before.get(thread.id) !== thread) threads.set(thread.id, thread);
+            }
+            for (const id of before.keys()) {
+              if (!current.threads.some((thread) => thread.id === id)) threads.delete(id);
+            }
+            const conversations = { ...merged.conversations };
+            for (const id of new Set([
+              ...Object.keys(readSnapshot.conversations),
+              ...Object.keys(current.conversations),
+            ])) {
+              if (readSnapshot.conversations[id] !== current.conversations[id]) {
+                if (id in current.conversations) conversations[id] = current.conversations[id]!;
+                else delete conversations[id];
+              }
+            }
+            merged = { ...merged, ...current, threads: [...threads.values()], conversations };
+          }
+          if (merged !== current) setState({ ...merged, activeId: current.activeId });
+          syncedRef.current = true;
+          queueSync();
+        });
     };
 
     // Hydrate after mount so server and first client render remain identical.
@@ -612,19 +668,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       setReady(true);
       if (syncEnabled && typeof fetch === 'function') {
         apiRef.current = createWorkspaceApiSync();
-        void apiRef.current
-          .hydrate(() => stateRef.current)
-          .then((merged) => {
-            if (disposed) return;
-            if (merged !== stateRef.current) setState(merged);
-            syncedRef.current = true;
-            queueSync();
-          })
-          .catch(() => {
-            // A 429/503 or network error never blocks the locally hydrated UI.
-            // Retry hydration on the next online event, rather than treating an
-            // unknown server state as empty and writing local rows over it.
-          });
+        void hydrateRemote().catch(() => {
+          // A 429/503 or network error never blocks the locally hydrated UI.
+          // Retry hydration on the next online event, rather than treating an
+          // unknown server state as empty and writing local rows over it.
+        });
       }
     });
 
@@ -641,15 +689,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
     const onOnline = () => {
       if (!syncedRef.current && apiRef.current) {
-        void apiRef.current
-          .hydrate(() => stateRef.current)
-          .then((merged) => {
-            if (disposed) return;
-            if (merged !== stateRef.current) setState(merged);
-            syncedRef.current = true;
-            queueSync();
-          })
-          .catch(() => {});
+        void hydrateRemote().catch(() => {});
       } else queueSync();
     };
     window.addEventListener('online', onOnline);
@@ -672,6 +712,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     const persistNow = () => {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(stateRef.current));
+        persistedNavigationRef.current = navigationRef.current;
         dirtyRef.current = false;
       } catch {
         setStorageError(true);
@@ -700,6 +741,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     const save = setTimeout(() => {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(stateRef.current));
+        persistedNavigationRef.current = navigationRef.current;
         dirtyRef.current = false;
         queueSync();
       } catch {
@@ -1765,6 +1807,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   );
 
   const newThread = useCallback(() => {
+    navigationRef.current += 1;
     setState((s) => (s.activeId === null ? s : { ...s, activeId: null }));
   }, [setState]);
 
