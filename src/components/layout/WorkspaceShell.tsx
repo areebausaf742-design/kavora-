@@ -6,6 +6,7 @@ import { useSettings } from '@/features/settings/use-settings';
 import { toast } from 'sonner';
 import { Button, Dialog, Input } from '@/components/ui';
 import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
+import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { MessageList } from '@/components/chat/MessageList';
@@ -50,6 +51,32 @@ export function WorkspaceShell() {
   const [extended, setExtended] = useState(settings.defaultExtendedThinking);
   const [webSearch, setWebSearch] = useState(false);
   const [trackedDefault, setTrackedDefault] = useState(settings.defaultExtendedThinking);
+
+  // Speculative pre-execution: predicts the answer opening while the user types,
+  // so a matching send can render text at once instead of waiting for first token.
+  // Context is read through a ref by the hook, so the callback stays stable.
+  const speculation = useSpeculativeInput({
+    getContext: () => ({
+      modelId,
+      extendedThinking: extended,
+      webSearch,
+      responseStyle: preferences.chat.responseStyle,
+      threadId: activeId,
+    }),
+  });
+  const speculationRef = useRef(speculation);
+  useEffect(() => {
+    speculationRef.current = speculation;
+  });
+  // The composer only forwards (text, extended, webSearch); the hit is attached here so
+  // `useWorkspace.send` keeps its 3-arg signature for every other caller.
+  const sendWithSpeculation = useCallback(
+    (content: string, sendExtended: boolean, sendWebSearch: boolean) => {
+      const hit = speculationRef.current.consume(content);
+      return send(content, sendExtended, sendWebSearch, hit ?? undefined);
+    },
+    [send],
+  );
 
   const extendedRef = useRef(extended);
   const stateRef = useRef(state);
@@ -229,7 +256,8 @@ export function WorkspaceShell() {
     <ComposerDock
       key={activeId}
       streaming={streaming}
-      onSend={send}
+      onSend={sendWithSpeculation}
+      onDraftChange={speculation.updateDraft}
       onStop={stop}
       extended={extended}
       onExtendedChange={setExtended}
