@@ -3,9 +3,10 @@
 import { Search, X } from 'lucide-react';
 
 /**
- * Floating settings search bar: 46px tall pill, 20px icon, 17px text.
- * Fixed above the bottom safe area on mobile; static under the header on
- * desktop (see settings.css).
+ * Settings search bar: 44px tall pill, 18px icon, 15px text.
+ * Static in normal top page flow directly below the header on all
+ * viewports (see settings.css), so it never overlaps content or the
+ * virtual keyboard.
  */
 export function SettingsSearch({
   value,
