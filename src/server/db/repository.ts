@@ -1913,6 +1913,50 @@ export class ServerDatabase {
     });
   }
 
+  /**
+   * Reassign every thread, message, and artifact owned by `fromOwnerId` to
+   * `toOwnerId` in one transaction. Used when a guest signs in and claims
+   * their local workspace data. No-op when the source owns nothing.
+   */
+  reassignOwner(fromOwnerId: string, toOwnerId: string): void {
+    const from = resolveOwnerId(fromOwnerId);
+    const to = resolveOwnerId(toOwnerId);
+    if (from === to) return;
+    this.transaction((draft) => {
+      let moved = 0;
+      for (const thread of Object.values(this.state.threads)) {
+        if (thread.ownerId === from) {
+          thread.ownerId = to;
+          moved += 1;
+        }
+      }
+      for (const message of Object.values(this.state.messages)) {
+        if (message.ownerId === from) {
+          message.ownerId = to;
+          moved += 1;
+        }
+      }
+      for (const artifact of Object.values(this.state.artifacts)) {
+        if (artifact.ownerId === from) {
+          artifact.ownerId = to;
+          moved += 1;
+        }
+      }
+      if (moved > 0) {
+        draft.changed = true;
+        this.appendAudit(
+          'thread.update',
+          'thread',
+          from,
+          null,
+          { moved, to },
+          1,
+        );
+        this.recordOperation('thread.update', from, to);
+      }
+    });
+  }
+
   /** Create a new thread that copies messages up to and including the branch point. */
   branchThread(
     threadId: string,

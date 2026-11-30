@@ -1,17 +1,19 @@
-import {
-  DEFAULT_SETTINGS,
-  SETTINGS_MAX_BODY_BYTES,
-  mergeSettings,
-  parseStoredSettings,
-  settingsPatchSchema,
-} from '@/features/settings/settings-schema';
+import { SETTINGS_MAX_BODY_BYTES } from '@/features/settings/settings-schema';
 import { createRateLimiter, rateLimitResponse, withRateLimitHeaders, readJsonBody } from '@/lib/ai/rate-limit';
-import { getAuthedUser } from '@/server/supabase/user';
+import { getOwner, withGuestCookie } from '@/server/settings/owner';
+import {
+  DEFAULT_EXTENDED_SETTINGS,
+  extendedSettingsPatchSchema,
+  mergeExtendedSettings,
+  parseExtendedSettings,
+  validateExtendedSettings,
+} from '@/server/settings/schema';
+import { readSettings, writeSettings } from '@/server/settings/store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-/** 30 requests per minute per signed-in user. */
+/** 30 requests per minute per owner. */
 const settingsRateLimiter = createRateLimiter({
   prefix: 'settings',
   limit: 30,
@@ -20,101 +22,32 @@ const settingsRateLimiter = createRateLimiter({
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' } as const;
 
-function unauthorizedResponse(): Response {
+function storageErrorResponse(headers: Headers, message: string): Response {
   return Response.json(
-    { error: { code: 'UNAUTHORIZED', message: 'Sign in to sync your settings.' } },
-    { status: 401, headers: NO_STORE_HEADERS },
+    { error: { code: 'STORAGE_UNAVAILABLE', message } },
+    { status: 503, headers },
   );
-}
-
-function supabaseConfig(): { url: string; key: string } | null {
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || ''
-  ).replace(/\/+$/, '');
-  const key =
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
-    '';
-  return url && key ? { url, key } : null;
-}
-
-interface StoredRow {
-  data?: unknown;
-  version?: unknown;
-  updated_at?: unknown;
-}
-
-/**
- * Read the user's settings row through PostgREST, forwarding the user's own
- * access token so Row Level Security applies as that user.
- */
-async function readStoredRow(
-  userId: string,
-  token: string,
-): Promise<{ data: unknown; version: number; updatedAt: string | null } | null> {
-  const config = supabaseConfig();
-  if (!config) return null;
-  try {
-    const response = await fetch(
-      `${config.url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=data,version,updated_at`,
-      { headers: { apikey: config.key, Authorization: `Bearer ${token}` } },
-    );
-    if (!response.ok) throw new Error('Settings read failed');
-    const rows = (await response.json()) as StoredRow[];
-    const row = Array.isArray(rows) ? rows[0] : undefined;
-    if (!row) return null;
-    return {
-      data: row.data ?? {},
-      version: typeof row.version === 'number' ? row.version : 1,
-      updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null,
-    };
-  } catch {
-    throw new Error('Settings read failed');
-  }
-}
-
-/** Upsert the merged settings row (first write inserts, later writes merge). */
-async function writeStoredRow(
-  userId: string,
-  token: string,
-  data: unknown,
-  version: number,
-): Promise<boolean> {
-  const config = supabaseConfig();
-  if (!config) return false;
-  try {
-    const response = await fetch(`${config.url}/rest/v1/user_settings`, {
-      method: 'POST',
-      headers: {
-        apikey: config.key,
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates,return=minimal',
-      },
-      body: JSON.stringify([{ user_id: userId, data, version }]),
-    });
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
-function bearerToken(request: Request): string {
-  const header = request.headers.get('authorization') ?? '';
-  return header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
 }
 
 /**
  * GET /api/settings
  *
- * Returns the server defaults merged with the signed-in user's saved data.
- * Guests receive 401; the client falls back to its local cache.
+ * Returns the server defaults merged with the owner's saved data. Guests
+ * resolve via the signed `kv_guest` cookie; signed-in users via their
+ * Supabase session. All data is keyed by owner id.
  */
 export async function GET(request: Request): Promise<Response> {
-  const user = await getAuthedUser(request);
-  if (!user) return unauthorizedResponse();
+  let owner;
+  try {
+    owner = await getOwner(request);
+  } catch {
+    return Response.json(
+      { error: { code: 'STORAGE_UNAVAILABLE', message: 'Settings could not be loaded.' } },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
 
-  const rateLimit = await settingsRateLimiter.checkAsync(user.id);
+  const rateLimit = await settingsRateLimiter.checkAsync(owner.id);
   const headers = new Headers(NO_STORE_HEADERS);
   withRateLimitHeaders(headers, rateLimit);
   if (!rateLimit.allowed) {
@@ -123,16 +56,32 @@ export async function GET(request: Request): Promise<Response> {
       'Too many settings requests. Please try again after the rate-limit window resets.',
     );
     response.headers.set('Cache-Control', 'no-store');
-    return response;
+    return withGuestCookie(response, owner);
   }
 
-  let stored: Awaited<ReturnType<typeof readStoredRow>>;
-  try { stored = await readStoredRow(user.id, bearerToken(request)); }
-  catch { return Response.json({ error: { code: 'STORAGE_UNAVAILABLE', message: 'Settings could not be loaded.' } }, { status: 503, headers }); }
-  const data = stored ? parseStoredSettings(stored.data) : { ...DEFAULT_SETTINGS, appearance: { ...DEFAULT_SETTINGS.appearance }, chat: { ...DEFAULT_SETTINGS.chat } };
-  return Response.json(
-    { data, version: stored?.version ?? 1, updatedAt: stored?.updatedAt ?? null },
-    { headers },
+  let stored;
+  try {
+    stored = await readSettings(owner.id);
+  } catch {
+    return withGuestCookie(
+      storageErrorResponse(headers, 'Settings could not be loaded.'),
+      owner,
+    );
+  }
+  const data = stored
+    ? parseExtendedSettings(stored.data)
+    : {
+        appearance: { ...DEFAULT_EXTENDED_SETTINGS.appearance },
+        chat: { ...DEFAULT_EXTENDED_SETTINGS.chat },
+        voice: { ...DEFAULT_EXTENDED_SETTINGS.voice },
+        artifacts: { ...DEFAULT_EXTENDED_SETTINGS.artifacts },
+      };
+  return withGuestCookie(
+    Response.json(
+      { data, version: stored?.version ?? 1, updatedAt: stored?.updatedAt ?? null },
+      { headers },
+    ),
+    owner,
   );
 }
 
@@ -140,14 +89,22 @@ export async function GET(request: Request): Promise<Response> {
  * PATCH /api/settings
  *
  * Accepts a partial settings object, validates it against the strict schema
- * (unknown keys rejected), merges it over the stored data, and persists it.
- * Bodies over 8KB are rejected before parsing.
+ * (unknown keys rejected), deep-merges it over the stored data, validates
+ * the merged result, and persists it. Bodies over 8KB are rejected before
+ * parsing. `customInstructions` is capped at 1500 chars.
  */
 export async function PATCH(request: Request): Promise<Response> {
-  const user = await getAuthedUser(request);
-  if (!user) return unauthorizedResponse();
+  let owner;
+  try {
+    owner = await getOwner(request);
+  } catch {
+    return Response.json(
+      { error: { code: 'STORAGE_UNAVAILABLE', message: 'Settings could not be saved right now.' } },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
 
-  const rateLimit = await settingsRateLimiter.checkAsync(user.id);
+  const rateLimit = await settingsRateLimiter.checkAsync(owner.id);
   const headers = new Headers(NO_STORE_HEADERS);
   withRateLimitHeaders(headers, rateLimit);
   if (!rateLimit.allowed) {
@@ -156,47 +113,71 @@ export async function PATCH(request: Request): Promise<Response> {
       'Too many settings requests. Please try again after the rate-limit window resets.',
     );
     response.headers.set('Cache-Control', 'no-store');
-    return response;
+    return withGuestCookie(response, owner);
   }
 
   const body = await readJsonBody(request, SETTINGS_MAX_BODY_BYTES);
   if (!body.ok) {
-    return Response.json(
-      { error: { code: body.status === 413 ? 'PAYLOAD_TOO_LARGE' : 'VALIDATION_ERROR', message: body.message } },
-      { status: body.status, headers },
+    return withGuestCookie(
+      Response.json(
+        { error: { code: body.status === 413 ? 'PAYLOAD_TOO_LARGE' : 'VALIDATION_ERROR', message: body.message } },
+        { status: body.status, headers },
+      ),
+      owner,
     );
   }
 
-  const parsed = settingsPatchSchema.safeParse(body.value);
+  const parsed = extendedSettingsPatchSchema.safeParse(body.value);
   if (!parsed.success) {
-    return Response.json(
-      {
-        error: {
-          code: 'VALIDATION_ERROR',
-          message: 'Invalid settings payload.',
-          details: parsed.error.issues.map((issue) => ({
-            path: issue.path.join('.'),
-            code: issue.code,
-            message: issue.message,
-          })),
+    return withGuestCookie(
+      Response.json(
+        {
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Invalid settings payload.',
+            details: parsed.error.issues.map((issue) => ({
+              path: issue.path.join('.'),
+              code: issue.code,
+              message: issue.message,
+            })),
+          },
         },
-      },
-      { status: 400, headers },
+        { status: 400, headers },
+      ),
+      owner,
     );
   }
 
-  let stored: Awaited<ReturnType<typeof readStoredRow>>;
-  try { stored = await readStoredRow(user.id, bearerToken(request)); }
-  catch { return Response.json({ error: { code: 'STORAGE_UNAVAILABLE', message: 'Settings could not be loaded.' } }, { status: 503, headers }); }
-  const current = stored ? parseStoredSettings(stored.data) : DEFAULT_SETTINGS;
-  const merged = mergeSettings(current, parsed.data);
-  const version = (stored?.version ?? 1) + 1;
-  const saved = await writeStoredRow(user.id, bearerToken(request), merged, version);
-  if (!saved) {
-    return Response.json(
-      { error: { code: 'STORAGE_UNAVAILABLE', message: 'Settings could not be saved right now.' } },
-      { status: 503, headers },
+  let stored;
+  try {
+    stored = await readSettings(owner.id);
+  } catch {
+    return withGuestCookie(
+      storageErrorResponse(headers, 'Settings could not be loaded.'),
+      owner,
     );
   }
-  return Response.json({ data: merged, version, updatedAt: new Date().toISOString() }, { headers });
+  const current = stored ? parseExtendedSettings(stored.data) : DEFAULT_EXTENDED_SETTINGS;
+  const merged = mergeExtendedSettings(current, parsed.data);
+  if (!validateExtendedSettings(merged)) {
+    return withGuestCookie(
+      Response.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Invalid settings payload.' } },
+        { status: 400, headers },
+      ),
+      owner,
+    );
+  }
+  const version = (stored?.version ?? 1) + 1;
+  const saved = await writeSettings(owner.id, merged, version);
+  if (!saved) {
+    return withGuestCookie(
+      storageErrorResponse(headers, 'Settings could not be saved right now.'),
+      owner,
+    );
+  }
+  return withGuestCookie(
+    Response.json({ data: merged, version, updatedAt: new Date().toISOString() }, { headers }),
+    owner,
+  );
 }

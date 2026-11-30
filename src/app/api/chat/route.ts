@@ -15,6 +15,10 @@ import { planSpeed } from '@/lib/ai/speed-router';
 import { webSearchRateLimiter } from '@/server/search/web-search';
 import { validateChatRequest, type ValidatedChatRequest } from '@/lib/ai/validation';
 import type { ValidationIssue } from '@/lib/ai/types';
+import { buildChatContext } from '@/server/settings/chat-context';
+import { getOwner, withGuestCookie } from '@/server/settings/owner';
+import { incrementUsage, readUsage } from '@/server/settings/store';
+import { generateSmartFollowUps } from '@/lib/ai/follow-ups';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -100,6 +104,18 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError('Request validation failed.', validation.errors);
   }
 
+  let chatOwner: Awaited<ReturnType<typeof getOwner>> | null = null;
+  let chatContext: Awaited<ReturnType<typeof buildChatContext>> | null = null;
+  try {
+    chatOwner = await getOwner(request);
+    chatContext = await buildChatContext({ id: chatOwner.id }, validation.data.messages);
+    if (!chatContext.temporaryChat) {
+      const today = new Date().toISOString().slice(0, 10);
+      if ((await readUsage(chatOwner.id, today)) >= 40) return Response.json({ error: { code: 'quota_exceeded', message: 'Daily message limit reached.' } }, { status: 429, headers: { 'Cache-Control': 'no-store' } });
+      await incrementUsage(chatOwner.id, today);
+    }
+  } catch { chatOwner = null; chatContext = null; }
+
   if (validation.data.webSearch) {
     // Web searches cost provider quota, so they get their own budget on top of the chat limit.
     const searchLimit = await webSearchRateLimiter.checkAsync(clientKey);
@@ -151,6 +167,7 @@ export async function POST(request: Request): Promise<Response> {
       plan.slimPrompt ? '' : buildEnhancedSystemPrompt(''),
       validation.data.responseStyle === 'concise' ? 'Prefer concise answers when compatible with the higher-priority rules.' : '',
       validation.data.responseStyle === 'detailed' ? 'Prefer detailed answers when compatible with the higher-priority rules.' : '',
+      chatContext?.systemPrompt ?? '',
       validation.data.systemInstructions,
     ].filter((section): section is string => Boolean(section && section.trim())).join('\n\n'),
   };
@@ -185,6 +202,11 @@ export async function POST(request: Request): Promise<Response> {
             if (done) break;
             controller.enqueue(value);
           }
+          if (chatContext?.followUps) {
+            const lastUser = [...validation.data.messages].reverse().find((m) => m.role === 'user');
+            const prompts = generateSmartFollowUps(lastUser?.content ?? '', '').slice(0, 2).map((f) => f.prompt);
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'followups', followups: prompts })}\n\n`));
+          }
           controller.close();
         } catch (error) {
           controller.error(error);
@@ -200,5 +222,6 @@ export async function POST(request: Request): Promise<Response> {
     },
   });
 
-  return new Response(immediateStream, { status: 200, headers });
+  const chatResponse = new Response(immediateStream, { status: 200, headers });
+  return chatOwner ? withGuestCookie(chatResponse, chatOwner) : chatResponse;
 }
