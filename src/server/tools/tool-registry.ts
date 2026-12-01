@@ -1607,7 +1607,16 @@ export interface KnowledgeReferenceEntry {
   id: string;
   title: string;
   domain:
-    'ai-systems' | 'distributed-systems' | 'databases' | 'security' | 'performance' | 'algorithms';
+    | 'ai-systems'
+    | 'distributed-systems'
+    | 'databases'
+    | 'security'
+    | 'performance'
+    | 'algorithms'
+    | 'science'
+    | 'history'
+    | 'education'
+    | 'everyday';
   tags: readonly string[];
   summary: string;
   keyPrinciples: readonly string[];
@@ -1813,6 +1822,185 @@ export const KNOWLEDGE_REFERENCE_INDEX: readonly KnowledgeReferenceEntry[] = [
       'Confirm monotonic ordering direction (ascending vs descending) matches the comparator.',
     ],
   },
+  {
+    id: 'cap-theorem-consistency-availability',
+    title: 'CAP Theorem: Consistency, Availability, Partition Tolerance',
+    domain: 'distributed-systems',
+    tags: [
+      'cap',
+      'cap theorem',
+      'consistency',
+      'availability',
+      'partition tolerance',
+      'pacelc',
+      'linearizability',
+    ],
+    summary:
+      'The CAP theorem proves that a distributed data store handling a network partition must choose between linearizable consistency (C) and total availability (A) for every request, because partition tolerance (P) is mandatory in any real network.',
+    keyPrinciples: [
+      'During a partition, a system either rejects requests it cannot verify (CP) or serves possibly stale data (AP).',
+      'PACELC adds the everyday trade-off: even without partitions, systems trade replication latency against consistency.',
+      'Most production systems specify explicit per-workload guarantees instead of claiming to be simply CP or AP.',
+    ],
+  },
+  {
+    id: 'scientific-method-experimental-design',
+    title: 'Scientific Method & Experimental Design',
+    domain: 'science',
+    tags: [
+      'science',
+      'scientific method',
+      'hypothesis',
+      'experiment',
+      'control group',
+      'peer review',
+      'evidence',
+      'reproducibility',
+      'bias',
+    ],
+    summary:
+      'The scientific method builds reliable knowledge by formulating falsifiable hypotheses, testing them with controlled experiments and statistical analysis, and subjecting results to peer review and independent replication.',
+    keyPrinciples: [
+      'A hypothesis must be falsifiable: state in advance what observation would refute it.',
+      'Control groups and randomization isolate the variable under test from confounders.',
+      'Correlation does not imply causation; prefer replicated, peer-reviewed evidence over single studies.',
+    ],
+  },
+  {
+    id: 'photosynthesis-cellular-energy',
+    title: 'Photosynthesis & Cellular Energy',
+    domain: 'science',
+    tags: [
+      'photosynthesis',
+      'chlorophyll',
+      'plants',
+      'calvin cycle',
+      'cellular respiration',
+      'glucose',
+      'oxygen',
+      'mitochondria',
+      'atp',
+    ],
+    summary:
+      'Photosynthesis converts light energy into chemical energy in plants, algae, and some bacteria: light-dependent reactions split water and release oxygen while producing ATP and NADPH, and the Calvin cycle fixes carbon dioxide into sugars.',
+    keyPrinciples: [
+      'Overall equation in plain text: 6 CO2 + 6 H2O + light -> C6H12O6 + 6 O2.',
+      'Cellular respiration runs the storage step in reverse: glucose + oxygen -> carbon dioxide + water + ATP, powering the cell.',
+      'Chlorophyll absorbs mainly red and blue light and reflects green, which is why leaves look green.',
+    ],
+  },
+  {
+    id: 'plate-tectonics-earthquakes',
+    title: 'Plate Tectonics, Earthquakes & Volcanoes',
+    domain: 'science',
+    tags: [
+      'plate tectonics',
+      'earthquake',
+      'volcano',
+      'continental drift',
+      'seafloor spreading',
+      'subduction',
+      'ring of fire',
+      'mantle',
+    ],
+    summary:
+      "Plate tectonics describes Earth's rigid lithosphere as moving plates over the ductile mantle; interactions at divergent, convergent, and transform boundaries produce earthquakes, volcanoes, and mountain building.",
+    keyPrinciples: [
+      'Most earthquakes and volcanoes concentrate along plate boundaries, especially the Pacific Ring of Fire.',
+      'Seafloor spreading at mid-ocean ridges creates new crust; subduction zones recycle old crust into the mantle.',
+      'The moment magnitude scale is logarithmic in energy: each whole step up releases about 32 times more energy.',
+    ],
+  },
+  {
+    id: 'world-war-ii-overview',
+    title: 'World War II (1939-1945)',
+    domain: 'history',
+    tags: [
+      'world war ii',
+      'ww2',
+      'second world war',
+      'allies',
+      'axis powers',
+      'holocaust',
+      '1939',
+      '1945',
+      'united nations',
+    ],
+    summary:
+      'World War II (1939-1945) was a global conflict between the Allied powers, including the United Kingdom, the Soviet Union, the United States, and China, and the Axis powers of Nazi Germany, Imperial Japan, and Fascist Italy, ending in Allied victory and the founding of the United Nations.',
+    keyPrinciples: [
+      "The European war began with the German invasion of Poland in September 1939 and ended with Germany's surrender in May 1945; the Pacific war ended in September 1945.",
+      'The Holocaust systematically murdered six million Jews and millions of other victims.',
+      'The Nuremberg Trials prosecuted leading Nazi officials for crimes against humanity and war crimes.',
+    ],
+  },
+  {
+    id: 'industrial-revolution',
+    title: 'The Industrial Revolution',
+    domain: 'history',
+    tags: [
+      'industrial revolution',
+      'steam engine',
+      'factory system',
+      'textile',
+      'steam power',
+      'railway',
+      'eighteenth century',
+      'britain',
+    ],
+    summary:
+      'The Industrial Revolution began in Britain in the late eighteenth century, mechanizing textile production, harnessing steam power, and shifting economies from agrarian workshops to factory-based industrial manufacturing.',
+    keyPrinciples: [
+      'Key drivers included cheap coal and iron, agricultural improvements that freed labor, and patent protection for inventions.',
+      'Steam engines decoupled industry from water power and enabled railways and steamships.',
+      'Industrialization raised long-run living standards but also produced harsh factory conditions and urban overcrowding that spurred labor reform.',
+    ],
+  },
+  {
+    id: 'learning-science-study-strategies',
+    title: 'Learning Science & Effective Study Strategies',
+    domain: 'education',
+    tags: [
+      'study',
+      'learning',
+      'spaced repetition',
+      'active recall',
+      'memory',
+      'exam',
+      'note-taking',
+      'practice',
+      'teaching',
+    ],
+    summary:
+      'Research on learning shows that durable retention comes from effortful retrieval practice spaced over time, not from re-reading or highlighting; interleaving topics and self-testing build transferable understanding.',
+    keyPrinciples: [
+      'Active recall (self-testing) beats passive review; the effort of retrieval strengthens the memory trace.',
+      'Spaced repetition across days and weeks outperforms massed cramming for long-term retention.',
+      'Interleaving different problem types and explaining ideas in your own words improve transfer and expose gaps.',
+    ],
+  },
+  {
+    id: 'personal-finance-basics',
+    title: 'Personal Finance Basics',
+    domain: 'everyday',
+    tags: [
+      'budget',
+      'savings',
+      'compound interest',
+      'debt',
+      'emergency fund',
+      'investing',
+      'credit',
+      'retirement',
+    ],
+    summary:
+      'Personal finance basics: spend less than you earn, track where money goes, build an emergency fund, pay down high-interest debt first, and let long-term diversified investing benefit from compound interest.',
+    keyPrinciples: [
+      'Compound interest grows with time, so earlier consistent saving usually beats larger late saving.',
+      'Keep a liquid emergency fund of several months of essential expenses before taking investment risk.',
+      'High-interest debt such as credit cards compounds against you; repay it ahead of discretionary investing.',
+    ],
+  },
 ];
 
 const QUERY_STOP_WORDS = new Set([
@@ -1853,6 +2041,11 @@ const QUERY_STOP_WORDS = new Set([
   'which',
   'why',
   'with',
+  'about',
+  'also',
+  'could',
+  'just',
+  'would',
 ]);
 
 function tokenizeSearchTerms(text: string): string[] {
@@ -1871,6 +2064,15 @@ function tokenizeSearchTerms(text: string): string[] {
     }
   }
   return [...new Set(expanded)];
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Whole-word containment so "raft" never matches inside "draft" or "craft". */
+function containsWholeWord(haystackLower: string, term: string): boolean {
+  return new RegExp(`\\b${escapeRegExp(term)}\\b`).test(haystackLower);
 }
 
 export function validateQueryKnowledgeInput(
@@ -1971,17 +2173,17 @@ export function queryKnowledgeIndex(input: QueryKnowledgeIndexInput): QueryKnowl
         rawPoints += 26;
         matched = true;
       }
-      if (titleLower.includes(term)) {
+      if (containsWholeWord(titleLower, term)) {
         rawPoints += 22;
         matched = true;
       }
-      if (summaryLower.includes(term) || principlesLower.includes(term)) {
+      if (containsWholeWord(summaryLower, term) || containsWholeWord(principlesLower, term)) {
         rawPoints += 12;
         matched = true;
       }
       if (
         !matched &&
-        term.length >= 4 &&
+        term.length >= 5 &&
         corpusTerms.some(
           (corpusTerm) =>
             corpusTerm.startsWith(term.slice(0, 4)) || term.startsWith(corpusTerm.slice(0, 4)),
@@ -1998,8 +2200,12 @@ export function queryKnowledgeIndex(input: QueryKnowledgeIndexInput): QueryKnowl
     }
 
     if (rawPoints > 0) {
+      // Scale the coverage bonus by match strength so one weak fuzzy hit alone
+      // cannot reach the high-confidence hit band (>= 24) used by planners.
       const coverageBoost =
-        queryTerms.length > 0 ? Math.round((matchedTerms.length / queryTerms.length) * 20) : 0;
+        queryTerms.length > 0
+          ? Math.round((matchedTerms.length / queryTerms.length) * Math.min(20, rawPoints * 0.5))
+          : 0;
       const relevanceScore = Math.min(100, Math.max(10, rawPoints + coverageBoost));
       scored.push({
         ...entry,
@@ -2173,7 +2379,7 @@ const TOOL_REGISTRY: Record<ServerToolName, ServerToolDefinition> = {
   query_knowledge_index: {
     name: 'query_knowledge_index',
     description:
-      'Queries Kavora server-side technical architecture and engineering reference entries with lexical/tag relevance scoring.',
+      "Queries Kavora's curated server-side reference entries spanning technology, science, history, education, and everyday topics with lexical and tag relevance scoring. Best for durable background principles; prefer fetch_live_intelligence for current or volatile facts.",
     category: 'knowledge',
     deterministic: true,
     inputSchema: {
@@ -2182,7 +2388,8 @@ const TOOL_REGISTRY: Record<ServerToolName, ServerToolDefinition> = {
       properties: {
         query: {
           type: 'string',
-          description: 'Technical concept, system pattern, or engineering question to search.',
+          description:
+            'Concept, fact, or question to search: technology, science, history, education, or everyday topics.',
         },
         domain: {
           type: 'string',
@@ -2203,7 +2410,7 @@ const TOOL_REGISTRY: Record<ServerToolName, ServerToolDefinition> = {
   fetch_live_intelligence: {
     name: 'fetch_live_intelligence',
     description:
-      'Fetches live public factual & encyclopedic summaries (Wikipedia REST API with 3000ms AbortSignal timeout) and falls back to deterministic technical documentation synthesis when offline.',
+      'Fetches live public factual and encyclopedic summaries (Wikipedia REST API with 3000ms AbortSignal timeout; comparison queries ground both subjects) and falls back to clearly-labeled offline curated notes when the network is unavailable, never inventing citations.',
     category: 'live-intelligence',
     deterministic: false,
     inputSchema: {
@@ -2212,7 +2419,8 @@ const TOOL_REGISTRY: Record<ServerToolName, ServerToolDefinition> = {
       properties: {
         query: {
           type: 'string',
-          description: 'Research query or technical topic to ground with public intelligence.',
+          description:
+            'Factual question, current event, person, or comparison ("X vs Y") to ground with live public intelligence.',
         },
         timeoutMs: {
           type: 'number',
