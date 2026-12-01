@@ -149,14 +149,17 @@
 }
 
 /* Pressed controls carry the mode indication without recoloring the entire dock. */
-.kv-composer-pill[aria-pressed='true'] {
+.kv-composer-pill[aria-pressed='true'],
+.kv-composer-pill-web[aria-pressed='true'] {
   color: rgb(239 190 199);
   background: rgb(204 105 127 / 0.12);
   border-color: rgb(204 105 127 / 0.24);
 }
 
 [data-theme='light'] .kv-composer-pill[aria-pressed='true'],
-.light .kv-composer-pill[aria-pressed='true'] {
+.light .kv-composer-pill[aria-pressed='true'],
+[data-theme='light'] .kv-composer-pill-web[aria-pressed='true'],
+.light .kv-composer-pill-web[aria-pressed='true'] {
   color: rgb(122 48 64);
   background: rgb(151 76 91 / 0.09);
   border-color: rgb(151 76 91 / 0.22);
