@@ -1429,6 +1429,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               case 'hop_start':
               case 'source_read':
               case 'disproof_start':
+              case 'progress':
               case 'verifying':
               case 'verified_claims':
               case 'complete': {
@@ -1483,7 +1484,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                         if (existing >= 0) domains[existing] = entry;
                         else domains.push(entry);
                       }
-                      return { ...current, domains, sourcesRead: deepSources.size };
+                      return {
+                        ...current,
+                        domains,
+                        sourcesRead: deepSources.size,
+                        sources: researchSources(),
+                      };
                     });
                     break;
                   }
@@ -1493,6 +1499,16 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                       status: 'running',
                       hop: 3,
                       hopLabel: 'Hop 3 · Adversarial disproof (counter-queries)',
+                    }));
+                    break;
+                  case 'progress':
+                    mergeResearch((current) => ({
+                      ...current,
+                      // Heartbeats carry a human-readable stage; the run stays in flight.
+                      hopLabel: drEvent.message,
+                      ...(drEvent.hop === undefined ? {} : { hop: drEvent.hop }),
+                      ...(drEvent.sourcesRead === undefined ? {} : { sourcesRead: drEvent.sourcesRead }),
+                      ...(drEvent.searchesUsed === undefined ? {} : { searchesUsed: drEvent.searchesUsed }),
                     }));
                     break;
                   case 'verifying':
@@ -1517,11 +1533,14 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                   case 'complete':
                     mergeResearch((current) => ({
                       ...current,
-                      status: 'complete',
+                      // `incomplete` marks a brief the model stopped writing early:
+                      // it is shown, but never as a finished research report.
+                      status: drEvent.incomplete ? ('partial' as const) : ('complete' as const),
                       hopLabel: undefined,
                       searchesUsed: drEvent.searchesUsed,
                       sourcesRead: drEvent.sourcesRead,
                       stoppedEarly: drEvent.stoppedEarly,
+                      ...(drEvent.incomplete ? { synthesisIncomplete: true } : {}),
                       completedAt: new Date().toISOString(),
                       sources: researchSources(),
                     }));

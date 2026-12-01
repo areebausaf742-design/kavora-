@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { faviconUrl } from './WebSearch';
 import {
+  RESEARCH_SYNTHESIS_INTERRUPTED_MESSAGE,
   RESEARCH_SYNTHESIS_UNAVAILABLE_MESSAGE,
   safeDeepResearchUrl,
   type ResearchState,
@@ -48,6 +49,7 @@ function formatPublished(iso: string | undefined): string {
 
 const hopLabel = (research: ResearchState): string => {
   if (research.status === 'complete') return 'Research complete';
+  if (research.status === 'partial') return 'Brief incomplete';
   if (research.status === 'error') return 'Research interrupted';
   return research.hopLabel ?? DEEP_RESEARCH_STATUS_LABELS[research.status] ?? 'Deep research';
 };
@@ -91,6 +93,34 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
   );
 
   if (!inFlight) {
+    if (research.status === 'partial') {
+      // A brief exists but the model stopped before finishing it. Say so; never
+      // render this as a completed research report.
+      const sources = research.sources ?? [];
+      const metadata = [
+        `${research.sourcesRead ?? sources.length} sources read`,
+        `${research.searchesUsed ?? 0} searches`,
+      ];
+      if (research.searchesUsed !== undefined) metadata.push('synthesis cut short');
+      return (
+        <section
+          className="kv-dr-partial"
+          data-testid="deep-research-partial"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="kv-dr-error-head">
+            <AlertTriangle aria-hidden="true" />
+            <span>{RESEARCH_SYNTHESIS_INTERRUPTED_MESSAGE}</span>
+          </div>
+          <p className="kv-dr-error-meta">
+            The model stopped before finishing the brief. Everything above is genuinely from the
+            fetched sources, but sections may be missing or cut off.
+          </p>
+          <p className="kv-dr-error-metadata">{metadata.slice(0, 2).join(' · ')}</p>
+        </section>
+      );
+    }
     if (research.status === 'error') {
       const sources = research.sources ?? [];
       const metadata = [
@@ -107,11 +137,11 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
         >
           <div className="kv-dr-error-head">
             <AlertTriangle aria-hidden="true" />
-            <span>{RESEARCH_SYNTHESIS_UNAVAILABLE_MESSAGE}</span>
+            <span>{research.error?.message ?? RESEARCH_SYNTHESIS_UNAVAILABLE_MESSAGE}</span>
           </div>
           <p className="kv-dr-error-meta">
             No live model wrote a brief, so nothing here is presented as a completed research
-            result. Fetched sources remain available below.
+            result. The searches below did run; their sources are kept so the run is not lost.
           </p>
           <p className="kv-dr-error-metadata">{metadata.join(' · ')}</p>
           {sources.length > 0 && (

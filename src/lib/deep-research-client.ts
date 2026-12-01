@@ -57,5 +57,6 @@ export const DEEP_RESEARCH_STATUS_LABELS: Readonly<Record<string, string>> = {
   verifying: 'Verifying claims',
   synthesizing: 'Writing brief',
   complete: 'Complete',
+  partial: 'Incomplete brief',
   error: 'Interrupted',
 };

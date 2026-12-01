@@ -267,9 +267,10 @@
 }
 .kv-dr-summary svg { width: 0.85rem; height: 0.85rem; }
 
-/* ---------- Synthesis failure ---------- */
+/* ---------- Synthesis failure / incomplete brief ---------- */
 
-.kv-dr-error {
+.kv-dr-error,
+.kv-dr-partial {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
@@ -280,6 +281,14 @@
   background: color-mix(in srgb, var(--danger, #b42318) 8%, var(--surface));
   font-family: var(--font-sans, inherit);
 }
+
+/* An incomplete brief is still useful evidence: warn, don't alarm. */
+.kv-dr-partial {
+  border-color: var(--warning, #b54708);
+  background: color-mix(in srgb, var(--warning, #b54708) 8%, var(--surface));
+}
+.kv-dr-partial .kv-dr-error-head { color: var(--warning, #b54708); }
+.kv-dr-partial .kv-dr-error-meta { color: var(--text-muted); }
 
 .kv-dr-error-head {
   display: flex;
