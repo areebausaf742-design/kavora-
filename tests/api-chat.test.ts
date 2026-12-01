@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/chat/route';
 import { GET } from '@/app/api/health/route';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
+import { sanitizePlainText } from '@/lib/ai/plain-text';
 
 function chatRequest(
   body: unknown,
@@ -123,9 +124,16 @@ describe('POST /api/chat', () => {
         { role: 'user', content: 'Return an example.' },
       ],
     });
-    expect(events.map(({ type }) => type)).toEqual(['delta', 'artifact', 'meta', 'done']);
-    expect(events[0]).toMatchObject({ content: answer });
-    expect(events[2]).toMatchObject({ usage: { mode: 'live' } });
+    expect(
+      events
+        .filter(({ type }) => type === 'delta')
+        .map(({ content }) => content)
+        .join(''),
+    ).toBe(sanitizePlainText(answer));
+    expect(events.slice(-3).map(({ type }) => type)).toEqual(['artifact', 'meta', 'done']);
+    expect(events.find(({ type }) => type === 'meta')?.usage).toMatchObject({
+      mode: 'live',
+    });
     expect(JSON.stringify(events)).not.toContain(key);
   });
 

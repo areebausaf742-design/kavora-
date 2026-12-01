@@ -295,8 +295,6 @@ export function createWorkspaceApiSync() {
       const messages = (snapshot.conversations[thread.id] ?? []).filter(
         (m) => m.status !== 'streaming' && m.content.length > 0,
       );
-      // Skip unlinked empty threads so empty drafts are never written to the database.
-      if (!links.threads[thread.id] && messages.length === 0) continue;
       let link = links.threads[thread.id];
       const inputs = messages.map(messageInput);
       const fingerprints = messages.map(fingerprint);
