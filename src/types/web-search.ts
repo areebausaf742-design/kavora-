@@ -29,6 +29,8 @@ export const WEB_SEARCH_ERROR_CODES = [
   'model_unavailable',
   'interrupted',
   'offline',
+  /** The model closed the stream without producing any visible answer text. */
+  'empty_response',
 ] as const;
 
 export type WebSearchErrorCode = (typeof WEB_SEARCH_ERROR_CODES)[number];
@@ -59,4 +61,5 @@ export const WEB_SEARCH_ERROR_MESSAGES: Readonly<Record<WebSearchErrorCode, stri
   model_unavailable: 'No live model is available to write a grounded answer.',
   interrupted: 'The search was interrupted before it finished.',
   offline: 'You appear to be offline. Reconnect to search the web.',
+  empty_response: 'The model returned an empty response. Try again, or rephrase the request.',
 };
