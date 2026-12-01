@@ -10,6 +10,7 @@ import { ThemeProvider } from '@/components/layout/theme-provider';
 import { MobileViewportController } from '@/components/layout/MobileViewportController';
 import { Toaster } from '@/components/ui/sonner';
 import { UXFrictionTelemetry } from '@/components/telemetry/UXFrictionTelemetry';
+import { resolveSiteUrl } from '@/lib/site';
 
 import './globals.css';
 
@@ -19,6 +20,8 @@ import './globals.css';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
+  // Absolute metadata needs a stable origin; see src/lib/site.ts.
+  metadataBase: new URL(resolveSiteUrl()),
   title: {
     default: 'Kavora',
     template: '%s | Kavora',
@@ -26,6 +29,22 @@ export const metadata: Metadata = {
   description:
     'A focused workspace for live chat and web search with your choice of provider.',
   applicationName: 'Kavora',
+  manifest: '/manifest.webmanifest',
+  openGraph: {
+    type: 'website',
+    siteName: 'Kavora',
+    title: 'Kavora',
+    description:
+      'A focused workspace for live chat and web search with your choice of provider.',
+    url: '/',
+  },
+  twitter: {
+    card: 'summary',
+    title: 'Kavora',
+    description:
+      'A focused workspace for live chat and web search with your choice of provider.',
+  },
+  alternates: { canonical: '/' },
   appleWebApp: {
     capable: true,
     title: 'Kavora',

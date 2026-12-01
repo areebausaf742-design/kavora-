@@ -193,6 +193,9 @@ async function searchRequestFailureCode(response: Response): Promise<WebSearchEr
       : undefined;
   if (code === 'RATE_LIMITED') return 'rate_limited';
   if (code === 'VALIDATION_ERROR') return 'invalid_query';
+  // A fail-closed rate limiter answers 503 RATE_LIMIT_BACKEND_UNAVAILABLE. That
+  // is an outage, not a bad query, so it must not be reported as one.
+  if (code === 'RATE_LIMIT_BACKEND_UNAVAILABLE' || response.status === 503) return 'provider_error';
   return 'network_error';
 }
 
@@ -321,7 +324,9 @@ async function readErrorDetails(response: Response): Promise<WorkspaceError> {
   const fallbackMessage =
     response.status === 429
       ? 'Rate limit reached. Please wait a moment before sending another message.'
-      : 'Your message could not be processed. Check the request and try again.';
+      : response.status === 503
+        ? 'Kavora is temporarily unavailable. Please try again in a moment.'
+        : 'Your message could not be processed. Check the request and try again.';
   const rawRetryAfter = response.headers?.get?.('retry-after');
   const parsedRetrySec = rawRetryAfter ? Number(rawRetryAfter.trim()) : NaN;
   const retryAfterSec =
@@ -1049,7 +1054,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // In a unit run there is no toast surface, so an explicit error turn
       // would only look like a stuck placeholder; the hook-level error alone is
       // asserted instead. Any host that passed `onError` gets the real turn.
-      const hasRealErrorSurface = Boolean(options.onError);
+      const hasRealErrorSurface = Boolean(onErrorRef.current);
       // Surfaced (and shown inside the turn) when the stream closes with no
       // visible text: an empty answer must never look like a finished one.
       const emptyResponseError: WorkspaceError = {
@@ -1217,12 +1222,34 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         onErrorRef.current?.(emptyResponseError);
       };
 
+      /**
+       * True when the turn already carries a first-class failure. A web-search
+       * or research turn that failed reports through `search.status` /
+       * `research.status` and deliberately streams no answer text, so the
+       * empty-answer rule must not overwrite that honest error.
+       */
+      const alreadyFailed = () => {
+        const message = (stateRef.current.conversations[threadId] ?? []).find(
+          (candidate) => candidate.id === replyId,
+        );
+        return Boolean(
+          message?.error ||
+            message?.search?.status === 'error' ||
+            message?.research?.status === 'error',
+        );
+      };
+
       const finish = () => {
         flushPendingDelta();
         if (generationRef.current !== gen || errored) return;
         const visibleText = prefixFilter ? providerText : accumulatedText;
-        if (!visibleText.trim()) {
+        if (!visibleText.trim() && !alreadyFailed()) {
           finishEmpty();
+          return;
+        }
+        if (!visibleText.trim()) {
+          // Nothing was generated, but the turn already explains why.
+          clearJob();
           return;
         }
         patchMessage(threadId, replyId, (m) => ({

@@ -107,7 +107,13 @@ export const config = {
      * CSP, which is exactly what Next.js documents.
      */
     {
-      source: '/((?!api|_next/static|_next/image|favicon.ico|icon.svg|apple-icon.png).*)',
+      /*
+       * Served without a document CSP: API routes (they stream SSE and set
+       * their own headers), immutable assets, and the generated metadata files
+       * (robots.txt, sitemap.xml, manifest.webmanifest).
+       */
+      source:
+        '/((?!api|_next/static|_next/image|favicon.ico|icon.svg|apple-icon.png|robots.txt|sitemap.xml|manifest.webmanifest).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

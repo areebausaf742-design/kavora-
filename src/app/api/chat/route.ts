@@ -88,6 +88,9 @@ export async function POST(request: Request): Promise<Response> {
       'Too many chat requests. Please try again after the rate-limit window resets.',
     );
     response.headers.set('Cache-Control', 'no-store');
+    // A fail-closed limiter that cannot reach Redis answers 503, so the
+    // advertised default lane is meaningless for this response: drop it.
+    if (rateLimit.backendUnavailable) response.headers.delete('X-Kavora-Default-Live');
     return response;
   }
 
