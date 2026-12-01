@@ -223,18 +223,12 @@ export const MessageTurn = memo(function MessageTurn({
         </div>
       )}
       {showThinkingIndicator && (
-        <div
-          className="kv-msg-thinking"
-          data-active="true"
-          data-streaming-indicator="true"
-          aria-hidden={false}
-        >
-          <span>Thinking</span>
-          <span className="kv-msg-thinking-dots" aria-hidden="true">
-            <span className="kv-msg-thinking-dot" />
-            <span className="kv-msg-thinking-dot" />
-            <span className="kv-msg-thinking-dot" />
-          </span>
+        // The sweep itself is a CSS pseudo-element (see chat.css), so the only
+        // DOM here is the readable label. MessageList's sr-only status region
+        // already announces the response in progress, so this stays plain
+        // content rather than becoming a second live region.
+        <div className="kv-msg-thinking" data-active="true" data-streaming-indicator="true">
+          <span className="kv-msg-thinking-label">Thinking</span>
         </div>
       )}
       {message.thoughts && message.thoughts.length > 0 && (
