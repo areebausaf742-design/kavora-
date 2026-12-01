@@ -310,8 +310,8 @@ export async function POST(request: Request): Promise<Response> {
     return payloadTooLargeResponse();
   }
 
-  // Read once before routing. Reading an oversized cloned body can stall while
-  // the other branch of the request stream remains unconsumed.
+  // Read once before routing; an oversized cloned body can stall while the
+  // other branch of the request stream remains unconsumed.
   const parsed = await readJsonBody(request, RESEARCH_MAX_BODY_BYTES);
   if (parsed.ok && isDeepResearchPayload(parsed.value)) {
     const deepPayload = parsed.value;
