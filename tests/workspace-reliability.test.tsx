@@ -388,7 +388,7 @@ describe('Network & runtime reliability hardening', () => {
     expect(assistant?.content).toBe('Recovered reply.');
   });
 
-  it('aborts non-search turns after 20s without a first SSE frame and transitions to 30s idle timeout afterwards', async () => {
+  it('aborts non-search turns after 50s without a first SSE frame and transitions to 30s idle timeout afterwards', async () => {
     const encoder = new TextEncoder();
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
@@ -396,7 +396,7 @@ describe('Network & runtime reliability hardening', () => {
         new Response(
           new ReadableStream<Uint8Array>({
             start() {
-              // Deliberately send zero SSE frames to exercise the 20s first-byte watchdog.
+              // Deliberately send zero SSE frames to exercise the 50s first-byte watchdog.
             },
           }),
           {
@@ -433,7 +433,7 @@ describe('Network & runtime reliability hardening', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(19_000);
+      await vi.advanceTimersByTimeAsync(49_000);
     });
     expect(result.current.streaming).toBe(true);
 
@@ -449,7 +449,7 @@ describe('Network & runtime reliability hardening', () => {
       message: 'The server took too long to respond.',
     });
 
-    // Second turn receives a first frame right away, then stalls past 20s (< 30s) and times out at 30s.
+    // Second turn receives a first frame right away, then stalls past 25s (< 30s) and times out at 30s.
     act(() => {
       expect(result.current.send('Second stalling turn', false)).toBe(true);
     });
