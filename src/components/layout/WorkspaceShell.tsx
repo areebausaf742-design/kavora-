@@ -360,6 +360,9 @@ export function WorkspaceShell() {
             <div className="welcome kv-welcome my-auto flex min-h-0 w-full flex-1 flex-col items-center justify-center py-8">
               <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-center">
                 <h2 className="kv-greeting">Where should we begin?</h2>
+                <p className="kv-welcome-subtitle">
+                  Ask, research, and create—without losing your place.
+                </p>
                 <div className="w-full">{composer}</div>
               </div>
             </div>
