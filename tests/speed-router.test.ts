@@ -373,6 +373,9 @@ describe('pre-answer network lookups', () => {
     });
     expect(plan("What's the capital of France?")).toMatchObject({ allowNetworkTools: false });
     expect(plan('Explain how Raft consensus works')).toMatchObject({ allowNetworkTools: false });
+    expect(
+      plan('What is the CAP theorem?', { extendedThinking: true }),
+    ).toMatchObject({ tier: 'deep', allowNetworkTools: true });
   });
 
   it('allows a reference lookup on the deep lane but not for conceptual analysis', () => {
