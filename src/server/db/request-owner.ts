@@ -9,6 +9,7 @@ import {
 } from '@/lib/ai/rate-limit';
 import { NO_STORE_HEADERS, toErrorResponse, type ServerDatabase } from '@/server/db/repository';
 import { getOwner, withOwnerCookie } from '@/server/identity/owner';
+import { crossOriginRejectionResponse, isSameOriginRequest } from '@/lib/same-origin';
 
 export type DbRateLimitOperation = 'read' | 'write';
 
@@ -272,6 +273,14 @@ export async function withRequestOwner(
   options: RequestOwnerOptions = {},
 ): Promise<Response> {
   const operation = options.operation ?? resolveRateLimitOperation(request.method);
+
+  // Cross-site writes are refused before owner resolution or quota accounting:
+  // no apiKey/session state is at risk, but a third-party page must not be able
+  // to mutate or delete another workspace's data through the user's browser.
+  if (operation === 'write' && !isSameOriginRequest(request)) {
+    return crossOriginRejectionResponse();
+  }
+
   const limiters = getDbRateLimiters(operation);
 
   // 1. Primary IP-based distributed rate limit before owner resolution or DB access.

@@ -24,6 +24,7 @@ import { runDeepResearch } from '@/server/research/deep-research-engine';
 import { getSteeringStore } from '@/server/research/steering-store';
 import { RESEARCH_DEADLINE_EXCEEDED_MESSAGE, type DeepResearchEvent } from '@/types/deep-research';
 import { canonicalUrlKey } from '@/server/search/url';
+import { crossOriginRejectionResponse, isSameOriginRequest } from '@/lib/same-origin';
 import {
   RESEARCH_CACHE_MAX_ENTRIES,
   RESEARCH_CACHE_TTL_MS,
@@ -419,6 +420,9 @@ async function getCachedWikiImages(
 }
 
 export async function POST(request: Request): Promise<Response> {
+  // Refuse cross-site POSTs before any provider or search quota is spent.
+  if (!isSameOriginRequest(request)) return crossOriginRejectionResponse();
+
   // The execution budget starts when the request arrives: body read, owner
   // resolution and the pipeline all share the same `maxDuration` window.
   const startedAt = Date.now();

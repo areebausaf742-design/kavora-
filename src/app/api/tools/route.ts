@@ -3,6 +3,7 @@ import {
   listServerTools,
   SERVER_TOOL_NAMES,
 } from '@/server/tools/tool-registry';
+import { crossOriginRejectionResponse, isSameOriginRequest } from '@/lib/same-origin';
 import {
   contentLengthExceeds,
   createRateLimiter,
@@ -58,6 +59,8 @@ export function GET(request?: Request): Response | Promise<Response> {
 }
 
 async function executePost(request: Request): Promise<Response> {
+  // Refuse cross-site POSTs before any server tool spends provider quota.
+  if (!isSameOriginRequest(request)) return crossOriginRejectionResponse();
   if (contentLengthExceeds(request, TOOLS_MAX_BODY_BYTES)) {
     return payloadTooLargeResponse();
   }
