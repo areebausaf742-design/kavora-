@@ -1,5 +1,6 @@
 import { isApiKey, isModel, isProvider, type Provider } from '@/lib/ai/provider-client';
 import { DEFAULT_MODEL_ID, MODEL_ID_ALIASES, MODEL_PROFILES } from '@/config/persona';
+import { parseChatImages } from '@/lib/ai/image-attachments';
 import { MODEL_IDS } from '@/lib/ai/types';
 import type { ChatMessage, ChatRequest, ModelId, ValidationIssue } from '@/lib/ai/types';
 
@@ -78,6 +79,14 @@ export function validateChatRequest(
 
       const role = rawMessage.role;
       const content = rawMessage.content;
+      const parsedImages = parseChatImages(rawMessage.images);
+      if (!parsedImages.ok) {
+        errors.push({
+          path: `${path}.images`,
+          code: 'invalid_images',
+          message: parsedImages.message,
+        });
+      }
       let isValidMessage = true;
 
       if (typeof role !== 'string' || !VALID_ROLES.includes(role as (typeof VALID_ROLES)[number])) {
@@ -97,7 +106,8 @@ export function validateChatRequest(
         });
         isValidMessage = false;
       } else {
-        if (content.trim().length === 0) {
+        const hasImages = parsedImages.ok && parsedImages.images.length > 0;
+        if (content.trim().length === 0 && !hasImages) {
           errors.push({
             path: `${path}.content`,
             code: 'too_small',
@@ -117,7 +127,13 @@ export function validateChatRequest(
       }
 
       if (isValidMessage) {
-        messages.push({ role: role as ChatMessage['role'], content: content as string });
+        messages.push({
+          role: role as ChatMessage['role'],
+          content: content as string,
+          ...(parsedImages.ok && parsedImages.images.length > 0
+            ? { images: parsedImages.images }
+            : {}),
+        });
       }
     });
   }

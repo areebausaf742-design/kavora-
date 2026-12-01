@@ -81,9 +81,10 @@ export function WorkspaceShell() {
       sendExtended: boolean,
       sendWebSearch: boolean,
       sendDeepResearch = false,
+      attachments?: import('@/lib/ai/image-attachments').WorkspaceAttachment[],
     ) => {
       const hit = sendDeepResearch ? null : speculationRef.current.consume(content);
-      return send(content, sendExtended, sendWebSearch, hit ?? undefined, sendDeepResearch);
+      return send(content, sendExtended, sendWebSearch, hit ?? undefined, sendDeepResearch, attachments);
     },
     [send],
   );

@@ -168,9 +168,25 @@ export const MessageTurn = memo(function MessageTurn({
             >
               <Pencil />
             </Button>
-            <p className="user-prompt kv-msg-user-bubble max-w-[80%] rounded-2xl bg-[var(--elevated)] px-4 py-2.5 text-[var(--text)]">
-              {message.content}
-            </p>
+            <div className="flex max-w-[80%] flex-col items-end gap-2">
+              {message.attachments?.some((item) => item.kind === 'image') && (
+                <div className="flex flex-wrap justify-end gap-2">
+                  {message.attachments
+                    .filter((item) => item.kind === 'image' && item.previewUrl)
+                    .map((item) => (
+                      <img
+                        key={item.id}
+                        src={item.previewUrl}
+                        alt={item.name}
+                        className="max-h-48 max-w-full rounded-xl border border-[var(--border)]"
+                      />
+                    ))}
+                </div>
+              )}
+              <p className="user-prompt kv-msg-user-bubble rounded-2xl bg-[var(--elevated)] px-4 py-2.5 text-[var(--text)]">
+                {message.content}
+              </p>
+            </div>
           </div>
         )}
       </article>

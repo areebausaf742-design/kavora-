@@ -1,3 +1,4 @@
+import type { ChatImagePart } from '@/lib/ai/image-attachments';
 import type { WebSearchErrorCode, WebSource } from '@/types/web-search';
 import type { DeepResearchEvent } from '@/types/deep-research';
 
@@ -10,6 +11,8 @@ export type MessageRole = 'system' | 'user' | 'assistant';
 export interface ChatMessage {
   role: MessageRole;
   content: string;
+  /** Vision payload for the latest user turn. Must be sent as native image parts. */
+  images?: ChatImagePart[];
 }
 
 export interface ChatRequest {
@@ -78,7 +81,8 @@ export type ChatStreamEvent =
         | 'provider_quota'
         | 'provider_unavailable'
         | 'timeout'
-        | 'empty';
+        | 'empty'
+        | 'vision_unsupported';
       message: string;
     }
   | { type: 'done' };

@@ -9,6 +9,7 @@ import {
 import { buildEvidenceBlock, type EvidenceBlock } from '@/lib/ai/evidence';
 import {
   isBuiltInLiveEnabled,
+  connectionSupportsVision,
   isProvider,
   ProviderHttpError,
   providers,
@@ -18,6 +19,7 @@ import {
   type Provider,
   type ProviderUsage,
 } from '@/lib/ai/provider-client';
+import type { ChatImagePart } from '@/lib/ai/image-attachments';
 import { instantKind, planSpeed, type SpeedPlan } from '@/lib/ai/speed-router';
 import type { ChatMessage, ChatStreamEvent, EngineMode, ModelId } from '@/lib/ai/types';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
@@ -44,7 +46,16 @@ import {
 } from '@/server/tools/tool-registry';
 
 type ProviderRole = 'user' | 'assistant';
-type ProviderMessage = { role: ProviderRole; content: string };
+type ProviderMessage = { role: ProviderRole; content: string; images?: ChatImagePart[] };
+
+function requestHasImages(messages: readonly ChatMessage[]): boolean {
+  return messages.some((message) => (message.images?.length ?? 0) > 0);
+}
+
+function latestUserImages(messages: readonly ChatMessage[]): ChatImagePart[] | undefined {
+  const latest = [...messages].reverse().find((message) => message.role === 'user');
+  return latest?.images?.length ? latest.images : undefined;
+}
 
 export interface ChatEngineOptions {
   signal?: AbortSignal;
@@ -155,7 +166,11 @@ export function resolveProviderChain(
 ): Connection[] {
   const byok = request.providerConfig?.apiKey?.trim();
   if (byok) {
-    const connection = resolveProviderConnection(request.modelId, request.providerConfig, allowServerProviders);
+    const connection = resolveProviderConnection(
+      request.modelId,
+      request.providerConfig,
+      allowServerProviders,
+    );
     return connection ? [connection] : [];
   }
 
@@ -257,6 +272,22 @@ function attachEvidence(messages: ProviderMessage[], evidenceText: string): Prov
   return next;
 }
 
+function withLatestImages(
+  messages: ProviderMessage[],
+  original: readonly ChatMessage[],
+): ProviderMessage[] {
+  const images = latestUserImages(original);
+  if (!images?.length) return messages;
+  const next = messages.map((message) => ({ ...message }));
+  const latest = next.findLast((message) => message.role === 'user');
+  if (latest) {
+    latest.images = images;
+    if (!latest.content.trim()) latest.content = 'The user attached image(s). Analyze them.';
+    return next;
+  }
+  return [...next, { role: 'user', content: 'The user attached image(s). Analyze them.', images }];
+}
+
 /**
  * Assemble one provider request: the base system prompt plus the budgeted
  * transcript, with untrusted retrieved content attached to the latest user turn.
@@ -284,9 +315,10 @@ function buildProviderRequest(input: {
     systemPrompt: transcript.contextNote
       ? `${input.basePrompt}\n\n${transcript.contextNote}`
       : input.basePrompt,
-    messages: evidenceText
-      ? attachEvidence(transcript.messages, evidenceText)
-      : transcript.messages,
+    messages: withLatestImages(
+      evidenceText ? attachEvidence(transcript.messages, evidenceText) : transcript.messages,
+      input.messages,
+    ),
     transcript: {
       ...transcript,
       stats: {
@@ -1265,6 +1297,23 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
         message: `The model ${model} is not available for this key.`,
       };
     }
+    if (error.status === 400) {
+      return {
+        type: 'error',
+        code: 'provider_unavailable',
+        message:
+          provider === 'gemini'
+            ? 'Gemini rejected the request. The model or image payload may be unsupported.'
+            : `${name} rejected the request. The model or image payload may be unsupported.`,
+      };
+    }
+    if (error.status === 413) {
+      return {
+        type: 'error',
+        code: 'provider_model',
+        message: 'The attached image is too large for the model. Try a smaller screenshot.',
+      };
+    }
     if (error.status === 429) {
       return {
         type: 'error',
@@ -1273,6 +1322,13 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
           provider === 'gemini'
             ? 'Gemini quota reached. Try again in a minute.'
             : `${name} quota reached. Try again in a minute.`,
+      };
+    }
+    if (error.status >= 500) {
+      return {
+        type: 'error',
+        code: 'provider_unavailable',
+        message: `${name} is temporarily unavailable. Try again shortly.`,
       };
     }
   }
@@ -1577,7 +1633,9 @@ export function createChatStream(
           const tail = streamSanitizer.push('', true);
           if (tail) {
             try {
-              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'delta', content: tail })}\n\n`));
+              controller.enqueue(
+                encoder.encode(`data: ${JSON.stringify({ type: 'delta', content: tail })}\n\n`),
+              );
             } catch {
               cancelled = true;
             }
@@ -1603,7 +1661,15 @@ export function createChatStream(
           webSearch: Boolean(request.webSearch),
         });
         let finalText = '';
-        const chain = resolveProviderChain(request, plan, options.allowServerProviders !== false);
+        const hasImages = requestHasImages(messages);
+        const resolvedChain = resolveProviderChain(
+          request,
+          plan,
+          options.allowServerProviders !== false,
+        );
+        const chain = hasImages
+          ? resolvedChain.filter((connection) => connectionSupportsVision(connection))
+          : resolvedChain;
         const credentials = chain[0];
         let liveAttempted = false;
         let mode: EngineMode = 'synthesizer';
@@ -1616,7 +1682,7 @@ export function createChatStream(
         );
 
         try {
-          if (plan.tier === 'instant') {
+          if (plan.tier === 'instant' && !hasImages) {
             // Pleasantries never touch a provider: answer immediately.
             finalText =
               instantKind(request.messages) === 'thanks'
@@ -1674,8 +1740,19 @@ export function createChatStream(
             return;
           }
 
-          const builtInLane = isDefaultLiveEnabled(options.headers);
+          const builtInLane = !hasImages && isDefaultLiveEnabled(options.headers);
           const builtInLive = chain.length === 0 && builtInLane;
+
+          if (hasImages && chain.length === 0) {
+            emit({
+              type: 'error',
+              code: 'vision_unsupported',
+              message:
+                'No vision-capable provider is configured. Add a Gemini, OpenAI, or Anthropic key to analyze screenshots.',
+            });
+            emit({ type: 'done' });
+            return;
+          }
 
           if (chain.length > 0 || builtInLane) {
             mode = 'live';
@@ -1734,7 +1811,7 @@ export function createChatStream(
                 firstChunkMs: plan.tier === 'fast' ? 8_000 : 25_000,
                 noRetry: plan.tier === 'fast',
               };
-              const lanes = [...chain, ...(builtInLane ? ['builtin' as const] : [])];
+              const lanes = [...chain, ...(builtInLane && !hasImages ? ['builtin' as const] : [])];
               let emittedAny = false;
 
               for (let laneIndex = 0; laneIndex < lanes.length; laneIndex += 1) {
@@ -1776,10 +1853,7 @@ export function createChatStream(
                 } catch (error) {
                   if (abortController.signal.aborted) return;
                   const canFailOver =
-                    !laneEmitted &&
-                    !emittedAny &&
-                    !isLastLane &&
-                    now() - startedAt < 40_000;
+                    !laneEmitted && !emittedAny && !isLastLane && now() - startedAt < 40_000;
                   if (canFailOver) {
                     // Nothing reached the user yet: try the next lane promptly.
                     providerUsage = {};

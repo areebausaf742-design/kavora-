@@ -29,6 +29,7 @@ import {
   stripDemoThreadsForBrowser,
 } from '@/lib/workspace-storage';
 import type { ChatMessage, ChatStreamEvent } from '@/lib/ai/types';
+import { imagesFromAttachments, type WorkspaceAttachment } from '@/lib/ai/image-attachments';
 import {
   createSpeculativePrefixFilter,
   speculationHeaders,
@@ -89,6 +90,7 @@ interface StartGenerationArgs {
   base: Message[];
   modelId: string;
   systemInstructions: string;
+  attachments?: WorkspaceAttachment[];
   /** Answer from live web-search evidence. Search turns always use the server stream. */
   webSearch?: boolean;
   /** Answer from a Multi-Hop Deep Research run. Always uses the deep-research SSE stream. */
@@ -541,9 +543,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
         let next: WorkspaceSnapshot | null = null;
+        let savedActiveId: string | null = null;
         if (saved) {
           const parsed = parseWorkspace(saved);
           if (parsed) {
+            savedActiveId = parsed.activeId;
             const base = latestProvider.cleanMode ? stripDemoThreads(parsed) : parsed;
             if (isBrowserRuntime()) {
               // Rewrites localStorage whenever a stale demo seed is found, so
@@ -568,6 +572,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             let settings = next.settings;
             let modelId = next.modelId;
             let modelThreads = threads;
+            const restoredActiveId =
+              savedActiveId && modelThreads.some((thread) => thread.id === savedActiveId)
+                ? savedActiveId
+                : null;
             try {
               if (localStorage.getItem('kavora.migrations.think-default-off-v1') === null) {
                 settings = { ...settings, defaultExtendedThinking: false };
@@ -592,7 +600,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             next = {
               ...next,
               activeId:
-                navigationRef.current === initialNavigation ? null : stateRef.current.activeId,
+                navigationRef.current === initialNavigation
+                  ? restoredActiveId
+                  : stateRef.current.activeId,
               threads: modelThreads,
               settings,
               modelId,
@@ -831,7 +841,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                     status: 'error' as const,
                     error: {
                       code: 'interrupted',
-                      message: 'The deep research run was interrupted. Regenerate to start a fresh run.',
+                      message:
+                        'The deep research run was interrupted. Regenerate to start a fresh run.',
                     },
                   },
                 }
@@ -1153,8 +1164,18 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           ? [{ role: 'system' as const, content: systemInstructions.trim() }]
           : []),
         ...base
-          .filter((message) => message.content.trim())
-          .map((message) => ({ role: message.role, content: message.content })),
+          .filter(
+            (message) =>
+              message.content.trim() || imagesFromAttachments(message.attachments).length > 0,
+          )
+          .map((message) => {
+            const images = imagesFromAttachments(message.attachments);
+            return {
+              role: message.role,
+              content: message.content,
+              ...(images.length > 0 ? { images } : {}),
+            };
+          }),
       ];
 
       const finish = () => {
@@ -1204,7 +1225,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       try {
         const cached = localStorage.getItem(SETTINGS_CACHE_KEY);
         if (cached) preference = parseStoredSettings(JSON.parse(cached).data);
-      } catch { /* Ignore a malformed local cache. */ }
+      } catch {
+        /* Ignore a malformed local cache. */
+      }
       const combinedSystemInstructions = buildSystemInstructionsWithMemory(
         [systemInstructions, preference.chat.systemInstructions].filter(Boolean).join('\n\n'),
       );
@@ -1355,7 +1378,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 providerText += content;
                 if (prefixFilter) {
                   const visible = prefixFilter(content);
-                  if (speculativeJobRef.current) speculativeJobRef.current.providerText = providerText;
+                  if (speculativeJobRef.current)
+                    speculativeJobRef.current.providerText = providerText;
                   if (prefixFilter.diverged) {
                     // The real answer differs from the speculation: replace the
                     // speculative text with exactly what the server has sent.
@@ -1448,7 +1472,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                         : drEvent.skipped
                           ? `${drEvent.label} (skipped)`
                           : drEvent.label;
-                    mergeResearch((current) => ({ ...current, status: 'running', hop: drEvent.hop, hopLabel: label }));
+                    mergeResearch((current) => ({
+                      ...current,
+                      status: 'running',
+                      hop: drEvent.hop,
+                      hopLabel: label,
+                    }));
                     break;
                   }
                   case 'source_read': {
@@ -1471,7 +1500,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                           status: 'read' as const,
                           ...(drEvent.branchId ? { branchId: drEvent.branchId } : {}),
                         };
-                        const existing = domains.findIndex((item) => item.citationIndex === drEvent.citationIndex);
+                        const existing = domains.findIndex(
+                          (item) => item.citationIndex === drEvent.citationIndex,
+                        );
                         if (existing >= 0) domains[existing] = entry;
                         else domains.push(entry);
                       }
@@ -1495,7 +1526,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                     }));
                     break;
                   case 'verified_claims':
-                    patchMessage(threadId, replyId, (m) => ({ ...m, verifiedClaims: drEvent.claims }));
+                    patchMessage(threadId, replyId, (m) => ({
+                      ...m,
+                      verifiedClaims: drEvent.claims,
+                    }));
                     mergeResearch((current) => ({
                       ...current,
                       status: 'synthesizing',
@@ -1688,7 +1722,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
   const startGeneration = useCallback(
     (args: StartGenerationArgs) => {
-      if (args.webSearch || args.deepResearch || shouldUseSse(transportRef.current)) void runSseStream(args);
+      if (args.webSearch || args.deepResearch || shouldUseSse(transportRef.current))
+        void runSseStream(args);
       else runLocalStream(args.threadId, args.prompt, args.extended, args.base);
     },
     [runLocalStream, runSseStream],
@@ -1701,17 +1736,31 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       webSearch = false,
       speculativeHit?: SpeculationHit,
       deepResearch = false,
+      attachments?: WorkspaceAttachment[],
     ) => {
-      if (!content.trim() || job.current || content.length > 20000) return false;
+      const imageParts = imagesFromAttachments(attachments);
+      if ((!content.trim() && imageParts.length === 0) || job.current || content.length > 20000)
+        return false;
       const current = stateRef.current;
-      const prompt = content.trim();
+      const prompt = content.trim() || 'Please analyze the attached image.';
       const threadId = current.activeId ?? crypto.randomUUID();
+      const storedAttachments = attachments?.map((item) =>
+        item.kind === 'image'
+          ? {
+              ...item,
+              previewUrl:
+                item.previewUrl ??
+                (item.data ? `data:${item.mime};base64,${item.data}` : undefined),
+            }
+          : item,
+      );
       const base = [
         ...(current.conversations[threadId] ?? []),
         {
           id: crypto.randomUUID(),
           role: 'user' as const,
           content: prompt,
+          ...(storedAttachments?.length ? { attachments: storedAttachments } : {}),
           ...(webSearch ? { webSearch: true } : {}),
           ...(deepResearch ? { deepResearch: true } : {}),
         },

@@ -423,6 +423,43 @@
   flex-shrink: 0;
 }
 
+.kv-composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.kv-composer-image-chip {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: var(--surface);
+}
+
+.kv-composer-image-chip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.kv-composer-image-chip button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  height: 20px;
+  width: 20px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  color: var(--text);
+}
+
 @media (max-width: 640px) {
   .kv-composer-root {
     margin-inline: 12px;
