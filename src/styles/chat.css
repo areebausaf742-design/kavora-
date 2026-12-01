@@ -403,46 +403,75 @@
   text-decoration: none;
 }
 
-/* Thinking indicator */
+/* Thinking indicator — a soft light sweep passes across the label.
+   The sweep is a clipped ::after band animated with `transform` only, so it
+   is composited off the main thread and never affects layout. It is purely
+   decorative (no text content), so it is not exposed to assistive tech. */
 .kv-msg-thinking {
+  --kv-thinking-sheen: rgb(255 255 255 / 0.16);
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  width: fit-content;
+  overflow: hidden;
   font-size: 14px;
   line-height: 20px;
   color: var(--text-muted);
   margin-bottom: 8px;
 }
 
-.kv-msg-thinking-dots {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+/* Light theme: the page is already bright, so a stronger sheen is needed for
+   the glint to read on the glyphs themselves. */
+[data-theme='light'] .kv-msg-thinking,
+.light .kv-msg-thinking {
+  --kv-thinking-sheen: rgb(255 255 255 / 0.55);
 }
 
-.kv-msg-thinking-dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 999px;
-  background: var(--text-muted);
-  animation: kv-msg-thinking-dot 1.2s ease-in-out infinite;
+.kv-msg-thinking-label {
+  white-space: nowrap;
 }
 
-.kv-msg-thinking-dot:nth-child(2) {
-  animation-delay: 160ms;
+.kv-msg-thinking::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 50%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--kv-thinking-sheen) 50%,
+    transparent 100%
+  );
+  transform: translateX(-110%) skewX(-14deg);
+  animation: kv-msg-thinking-sweep 2.8s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+  will-change: transform;
+  pointer-events: none;
 }
 
-.kv-msg-thinking-dot:nth-child(3) {
-  animation-delay: 320ms;
-}
-
-@keyframes kv-msg-thinking-dot {
-  0%,
-  100% {
-    opacity: 0.25;
+/* One sweep (~1.2s) followed by a rest with the band parked off-screen, so
+   the light passes calmly instead of strobing. */
+@keyframes kv-msg-thinking-sweep {
+  0% {
+    transform: translateX(-110%) skewX(-14deg);
   }
-  50% {
-    opacity: 1;
+  42%,
+  100% {
+    transform: translateX(220%) skewX(-14deg);
+  }
+}
+
+/* Legacy three-dot markup (still emitted by the pending placeholder in
+   MessageList until its markup is updated) is retired in favour of the sweep. */
+.kv-msg-thinking-dots {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-msg-thinking::after {
+    animation: none;
+    opacity: 0;
   }
 }
 
