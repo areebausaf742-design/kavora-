@@ -1,8 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useTheme } from 'next-themes';
-import { useSettings } from '@/features/settings/use-settings';
+import { useThemePreference } from '@/features/settings/use-theme-preference';
 import { toast } from 'sonner';
 import { Button, Dialog, Input } from '@/components/ui';
 import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
@@ -21,7 +20,7 @@ import { ShortcutsDialog } from './ShortcutsDialog';
 const EMPTY_MESSAGES: Message[] = [];
 
 export function WorkspaceShell() {
-  const { data: preferences } = useSettings();
+  const { data: preferences, setThemePreference } = useThemePreference();
   const [artifact, setArtifact] = useState<Artifact | null>(null);
   const handleWorkspaceError = useCallback((error: WorkspaceError) => {
     toast.error(error.message);
@@ -130,8 +129,6 @@ export function WorkspaceShell() {
     setDrawer(false);
     setArtifact(null);
   }, [createThread]);
-
-  const { setTheme } = useTheme();
 
   const toggleWorkbench = useCallback(() => {
     if (artifactRef.current) {
@@ -262,7 +259,7 @@ export function WorkspaceShell() {
       rename={renameThread}
       remove={removeThread}
       reset={resetThreads}
-      setTheme={setTheme}
+      setTheme={setThemePreference}
       openSettings={openSettings}
       openShortcuts={openShortcuts}
     />
@@ -378,7 +375,7 @@ export function WorkspaceShell() {
           select={select}
           newThread={newThread}
           toggle={toggle}
-          setTheme={setTheme}
+          setTheme={setThemePreference}
           openSettings={openSettings}
           openShortcuts={openShortcuts}
         />

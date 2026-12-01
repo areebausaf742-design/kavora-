@@ -11,9 +11,10 @@ import {
 } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, ScrollArea, Tooltip } from '@/components/ui';
 import { isBrowserRuntime, isDemoThread } from '@/lib/workspace-storage';
+import { THEME_OPTIONS, type ThemePreference } from '@/features/settings/settings-schema';
 import type { Thread } from '@/types/workspace';
 
-export function ThemeToggle({ setTheme }: { setTheme: (theme: string) => void }) {
+export function ThemeToggle({ setTheme }: { setTheme: (theme: ThemePreference) => void }) {
   return (
     <DropdownMenu
       trigger={
@@ -22,9 +23,9 @@ export function ThemeToggle({ setTheme }: { setTheme: (theme: string) => void })
         </Button>
       }
     >
-      {['Light', 'Dark', 'System'].map((theme) => (
-        <MenuItem key={theme} onSelect={() => setTheme(theme.toLowerCase())}>
-          {theme}
+      {THEME_OPTIONS.map((option) => (
+        <MenuItem key={option.value} onSelect={() => setTheme(option.value)}>
+          {option.label}
         </MenuItem>
       ))}
     </DropdownMenu>
@@ -57,7 +58,7 @@ export const Sidebar = memo(function Sidebar({
   remove: (id: string) => void;
   /** No longer rendered; kept optional so existing callers stay valid. */
   reset?: () => void;
-  setTheme: (theme: string) => void;
+  setTheme: (theme: ThemePreference) => void;
   openSettings: () => void;
   /** Shortcuts stay reachable via the palette and the global shortcut. */
   openShortcuts: () => void;
