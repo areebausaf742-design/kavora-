@@ -1,0 +1,314 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ThemeProvider } from '@/components/layout/theme-provider';
+import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
+import { AppearanceSection } from '@/features/settings/sections/AppearanceSection';
+import { SETTINGS_CACHE_KEY } from '@/features/settings/settings-schema';
+
+const OLD_SERVER_SETTINGS = {
+  appearance: { theme: 'light', textSize: 'default' },
+  chat: {
+    responseStyle: 'balanced',
+    defaultExtendedThinking: false,
+    webSearchDefault: false,
+    deepResearchDefault: false,
+    systemInstructions: '',
+  },
+};
+
+function seedAuthSession() {
+  localStorage.setItem(
+    'sb-testref-auth-token',
+    JSON.stringify({
+      access_token: 'test-jwt-token',
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      user: {
+        id: 'user-123',
+        email: 'areeba@example.com',
+        user_metadata: { display_name: 'Areeba' },
+      },
+    }),
+  );
+}
+
+function stubSettingsFetch() {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/settings' && init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body));
+      return Response.json({
+        data: { ...OLD_SERVER_SETTINGS, ...body },
+        version: 2,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    if (url === '/api/settings') {
+      // Stale copy: the server still holds the pre-selection theme.
+      return Response.json({ data: OLD_SERVER_SETTINGS, version: 1, updatedAt: '2026-01-01T00:00:00.000Z' });
+    }
+    return new Response('not found', { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+function cachedTheme(): string | null {
+  try {
+    return JSON.parse(localStorage.getItem(SETTINGS_CACHE_KEY) ?? 'null')?.data?.appearance?.theme ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function htmlTheme(): string {
+  const cl = document.documentElement.className;
+  if (cl.split(/\s+/).includes('dark')) return 'dark';
+  if (cl.split(/\s+/).includes('light')) return 'light';
+  return cl || '(none)';
+}
+
+function openMenu(label: string) {
+  fireEvent.pointerDown(screen.getByRole('button', { name: label }), { button: 0, ctrlKey: false });
+}
+
+function stubMatchMedia(matches: boolean) {
+  window.matchMedia = vi.fn().mockImplementation(() => ({
+    matches,
+    media: '',
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    onchange: null,
+    dispatchEvent: vi.fn(),
+  }));
+}
+
+beforeAll(() => {
+  stubMatchMedia(false);
+  window.HTMLElement.prototype.scrollIntoView = vi.fn();
+  window.PointerEvent = MouseEvent as typeof PointerEvent;
+  window.HTMLElement.prototype.hasPointerCapture = () => false;
+  window.HTMLElement.prototype.setPointerCapture = vi.fn();
+  window.HTMLElement.prototype.releasePointerCapture = vi.fn();
+});
+
+beforeEach(() => {
+  localStorage.clear();
+  stubMatchMedia(false);
+  document.documentElement.className = '';
+  vi.restoreAllMocks();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.documentElement.className = '';
+});
+
+describe('shared theme-change path', () => {
+  it('quick menu applies Light, Dark and System immediately and persists them to the settings cache', async () => {
+    render(
+      <ThemeProvider>
+        <WorkspaceShell />
+      </ThemeProvider>,
+    );
+
+    openMenu('Change theme');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Dark' }));
+    expect(htmlTheme()).toBe('dark');
+    expect(cachedTheme()).toBe('dark');
+
+    openMenu('Change theme');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Light' }));
+    expect(htmlTheme()).toBe('light');
+    expect(cachedTheme()).toBe('light');
+
+    openMenu('Change theme');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'System' }));
+    expect(cachedTheme()).toBe('system');
+    // matchMedia reports light, so System resolves to light
+    expect(htmlTheme()).toBe('light');
+  });
+
+  it('command palette theme actions use the same persisted path', async () => {
+    render(
+      <ThemeProvider>
+        <WorkspaceShell />
+      </ThemeProvider>,
+    );
+
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    fireEvent.click(await screen.findByRole('option', { name: 'Switch to Dark theme' }));
+    expect(htmlTheme()).toBe('dark');
+    expect(cachedTheme()).toBe('dark');
+  });
+
+  it('quick menu choice survives client-side navigation to Appearance Settings and back', async () => {
+    const { rerender } = render(
+      <ThemeProvider>
+        <WorkspaceShell key="shell-1" />
+      </ThemeProvider>,
+    );
+
+    openMenu('Change theme');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Dark' }));
+    expect(htmlTheme()).toBe('dark');
+
+    // Navigate to /settings (SPA navigation keeps the layout-mounted provider)
+    rerender(
+      <ThemeProvider>
+        <AppearanceSection key="settings" />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(htmlTheme()).toBe('dark'));
+    expect(cachedTheme()).toBe('dark');
+
+    // ...and back to the workspace
+    rerender(
+      <ThemeProvider>
+        <WorkspaceShell key="shell-2" />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(htmlTheme()).toBe('dark'));
+  });
+
+  it('Appearance Settings applies Light, Dark and System immediately and persists them', async () => {
+    render(
+      <ThemeProvider>
+        <AppearanceSection />
+      </ThemeProvider>,
+    );
+
+    const pick = async (label: string, expected: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Theme' }));
+      fireEvent.click(await screen.findByRole('radio', { name: label }));
+      expect(cachedTheme()).toBe(expected);
+    };
+
+    await pick('Dark', 'dark');
+    expect(htmlTheme()).toBe('dark');
+    await pick('Light', 'light');
+    expect(htmlTheme()).toBe('light');
+    await pick('System', 'system');
+    expect(htmlTheme()).toBe('light'); // matches:false -> System resolves light
+  });
+
+  it('signed-in quick menu selection is PATCHed to the account', async () => {
+    seedAuthSession();
+    const fetchMock = stubSettingsFetch();
+    render(
+      <ThemeProvider>
+        <WorkspaceShell />
+      </ThemeProvider>,
+    );
+
+    openMenu('Change theme');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Dark' }));
+    expect(htmlTheme()).toBe('dark');
+
+    await waitFor(
+      () =>
+        expect(
+          fetchMock.mock.calls.some(
+            ([url, init]) =>
+              String(url) === '/api/settings' &&
+              init?.method === 'PATCH' &&
+              JSON.parse(String(init.body))?.appearance?.theme === 'dark',
+          ),
+        ).toBe(true),
+      { timeout: 3000 },
+    );
+  });
+
+  it('a stale server copy cannot overwrite a freshly chosen theme', async () => {
+    seedAuthSession();
+    stubSettingsFetch();
+    const { rerender } = render(
+      <ThemeProvider>
+        <WorkspaceShell key="shell-1" />
+      </ThemeProvider>,
+    );
+
+    // Wait for the mount-time GET to settle
+    await waitFor(() => expect(htmlTheme()).toBe('light'));
+
+    openMenu('Change theme');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Dark' }));
+    expect(htmlTheme()).toBe('dark');
+
+    // Navigate to /settings and back; both remounts re-fetch the stale server copy
+    rerender(
+      <ThemeProvider>
+        <AppearanceSection key="settings" />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(htmlTheme()).toBe('dark'));
+    expect(cachedTheme()).toBe('dark');
+
+    rerender(
+      <ThemeProvider>
+        <WorkspaceShell key="shell-2" />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(htmlTheme()).toBe('dark'));
+    expect(cachedTheme()).toBe('dark');
+  });
+
+  it('initial hydration applies the persisted theme without painting a wrong one first', async () => {
+    // Simulate a reload: the pre-paint script already applied the stored
+    // theme to <html>, and both persisted keys agree on 'dark'.
+    localStorage.setItem(
+      SETTINGS_CACHE_KEY,
+      JSON.stringify({
+        data: {
+          appearance: { theme: 'dark', textSize: 'default' },
+          chat: OLD_SERVER_SETTINGS.chat,
+        },
+        updatedAt: Date.now(),
+      }),
+    );
+    localStorage.setItem('theme', 'dark');
+    document.documentElement.className = 'dark';
+
+    const seen: string[] = [];
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        // oldValue holds the class before each batched mutation. It is only
+        // populated because the observe() call sets attributeOldValue: true.
+        seen.push(mutation.oldValue ?? '');
+      }
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+      attributeOldValue: true,
+    });
+
+    render(
+      <ThemeProvider>
+        <WorkspaceShell />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(htmlTheme()).toBe('dark'));
+    observer.disconnect();
+
+    // attributeOldValue is the class before each batched mutation; 'light'
+    // ever appearing there means a wrong theme was painted on initial load.
+    expect(
+      seen.some((cls) => cls.split(/\s+/).includes('light')),
+      `initial hydration painted the wrong theme: ${seen.join(' | ')}`,
+    ).toBe(false);
+    expect(htmlTheme()).toBe('dark');
+  });
+
+  it('System resolves through the OS color scheme', async () => {
+    stubMatchMedia(true); // dark OS
+    render(
+      <ThemeProvider>
+        <WorkspaceShell />
+      </ThemeProvider>,
+    );
+    // Default Kavora preference is System; with a dark OS it must resolve dark
+    await waitFor(() => expect(htmlTheme()).toBe('dark'));
+  });
+});

@@ -30,6 +30,16 @@ interface CacheEntry {
 
 const SESSION_KEY_PATTERN = /^sb-.+-auth-token$/;
 const PATCH_DEBOUNCE_MS = 400;
+/**
+ * How long after a local write the cached copy stays authoritative over a
+ * server replica that may not have caught up (the PATCH is debounced and
+ * the server read can race it). Cheap and survives remounts/reloads because
+ * the cache entry stores its own client-side updatedAt.
+ */
+const LOCAL_WRITE_GRACE_MS = 10_000;
+// Module-level epoch of the last local write in this session. Paired with the
+// cache entry's updatedAt so a fresh local write wins even across remounts.
+let lastLocalWriteAt = 0;
 
 const TEXT_SIZE_FONT_PX: Record<string, string> = {
   small: '15px',
@@ -37,16 +47,21 @@ const TEXT_SIZE_FONT_PX: Record<string, string> = {
   large: '18px',
 };
 
-function readCache(): KavoraSettings | null {
+function readCacheEntry(): CacheEntry | null {
   try {
     const raw = localStorage.getItem(SETTINGS_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CacheEntry>;
     if (!parsed || typeof parsed !== 'object' || !('data' in parsed)) return null;
-    return parseStoredSettings(parsed.data);
+    const updatedAt = typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0;
+    return { data: parseStoredSettings(parsed.data), updatedAt };
   } catch {
     return null;
   }
+}
+
+function readCache(): KavoraSettings | null {
+  return readCacheEntry()?.data ?? null;
 }
 
 function writeCache(data: KavoraSettings): void {
@@ -173,6 +188,9 @@ export async function signInWithPassword(email: string, password: string): Promi
 
 /** Sign out: drop the local session and end the server session (best effort). */
 export async function signOut(): Promise<void> {
+  // Account boundary: guest-grade local writes must not shield a freshly
+  // signed-in (or signed-out) account from its server copy.
+  lastLocalWriteAt = 0;
   const session = readSupabaseSession();
   const config = supabasePublicConfig();
   clearSupabaseSessions();
@@ -299,6 +317,19 @@ export function useSettings(): UseSettingsResult {
           body = { data: saved.data ?? guest, updatedAt: saved.updatedAt ?? new Date().toISOString() };
         }
         const merged = parseStoredSettings(body.data);
+        const cacheEntry = readCacheEntry();
+        const lastWrite = Math.max(lastLocalWriteAt, cacheEntry?.updatedAt ?? 0);
+        if (lastWrite && Date.now() - lastWrite < LOCAL_WRITE_GRACE_MS) {
+          // A local write happened moments ago in this session (possibly in
+          // another component instance or before a reload); the server copy
+          // may predate it. Keep local authoritative — the debounced or
+          // unmount-time PATCH converges the server to it.
+          const local = cacheEntry?.data ?? dataRef.current;
+          lastSyncedRef.current = local;
+          dataRef.current = local;
+          setData(local);
+          return;
+        }
         lastSyncedRef.current = merged;
         dataRef.current = merged;
         setData(merged);
@@ -315,12 +346,15 @@ export function useSettings(): UseSettingsResult {
     };
   }, [user?.id, isHydrated]);
 
-  // Apply appearance preferences to the live app.
+  // Apply appearance preferences to the live app. Skips the pre-hydration
+  // render so the server default never paints over the cached/stored theme
+  // (next-themes' pre-paint script already applied the right one).
   useEffect(() => {
+    if (!isHydrated) return;
     setTheme(data.appearance.theme);
     const fontSize = TEXT_SIZE_FONT_PX[data.appearance.textSize];
     if (fontSize) document.documentElement.style.fontSize = fontSize;
-  }, [data.appearance.theme, data.appearance.textSize, setTheme]);
+  }, [isHydrated, data.appearance.theme, data.appearance.textSize, setTheme]);
 
   const flush = useCallback(async () => {
     const version = mutationVersionRef.current;
@@ -360,6 +394,7 @@ export function useSettings(): UseSettingsResult {
   const update = useCallback(
     (patch: SettingsPatch) => {
       modifiedRef.current = true;
+      lastLocalWriteAt = Date.now();
       mutationVersionRef.current += 1;
       abortRef.current?.abort();
       const next = mergeSettings(dataRef.current, patch);
@@ -384,6 +419,8 @@ export function useSettings(): UseSettingsResult {
 
   const refreshUser = useCallback(() => {
     modifiedRef.current = false;
+    // Account boundary: let the next server fetch apply unimpeded.
+    lastLocalWriteAt = 0;
     const session = readSupabaseSession();
     if (!session) {
       dataRef.current = DEFAULT_SETTINGS;

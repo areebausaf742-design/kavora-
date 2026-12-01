@@ -1048,8 +1048,9 @@ export async function* streamWithFailover(
         throw first.error;
       }
 
-      if (first.result.done) {
-        // The lane closed without any text: treat it as a failure and fail over.
+      if (first.result.done || typeof first.result.value !== 'string' || !first.result.value.trim()) {
+        // A lane that closes or yields only an empty delta has not produced an
+        // answer token: treat it as a failure and fail over before output.
         const empty = new Error(`${providers[lane.provider].name} returned no text.`);
         lastError = empty;
         options.onLane?.({

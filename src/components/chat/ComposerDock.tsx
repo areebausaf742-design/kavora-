@@ -194,8 +194,8 @@ export const ComposerDock = memo(function ComposerDock({
 
   const canSend = draft.trim().length > 0 || context !== null;
 
-  // Mode priority: deep research > web > think > chat. Only one of web/deep can be
-  // active at a time (the shell enforces the pair), so the box takes the matching color.
+  // Mode priority: deep research > web > think > chat. The shell enforces
+  // mutual exclusivity between web and deep research.
   const mode: ComposerColorMode = deepResearch ? 'research' : webSearch ? 'web' : extended ? 'deep' : 'chat';
 
   const updateDraft = useCallback((next: string) => {
@@ -381,6 +381,7 @@ export const ComposerDock = memo(function ComposerDock({
             </span>
             <button
               type="button"
+              aria-label="Think"
               aria-pressed={extended}
               data-testid="think-toggle"
               disabled={streaming}
