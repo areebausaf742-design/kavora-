@@ -1552,9 +1552,28 @@ export function createChatStream(
 
   return new ReadableStream<Uint8Array>({
     start(controller) {
-      const emit = (incoming: ChatStreamEvent) => {
+      let terminalEmitted = false;
+      const flushSanitizedTail = () => {
         if (cancelled || abortController.signal.aborted) return;
+        const tail = streamSanitizer.push('', true);
+        if (!tail) return;
+        try {
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify({ type: 'delta', content: tail })}\n\n`),
+          );
+        } catch {
+          cancelled = true;
+          abortController.abort();
+        }
+      };
+
+      const emit = (incoming: ChatStreamEvent) => {
+        if (cancelled || abortController.signal.aborted || terminalEmitted) return;
         if (incoming.type === 'reasoning' && !request.extendedThinking) return;
+        if (incoming.type === 'artifact' || incoming.type === 'meta' || incoming.type === 'done') {
+          flushSanitizedTail();
+          if (cancelled || abortController.signal.aborted) return;
+        }
         if (incoming.type === 'delta') {
           const clean = streamSanitizer.push(incoming.content);
           if (!clean) return;
@@ -1566,6 +1585,7 @@ export function createChatStream(
             : incoming;
         try {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+          if (incoming.type === 'done') terminalEmitted = true;
         } catch {
           cancelled = true;
           abortController.abort();
@@ -1573,16 +1593,7 @@ export function createChatStream(
       };
 
       const finish = () => {
-        if (!cancelled && !abortController.signal.aborted) {
-          const tail = streamSanitizer.push('', true);
-          if (tail) {
-            try {
-              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'delta', content: tail })}\n\n`));
-            } catch {
-              cancelled = true;
-            }
-          }
-        }
+        if (!terminalEmitted) flushSanitizedTail();
         externalSignal?.removeEventListener('abort', abortFromRequest);
         if (!cancelled) {
           try {
