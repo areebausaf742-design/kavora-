@@ -245,8 +245,12 @@ export function ProviderHub() {
       try {
         setState(readProviderState(localStorage));
         setReady(true);
-      } catch {
-        setError('Browser storage is unavailable.');
+      } catch (cause) {
+        setError(
+          cause instanceof Error && cause.message.includes('no longer supported')
+            ? 'A saved provider model is no longer supported. Choose a valid model in Provider Hub.'
+            : 'Browser storage is unavailable.',
+        );
       }
     };
     const onStorage = (event: StorageEvent) => {
