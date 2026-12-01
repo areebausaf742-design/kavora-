@@ -17,6 +17,10 @@
  * The returned text is UNTRUSTED third-party content. Callers must escape it via
  * `src/lib/ai/untrusted-content.ts` before putting it in a prompt.
  */
+import { isIP } from 'node:net';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { Readable } from 'node:stream';
 import { domainFromUrl, normalizeSourceUrl } from './url';
 
 export const PAGE_FETCH_TIMEOUT_MS = 6_000;
@@ -117,8 +121,8 @@ export function parseIPv6(host: string): number[] | null {
     const bytes = parseIPv4(v4Match[1]!);
     if (!bytes) return null;
     v4Groups = [(bytes[0] << 8) | bytes[1], (bytes[2] << 8) | bytes[3]];
-    input = input.slice(0, input.length - v4Match[1]!.length - 1);
-    if (input.endsWith(':')) input = input.slice(0, -1);
+    input = input.slice(0, input.length - v4Match[1]!.length);
+    if (input.endsWith(':') && !input.endsWith('::')) input = input.slice(0, -1);
   }
   const halves = input.split('::');
   if (halves.length > 2) return null;
@@ -149,9 +153,15 @@ export function isPrivateIPv6(host: string): boolean {
     return isPrivateIPv4(`${(groups[6]! >> 8) & 255}.${groups[6]! & 255}.${(groups[7]! >> 8) & 255}.${groups[7]! & 255}`);
   }
   // NAT64 64:ff9b::/96 — unwrap embedded IPv4 and apply the IPv4 rules.
-  if (g0 === 0x0064 && g1 === 0xff9b) {
+  if (g0 === 0x0064 && g1 === 0xff9b && groups.slice(2, 6).every((group) => group === 0)) {
     return isPrivateIPv4(`${(groups[6]! >> 8) & 255}.${groups[6]! & 255}.${(groups[7]! >> 8) & 255}.${groups[7]! & 255}`);
   }
+  // IPv4-compatible, local-use NAT64, 6to4 and Teredo can tunnel traffic to
+  // private IPv4 destinations. Do not rely on the IPv6 prefix alone.
+  if (groups.slice(0, 6).every((group) => group === 0)) return true;
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 1) return true;
+  if (g0 === 0x2002 || (g0 === 0x2001 && g1 === 0)) return true;
+  if ((g0! & 0xe000) !== 0x2000) return true; // only global unicast
   if (groups.every((group) => group === 0)) return true; // :: unspecified
   if (g6 === 0 && g7 === 1 && groups.slice(0, 6).every((group) => group === 0)) return true; // ::1
   if ((g0! & 0xfe00) === 0xfc00) return true; // fc00::/7 unique-local
@@ -175,7 +185,7 @@ function normalizeHostname(hostname: string): string {
   return hostname.trim().toLowerCase().replace(/\.$/, '');
 }
 
-type HostCheck = { ok: true } | { ok: false; error: PageFetchError };
+type HostCheck = { ok: true; addresses: string[] } | { ok: false; error: PageFetchError };
 
 async function defaultLookup(hostname: string): Promise<string[]> {
   const dns = await import('node:dns/promises');
@@ -199,9 +209,9 @@ export async function assertPublicHostname(
   }
   const unbracketed = host.replace(/^\[|\]$/g, '');
   if (parseIPv4(unbracketed) || unbracketed.includes(':')) {
-    return isBlockedIpLiteral(unbracketed)
+    return !isIP(unbracketed) || isBlockedIpLiteral(unbracketed)
       ? { ok: false, error: 'forbidden_host' }
-      : { ok: true };
+      : { ok: true, addresses: [unbracketed] };
   }
   let addresses: string[];
   try {
@@ -214,9 +224,9 @@ export async function assertPublicHostname(
     return { ok: false, error: 'forbidden_host' };
   }
   for (const address of addresses) {
-    if (isBlockedIpLiteral(String(address))) return { ok: false, error: 'forbidden_host' };
+    if (typeof address !== 'string' || !isIP(address) || isBlockedIpLiteral(address)) return { ok: false, error: 'forbidden_host' };
   }
-  return { ok: true };
+  return { ok: true, addresses };
 }
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -362,7 +372,7 @@ async function readBodyWithCap(
 
 interface ValidatedTarget {
   url: string;
-  hostname: string;
+  address: string;
 }
 
 async function validateTarget(
@@ -380,7 +390,45 @@ async function validateTarget(
   const host = normalizeHostname(parsed.hostname);
   const check = await assertPublicHostname(host, lookup);
   if (!check.ok) return { ok: false, error: check.error };
-  return { ok: true, target: { url: normalized, hostname: host } };
+  return { ok: true, target: { url: normalized, address: check.addresses[0]! } };
+}
+
+/** Connect to the vetted address, while retaining the original Host header and
+ * TLS server name. A second DNS lookup here would permit DNS rebinding. */
+async function fetchPinned(target: ValidatedTarget, signal: AbortSignal): Promise<Response> {
+  const url = new URL(target.url);
+  const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
+  return new Promise((resolve, reject) => {
+    const req = request(url, {
+      method: 'GET',
+      family: isIP(target.address),
+      headers: {
+        Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1',
+        'User-Agent': 'KavoraResearchBot/1.0 (+https://kavora.local; full-page reader)',
+        'Accept-Language': 'en',
+      },
+      signal,
+      lookup: (_hostname, _options, callback) => {
+        callback(null, target.address, isIP(target.address));
+      },
+    }, (res) => {
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(res.headers)) {
+        if (Array.isArray(value)) value.forEach((part) => headers.append(name, part));
+        else if (value !== undefined) headers.set(name, value);
+      }
+      // Fetch Response disallows bodies on these statuses.
+      const status = res.statusCode ?? 502;
+      if (status === 204 || status === 205 || status === 304) {
+        res.resume();
+        resolve(new Response(null, { status, headers }));
+      } else {
+        resolve(new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, { status, headers }));
+      }
+    });
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 /**
@@ -391,7 +439,9 @@ export async function fetchFullPage(
   rawUrl: string,
   options: FetchFullPageOptions = {},
 ): Promise<PageFetchResult> {
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  // The research engine passes global fetch explicitly in production. Only a
+  // genuinely injected transport (tests) may bypass the pinned transport.
+  const fetchImpl = options.fetchImpl === globalThis.fetch ? undefined : options.fetchImpl;
   const now = options.now ?? Date.now;
   const maxRedirects = options.maxRedirects ?? PAGE_FETCH_MAX_REDIRECTS;
   const maxBytes = options.maxBytes ?? PAGE_FETCH_MAX_BYTES;
@@ -399,20 +449,30 @@ export async function fetchFullPage(
   const lookup = options.lookup ?? defaultLookup;
   const retrievedAt = new Date(now()).toISOString();
 
-  const first = await validateTarget(rawUrl, lookup);
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? PAGE_FETCH_TIMEOUT_MS);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  const validate = async (url: string) => {
+    if (signal.aborted) return { ok: false as const, error: options.signal?.aborted ? 'aborted' as const : 'timeout' as const };
+    return Promise.race([
+      validateTarget(url, lookup),
+      new Promise<{ ok: false; error: PageFetchError }>((resolve) => {
+        signal.addEventListener('abort', () => resolve({ ok: false, error: options.signal?.aborted ? 'aborted' : 'timeout' }), { once: true });
+      }),
+    ]);
+  };
+  const first = await validate(rawUrl);
   if (!first.ok) {
     return { ok: false, url: rawUrl, status: 0, retrievedAt, error: first.error };
   }
 
   const redirectChain: string[] = [];
-  let currentUrl = first.target.url;
-  const timeout = AbortSignal.timeout(options.timeoutMs ?? PAGE_FETCH_TIMEOUT_MS);
-  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  let target = first.target;
+  let currentUrl = target.url;
 
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     let response: Response;
     try {
-      response = await fetchImpl(currentUrl, {
+      response = fetchImpl ? await fetchImpl(currentUrl, {
         method: 'GET',
         headers: {
           Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1',
@@ -422,7 +482,7 @@ export async function fetchFullPage(
         redirect: 'manual',
         cache: 'no-store',
         signal,
-      });
+      }) : await fetchPinned(target, signal);
     } catch (error) {
       const timedOut =
         timeout.aborted ||
@@ -461,11 +521,12 @@ export async function fetchFullPage(
         return { ok: false, url: currentUrl, status, retrievedAt, redirects: redirectChain, error: 'invalid_url' };
       }
       await response.body?.cancel().catch(() => undefined);
-      const next = await validateTarget(resolved, lookup);
+      const next = await validate(resolved);
       if (!next.ok) {
         return { ok: false, url: resolved, status, retrievedAt, redirects: redirectChain, error: next.error };
       }
-      currentUrl = next.target.url;
+      target = next.target;
+      currentUrl = target.url;
       continue;
     }
 
