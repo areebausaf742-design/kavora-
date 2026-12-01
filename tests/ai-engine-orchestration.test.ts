@@ -228,7 +228,7 @@ describe('concurrency, cancellation, and isolation', () => {
       return new Response(
         new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify(textFrame('partial'))}\n\n`));
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(textFrame('partial\n'))}\n\n`));
           },
         }),
         { headers: { 'content-type': 'text/event-stream' } },
