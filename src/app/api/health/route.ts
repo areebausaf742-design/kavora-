@@ -10,6 +10,70 @@ import {
   type RateLimitResult,
 } from '@/lib/ai/rate-limit';
 import { evaluateProductionReadiness } from '@/server/config/prod-env-check';
+import pkg from '../../../../package.json';
+
+function getVersion(): string {
+  return typeof pkg.version === 'string' && pkg.version ? pkg.version : 'dev';
+}
+
+function getBuild(): string {
+  const sha =
+    process.env.VERCEL_GIT_COMMIT_SHA?.trim() ||
+    process.env.GIT_COMMIT_SHA?.trim() ||
+    process.env.COMMIT_SHA?.trim() ||
+    process.env.KAVORA_BUILD_SHA?.trim() ||
+    '';
+  return sha ? sha.slice(0, 7) : 'dev';
+}
+
+async function checkDatabase(): Promise<{ ok: boolean }> {
+  const url = (
+    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || ''
+  ).replace(/\/+$/, '');
+  const key =
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
+    '';
+  if (!url || !key) return { ok: false };
+  try {
+    const response = await fetch(`${url}/rest/v1/user_settings?select=owner_id&limit=1`, {
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(2000),
+    });
+    await response.body?.cancel();
+    return { ok: response.ok };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function checkProvider(): Promise<{ ok: boolean; provider: string }> {
+  const connection = resolveProviderConnection('kavora');
+  if (!connection) return { ok: false, provider: 'none' };
+  try {
+    const headers: Record<string, string> =
+      connection.provider === 'gemini'
+        ? { 'x-goog-api-key': connection.apiKey }
+        : connection.provider === 'anthropic'
+          ? { 'x-api-key': connection.apiKey, 'anthropic-version': '2023-06-01' }
+          : { Authorization: `Bearer ${connection.apiKey}` };
+    const response = await fetch(
+      `${providers[connection.provider].base}/models/${encodeURIComponent(connection.model)}`,
+      {
+        method: 'GET',
+        headers,
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(2000),
+      },
+    );
+    await response.body?.cancel();
+    return { ok: response.ok, provider: connection.provider };
+  } catch {
+    return { ok: false, provider: connection.provider };
+  }
+}
 
 async function buildProbeResponse(): Promise<Response> {
   const connection = resolveProviderConnection('kavora');
@@ -95,7 +159,10 @@ function buildRateLimitedResponse(rate: RateLimitResult): Response {
   );
 }
 
-function buildHealthResponse(rate: RateLimitResult): Response {
+function buildHealthResponse(
+  rate: RateLimitResult,
+  checks?: { db: { ok: boolean }; provider: { ok: boolean; provider: string } },
+): Response {
   const readiness = evaluateProductionReadiness(process.env);
   const httpStatus = readiness.ready ? 200 : 503;
   const headers = new Headers({
@@ -124,6 +191,9 @@ function buildHealthResponse(rate: RateLimitResult): Response {
       status: readiness.ready ? 'ok' : 'unavailable',
       ready: readiness.ready,
       environment: readiness.environment,
+      version: getVersion(),
+      build: getBuild(),
+      ...(checks ? { db: checks.db, provider: checks.provider } : {}),
       subsystems: {
         ownerIdentity: Boolean(readiness.subsystems.ownerIdentity),
         persistence: Boolean(readiness.subsystems.persistence),
@@ -174,7 +244,8 @@ export function GET(request?: Request): Response | Promise<Response> {
       const rate = await checkRateLimitAsync(`health:${clientIp}`);
       if (!rate.allowed) return buildRateLimitedResponse(rate);
       if (isAuthorizedProbe(request)) return await buildProbeResponse();
-      return buildHealthResponse(rate);
+      const [db, provider] = await Promise.all([checkDatabase(), checkProvider()]);
+      return buildHealthResponse(rate, { db, provider });
     } catch {
       return buildFallbackErrorResponse();
     }

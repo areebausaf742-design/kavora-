@@ -1469,6 +1469,18 @@ function cloneState(state: DatabaseState): DatabaseState {
   return JSON.parse(JSON.stringify(state)) as DatabaseState;
 }
 
+function cloneStateForEmptyThread(state: DatabaseState): DatabaseState {
+  // This transaction adds only thread/order entries, metadata, and log entries.
+  return {
+    ...state,
+    threads: { ...state.threads },
+    messageOrder: { ...state.messageOrder },
+    auditLog: [...state.auditLog],
+    wal: [...state.wal],
+    meta: { ...state.meta },
+  };
+}
+
 const LOCAL_REPOSITORY_OWNER_ID = 'local-owner-for-tests-and-dev';
 
 function resolveOwnerId(ownerId: string | undefined): string {
@@ -1653,6 +1665,9 @@ export class ServerDatabase {
     ) {
       throw new RepositoryError(400, 'CAPACITY_EXCEEDED', 'The thread limit has been reached.');
     }
+    if (!input.branchFrom && input.messages.length === 0) {
+      return this.createEmptyThread(input, ownerId);
+    }
     return this.transaction((draft) => {
       const timestamp = this.nowIso();
       draft.changed = true;
@@ -1744,6 +1759,60 @@ export class ServerDatabase {
         artifacts: artifacts.map(withoutOwner),
       };
     });
+  }
+
+  private createEmptyThread(input: CreateThreadInput, ownerId: string): ThreadWriteResult {
+    if (!input.title) {
+      throw new RepositoryError(400, 'MISSING_TITLE', 'A thread title is required.');
+    }
+    const title = input.title;
+    let createdThread: ServerThread | null = null;
+    return this.transaction(
+      (draft) => {
+        const timestamp = this.nowIso();
+        draft.changed = true;
+        this.clockOverride = timestamp;
+        const thread: ServerThread = {
+          id: randomUUID(),
+          ownerId,
+          title,
+          group: input.group ?? 'Today',
+          modelId: input.modelId ?? 'kavora',
+          version: 1,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          branchedFrom: null,
+        };
+        createdThread = thread;
+        this.state.threads[thread.id] = thread;
+        this.state.messageOrder[thread.id] = [];
+        this.appendAudit(
+          'thread.create',
+          'thread',
+          thread.id,
+          thread.id,
+          { title: thread.title, group: thread.group },
+          thread.version,
+        );
+        this.recordOperation('thread.create', thread.id, thread.id);
+        return { thread: this.summarizeThread(thread), messages: [], artifacts: [] };
+      },
+      {
+        clone: cloneStateForEmptyThread,
+        reindex: () => {
+          if (!createdThread) {
+            throw new Error('Empty-thread transaction did not create a thread.');
+          }
+          this.threadIndex.setDocument(
+            createdThread.id,
+            [createdThread.title, createdThread.group].join('\n'),
+            createdThread.ownerId,
+          );
+          this.messageCountByThread.set(createdThread.id, 0);
+          this.artifactCountByThread.set(createdThread.id, 0);
+        },
+      },
+    );
   }
 
   listThreads(query: NormalizedThreadQuery): ThreadPage;
@@ -1910,6 +1979,50 @@ export class ServerDatabase {
         messagesDeleted: messages.length,
         artifactsDetached,
       };
+    });
+  }
+
+  /**
+   * Reassign every thread, message, and artifact owned by `fromOwnerId` to
+   * `toOwnerId` in one transaction. Used when a guest signs in and claims
+   * their local workspace data. No-op when the source owns nothing.
+   */
+  reassignOwner(fromOwnerId: string, toOwnerId: string): void {
+    const from = resolveOwnerId(fromOwnerId);
+    const to = resolveOwnerId(toOwnerId);
+    if (from === to) return;
+    this.transaction((draft) => {
+      let moved = 0;
+      for (const thread of Object.values(this.state.threads)) {
+        if (thread.ownerId === from) {
+          thread.ownerId = to;
+          moved += 1;
+        }
+      }
+      for (const message of Object.values(this.state.messages)) {
+        if (message.ownerId === from) {
+          message.ownerId = to;
+          moved += 1;
+        }
+      }
+      for (const artifact of Object.values(this.state.artifacts)) {
+        if (artifact.ownerId === from) {
+          artifact.ownerId = to;
+          moved += 1;
+        }
+      }
+      if (moved > 0) {
+        draft.changed = true;
+        this.appendAudit(
+          'thread.update',
+          'thread',
+          from,
+          null,
+          { moved, to },
+          1,
+        );
+        this.recordOperation('thread.update', from, to);
+      }
     });
   }
 
@@ -2223,9 +2336,15 @@ export class ServerDatabase {
    * The callback reports whether it actually changed rows; a read-only result
    * leaves the committed state untouched.
    */
-  private transaction<T>(run: (draft: DraftMutations) => T): T {
+  private transaction<T>(
+    run: (draft: DraftMutations) => T,
+    options: {
+      clone?: (state: DatabaseState) => DatabaseState;
+      reindex?: () => void;
+    } = {},
+  ): T {
     const previous = this.state;
-    const draft = cloneState(previous);
+    const draft = (options.clone ?? cloneState)(previous);
     this.state = draft;
     const previousOverride = this.clockOverride;
     const mutations: DraftMutations = { changed: false };
@@ -2236,7 +2355,8 @@ export class ServerDatabase {
         this.state.meta.updatedAt = this.nowIso();
         this.trimLogs();
       }
-      this.reindex();
+      if (options.reindex) options.reindex();
+      else this.reindex();
       this.persist();
       return result;
     } catch (error) {
