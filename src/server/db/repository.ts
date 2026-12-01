@@ -1762,7 +1762,8 @@ export class ServerDatabase {
   }
 
   private createEmptyThread(input: CreateThreadInput, ownerId: string): ThreadWriteResult {
-    if (!input.title) {
+    const title = input.title;
+    if (!title) {
       throw new RepositoryError(400, 'MISSING_TITLE', 'A thread title is required.');
     }
     let createdThread: ServerThread | null = null;
@@ -1774,7 +1775,7 @@ export class ServerDatabase {
         const thread: ServerThread = {
           id: randomUUID(),
           ownerId,
-          title: input.title,
+          title,
           group: input.group ?? 'Today',
           modelId: input.modelId ?? 'kavora',
           version: 1,
