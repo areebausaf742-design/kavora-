@@ -1765,6 +1765,7 @@ export class ServerDatabase {
     if (!input.title) {
       throw new RepositoryError(400, 'MISSING_TITLE', 'A thread title is required.');
     }
+    const title = input.title;
     let createdThread: ServerThread | null = null;
     return this.transaction(
       (draft) => {
@@ -1774,7 +1775,7 @@ export class ServerDatabase {
         const thread: ServerThread = {
           id: randomUUID(),
           ownerId,
-          title: input.title,
+          title,
           group: input.group ?? 'Today',
           modelId: input.modelId ?? 'kavora',
           version: 1,
