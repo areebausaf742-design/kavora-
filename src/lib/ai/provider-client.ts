@@ -32,13 +32,39 @@ export const providers = {
 } as const;
 
 /**
- * Keyless, OpenAI-compatible cloud model that powers Kavora out of the box.
- * It is only used after every BYOK header and server environment key has been
- * considered, and it never runs inside the unit-test runtime unless a request
- * explicitly opts in with `x-kavora-default-live: true`.
+ * OpenAI-compatible cloud lane that powers Kavora out of the box, backed by the
+ * current Pollinations API (`gen.pollinations.ai`). It is only used after every
+ * BYOK header and server environment key has been considered, and it never runs
+ * inside the unit-test runtime unless a request explicitly opts in with
+ * `x-kavora-default-live: true`.
+ *
+ * Contract (verified against the Pollinations Context7 docs, `/pollinations/pollinations`):
+ * - OpenAI-compatible base `https://gen.pollinations.ai/v1`; chat completions at
+ *   `POST /v1/chat/completions` with SSE streaming (`stream: true`).
+ * - Live model catalogue at `GET /v1/models` (or `/text/models`): model IDs must
+ *   be discovered from the catalogue at runtime and never hardcoded.
+ * - `Authorization: Bearer <key>` authentication with the server-only
+ *   `POLLINATIONS_API_KEY` environment variable (never `NEXT_PUBLIC_*`). When no
+ *   key is configured the lane degrades to an anonymous request; upstream auth
+ *   failures surface as safe errors and fall back to the local synthesizer.
  */
-export const BUILT_IN_LIVE_ENDPOINT = 'https://text.pollinations.ai/openai';
-export const BUILT_IN_LIVE_MODEL = 'openai';
+export const BUILT_IN_LIVE_API_BASE = 'https://gen.pollinations.ai';
+/** OpenAI-compatible chat endpoint used for built-in completions (SSE streaming). */
+export const BUILT_IN_LIVE_ENDPOINT = `${BUILT_IN_LIVE_API_BASE}/v1/chat/completions`;
+/** Live model catalogue used for server-side model discovery. */
+export const BUILT_IN_LIVE_MODELS_ENDPOINT = `${BUILT_IN_LIVE_API_BASE}/v1/models`;
+/** How long a discovered model is reused before the catalogue is fetched again. */
+export const BUILT_IN_LIVE_MODEL_CACHE_TTL_MS = 10 * 60_000;
+/** How long a failed discovery is remembered before the catalogue is retried. */
+export const BUILT_IN_LIVE_MODEL_ERROR_TTL_MS = 30_000;
+/** Hard ceiling for one model-catalogue request. */
+export const BUILT_IN_LIVE_MODEL_DISCOVERY_TIMEOUT_MS = 10_000;
+/** Safe error thrown when the catalogue cannot be fetched or parsed. */
+export const BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE =
+  'Built-in live model catalogue is temporarily unavailable.';
+/** Safe error thrown when the catalogue holds no usable chat model. */
+export const BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE =
+  'Built-in live model catalogue returned no usable chat model.';
 /** Retained for compatibility; live streams now use a per-chunk idle watchdog instead. */
 export const BUILT_IN_LIVE_TIMEOUT_MS = 15_000;
 /** Time allowed for the first upstream chunk, including model thinking time. */
@@ -101,18 +127,217 @@ export function isTestRuntime(): boolean {
 }
 
 /**
- * Resolve the built-in, zero-key default live model. It is active automatically
- * whenever Kavora runs outside the unit-test runtime, and a test can opt in by
- * sending `x-kavora-default-live: true`.
+ * Resolve what the built-in lane advertises for the current request: the cached,
+ * server-discovered model id once it is known, otherwise `null` so the route
+ * writes its generic enabled marker. The model itself is only ever chosen
+ * server-side from the live catalogue — nothing is hardcoded here.
  */
 export function resolveBuiltInLiveModel(headers = new Headers()): string | null {
-  return isBuiltInLiveEnabled(headers) ? BUILT_IN_LIVE_MODEL : null;
+  return isBuiltInLiveEnabled(headers) ? peekBuiltInLiveModelId() : null;
 }
 
 /** Whether the built-in keyless lane is enabled for the current request. */
 export function isBuiltInLiveEnabled(headers = new Headers()): boolean {
   const override = readOptionalHeader(headers, DEFAULT_LIVE_HEADER);
   return override === 'true' || (override !== 'false' && !isTestRuntime());
+}
+
+/**
+ * Server-only Pollinations API key (`POLLINATIONS_API_KEY`). Read lazily so
+ * tests can stub the environment per call, guarded so browser bundles can never
+ * reach it, and never forwarded to the client or exposed via `NEXT_PUBLIC_*`.
+ */
+export function builtInLiveApiKey(): string | undefined {
+  if (typeof window !== 'undefined') return undefined;
+  const key = runtimeEnv('POLLINATIONS_API_KEY')?.trim();
+  return key ? key : undefined;
+}
+
+/**
+ * Bearer authentication for the current Pollinations API. Empty when no key is
+ * configured (the lane then degrades to an anonymous upstream request).
+ */
+export function builtInLiveAuthHeaders(): Record<string, string> {
+  const key = builtInLiveApiKey();
+  return key ? { Authorization: `Bearer ${key}` } : {};
+}
+
+/** One usable entry from the live Pollinations model catalogue. */
+export interface BuiltInLiveModel {
+  id: string;
+  /** `paid_only: true` models bill the server key; the built-in lane prefers free ones. */
+  paidOnly: boolean;
+  healthy: boolean;
+  community: boolean;
+}
+
+function stringList(value: unknown): string[] | undefined {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : undefined;
+}
+
+/**
+ * Validate one catalogue entry for the built-in chat lane. Returns `null` when
+ * the model cannot serve the required OpenAI-compatible streaming chat path
+ * (not a text model, no `/v1/chat/completions` support, or no streaming), so an
+ * unsupported model is never silently used.
+ */
+export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
+  if (typeof entry !== 'object' || entry === null) return null;
+  const record = entry as Record<string, unknown>;
+  const id = typeof record.id === 'string' ? record.id.trim() : '';
+  if (!isModel(id)) return null;
+
+  const category = typeof record.category === 'string' ? record.category : undefined;
+  const outputs = stringList(record.output_modalities);
+  // Every explicit signal must indicate text; contradictory metadata (or none
+  // at all) rejects the model rather than guessing.
+  if (category !== undefined && category !== 'text') return null;
+  if (outputs !== undefined && !outputs.includes('text')) return null;
+  if (category === undefined && outputs === undefined) return null;
+
+  const endpoints = stringList(record.supported_endpoints);
+  // A catalogue that lists endpoints must list ours; an entry without endpoint
+  // metadata is assumed to speak the OpenAI-style chat contract (its text
+  // modelship was already proven above).
+  if (endpoints && !endpoints.includes('/v1/chat/completions')) return null;
+
+  const parameters = stringList(record.supported_parameters);
+  if (parameters && !parameters.includes('stream')) return null;
+
+  const health = record.health;
+  const healthStatus =
+    typeof health === 'object' && health !== null
+      ? (health as { status?: unknown }).status
+      : undefined;
+  return {
+    id,
+    paidOnly: record.paid_only === true,
+    healthy: healthStatus === undefined ? true : healthStatus === 'healthy',
+    community: record.community === true,
+  };
+}
+
+/**
+ * Pick the built-in chat model from a raw `GET /v1/models` payload. Free,
+ * healthy, official models win and catalogue order breaks ties. Per the
+ * Pollinations library rules no model name is hardcoded — the choice is always
+ * validated against the live catalogue that was actually fetched.
+ */
+export function selectBuiltInLiveModel(payload: unknown): BuiltInLiveModel | null {
+  if (typeof payload !== 'object' || payload === null) return null;
+  const data = (payload as { data?: unknown }).data;
+  if (!Array.isArray(data)) return null;
+  const usable = data
+    .map(parseBuiltInLiveModel)
+    .filter((model): model is BuiltInLiveModel => model !== null);
+  if (usable.length === 0) return null;
+  return [...usable].sort(
+    (a, b) =>
+      Number(a.paidOnly) - Number(b.paidOnly) ||
+      Number(!a.healthy) - Number(!b.healthy) ||
+      Number(a.community) - Number(b.community),
+  )[0]!;
+}
+
+type DiscoveryCache = {
+  inflight?: Promise<BuiltInLiveModel>;
+  model?: { value: BuiltInLiveModel; expiresAt: number };
+  failure?: { reason: Error; expiresAt: number };
+};
+
+// Module-level on purpose: one discovery serves every chat message and Deep
+// Research synthesis on the process, instead of fetching the catalogue per call.
+let discoveryCache: DiscoveryCache = {};
+
+/** Drop the cached catalogue selection (test hook and redeploy hygiene). */
+export function resetBuiltInLiveModelCache(): void {
+  discoveryCache = {};
+}
+
+/** The cached, discovered model id without refetching, or `null` before discovery. */
+export function peekBuiltInLiveModelId(): string | null {
+  const cached = discoveryCache.model;
+  return cached && cached.expiresAt > Date.now() ? cached.value.id : null;
+}
+
+async function fetchBuiltInLiveModelCatalogue(fetchImpl: typeof fetch): Promise<BuiltInLiveModel> {
+  if (typeof fetchImpl !== 'function') throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
+  let response: Response;
+  try {
+    response = await fetchImpl(BUILT_IN_LIVE_MODELS_ENDPOINT, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        ...builtInLiveAuthHeaders(),
+      },
+      signal: AbortSignal.timeout(BUILT_IN_LIVE_MODEL_DISCOVERY_TIMEOUT_MS),
+      redirect: 'error',
+      cache: 'no-store',
+      credentials: 'omit',
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
+    }
+    const payload: unknown = await response.json();
+    const model = selectBuiltInLiveModel(payload);
+    if (!model) throw new Error(BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE);
+    return model;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE ||
+        error.message === BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE)
+    ) {
+      throw error;
+    }
+    // Network failures, timeouts and malformed bodies collapse to one safe,
+    // secret-free message; the caller falls back to the local synthesizer.
+    throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
+  }
+}
+
+/**
+ * Server-side model discovery: resolve a currently available text model from
+ * `GET /v1/models` that supports `/v1/chat/completions` and streaming. The
+ * result is cached with a TTL and a single shared in-flight request so the
+ * catalogue is never fetched per message; failures are remembered briefly and
+ * retried afterwards. Errors are safe and secret-free.
+ */
+export async function resolveBuiltInLiveModelId(
+  options: { fetchImpl?: typeof fetch; now?: () => number } = {},
+): Promise<string> {
+  const now = options.now ?? Date.now;
+  const cached = discoveryCache.model;
+  if (cached && cached.expiresAt > now()) return cached.value.id;
+  const failure = discoveryCache.failure;
+  if (failure && failure.expiresAt > now()) throw failure.reason;
+  if (!discoveryCache.inflight) {
+    const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    const startedAt = now();
+    discoveryCache.inflight = fetchBuiltInLiveModelCatalogue(fetchImpl)
+      .then((model) => {
+        discoveryCache.model = {
+          value: model,
+          expiresAt: startedAt + BUILT_IN_LIVE_MODEL_CACHE_TTL_MS,
+        };
+        discoveryCache.failure = undefined;
+        return model;
+      })
+      .catch((error: unknown) => {
+        const reason =
+          error instanceof Error ? error : new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
+        discoveryCache.failure = {
+          reason,
+          expiresAt: startedAt + BUILT_IN_LIVE_MODEL_ERROR_TTL_MS,
+        };
+        throw reason;
+      })
+      .finally(() => {
+        discoveryCache.inflight = undefined;
+      });
+  }
+  return (await discoveryCache.inflight).id;
 }
 
 /** Keys the built-in streamer must not forward upstream. */
@@ -426,12 +651,14 @@ export async function* iterateCompletionStream(
 }
 
 /**
- * Built-in zero-key live streamer. Mirrors the OpenAI chat-completions
- * contract against a keyless upstream endpoint with a per-chunk idle watchdog
- * (with extra time for the first chunk), a total time ceiling, and a
- * hard output cap, so a stalled or runaway upstream can never block Kavora:
- * the caller falls back to the local ReAct synthesizer. HTTP 429/502/503
- * responses are retried once before the first token is emitted.
+ * Built-in live streamer. Mirrors the OpenAI chat-completions contract against
+ * the current Pollinations API (`POST /v1/chat/completions` on `gen.pollinations.ai`)
+ * with a per-chunk idle watchdog (with extra time for the first chunk), a total
+ * time ceiling, and a hard output cap, so a stalled or runaway upstream can
+ * never block Kavora: the caller falls back to the local ReAct synthesizer.
+ * HTTP 429/502/503 responses are retried once before the first token is emitted.
+ * The model id comes from server-side catalogue discovery (cached, validated),
+ * and the request authenticates with the server-only `POLLINATIONS_API_KEY`.
  */
 export async function* streamBuiltInFreeProvider(
   messages: Message[],
@@ -447,6 +674,11 @@ export async function* streamBuiltInFreeProvider(
 ): AsyncGenerator<string> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   if (typeof fetchImpl !== 'function') throw new Error('No fetch implementation is available.');
+  // Discover the model before opening the upstream stream. Discovery is cached;
+  // a missing catalogue or unusable catalogue throws a safe error so the caller
+  // can fall back — no generic placeholder model is ever sent upstream.
+  const model = await resolveBuiltInLiveModelId({ fetchImpl });
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
   const system = systemPrompt.trim();
   const turns = messages.filter(
     (message) => message.role !== 'system' && message.content.trim().length > 0,
@@ -464,9 +696,11 @@ export async function* streamBuiltInFreeProvider(
       BUILT_IN_LIVE_ENDPOINT,
       {
         method: 'POST',
-        headers: outboundHeaders(options.headers),
+        // The server-only bearer token is applied after outboundHeaders so an
+        // inbound credential can never replace or accompany it upstream.
+        headers: { ...outboundHeaders(options.headers), ...builtInLiveAuthHeaders() },
         body: JSON.stringify({
-          model: BUILT_IN_LIVE_MODEL,
+          model,
           messages: [...(system ? [{ role: 'system' as const, content: system }] : []), ...turns],
           stream: true,
         }),

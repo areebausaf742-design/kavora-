@@ -1,5 +1,4 @@
 import {
-  BUILT_IN_LIVE_MODEL,
   isProvider,
   providers,
   type Provider,
@@ -15,6 +14,12 @@ export const WORKSPACE_SYNC_EVENT = 'kavora:workspace-sync';
 export const BUILT_IN_LIVE_LABEL = 'Kavora Default Live';
 export const BUILT_IN_LIVE_DESCRIPTION =
   'A built-in keyless cloud model streams real replies by default. Add a key to override it.';
+/**
+ * Display name for the built-in lane's model. The concrete model id is chosen
+ * server-side from the live provider catalogue, so the browser only ever shows
+ * this label — never a hardcoded upstream model identifier.
+ */
+export const BUILT_IN_LIVE_MODEL_LABEL = 'Server-selected text model';
 export const tiers = { kavora: 'Kavora', pro: 'Kavora Pro', light: 'Kavora Light' } as const;
 export type Tier = keyof typeof tiers;
 export const tierIds = Object.keys(tiers) as Tier[];
@@ -182,7 +187,7 @@ export function providerModeSummary(state: ProviderState): {
   return {
     active: 'built-in-live',
     label: BUILT_IN_LIVE_LABEL,
-    model: BUILT_IN_LIVE_MODEL,
+    model: BUILT_IN_LIVE_MODEL_LABEL,
     description: BUILT_IN_LIVE_DESCRIPTION,
   };
 }

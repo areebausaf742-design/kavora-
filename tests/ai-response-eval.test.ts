@@ -12,6 +12,10 @@
  */
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createChatStream } from '@/lib/ai/engine';
+import {
+  BUILT_IN_LIVE_ENDPOINT,
+  resetBuiltInLiveModelCache,
+} from '@/lib/ai/provider-client';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 import { writeFileSync } from 'node:fs';
 
@@ -27,6 +31,23 @@ const sse = (frames: unknown[]) =>
     frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n',
     { headers: { 'content-type': 'text/event-stream' } },
   );
+
+/** Live-catalogue response for the built-in lane's server-side model discovery. */
+const modelCatalogue = () =>
+  Response.json({
+    object: 'list',
+    data: [
+      {
+        id: 'openai/gpt-5.4-nano',
+        object: 'model',
+        category: 'text',
+        output_modalities: ['text'],
+        supported_endpoints: ['/v1/chat/completions'],
+        supported_parameters: ['stream'],
+        paid_only: false,
+      },
+    ],
+  });
 
 async function drain(stream: ReadableStream<Uint8Array>): Promise<Event[]> {
   const text = await new Response(stream).text();
@@ -173,9 +194,12 @@ describe('AI response evaluation (mock upstream)', () => {
     const pollinations = sse([
       { choices: [{ delta: { content: 'WebAssembly runs in a sandbox.' } }] },
     ]);
+    resetBuiltInLiveModelCache();
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.includes('wikipedia')) return wiki.clone();
+      // Built-in lane model discovery on the current Pollinations API.
+      if (url.includes('/v1/models')) return modelCatalogue();
       return pollinations.clone();
     });
     await drain(
@@ -189,7 +213,7 @@ describe('AI response evaluation (mock upstream)', () => {
         { fetchImpl, headers: new Headers({ 'x-kavora-default-live': 'true' }) },
       ),
     );
-    const liveCall = fetchImpl.mock.calls.find(([url]) => String(url).includes('pollinations'));
+    const liveCall = fetchImpl.mock.calls.find(([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT);
     const body = JSON.parse(String(liveCall?.[1]?.body ?? '{}')) as Json;
     const sent = messagesOf(body);
     const systemText = sent

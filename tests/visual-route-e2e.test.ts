@@ -9,8 +9,25 @@ import {
   type ResolvedVisual,
 } from '@/lib/ai/answer-enhancer';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
+import { resetBuiltInLiveModelCache } from '@/lib/ai/provider-client';
 
 const WIKI = 'https://en.wikipedia.org/api/rest_v1/page/summary/';
+
+/** Live-catalogue response for the built-in lane's server-side model discovery. */
+const MODEL_CATALOGUE = {
+  object: 'list',
+  data: [
+    {
+      id: 'openai/gpt-5.4-nano',
+      object: 'model',
+      category: 'text',
+      output_modalities: ['text'],
+      supported_endpoints: ['/v1/chat/completions'],
+      supported_parameters: ['stream'],
+      paid_only: false,
+    },
+  ],
+};
 const JUPITER_IMAGE =
   'https://upload.wikimedia.org/wikipedia/commons/2/2b/Jupiter_and_its_shrunken_Great_Red_Spot.jpg';
 
@@ -93,6 +110,8 @@ function routeFetch(handlers: { wikipedia?: () => Response; provider?: () => Res
   return vi.fn<typeof fetch>(async (input) => {
     const url = String(input);
     if (url.startsWith(WIKI)) return handlers.wikipedia?.() ?? Response.json(JUPITER_PAYLOAD);
+    // Built-in lane model discovery (`GET /v1/models`) on the current Pollinations API.
+    if (url.includes('/v1/models')) return Response.json(MODEL_CATALOGUE);
     return handlers.provider?.() ?? new Response('unexpected upstream', { status: 500 });
   });
 }
@@ -119,6 +138,7 @@ describe('visual route wiring (E2E)', () => {
   beforeEach(() => {
     clearVisualCache();
     resetRateLimitStore();
+    resetBuiltInLiveModelCache();
     vi.stubEnv('OPENAI_API_KEY', '');
     vi.stubEnv('ANTHROPIC_API_KEY', '');
     vi.stubEnv('GEMINI_API_KEY', '');
