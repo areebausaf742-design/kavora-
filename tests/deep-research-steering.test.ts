@@ -307,7 +307,9 @@ describe('POST /api/research (deep-research mode)', () => {
 
     const response = await researchPOST(
       makeRequest('/api/research', {
-        body: { mode: 'deep-research', query },
+        // A BYOK Tavily key keeps this test's search evidence real: a run with no
+        // readable sources must fail honestly instead of writing a brief.
+        body: { mode: 'deep-research', query, tavilyApiKey: 'tvly-test-key-1234' },
         ip: '203.0.113.67',
         headers: {
           'x-kavora-provider': 'openai',

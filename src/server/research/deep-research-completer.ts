@@ -72,6 +72,14 @@ export interface DeepResearchProviderConfig {
   upstreamModel?: string;
 }
 
+/** Observable synthesis outcome the engine needs in order to be honest. */
+export interface SynthesisMeta {
+  /** Lane label that produced the text, e.g. `chat provider (openai/gpt-4.1-mini)`. */
+  lane: string;
+  /** True when the provider stopped because it hit the output cap. */
+  truncated: boolean;
+}
+
 export interface DeepResearchCompleterOptions {
   fetchImpl?: typeof fetch;
   /** Test hook: resolve the lane from raw env instead of process.env. */
@@ -255,6 +263,7 @@ async function runLane(
     signal?: AbortSignal;
     fetchImpl?: typeof fetch;
     onDelta?: (chunk: string) => void;
+    onFinish?: (reason: 'length' | 'stop' | 'other') => void;
   },
   markProduced: () => void,
 ): Promise<string> {
@@ -276,6 +285,7 @@ async function runLane(
         maxOutputTokens: options.maxTokens,
         ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+        ...(options.onFinish ? { onFinish: options.onFinish } : {}),
       },
     )) {
       append(chunk);
@@ -305,10 +315,15 @@ async function runLane(
  * Build the completer for one request, or null when no model lane is available.
  * The returned completer walks the resolved lanes in priority order and only
  * falls through when a provider fails before producing any content.
+ *
+ * `onSynthesisMeta` receives the lane and whether the provider hit its output
+ * cap, so the engine can report a truncated or interrupted brief honestly
+ * instead of presenting it as a finished report.
  */
 export function createDeepResearchCompleter(
   headers: Headers,
   deps: DeepResearchCompleterOptions = {},
+  onSynthesisMeta?: (meta: SynthesisMeta) => void,
 ): DeepResearchComplete | null {
   const lanes = resolveSynthesisLanes(headers, deps);
   if (lanes.length === 0) {
@@ -326,6 +341,7 @@ export function createDeepResearchCompleter(
         throw options.signal.reason ?? new DOMException('Aborted', 'AbortError');
       }
       let produced = false;
+      let truncated = false;
       try {
         const text = await runLane(
           lane,
@@ -336,6 +352,9 @@ export function createDeepResearchCompleter(
             signal: options.signal,
             ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
             onDelta: options.onDelta,
+            onFinish: (reason) => {
+              if (reason === 'length') truncated = true;
+            },
           },
           () => {
             produced = true;
@@ -348,12 +367,18 @@ export function createDeepResearchCompleter(
             { provider: lane.provider, model: lane.model },
           );
         }
+        onSynthesisMeta?.({ lane: lane.label, truncated });
         return text;
       } catch (error) {
         if (options.signal?.aborted) {
           throw options.signal.reason ?? new DOMException('Aborted', 'AbortError');
         }
-        const failure = classifySynthesisFailure(error, lane);
+        // A provider that stalls without emitting a token wastes the whole run if
+        // it is allowed to burn its 55 s total ceiling before the next lane gets
+        // a turn. Treat "no content after this long" as a lane failure so the
+        // fallback lane still gets a chance to write the brief.
+        const stalled = isSilentTimeout(error, produced);
+        const failure = classifySynthesisFailure(stalled ? new TypeError('Provider stalled before streaming.') : error, lane);
         lastFailure = failure;
         const envNote = failure.kind === 'missing_api_key' && lane.envVar ? ` (${lane.envVar})` : '';
         logLine(
@@ -362,7 +387,10 @@ export function createDeepResearchCompleter(
         );
         // Partial text has already reached the client; retrying another lane would
         // interleave two briefs, so surface the failure honestly instead.
-        if (produced) throw failure;
+        if (produced) {
+          onSynthesisMeta?.({ lane: lane.label, truncated });
+          throw failure;
+        }
       }
     }
     throw (
@@ -370,4 +398,15 @@ export function createDeepResearchCompleter(
       new DeepResearchSynthesisError('provider_unavailable', 'No synthesis provider completed.')
     );
   };
+}
+
+/**
+ * A watchdog timeout that happened before any content arrived. These are safe
+ * to retry on the next lane: nothing has been shown to the user yet.
+ */
+function isSilentTimeout(error: unknown, produced: boolean): boolean {
+  if (produced) return false;
+  if (typeof error !== 'object' || error === null) return false;
+  const name = (error as { name?: unknown }).name;
+  return name === 'TimeoutError' || name === 'AbortError';
 }

@@ -187,7 +187,10 @@ export const MessageTurn = memo(function MessageTurn({
     research?.status === 'synthesizing';
   const showResearchPanel = Boolean(
     research &&
-      (researchInFlight || research.status === 'complete' || research.status === 'error'),
+      (researchInFlight ||
+        research.status === 'complete' ||
+        research.status === 'partial' ||
+        research.status === 'error'),
   );
   const showSearchIndicator = Boolean(activeSearch) && !research;
   const showThinkingIndicator = streaming && !hasContent && !showSearchIndicator && !researchInFlight;
@@ -195,6 +198,7 @@ export const MessageTurn = memo(function MessageTurn({
   const messageError = readMessageError(message);
   const showMessageError = Boolean(messageError && !search?.error && !research?.error);
   const isSearchTurn = sources.length > 0 && !activeSearch && !streaming && !research;
+  // A partial brief keeps its warning panel; it must not be captioned as completed research.
   const isDeepResearchTurn =
     Boolean(research) && !researchInFlight && !streaming && research?.status === 'complete';
 

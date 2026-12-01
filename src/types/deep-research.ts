@@ -13,6 +13,14 @@ import type { WebSource } from '@/types/web-search';
 export const RESEARCH_SYNTHESIS_UNAVAILABLE_MESSAGE =
   'Research synthesis unavailable — showing raw sources';
 
+/**
+ * User-facing message when the model produced only part of a brief (provider
+ * failure or a mid-stream timeout). The collected sources are preserved and the
+ * partial text must never be presented as a finished research report.
+ */
+export const RESEARCH_SYNTHESIS_INTERRUPTED_MESSAGE =
+  'Research synthesis was interrupted — the brief below is incomplete';
+
 /** Maximum sources persisted on one research message (citation anchors [1]-[8]). */
 export const MAX_RESEARCH_SOURCES_PERSISTED = 8;
 
@@ -64,6 +72,8 @@ export type ResearchRunStatus =
   | 'verifying'
   | 'synthesizing'
   | 'complete'
+  /** A brief exists but is known to be cut off (provider cap or mid-stream failure). */
+  | 'partial'
   | 'error';
 
 export type ResearchDomainStatus = 'reading' | 'read' | 'banned';
@@ -100,6 +110,12 @@ export type ResearchState = {
   verifiedCount?: number;
   conflictCount?: number;
   unverifiedCount?: number;
+  /**
+   * True when a brief was produced but is known to be incomplete (provider
+   * failure mid-stream or a truncated output). Never shown as `complete`.
+   */
+  synthesisIncomplete?: boolean;
+  /** Honest, coded reason when synthesis was incomplete. */
   error?: { code: string; message: string };
   startedAt?: string;
   completedAt?: string;
@@ -144,6 +160,21 @@ export type DeepResearchEvent =
       branchId?: string;
     }
   | { type: 'disproof_start'; queries: string[] }
+  /**
+   * Heartbeat + human-readable stage while the server works (page reads,
+   * evidence assembly, synthesis). It carries no user content; it exists so the
+   * client never mistakes a long synthesis for a dead stream.
+   */
+  | {
+      type: 'progress';
+      stage: 'reading' | 'evidence' | 'synthesis';
+      message: string;
+      /** 1-based hop currently running, when applicable. */
+      hop?: number;
+      /** Progress counters that the panel can show without inventing state. */
+      sourcesRead?: number;
+      searchesUsed?: number;
+    }
   | { type: 'verifying'; claimCount: number }
   | { type: 'delta'; content: string }
   | {
@@ -157,6 +188,11 @@ export type DeepResearchEvent =
       searchesUsed: number;
       sourcesRead: number;
       stoppedEarly: boolean;
+      /**
+       * True when a brief exists but the model stopped at its output cap. The
+       * client must render it as an incomplete brief, never as a finished report.
+       */
+      incomplete?: boolean;
     }
   | { type: 'error'; code: string; message: string };
 
@@ -182,6 +218,7 @@ const RUN_STATUSES: readonly ResearchRunStatus[] = [
   'verifying',
   'synthesizing',
   'complete',
+  'partial',
   'error',
 ];
 const DOMAIN_STATUSES: readonly ResearchDomainStatus[] = ['reading', 'read', 'banned'];
@@ -335,6 +372,7 @@ export function sanitizeResearchState(input: unknown): ResearchState | undefined
   if (conflictCount !== undefined) state.conflictCount = conflictCount;
   const unverifiedCount = intOrUndefined(input.unverifiedCount, MAX_VERIFIED_CLAIMS);
   if (unverifiedCount !== undefined) state.unverifiedCount = unverifiedCount;
+  if (input.synthesisIncomplete === true) state.synthesisIncomplete = true;
   if (isRecord(input.error)) {
     const code = stringOrUndefined(input.error.code, 64);
     const message = stringOrUndefined(input.error.message, 300);
@@ -481,6 +519,25 @@ export function sanitizeDeepResearchEvent(raw: unknown): DeepResearchEvent | nul
       if (queries.length === 0) return null;
       return { type: 'disproof_start', queries: queries.slice(0, 4) };
     }
+    case 'progress': {
+      const stage =
+        raw.stage === 'reading' || raw.stage === 'evidence' || raw.stage === 'synthesis'
+          ? raw.stage
+          : null;
+      const message = stringOrUndefined(raw.message, 160);
+      if (!stage || !message) return null;
+      const hop = intOrUndefined(raw.hop, 9);
+      const sourcesRead = intOrUndefined(raw.sourcesRead, 100);
+      const searchesUsed = intOrUndefined(raw.searchesUsed, 100);
+      return {
+        type: 'progress',
+        stage,
+        message,
+        ...(hop !== undefined ? { hop } : {}),
+        ...(sourcesRead !== undefined ? { sourcesRead } : {}),
+        ...(searchesUsed !== undefined ? { searchesUsed } : {}),
+      };
+    }
     case 'verifying': {
       const claimCount = intOrUndefined(raw.claimCount, MAX_VERIFIED_CLAIMS) ?? 0;
       return { type: 'verifying', claimCount };
@@ -509,6 +566,7 @@ export function sanitizeDeepResearchEvent(raw: unknown): DeepResearchEvent | nul
         searchesUsed: intOrUndefined(raw.searchesUsed, 100) ?? 0,
         sourcesRead: intOrUndefined(raw.sourcesRead, 100) ?? 0,
         stoppedEarly: raw.stoppedEarly === true,
+        ...(raw.incomplete === true ? { incomplete: true } : {}),
       };
     }
     case 'error': {

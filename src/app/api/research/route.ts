@@ -147,9 +147,20 @@ async function handleDeepResearch(
   else request.signal.addEventListener('abort', abortWith, { once: true });
 
   const providerConfig = readDeepResearchProviderConfig(payload);
-  const completer = createDeepResearchCompleter(request.headers, {
-    ...(providerConfig ? { providerConfig } : {}),
-  });
+  /**
+   * The completer reports which lane wrote the brief (`truncated` is also
+   * surfaced through the engine's own onFinish plumbing). Logged sanitized, never
+   * streamed: the lane label may name a server-configured provider.
+   */
+  const completer = createDeepResearchCompleter(
+    request.headers,
+    { ...(providerConfig ? { providerConfig } : {}) },
+    (meta) => {
+      if (meta.truncated) {
+        console.warn('[deep-research] synthesis stopped at the output cap; brief is partial.');
+      }
+    },
+  );
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream<Uint8Array>({
@@ -164,7 +175,7 @@ async function handleDeepResearch(
         }
       };
       try {
-        await runDeepResearch({
+        const result = await runDeepResearch({
           runId,
           query,
           signal: abortController.signal,
@@ -173,6 +184,11 @@ async function handleDeepResearch(
           pollSteering: async () => (await store.take(runId).catch(() => [])) ?? [],
           emit: send,
         });
+        // The engine is responsible for its own terminal event. This is a
+        // last-resort guard: a run that ends without a brief must not look complete.
+        if (result.status === 'error' && !result.aborted && !result.error?.code) {
+          send(deepResearchErrorEvent());
+        }
       } catch {
         send(deepResearchErrorEvent());
       } finally {
