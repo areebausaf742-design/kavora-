@@ -42,7 +42,8 @@ export type ProductionIssueCode =
   | 'SUPABASE_URL_INVALID'
   | 'SUPABASE_SERVICE_ROLE_KEY_MISSING'
   | 'RAG_SERVER_SYNC_REQUIRES_SUPABASE'
-  | 'RAG_SERVER_SYNC_INVALID_FLAG';
+  | 'RAG_SERVER_SYNC_INVALID_FLAG'
+  | 'RATE_LIMIT_FAIL_CLOSED_WITHOUT_REDIS';
 
 export type ProductionWarningCode =
   | 'OWNER_SECRET_MISSING_DEV_FALLBACK'
@@ -54,6 +55,7 @@ export type ProductionWarningCode =
   | 'SUPABASE_URL_INSECURE_HTTP'
   | 'SUPABASE_ANON_KEY_CANNOT_REPLACE_SERVICE_ROLE'
   | 'RATE_LIMIT_IN_MEMORY_FALLBACK'
+  | 'RATE_LIMIT_FAIL_CLOSED_ACTIVE'
   | 'UPSTASH_PARTIAL_CONFIGURATION'
   | 'UPSTASH_URL_INVALID'
   | 'UPSTASH_URL_INSECURE_HTTP'
@@ -268,6 +270,15 @@ export function evaluateProductionReadiness(
     if (isProduction) {
       warnings.push('RATE_LIMIT_IN_MEMORY_FALLBACK');
     }
+  }
+
+  // Fail-closed is only meaningful when Redis works: with the switch on and no
+  // usable Redis, every limited endpoint would answer 503.
+  const failClosedRequested =
+    trimEnv(safeEnv.KAVORA_RATE_LIMIT_FAIL_CLOSED).toLowerCase() === 'on' && isProduction;
+  if (failClosedRequested) {
+    if (distributedRateLimit) warnings.push('RATE_LIMIT_FAIL_CLOSED_ACTIVE');
+    else issues.push('RATE_LIMIT_FAIL_CLOSED_WITHOUT_REDIS');
   }
 
   // ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import {
   getClientKey,
   isServerProvidersEnabled,
   payloadTooLargeResponse,
+  rateLimitPolicy,
   rateLimitResponse,
   readJsonBody,
 } from '@/lib/ai/rate-limit';
@@ -23,6 +24,7 @@ import { runDeepResearch } from '@/server/research/deep-research-engine';
 import { getSteeringStore } from '@/server/research/steering-store';
 import { RESEARCH_DEADLINE_EXCEEDED_MESSAGE, type DeepResearchEvent } from '@/types/deep-research';
 import { canonicalUrlKey } from '@/server/search/url';
+import { crossOriginRejectionResponse, isSameOriginRequest } from '@/lib/same-origin';
 import {
   RESEARCH_CACHE_MAX_ENTRIES,
   RESEARCH_CACHE_TTL_MS,
@@ -70,12 +72,14 @@ export const researchRateLimiter = createRateLimiter({
   limit: 20,
   windowMs: 60_000,
   prefix: 'research',
+  ...rateLimitPolicy(),
 });
 /** Deep Research is expensive (Tavily quota + pages + a long model call), so it gets its own, tighter budget. */
 export const deepResearchRateLimiter = createRateLimiter({
   limit: 6,
   windowMs: 60_000,
   prefix: 'deep-research',
+  ...rateLimitPolicy(),
 });
 export const DEEP_RESEARCH_MAX_QUERY_LENGTH = 4_000;
 export const DEEP_RESEARCH_MIN_QUERY_LENGTH = 12;
@@ -416,6 +420,9 @@ async function getCachedWikiImages(
 }
 
 export async function POST(request: Request): Promise<Response> {
+  // Refuse cross-site POSTs before any provider or search quota is spent.
+  if (!isSameOriginRequest(request)) return crossOriginRejectionResponse();
+
   // The execution budget starts when the request arrives: body read, owner
   // resolution and the pipeline all share the same `maxDuration` window.
   const startedAt = Date.now();

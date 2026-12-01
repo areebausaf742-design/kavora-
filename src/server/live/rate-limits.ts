@@ -1,4 +1,4 @@
-import { createRateLimiter } from '@/lib/ai/rate-limit';
+import { createRateLimiter, rateLimitPolicy } from '@/lib/ai/rate-limit';
 
 /**
  * Rate limits and payload caps for the public Live routes.
@@ -23,12 +23,14 @@ export const liveTokenRateLimiter = createRateLimiter({
   prefix: 'live-token',
   limit: LIVE_TOKEN_RATE_LIMIT,
   windowMs: LIVE_TOKEN_RATE_WINDOW_MS,
+  ...rateLimitPolicy(),
 });
 
 export const liveToolRateLimiter = createRateLimiter({
   prefix: 'live-tool',
   limit: LIVE_TOOL_RATE_LIMIT,
   windowMs: LIVE_TOOL_RATE_WINDOW_MS,
+  ...rateLimitPolicy(),
 });
 
 /** Clear the token limiter between tests or administrative resets. */

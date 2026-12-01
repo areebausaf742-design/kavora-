@@ -1,4 +1,4 @@
-import { createRateLimiter } from '@/lib/ai/rate-limit';
+import { createRateLimiter, rateLimitPolicy } from '@/lib/ai/rate-limit';
 import {
   MAX_WEB_SOURCES,
   WEB_SEARCH_ERROR_MESSAGES,
@@ -108,6 +108,8 @@ export const WEB_SEARCH_RATE_WINDOW_MS = 60_000;
 const baseWebSearchRateLimiter = createRateLimiter({
   limit: WEB_SEARCH_RATE_LIMIT,
   windowMs: WEB_SEARCH_RATE_WINDOW_MS,
+  // Paid provider calls: same fail-closed policy as the chat route.
+  ...rateLimitPolicy(),
 });
 export const webSearchRateLimiter: typeof baseWebSearchRateLimiter = {
   ...baseWebSearchRateLimiter,

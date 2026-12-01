@@ -137,6 +137,80 @@ if (!existsSync(ENV_EXAMPLE)) {
 }
 
 // ---------------------------------------------------------------------------
+// Section 1b: Content Security Policy invariants (src/proxy.ts)
+// ---------------------------------------------------------------------------
+// The CSP needs a per-request nonce, so it lives in the proxy rather than in
+// next.config.ts. These invariants stop the policy from silently regressing to
+// something that looks enforced but is not.
+const PROXY_FILE = path.join(ROOT, "src", "proxy.ts");
+const LEGACY_MIDDLEWARE_FILE = path.join(ROOT, "src", "middleware.ts");
+
+if (!existsSync(PROXY_FILE)) {
+  fail("src/proxy.ts not found — the nonce-based Content-Security-Policy is missing");
+} else {
+  if (existsSync(LEGACY_MIDDLEWARE_FILE)) {
+    fail(
+      "src/middleware.ts exists alongside src/proxy.ts — Next.js 16 only runs one; remove the dead file",
+    );
+  }
+  const proxySource = readFileSync(PROXY_FILE, "utf8");
+  const requiredDirectives = [
+    "default-src",
+    "script-src",
+    "style-src",
+    "img-src",
+    "font-src",
+    "connect-src",
+    "object-src",
+    "base-uri",
+    "form-action",
+    "frame-ancestors",
+  ];
+  const missing = requiredDirectives.filter(
+    (directive) => !new RegExp(`["'\`\\\\s]${escapeRegExp(directive)}\\s`).test(proxySource),
+  );
+  if (missing.length > 0) {
+    fail(`Content-Security-Policy is missing directives: ${missing.join(", ")}`);
+  } else {
+    pass("Content-Security-Policy defines all required directives");
+  }
+
+  if (/Content-Security-Policy-Report-Only/i.test(proxySource)) {
+    fail(
+      "src/proxy.ts only declares a report-only CSP — report-only blocks nothing and must not be presented as protection",
+    );
+  } else {
+    pass("Content-Security-Policy is enforced (not report-only)");
+  }
+
+  // Inspect only the line(s) declaring script-src: style-src legitimately uses
+  // 'unsafe-inline', and a naive same-line scan would confuse the two.
+  const scriptSrcLines = proxySource
+    .split(/\r?\n/)
+    .filter((line) => line.includes("script-src"));
+  const scriptSrcUnsafeInline = scriptSrcLines.some((line) =>
+    line.includes("'unsafe-inline'"),
+  );
+  if (scriptSrcUnsafeInline) {
+    fail("script-src allows 'unsafe-inline' — inline script would not be constrained");
+  } else {
+    pass("script-src does not allow 'unsafe-inline'");
+  }
+
+  if (/'unsafe-eval'/.test(proxySource) && !/isDev\s*\?/.test(proxySource)) {
+    fail("'unsafe-eval' appears in script-src outside the development-only branch");
+  } else {
+    pass("'unsafe-eval' is confined to the development branch");
+  }
+
+  if (/"frame-src 'none'"/.test(proxySource) && /"frame-ancestors 'none'"/.test(proxySource)) {
+    pass("frame-ancestors/frame-src block framing (clickjacking)");
+  } else {
+    fail("frame-ancestors/frame-src 'none' is not set in the CSP");
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Section 2: optional live Supabase security probe (Finding #7)
 // ---------------------------------------------------------------------------
 console.log("");

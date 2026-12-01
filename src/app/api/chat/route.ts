@@ -20,6 +20,7 @@ import {
   readJsonBody,
   withRateLimitHeaders,
 } from '@/lib/ai/rate-limit';
+import { crossOriginRejectionResponse, isSameOriginRequest } from '@/lib/same-origin';
 import { planSpeed } from '@/lib/ai/speed-router';
 import { webSearchRateLimiter } from '@/server/search/web-search';
 import { validateChatRequest, type ValidatedChatRequest } from '@/lib/ai/validation';
@@ -71,6 +72,9 @@ function serverProviderBlockingFetch(): typeof fetch {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  // Refuse cross-site POSTs before spending any upstream provider quota.
+  if (!isSameOriginRequest(request)) return crossOriginRejectionResponse();
+
   const clientKey = getClientKey(request);
 
   // 413 before parsing, then the rate limit, then the bounded read/parse.
@@ -88,6 +92,9 @@ export async function POST(request: Request): Promise<Response> {
       'Too many chat requests. Please try again after the rate-limit window resets.',
     );
     response.headers.set('Cache-Control', 'no-store');
+    // A fail-closed limiter that cannot reach Redis answers 503, so the
+    // advertised default lane is meaningless for this response: drop it.
+    if (rateLimit.backendUnavailable) response.headers.delete('X-Kavora-Default-Live');
     return response;
   }
 

@@ -62,6 +62,8 @@ export const RETRYABLE_SEARCH_ERRORS: Readonly<Record<WebSearchErrorCode, boolea
   model_unavailable: false,
   interrupted: true,
   offline: true,
+  // Retrying an empty answer is worthwhile: the failure is model-side, not input-side.
+  empty_response: true,
 };
 
 /** Whether the user can retry a failed search. */

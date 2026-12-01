@@ -24,7 +24,7 @@ import {
   type Connection,
   type Provider,
 } from '@/lib/ai/provider-client';
-import { createRateLimiter } from '@/lib/ai/rate-limit';
+import { createRateLimiter, rateLimitPolicy } from '@/lib/ai/rate-limit';
 import { MODEL_IDS, type ChatMessage, type ModelId, type ValidationIssue } from '@/lib/ai/types';
 import type { ResponseStylePreference } from '@/lib/ai/validation';
 import { estimateTokens } from '@/lib/token-estimator';
@@ -87,6 +87,7 @@ export const speculationRateLimiter = createRateLimiter({
   prefix: 'speculate',
   limit: SPECULATION_RATE_LIMIT,
   windowMs: SPECULATION_RATE_WINDOW_MS,
+  ...rateLimitPolicy(),
 });
 
 export interface SpeculationContext {

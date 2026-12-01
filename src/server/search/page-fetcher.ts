@@ -24,6 +24,17 @@ import { Readable } from 'node:stream';
 import { domainFromUrl, normalizeSourceUrl } from './url';
 
 export const PAGE_FETCH_TIMEOUT_MS = 6_000;
+/**
+ * Ports a research page read may use.
+ *
+ * Ports are part of the SSRF surface, not just the scheme: a *public* host
+ * frequently fronts non-HTTP services on other ports (an admin panel on 8443,
+ * a database proxy on 5432, a Redis bridge on 6379). Allowing arbitrary ports
+ * let a redirect or a crafted result URL steer the pinned fetch at those
+ * services from inside the network, which no hostname check can catch.
+ */
+export const PAGE_FETCH_ALLOWED_PORTS = [80, 443] as const;
+
 export const PAGE_FETCH_MAX_BYTES = 1_000_000;
 export const PAGE_FETCH_MAX_REDIRECTS = 3;
 export const PAGE_FETCH_MAX_TEXT_CHARS = 24_000;
@@ -183,6 +194,17 @@ export function isBlockedIpLiteral(host: string): boolean {
 /** Lowercased hostname without a trailing dot. */
 function normalizeHostname(hostname: string): string {
   return hostname.trim().toLowerCase().replace(/\.$/, '');
+}
+
+/**
+ * True when the URL carries no port, or one of the allowed web ports. Any
+ * other port is refused before DNS resolution, so the pinned fetch can never
+ * be pointed at a non-web service on an otherwise public host.
+ */
+export function isAllowedFetchPort(url: URL): boolean {
+  if (!url.port) return true;
+  const port = Number(url.port);
+  return (PAGE_FETCH_ALLOWED_PORTS as readonly number[]).includes(port);
 }
 
 type HostCheck = { ok: true; addresses: string[] } | { ok: false; error: PageFetchError };
@@ -387,6 +409,7 @@ async function validateTarget(
   } catch {
     return { ok: false, error: 'invalid_url' };
   }
+  if (!isAllowedFetchPort(parsed)) return { ok: false, error: 'forbidden_host' };
   const host = normalizeHostname(parsed.hostname);
   const check = await assertPublicHostname(host, lookup);
   if (!check.ok) return { ok: false, error: check.error };
@@ -451,10 +474,28 @@ export async function fetchFullPage(
 
   const timeout = AbortSignal.timeout(options.timeoutMs ?? PAGE_FETCH_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  /**
+   * DNS-rebinding guard: a redirect hop re-validates its target, and a hostile
+   * host can return a public address for the check and an internal one for the
+   * connection. Each hostname is therefore resolved exactly once per fetch and
+   * every hop for that host reuses the vetted answer, so the address that was
+   * checked is the address that gets used.
+   */
+  const resolutionByHost = new Map<string, Promise<string[]>>();
+  const memoizedLookup = (hostname: string): Promise<string[]> => {
+    const cached = resolutionByHost.get(hostname);
+    if (cached) return cached;
+    const resolution = lookup(hostname);
+    resolutionByHost.set(hostname, resolution);
+    // Never cache a rejected resolution: a transient DNS failure must stay a
+    // hard failure for this fetch, not a poisoned entry.
+    resolution.catch(() => resolutionByHost.delete(hostname));
+    return resolution;
+  };
   const validate = async (url: string) => {
     if (signal.aborted) return { ok: false as const, error: options.signal?.aborted ? 'aborted' as const : 'timeout' as const };
     return Promise.race([
-      validateTarget(url, lookup),
+      validateTarget(url, memoizedLookup),
       new Promise<{ ok: false; error: PageFetchError }>((resolve) => {
         signal.addEventListener('abort', () => resolve({ ok: false, error: options.signal?.aborted ? 'aborted' : 'timeout' }), { once: true });
       }),

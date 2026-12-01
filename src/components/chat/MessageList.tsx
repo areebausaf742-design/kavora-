@@ -214,7 +214,20 @@ export const MessageList = memo(function MessageList({
         </div>
       )}
       <span role="status" aria-live="polite" className="sr-only">
-        {actions.busy ? 'Kavora is responding' : 'Response complete'}
+        {/*
+          Screen readers heard "Response complete" for a turn that ended in an
+          error or was stopped, because only `busy` was considered. The live
+          region now reports the turn's real outcome.
+        */}
+        {actions.busy
+          ? 'Kavora is responding'
+          : last?.role !== 'assistant'
+            ? 'Ready'
+            : last.status === 'error'
+              ? 'Response failed'
+              : last.status === 'stopped'
+                ? 'Response stopped'
+                : 'Response complete'}
       </span>
     </div>
   );
