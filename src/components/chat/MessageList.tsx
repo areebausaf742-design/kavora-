@@ -158,9 +158,14 @@ export const MessageList = memo(function MessageList({
     <div className="relative flex flex-1 flex-col min-h-0 w-full">
       <div
         className="conversation-scroll kv-msg-scroll flex-1 min-h-0 w-full"
+        // A scrollable region must be reachable from the keyboard; the label
+        // gives screen readers a landmark instead of an anonymous div.
+        role="region"
+        aria-label="Conversation"
+        tabIndex={0}
         onScroll={handleScroll}
       >
-        <div className="message-list kv-msg-list" aria-label="Conversation">
+        <div className="message-list kv-msg-list">
           {messages.length === 0 && !showPendingThinking ? (
             <div className="welcome flex flex-1 flex-col items-center justify-center py-12">
               <h2 className="font-sans text-2xl leading-8 font-medium tracking-tight text-[var(--text)]">
@@ -175,18 +180,15 @@ export const MessageList = memo(function MessageList({
                   className="message-turn assistant-turn w-full bg-transparent border-0 text-left"
                   aria-label="Kavora response"
                 >
+                  {/* Same markup as MessageTurn's thinking state: one readable
+                      label whose sweep is a clipped CSS pseudo-element. The
+                      sr-only status region below owns the announcement. */}
                   <div
                     className="kv-msg-thinking"
                     data-active="true"
                     data-streaming-indicator="true"
-                    aria-hidden={false}
                   >
-                    <span>Thinking</span>
-                    <span className="kv-msg-thinking-dots" aria-hidden="true">
-                      <span className="kv-msg-thinking-dot" />
-                      <span className="kv-msg-thinking-dot" />
-                      <span className="kv-msg-thinking-dot" />
-                    </span>
+                    <span className="kv-msg-thinking-label">Thinking</span>
                   </div>
                 </div>
               )}
