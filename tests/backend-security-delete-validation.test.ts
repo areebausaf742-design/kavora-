@@ -13,6 +13,12 @@ describe('delete-data request validation', () => {
       expect(withOwner).not.toHaveBeenCalled();
     }
   });
+  it('rejects oversized bodies without invoking deletion', async () => {
+    withOwner.mockClear();
+    const response = await POST(new Request('https://example.com/api/user/delete-data', { method: 'POST', body: 'x'.repeat(4097) }));
+    expect(response.status).toBe(413);
+    expect(withOwner).not.toHaveBeenCalled();
+  });
   it('allows valid scope objects through the owner guard', async () => {
     withOwner.mockClear();
     const response = await POST(new Request('https://example.com/api/user/delete-data', { method: 'POST', body: '{"scope":"chats"}' }));
