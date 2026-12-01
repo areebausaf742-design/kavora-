@@ -1,10 +1,14 @@
 'use client';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { KeyboardEvent } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import { Code, Download, Eye, X } from 'lucide-react';
 import { Button, Dialog } from '@/components/ui';
 import type { Artifact } from '@/types/workspace';
 import { CodeBlock } from './CodeBlock';
+
+type WorkbenchTab = 'code' | 'preview';
+
 const subscribeViewport = (notify: () => void) => {
   window.addEventListener('resize', notify);
   return () => window.removeEventListener('resize', notify);
@@ -17,7 +21,7 @@ function isPreviewableLanguage(language?: string): boolean {
   return PREVIEWABLE.has((language || 'text').toLowerCase());
 }
 
-function defaultTabForArtifact(artifact: Artifact): 'code' | 'preview' {
+function defaultTabForArtifact(artifact: Artifact): WorkbenchTab {
   return isPreviewableLanguage(artifact.language) ? 'preview' : 'code';
 }
 
@@ -125,7 +129,9 @@ function downloadArtifact(artifact: Artifact) {
 export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onClose: () => void }) {
   const mobile = useSyncExternalStore(subscribeViewport, mobileSnapshot, () => false);
   const close = useRef<HTMLButtonElement>(null);
-  const [tab, setTab] = useState<'code' | 'preview'>(() => defaultTabForArtifact(artifact));
+  const codeTab = useRef<HTMLButtonElement>(null);
+  const previewTab = useRef<HTMLButtonElement>(null);
+  const [tab, setTab] = useState<WorkbenchTab>(() => defaultTabForArtifact(artifact));
   const [lastArtifactId, setLastArtifactId] = useState(artifact.id);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -152,6 +158,17 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
         className="flex-1 min-h-0 h-full w-full rounded-lg border border-border bg-elevated"
       />
     );
+
+  // Roving tabindex: one tab stop for the whole tablist, ←/→ move between tabs.
+  function handleTabKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const next: WorkbenchTab = tab === 'code' ? 'preview' : 'code';
+    if (next === 'preview' && !previewable) return;
+    setTab(next);
+    (next === 'code' ? codeTab : previewTab).current?.focus();
+  }
+
   const panel = (
     <aside
       className="workbench kv-wb-panel flex flex-col min-h-0 h-full shrink-0"
@@ -167,51 +184,67 @@ export function WorkbenchPanel({ artifact, onClose }: { artifact: Artifact; onCl
         className="workbench-header kv-wb-header shrink-0"
         style={mobile ? { height: 'auto', alignItems: 'stretch', flexDirection: 'column', padding: 'var(--s3) var(--s4)' } : undefined}
       >
-        <h2 className="kv-wb-title min-w-0 break-words text-sm font-medium">{artifact.title}</h2>
-        <div className="workbench-actions" style={mobile ? { flexWrap: 'wrap' } : undefined}>
-          <div className="workbench-tabs kv-wb-tabs" role="tablist" aria-label="Artifact view">
-            <button
-              type="button"
-              role="tab"
-              id="workbench-tab-code"
-              aria-selected={tab === 'code'}
-              aria-controls="workbench-panel-code"
-              className="workbench-tab kv-wb-tab h-7"
-              onClick={() => setTab('code')}
+        <div className="kv-wb-toolbar">
+          <h2 className="kv-wb-title min-w-0 break-words text-sm font-medium">{artifact.title}</h2>
+          <div className="workbench-actions kv-wb-actions">
+            <div
+              className="workbench-tabs kv-wb-tabs"
+              role="tablist"
+              aria-label="Artifact view"
+              onKeyDown={handleTabKeyDown}
             >
-              <Code aria-hidden="true" />
-              Code
-            </button>
-            <button
-              type="button"
-              role="tab"
-              id="workbench-tab-preview"
-              aria-selected={tab === 'preview'}
-              aria-controls="workbench-panel-preview"
-              className="workbench-tab kv-wb-tab h-7"
-              disabled={!previewable}
-              title={previewable ? 'Preview artifact' : 'Preview is available for HTML, SVG, Markdown and Mermaid'}
-              onClick={() => setTab('preview')}
-            >
-              <Eye aria-hidden="true" />
-              Preview
-            </button>
+              <button
+                type="button"
+                role="tab"
+                id="workbench-tab-code"
+                ref={codeTab}
+                tabIndex={tab === 'code' ? 0 : -1}
+                aria-selected={tab === 'code'}
+                aria-controls="workbench-panel-code"
+                className="workbench-tab kv-wb-tab"
+                onClick={() => setTab('code')}
+              >
+                <Code aria-hidden="true" />
+                Code
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="workbench-tab-preview"
+                ref={previewTab}
+                tabIndex={tab === 'preview' ? 0 : -1}
+                aria-selected={tab === 'preview'}
+                aria-controls="workbench-panel-preview"
+                className="workbench-tab kv-wb-tab"
+                disabled={!previewable}
+                title={previewable ? 'Preview artifact' : 'Preview is available for HTML, SVG, Markdown and Mermaid'}
+                onClick={() => setTab('preview')}
+              >
+                <Eye aria-hidden="true" />
+                Preview
+              </button>
+            </div>
+            <span className="kv-wb-divider" aria-hidden="true" />
+            <div role="group" aria-label="Artifact actions" className="flex items-center gap-1">
+              <Button
+                className="icon min-h-11 min-w-11 kv-wb-action"
+                aria-label="Download artifact"
+                title="Download this artifact"
+                onClick={() => downloadArtifact(artifact)}
+              >
+                <Download />
+              </Button>
+              <Button
+                ref={close}
+                className="icon min-h-11 min-w-11 kv-wb-action"
+                aria-label="Close Artifact Panel"
+                title="Close panel and return to the conversation"
+                onClick={onClose}
+              >
+                <X />
+              </Button>
+            </div>
           </div>
-          <Button
-            className="icon min-h-11 min-w-11"
-            aria-label="Download artifact"
-            onClick={() => downloadArtifact(artifact)}
-          >
-            <Download />
-          </Button>
-          <Button
-            ref={close}
-            className="icon min-h-11 min-w-11"
-            aria-label="Close Artifact Panel"
-            onClick={onClose}
-          >
-            <X />
-          </Button>
         </div>
       </header>
       <div className="workbench-content flex flex-1 flex-col min-h-0 min-w-0 overflow-auto overflow-x-auto">
