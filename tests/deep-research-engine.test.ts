@@ -6,6 +6,7 @@ import {
   type DeepResearchComplete,
   type DeepResearchEngineOptions,
 } from '@/server/research/deep-research-engine';
+import { RESEARCH_DEADLINE_EXCEEDED_MESSAGE } from '@/types/deep-research';
 import type { DeepResearchEvent, SteeringSignal } from '@/types/deep-research';
 
 beforeEach(() => {
@@ -515,5 +516,81 @@ describe('runDeepResearch — end-to-end claim verification', () => {
     const verified = events.find((event) => event.type === 'verified_claims');
     if (verified?.type !== 'verified_claims') throw new Error('expected verified_claims event');
     expect(verified.claims.some((claim) => claim.sourceUrl.includes('alpha-source.com'))).toBe(false);
+  });
+});
+
+describe('runDeepResearch — execution deadline', () => {
+  it('stops before the first stage and reports the budget instead of completing', async () => {
+    const { fetchMock, calls } = createFetchMock();
+    const { events, emit } = collectEvents();
+    const result = await runDeepResearch(
+      makeOptions({
+        runId: 'run-deadline-000001',
+        fetchImpl: fetchMock,
+        complete: briefCompleter,
+        // The budget was already spent when the invocation started.
+        executionDeadline: NOW(),
+        emit,
+      }),
+    );
+
+    expect(result.status).toBe('error');
+    expect(result.aborted).toBe(true);
+    expect(result.error?.code).toBe('research_deadline_exceeded');
+    expect(result.error?.message).toBe(RESEARCH_DEADLINE_EXCEEDED_MESSAGE);
+    // No search is spent and no brief is produced for a run that cannot finish.
+    expect(calls.filter((call) => call.url === 'https://api.tavily.com/search')).toHaveLength(0);
+    expect(events.map((event) => event.type)).not.toContain('complete');
+    expect(result.markdown).toBe('');
+  });
+
+  it('keeps the sources already read when the budget expires mid-run', async () => {
+    const { fetchMock } = createFetchMock();
+    const events: DeepResearchEvent[] = [];
+    const deadline = NOW() + 10 * 60_000;
+    // The budget expires the moment hop 1 has actually read a page: the run has
+    // real evidence in hand, but no time left to synthesize it.
+    let expire = false;
+    const result = await runDeepResearch(
+      makeOptions({
+        runId: 'run-deadline-000002',
+        fetchImpl: fetchMock,
+        complete: async (_messages, options) => {
+          if (options.maxTokens > 300) throw new Error('synthesis must not run once the budget is spent');
+          return '{}';
+        },
+        executionDeadline: deadline,
+        now: () => (expire ? deadline : NOW()),
+        emit: (event) => {
+          events.push(event);
+          if (event.type === 'source_read' && event.ok) expire = true;
+        },
+      }),
+    );
+
+    const types = events.map((event) => event.type);
+    expect(types).not.toContain('complete');
+    expect(types).not.toContain('delta');
+    expect(result.status).toBe('error');
+    expect(result.error?.code).toBe('research_deadline_exceeded');
+    // Evidence collected before the budget ran out is preserved, not erased.
+    expect(result.sourcesRead).toBeGreaterThan(0);
+    expect(result.sources.length).toBeGreaterThan(0);
+  });
+
+  it('runs to completion when the deadline is comfortably in the future', async () => {
+    const { fetchMock } = createFetchMock();
+    const { events, emit } = collectEvents();
+    const result = await runDeepResearch(
+      makeOptions({
+        runId: 'run-deadline-000003',
+        fetchImpl: fetchMock,
+        complete: briefCompleter,
+        executionDeadline: NOW() + 5 * 60_000,
+        emit,
+      }),
+    );
+    expect(result.status).toBe('complete');
+    expect(events.at(-1)?.type).toBe('complete');
   });
 });

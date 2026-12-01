@@ -105,5 +105,45 @@ Sources are stored on the assistant message (`search.sources`) and restored from
 `kavora.workspace.v1`; restored in-flight searches become retryable `interrupted` errors.
 Edits and retries keep the Web Search mode the turn was sent with.
 
+Deep Research has its own route configuration and execution budget; see
+[Deep Research execution budget](#deep-research-execution-budget).
+
 Authentication: Kavora has no user-login layer. Web search uses the same access rules as
 `/api/chat` (anonymous, rate-limited per client key).
+
+## Deep Research execution budget
+
+Deep Research (`POST /api/research` with `mode: "deep-research"`) is a multi-hop run in
+one HTTP invocation: up to 6 Tavily searches, up to 12 page reads, then one synthesis
+call. `src/app/api/research/route.ts` therefore declares its own route-segment
+configuration — `runtime = 'nodejs'`, `dynamic = 'force-dynamic'`, `maxDuration = 300` —
+instead of inheriting the platform default.
+
+- **300 s is the supported ceiling on every plan.** Vercel's Functions limits table
+  specifies Hobby 300 s default and maximum, and Pro/Enterprise 300 s default with 800 s
+  (1 800 s in beta) available only through per-function plan configuration. Declaring
+  more than 300 would be silently clamped rather than honoured, so the route asks for the
+  highest value it can actually get. The project deploys on Hobby with fluid compute and a
+  300 s default function timeout, so the declared value is supported as configured.
+- **The pipeline stops itself first.** `DEEP_RESEARCH_EXECUTION_LIMIT_MS` is derived from
+  `maxDuration` minus a 15 s reserve. `runDeepResearch` receives that deadline and checks it
+  between stages (planning, every search, every page read, before synthesis), returning a
+  non-complete result that preserves the sources already read. The route aborts the run at
+  the same deadline as a backstop for a stage that never settles.
+- **A stopped run is never a report.** Both paths end the SSE stream with a single
+  `error` frame (`research_deadline_exceeded`) carrying
+  `RESEARCH_DEADLINE_EXCEEDED_MESSAGE`. The client renders it as an interrupted run, not a
+  completed answer. The 15 s reserve exists precisely so this frame can be written before
+  the platform terminates the invocation; a container killed without that window sends
+  nothing at all.
+
+Cost envelope: 6 searches at 10 s plus 12 page reads at 6 s plus synthesis bounded by the
+provider client's 55 s ceiling is at most ~200 s of work, inside the 285 s execution
+budget. A run that cannot finish in that window is reported honestly rather than allowed to
+overrun.
+
+There is no background-job path. The only durable store in the deployment is Upstash
+Redis, used for rate limits and short-lived steering records; there is no job queue, worker,
+or cron consumer, and the steering records expire after 15 minutes. Research runs stay
+request-bound in this design. If runs must exceed the platform ceiling, that needs a real
+queue plus a worker (or Vercel Workflows), which is a separate change, not a route tweak.
