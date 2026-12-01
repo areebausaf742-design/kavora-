@@ -541,9 +541,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
         let next: WorkspaceSnapshot | null = null;
+        let savedActiveId: string | null = null;
         if (saved) {
           const parsed = parseWorkspace(saved);
           if (parsed) {
+            savedActiveId = parsed.activeId;
             const base = latestProvider.cleanMode ? stripDemoThreads(parsed) : parsed;
             if (isBrowserRuntime()) {
               // Rewrites localStorage whenever a stale demo seed is found, so
@@ -568,6 +570,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             let settings = next.settings;
             let modelId = next.modelId;
             let modelThreads = threads;
+            const restoredActiveId =
+              savedActiveId && modelThreads.some((thread) => thread.id === savedActiveId)
+                ? savedActiveId
+                : null;
             try {
               if (localStorage.getItem('kavora.migrations.think-default-off-v1') === null) {
                 settings = { ...settings, defaultExtendedThinking: false };
@@ -592,7 +598,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             next = {
               ...next,
               activeId:
-                navigationRef.current === initialNavigation ? null : stateRef.current.activeId,
+                navigationRef.current === initialNavigation
+                  ? restoredActiveId
+                  : stateRef.current.activeId,
               threads: modelThreads,
               settings,
               modelId,
