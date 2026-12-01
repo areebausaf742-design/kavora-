@@ -1476,7 +1476,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                         if (existing >= 0) domains[existing] = entry;
                         else domains.push(entry);
                       }
-                      return { ...current, domains, sourcesRead: deepSources.size };
+                      return {
+                        ...current,
+                        domains,
+                        sourcesRead: deepSources.size,
+                        sources: researchSources(),
+                      };
                     });
                     break;
                   }

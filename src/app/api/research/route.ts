@@ -310,12 +310,11 @@ export async function POST(request: Request): Promise<Response> {
     return payloadTooLargeResponse();
   }
 
-  // Deep Research streams SSE and needs the request owner for runId scoping;
-  // probe the body on a clone so the legacy JSON path below is untouched.
-  const probe = request.clone();
-  const probeParsed = await readJsonBody(probe, RESEARCH_MAX_BODY_BYTES);
-  if (probeParsed.ok && isDeepResearchPayload(probeParsed.value)) {
-    const deepPayload = probeParsed.value;
+  // Read once before routing. Reading an oversized cloned body can stall while
+  // the other branch of the request stream remains unconsumed.
+  const parsed = await readJsonBody(request, RESEARCH_MAX_BODY_BYTES);
+  if (parsed.ok && isDeepResearchPayload(parsed.value)) {
+    const deepPayload = parsed.value;
     return withRequestOwner(
       request,
       (ownerId) => handleDeepResearch(request, ownerId, deepPayload),
@@ -333,7 +332,6 @@ export async function POST(request: Request): Promise<Response> {
     return response;
   }
 
-  const parsed = await readJsonBody(request, RESEARCH_MAX_BODY_BYTES);
   if (!parsed.ok) {
     if (parsed.status === 413) return payloadTooLargeResponse();
     return Response.json(
