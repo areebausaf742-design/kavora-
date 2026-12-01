@@ -120,7 +120,7 @@ describe('workspace integration', () => {
       modelId: string;
       extendedThinking: boolean;
     };
-    expect(body.modelId).toBe('pro');
+    expect(body.modelId).toBe('kavora');
     expect(body.extendedThinking).toBe(true);
     expect(body.messages[0]).toEqual({ role: 'system', content: 'Always be concise.' });
     expect(body.messages[body.messages.length - 1]).toEqual({
