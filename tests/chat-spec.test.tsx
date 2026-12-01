@@ -132,7 +132,7 @@ describe('chat spec', () => {
     expect(container.querySelector('.kv-msg-prose')!.className).not.toContain('is-streaming');
   });
 
-  it('shows Thinking with three dots before the first token', () => {
+  it('shows Thinking with a light sweep and no dots before the first token', () => {
     const { container } = render(
       createElement(MessageList, {
         messages: [
@@ -146,7 +146,17 @@ describe('chat spec', () => {
       }),
     );
     expect(screen.getByText('Thinking')).toBeInTheDocument();
-    expect(container.querySelectorAll('.kv-msg-thinking-dot')).toHaveLength(3);
+    const thinking = container.querySelector('.kv-msg-thinking');
+    expect(thinking).toHaveAttribute('data-streaming-indicator', 'true');
+    // Plain content, not a second live region: MessageList's sr-only status
+    // ("Kavora is responding") owns the announcement for the whole response.
+    expect(thinking).not.toHaveAttribute('role');
+    expect(thinking).not.toHaveAttribute('aria-live');
+    expect(thinking).not.toHaveAttribute('aria-hidden');
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent('Kavora is responding');
+    expect(container.querySelectorAll('.kv-msg-thinking-dot')).toHaveLength(0);
+    expect(container.querySelector('.kv-msg-thinking-dots')).toBeNull();
     expect(container.querySelector('.kavora-thinking-orb')).toBeNull();
     expect(container.querySelector('.kavora-thinking-shimmer')).toBeNull();
   });

@@ -6,7 +6,7 @@ import { SettingsCard } from '../SettingsCard';
 import { SettingsHeader } from '../SettingsHeader';
 import { SettingsRow } from '../SettingsRow';
 import { BottomSheet, SheetOption } from '../BottomSheet';
-import { useSettings } from '../use-settings';
+import { useThemePreference } from '../use-theme-preference';
 import {
   TEXT_SIZE_OPTIONS,
   THEME_OPTIONS,
@@ -17,11 +17,11 @@ import {
 } from '../settings-schema';
 
 export function AppearanceSection() {
-  const { data, update } = useSettings();
+  const { data, update, setThemePreference } = useThemePreference();
   const [sheet, setSheet] = useState<'theme' | 'textSize' | null>(null);
 
   const pickTheme = (theme: ThemePreference) => {
-    update({ appearance: { theme } });
+    setThemePreference(theme);
     setSheet(null);
   };
   const pickTextSize = (textSize: TextSizePreference) => {

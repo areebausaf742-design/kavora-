@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Search } from 'lucide-react';
 import { Button, Dialog, Input } from '@/components/ui';
+import { THEME_OPTIONS, type ThemePreference } from '@/features/settings/settings-schema';
 import type { Thread } from '@/types/workspace';
 
 type PaletteSection = 'Actions' | 'Appearance' | 'Threads';
@@ -32,7 +33,7 @@ export function CommandPalette({
   select: (id: string) => void;
   newThread: () => void;
   toggle: () => void;
-  setTheme: (theme: string) => void;
+  setTheme: (theme: ThemePreference) => void;
   openSettings: () => void;
   openShortcuts: () => void;
 }) {
@@ -50,11 +51,11 @@ export function CommandPalette({
       shortcut: '⌘/',
       run: openShortcuts,
     },
-    ...['Dark', 'Light', 'System'].map((theme) => ({
-      id: theme,
-      title: `Switch to ${theme} theme`,
+    ...THEME_OPTIONS.map((option) => ({
+      id: option.value,
+      title: `Switch to ${option.label} theme`,
       section: 'Appearance' as const,
-      run: () => setTheme(theme.toLowerCase()),
+      run: () => setTheme(option.value),
     })),
     ...threads.map((t) => ({
       id: t.id,

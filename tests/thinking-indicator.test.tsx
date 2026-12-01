@@ -1,0 +1,213 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createElement } from 'react';
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { MessageList } from '@/components/chat/MessageList';
+import { MessageTurn } from '@/components/chat/MessageTurn';
+import type { Message } from '@/types/workspace';
+
+const chatCss = readFileSync(join(process.cwd(), 'src/styles/chat.css'), 'utf8');
+
+const noop = () => {};
+
+function streamingMessage(overrides: Partial<Message> = {}): Message {
+  return { id: 'a1', role: 'assistant', content: '', status: 'streaming', ...overrides };
+}
+
+function renderTurn(message: Message, extra: Partial<Parameters<typeof MessageTurn>[0]> = {}) {
+  return render(
+    createElement(MessageTurn, {
+      message,
+      busy: true,
+      onOpen: noop,
+      onRevise: noop,
+      onBranch: noop,
+      ...extra,
+    }),
+  );
+}
+
+function renderList(messages: Message[]) {
+  return render(
+    createElement(MessageList, {
+      messages,
+      busy: true,
+      onOpen: noop,
+      onRevise: noop,
+      onBranch: noop,
+    }),
+  );
+}
+
+const countActiveIndicators = (container: HTMLElement) =>
+  container.querySelectorAll('[data-streaming-indicator="true"]').length;
+
+const thinkingIndicator = (container: HTMLElement) => container.querySelector('.kv-msg-thinking');
+
+describe('MessageTurn thinking indicator', () => {
+  it('renders the Thinking label as plain, readable content before the first token', () => {
+    const { container } = renderTurn(streamingMessage());
+
+    const indicator = thinkingIndicator(container);
+    expect(indicator).not.toBeNull();
+    expect(indicator).toHaveAttribute('data-streaming-indicator', 'true');
+    expect(indicator).toHaveAttribute('data-active', 'true');
+    expect(indicator).toHaveTextContent('Thinking');
+    expect(indicator!.children).toHaveLength(1);
+    expect(container.querySelector('.kv-msg-thinking-label')).toHaveTextContent('Thinking');
+
+    // Not a second live region (MessageList's sr-only status owns that), and
+    // not hidden either, so the word stays reachable when navigating by content.
+    expect(indicator).not.toHaveAttribute('role');
+    expect(indicator).not.toHaveAttribute('aria-live');
+    expect(indicator).not.toHaveAttribute('aria-hidden');
+
+    // The animated dots are gone and nothing interactive lives in the indicator.
+    expect(container.querySelectorAll('.kv-msg-thinking-dot')).toHaveLength(0);
+    expect(container.querySelectorAll('.kv-msg-thinking-dots')).toHaveLength(0);
+    expect(indicator!.querySelectorAll('button, a, input, [tabindex]')).toHaveLength(0);
+    expect(countActiveIndicators(container)).toBe(1);
+  });
+
+  it('removes the sweep as soon as the first answer text arrives', () => {
+    const { container, rerender } = renderTurn(streamingMessage());
+    expect(thinkingIndicator(container)).not.toBeNull();
+    expect(countActiveIndicators(container)).toBe(1);
+
+    rerender(
+      createElement(MessageTurn, {
+        message: streamingMessage({ content: 'Hello' }),
+        busy: true,
+        onOpen: noop,
+        onRevise: noop,
+        onBranch: noop,
+      }),
+    );
+
+    expect(thinkingIndicator(container)).toBeNull();
+    // The streaming prose takes over the single active-indicator slot.
+    expect(countActiveIndicators(container)).toBe(1);
+  });
+
+  it('stays hidden for a streaming message that is no longer the active stream', () => {
+    const { container } = renderTurn(streamingMessage(), { isActiveStream: false });
+    expect(thinkingIndicator(container)).toBeNull();
+  });
+
+  it('does not render for a completed turn', () => {
+    const { container } = renderTurn(streamingMessage({ content: 'Done.', status: 'complete' }));
+    expect(thinkingIndicator(container)).toBeNull();
+  });
+
+  it('never competes with the Web Search progress line', () => {
+    const { container } = renderTurn(
+      streamingMessage({ search: { status: 'searching', sources: [] } }),
+    );
+
+    expect(thinkingIndicator(container)).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(/Searching the web/);
+    expect(countActiveIndicators(container)).toBe(1);
+  });
+
+  it('never competes with the Deep Research progress panel', () => {
+    const { container } = renderTurn(streamingMessage({ research: { status: 'planning' } }));
+
+    expect(thinkingIndicator(container)).toBeNull();
+    expect(countActiveIndicators(container)).toBe(1);
+  });
+});
+
+describe('thinking indicator across a generation', () => {
+  it('is shown from send until the first token and keeps a single live region throughout', () => {
+    const user: Message = { id: 'u1', role: 'user', content: 'Hi' };
+
+    // Phase 1: request sent, no assistant message yet (pending placeholder).
+    const { container, rerender } = renderList([user]);
+    expect(thinkingIndicator(container)).not.toBeNull();
+    expect(thinkingIndicator(container)).toHaveTextContent('Thinking');
+    expect(countActiveIndicators(container)).toBe(1);
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent('Kavora is responding');
+
+    // Phase 2: assistant placeholder created, still no text (MessageTurn).
+    rerender(
+      createElement(MessageList, {
+        messages: [user, streamingMessage()],
+        busy: true,
+        onOpen: noop,
+        onRevise: noop,
+        onBranch: noop,
+      }),
+    );
+    expect(thinkingIndicator(container)).not.toBeNull();
+    expect(thinkingIndicator(container)!.children).toHaveLength(1);
+    expect(countActiveIndicators(container)).toBe(1);
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+
+    // Phase 3: first answer text arrives — the indicator is gone for good.
+    rerender(
+      createElement(MessageList, {
+        messages: [user, streamingMessage({ content: 'Hello there' })],
+        busy: true,
+        onOpen: noop,
+        onRevise: noop,
+        onBranch: noop,
+      }),
+    );
+    expect(thinkingIndicator(container)).toBeNull();
+    expect(countActiveIndicators(container)).toBe(1);
+    expect(screen.queryByText('Thinking')).not.toBeInTheDocument();
+  });
+});
+
+describe('thinking indicator light sweep styles', () => {
+  const sweepRule = /\.kv-msg-thinking::after\s*\{([^}]*)\}/.exec(chatCss)?.[1] ?? '';
+  const keyframes = /@keyframes kv-msg-thinking-sweep\s*\{([\s\S]*?)\n\}/.exec(chatCss)?.[1] ?? '';
+
+  it('is a clipped pseudo-element so the sweep never affects layout', () => {
+    expect(chatCss).toMatch(/\.kv-msg-thinking\s*\{[^}]*overflow:\s*hidden/);
+    expect(chatCss).toMatch(/\.kv-msg-thinking\s*\{[^}]*width:\s*fit-content/);
+    expect(chatCss).toMatch(/\.kv-msg-thinking\s*\{[^}]*line-height:\s*20px/);
+    expect(sweepRule).toMatch(/content:\s*''/);
+    expect(sweepRule).toMatch(/position:\s*absolute/);
+    expect(sweepRule).toMatch(/pointer-events:\s*none/);
+  });
+
+  it('animates transform only (compositor-friendly, no per-frame layout or paint)', () => {
+    expect(keyframes).not.toBe('');
+    expect(keyframes).toContain('transform:');
+    expect(keyframes).not.toMatch(
+      /\b(left|right|top|bottom|width|height|margin|background-position|color)\s*:/,
+    );
+    expect(sweepRule).toMatch(/animation:\s*kv-msg-thinking-sweep/);
+  });
+
+  it('paces a single pass with a rest so it never strobes', () => {
+    const seconds = Number(/animation:\s*kv-msg-thinking-sweep\s+([\d.]+)s/.exec(chatCss)?.[1]);
+    expect(Number.isFinite(seconds)).toBe(true);
+    expect(seconds).toBeGreaterThanOrEqual(2);
+    expect(sweepRule).toMatch(/infinite/);
+    // The band rests off-screen for the remainder of each cycle.
+    expect(keyframes).toMatch(/42%,\s*100%\s*\{[^}]*translateX\(220%\)/);
+  });
+
+  it('defines a sheen for both the dark default and the light theme', () => {
+    expect(chatCss).toMatch(/\.kv-msg-thinking\s*\{[^}]*--kv-thinking-sheen:/);
+    expect(chatCss).toMatch(
+      /\[data-theme=['"]light['"]\]\s*\.kv-msg-thinking[\s\S]*?\{[^}]*--kv-thinking-sheen:/,
+    );
+    expect(sweepRule).toContain('var(--kv-thinking-sheen)');
+  });
+
+  it('disables the sweep under prefers-reduced-motion', () => {
+    expect(chatCss).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.kv-msg-thinking::after\s*\{[^}]*animation:\s*none/,
+    );
+  });
+
+  it('retires the legacy three-dot animation', () => {
+    expect(chatCss).not.toMatch(/@keyframes kv-msg-thinking-dot\b/);
+    expect(chatCss).toMatch(/\.kv-msg-thinking-dots\s*\{\s*display:\s*none;/);
+  });
+});

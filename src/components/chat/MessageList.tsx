@@ -1,9 +1,46 @@
 'use client';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactElement } from 'react';
 import { ArrowDown } from 'lucide-react';
 import type { Message } from '@/types/workspace';
 import { MessageTurn } from './MessageTurn';
+
+/**
+ * Conversations up to this size reuse settled turn elements between renders.
+ * Beyond it the cache is skipped so a very large thread cannot pin one element
+ * per message in memory — correctness is unaffected either way.
+ */
+const MAX_CACHED_TURNS = 600;
+
+type TurnActions = Omit<ComponentProps<typeof MessageTurn>, 'message'>;
+
+/** A turn element kept from a previous render, with the props it was built from. */
+export interface CachedTurn {
+  props: Readonly<Record<string, unknown>>;
+  element: ReactElement;
+}
+
+/**
+ * A settled turn whose props are unchanged produces an identical element, so
+ * reusing the previous one lets React skip that whole subtree. Streaming only
+ * touches the active turn; without this every delta re-created every turn
+ * element in the conversation.
+ *
+ * Every prop is compared (not a hand-picked subset), so a prop added to
+ * MessageTurn later still invalidates the cache.
+ */
+export function shouldReuseTurn(
+  cached: CachedTurn,
+  props: Readonly<Record<string, unknown>>,
+): boolean {
+  const previous = cached.props;
+  const keys = Object.keys(props);
+  if (Object.keys(previous).length !== keys.length) return false;
+  for (const key of keys) {
+    if (previous[key] !== props[key]) return false;
+  }
+  return true;
+}
 
 function canUseAnimationFrame(): boolean {
   try {
@@ -19,12 +56,13 @@ function canUseAnimationFrame(): boolean {
 export const MessageList = memo(function MessageList({
   messages,
   ...actions
-}: { messages: Message[] } & Omit<ComponentProps<typeof MessageTurn>, 'message'>) {
+}: { messages: Message[] } & TurnActions) {
   const bottom = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [isFollowing, setIsFollowing] = useState(true);
   const knownCount = useRef(messages.length);
   const scrollRafRef = useRef<number | null>(null);
+  const turnCache = useRef(new Map<string, CachedTurn>());
 
   const last = messages.at(-1);
   let lastStreamingAssistantIndex = -1;
@@ -91,9 +129,37 @@ export const MessageList = memo(function MessageList({
     [setFollowing],
   );
 
+  const cache = messages.length <= MAX_CACHED_TURNS ? turnCache.current : null;
+  const turns = messages.map((message, index) => {
+    // Same prop precedence as the JSX below: `actions` is spread last but one.
+    const props = {
+      message,
+      isActiveStream: index === lastStreamingAssistantIndex,
+      ...actions,
+      isLatest: index === lastAssistantIndex,
+    } as ComponentProps<typeof MessageTurn>;
+    const cached = cache?.get(message.id);
+    if (cached && shouldReuseTurn(cached, props)) {
+      return cached.element;
+    }
+    const element = <MessageTurn key={message.id} {...props} />;
+    cache?.set(message.id, { props, element });
+    return element;
+  });
+  if (cache && cache.size > messages.length) {
+    // Thread switches and rewinds drop turns that are no longer rendered.
+    const live = new Set(messages.map((message) => message.id));
+    for (const id of cache.keys()) {
+      if (!live.has(id)) cache.delete(id);
+    }
+  }
+
   return (
     <div className="relative flex flex-1 flex-col min-h-0 w-full">
-      <div className="conversation-scroll kv-msg-scroll flex-1 min-h-0 w-full" onScroll={handleScroll}>
+      <div
+        className="conversation-scroll kv-msg-scroll flex-1 min-h-0 w-full"
+        onScroll={handleScroll}
+      >
         <div className="message-list kv-msg-list" aria-label="Conversation">
           {messages.length === 0 && !showPendingThinking ? (
             <div className="welcome flex flex-1 flex-col items-center justify-center py-12">
@@ -103,15 +169,7 @@ export const MessageList = memo(function MessageList({
             </div>
           ) : (
             <>
-              {messages.map((message, index) => (
-                <MessageTurn
-                  key={message.id}
-                  message={message}
-                  isActiveStream={index === lastStreamingAssistantIndex}
-                  {...actions}
-                  isLatest={index === lastAssistantIndex}
-                />
-              ))}
+              {turns}
               {showPendingThinking && (
                 <div
                   className="message-turn assistant-turn w-full bg-transparent border-0 text-left"

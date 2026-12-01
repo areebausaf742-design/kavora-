@@ -1092,6 +1092,7 @@ describe('repository engine', () => {
     const stats = database.stats();
     expect(stats.auditEntries).toBe(MAX_AUDIT_ENTRIES);
     expect(stats.walEntries).toBeLessThanOrEqual(250);
+    expect(stats.indexes.threads).toBe(MAX_AUDIT_ENTRIES + 25);
 
     const page = database.getAuditLog({ limit: 5 });
     expect(page.items).toHaveLength(5);
