@@ -43,7 +43,8 @@ export async function POST(request: Request): Promise<Response> {
 
 export async function GET(request: Request): Promise<Response> {
   const secret = process.env.UX_TELEMETRY_REPORT_TOKEN?.trim();
-  const supplied = request.headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
+  const authorization = request.headers.get('authorization') ?? '';
+  const supplied = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
   if (!secret || Buffer.byteLength(secret) !== Buffer.byteLength(supplied) || !timingSafeEqual(Buffer.from(secret), Buffer.from(supplied))) {
     return new Response(null, { status: 401, headers: { 'Cache-Control': 'no-store' } });
   }

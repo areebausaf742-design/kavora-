@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Conservative static hints only: no arbitrary code generation or text inference.
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 
@@ -26,25 +26,18 @@ function line(source, node) { return source.getLineAndCharacterOfPosition(node.g
 for (const file of (await Promise.all(roots.map(files))).flat().sort()) {
   const text = await readFile(file, 'utf8');
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const edits = [];
   function visit(node) {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = node.tagName.getText(source);
       const props = node.attributes;
-      const spread = props.properties.some(ts.isJsxSpreadAttribute);
       if (['button', 'Button'].includes(tag)) {
         const label = attr(props, 'aria-label');
-        const title = attr(props, 'title');
         const parent = node.parent;
         const children = ts.isJsxElement(parent) ? parent.children : [];
         const hasText = children.some(child => ts.isJsxText(child) && child.text.trim());
         if (!label && !attr(props, 'aria-labelledby') && !hasText) {
           findings.push({ file, line: line(source, node), rule: 'possible-unlabelled-button' });
-          // A literal existing title is an explicit author-provided label; never
-          // infer labels from icons, dynamic expressions, or spread props.
-          if (!spread && title?.initializer && ts.isStringLiteral(title.initializer) && title.initializer.text.trim()) {
-            edits.push({ at: title.end, value: ` aria-label=${title.initializer.getText(source)}` });
-          }
+
         }
         const handler = attr(props, 'onClick');
         if (handler && /\basync\b/.test(handler.getText(source)) && !attr(props, 'disabled') && !attr(props, 'aria-busy')) {
@@ -63,14 +56,7 @@ for (const file of (await Promise.all(roots.map(files))).flat().sort()) {
     ts.forEachChild(node, visit);
   }
   visit(source);
-  if (edits.length && process.argv.includes('--fix')) {
-    let updated = text;
-    for (const edit of edits.sort((a, b) => b.at - a.at)) updated = updated.slice(0, edit.at) + edit.value + updated.slice(edit.at);
-    // Reparse and reject syntax-invalid changes.
-    if (ts.createSourceFile(file, updated, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX).parseDiagnostics.length) throw new Error(`Invalid fix: ${file}`);
-    await writeFile(file, updated);
-    fixes.push({ file, count: edits.length });
-  }
+
 }
 let telemetry = { status: 'not-configured', hotspots: [] };
 const url = process.env.UX_TELEMETRY_REPORT_URL;
@@ -81,6 +67,33 @@ if (url && token) {
   const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw new Error(`Telemetry report failed (${response.status})`);
   const report = await response.json();
-  telemetry = { status: 'available', hotspots: Array.isArray(report.hotspots) ? report.hotspots : [] };
+  if (!Array.isArray(report.hotspots) || report.hotspots.length > 25) throw new Error('Invalid telemetry report');
+  const types = new Set(['rage_click', 'dead_click', 'latency_spike', 'prompt_retry']);
+  const selectors = new Set(['button','link','menuitem','option','row','card','input','select','textarea','form','interactive','page','main-thread','route-transition']);
+  const routes = new Set(['/','/memory','/artifacts','/providers','/settings','/other', ...['about','appearance','chat','data','personalize','plan','privacy','profile','voice'].map(v => `/settings/${v}`)]);
+  const hotspots = report.hotspots.map(h => {
+    if (!h || !types.has(h.type) || !selectors.has(h.selector) || !routes.has(h.routePath) || !['mobile','desktop'].includes(h.viewport) || !Number.isSafeInteger(h.eventCount) || h.eventCount < 1 || !Number.isSafeInteger(h.severityScore) || h.severityScore < 0) throw new Error('Invalid hotspot');
+    return { type: h.type, routePath: h.routePath, selector: h.selector, viewport: h.viewport, eventCount: h.eventCount, severityScore: h.severityScore };
+  });
+  hotspots.sort((a,b) => b.severityScore-a.severityScore || b.eventCount-a.eventCount || a.routePath.localeCompare(b.routePath) || a.selector.localeCompare(b.selector) || a.type.localeCompare(b.type) || a.viewport.localeCompare(b.viewport));
+  telemetry = { status: 'available', hotspots };
+
 }
-console.log(JSON.stringify({ telemetry, findings, fixes }, null, 2));
+const routesToSources = {
+  '/': ['src/components/layout/WorkspaceShell.tsx', 'src/components/chat/MessageTurn.tsx'],
+  '/memory': ['src/features/memory'], '/artifacts': ['src/features/artifacts'],
+  '/providers': ['src/features/providers'], '/settings': ['src/features/settings'],
+};
+const candidates = telemetry.hotspots.map(hotspot => {
+  const route = hotspot.routePath.startsWith('/settings/') ? '/settings' : hotspot.routePath;
+  return {
+    hotspot,
+    evidence: `${hotspot.eventCount} observed events, severity ${hotspot.severityScore}; ${hotspot.viewport} viewport`,
+    affectedComponent: null,
+    candidateSources: routesToSources[route] ?? [],
+    suggestedCorrection: 'Investigate the observed interaction in a browser; generic selectors cannot identify an exact component.',
+    risk: 'human-review',
+    verification: 'not verified: runtime reproduction and exact attribution required',
+  };
+});
+console.log(JSON.stringify({ telemetry, candidates, staticWarnings: findings, fixes, browserVerification: 'not run: no browser infrastructure configured' }, null, 2));

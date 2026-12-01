@@ -173,10 +173,9 @@ interface RageClickState {
 interface PendingDeadClick {
   target: HTMLElement;
   timer: number;
-  mutationVersion: number;
-  networkVersion: number;
+  observer: MutationObserver | null;
+  changed: boolean;
   routePath: string;
-  startedAt: number;
 }
 
 export interface UXFrictionCollectorOptions {
@@ -262,8 +261,6 @@ export function startUXFrictionTelemetry(
   const assistantStatuses = new WeakMap<Element, string>();
 
   let active = true;
-  let mutationVersion = 0;
-  let networkVersion = 0;
   let currentRoute = sanitizeUXRoutePath(browserWindow.location.pathname);
   let latestNavigationIntentAt: number | null = null;
   let lastAssistantCompletionAt: number | null = null;
@@ -355,35 +352,45 @@ export function startUXFrictionTelemetry(
     if (!targetPending) return;
     for (const pending of targetPending) {
       browserWindow.clearTimeout(pending.timer);
+      pending.observer?.disconnect();
       pendingDeadClicks.delete(pending);
     }
     targetPending.clear();
   };
 
+  // Only observe the control and its explicitly associated aria-controls region.
+  // Unrelated network traffic and mutations cannot imply success. Controls with
+  // native interactions (links, inputs, forms) are excluded: success cannot be
+  // inferred reliably without inspecting private values or global side effects.
   const scheduleDeadClick = (target: HTMLElement, selector: UXFrictionSelector) => {
-    const pending: PendingDeadClick = {
-      target,
-      timer: 0,
-      mutationVersion,
-      networkVersion,
-      routePath: currentRoute,
-      startedAt: now(),
-    };
+    if (target.matches('a, input, textarea, select, summary, [disabled], [aria-disabled="true"], [type="submit"]') || target.closest('form')) return;
+    if (pendingDeadClicks.size >= 40) return;
+    const pending: PendingDeadClick = { target, timer: 0, observer: null, changed: false, routePath: currentRoute };
+    const observer = typeof browserGlobals.MutationObserver === 'function'
+      ? new browserGlobals.MutationObserver(() => { pending.changed = true; }) : null;
+    if (!observer) return; // no trustworthy observation capability
+    pending.observer = observer;
+    observer.observe(target, { attributes: true, childList: true, subtree: true, characterData: true });
+    const controlled = target.getAttribute('aria-controls');
+    if (controlled) {
+      for (const id of controlled.split(/\s+/).slice(0, 4)) {
+        const region = browserDocument.getElementById(id);
+        if (region && region !== browserDocument.body && region !== browserDocument.documentElement) {
+          observer.observe(region, { attributes: true, childList: true, subtree: true, characterData: true });
+        }
+      }
+    }
     const targetPending = pendingDeadByTarget.get(target) ?? new Set<PendingDeadClick>();
     targetPending.add(pending);
     pendingDeadByTarget.set(target, targetPending);
     pendingDeadClicks.add(pending);
+    const originalPath = browserWindow.location.pathname;
     pending.timer = browserWindow.setTimeout(() => {
       targetPending.delete(pending);
       pendingDeadClicks.delete(pending);
-      if (
-        !active ||
-        pending.mutationVersion !== mutationVersion ||
-        pending.networkVersion !== networkVersion ||
-        pending.routePath !== sanitizeUXRoutePath(browserWindow.location.pathname)
-      ) {
-        return;
-      }
+      const changed = pending.changed || observer.takeRecords().length > 0;
+      observer.disconnect();
+      if (!active || changed || !target.isConnected || originalPath !== browserWindow.location.pathname || pending.routePath !== currentRoute) return;
       emit(makeEvent('dead_click', selector, { count: 1 }, pending.routePath));
     }, DEAD_CLICK_WINDOW_MS);
   };
@@ -407,7 +414,6 @@ export function startUXFrictionTelemetry(
   const mutationObserver =
     typeof browserGlobals.MutationObserver === 'function'
       ? new browserGlobals.MutationObserver(() => {
-          mutationVersion += 1;
           scanAssistantStatuses();
         })
       : null;
@@ -415,7 +421,7 @@ export function startUXFrictionTelemetry(
     attributes: true,
     childList: true,
     subtree: true,
-    characterData: true,
+    attributeFilter: ['data-status'],
   });
 
   const performanceObservers: PerformanceObserver[] = [];
@@ -431,50 +437,20 @@ export function startUXFrictionTelemetry(
           }
         }
       });
-      longTaskObserver.observe({ type: 'longtask', buffered: true });
+      longTaskObserver.observe({ type: 'longtask', buffered: false });
       performanceObservers.push(longTaskObserver);
     } catch {
       // Unsupported entry types are a normal browser capability difference.
     }
   }
 
-  // Track request starts only as a monotonic counter. Neither URL nor request
-  // content is read or retained; the wrappers delegate to the original APIs.
   const originalFetch = browserWindow.fetch;
-  const wrappedFetch: typeof fetch = function (input, init) {
-    networkVersion += 1;
-    return Reflect.apply(originalFetch, browserWindow, [input, init]) as Promise<Response>;
-  };
-  if (typeof originalFetch === 'function') {
-    try {
-      browserWindow.fetch = wrappedFetch;
-    } catch {
-      // Some hardened runtimes expose a non-writable fetch property.
-    }
-  }
-
-  const xhrPrototype = browserGlobals.XMLHttpRequest?.prototype;
-  const originalXhrSend = xhrPrototype?.send;
-  const wrappedXhrSend = function (
-    this: XMLHttpRequest,
-    body?: Document | XMLHttpRequestBodyInit | null,
-  ) {
-    networkVersion += 1;
-    return originalXhrSend?.call(this, body);
-  };
-  if (xhrPrototype && typeof originalXhrSend === 'function') {
-    try {
-      xhrPrototype.send = wrappedXhrSend;
-    } catch {
-      // Optional instrumentation; a readonly prototype must not break the app.
-    }
-  }
 
   const onClick = (event: Event) => {
-    latestNavigationIntentAt = now();
     const eventTarget = event.target;
     const element = getActionableElement(eventTarget, browserDocument);
     if (element) {
+      if (element.matches('a[href]')) latestNavigationIntentAt = now();
       const clickedAt = now();
       const previous = rageStates.get(element);
       const state: RageClickState =
@@ -537,7 +513,7 @@ export function startUXFrictionTelemetry(
     const elapsed = latestNavigationIntentAt === null ? null : now() - latestNavigationIntentAt;
     currentRoute = nextRoute;
     latestNavigationIntentAt = null;
-    if (elapsed !== null && elapsed > SLOW_ROUTE_THRESHOLD_MS) {
+    if (elapsed !== null && elapsed > SLOW_ROUTE_THRESHOLD_MS && elapsed <= 30_000) {
       emit(makeEvent('latency_spike', 'route-transition', { latencyMs: elapsed }, nextRoute));
     }
   };
@@ -548,17 +524,14 @@ export function startUXFrictionTelemetry(
     active = false;
     mutationObserver?.disconnect();
     for (const observer of performanceObservers) observer.disconnect();
-    for (const pending of pendingDeadClicks) browserWindow.clearTimeout(pending.timer);
+    for (const pending of pendingDeadClicks) { browserWindow.clearTimeout(pending.timer); pending.observer?.disconnect(); }
     pendingDeadClicks.clear();
     browserDocument.removeEventListener('click', onClick, true);
     browserDocument.removeEventListener('submit', onSubmit, true);
     browserDocument.removeEventListener('visibilitychange', onVisibilityChange);
     browserWindow.removeEventListener('popstate', onPopState);
     browserWindow.removeEventListener('pagehide', onPageHide);
-    if (browserWindow.fetch === wrappedFetch) browserWindow.fetch = originalFetch;
-    if (xhrPrototype && xhrPrototype.send === wrappedXhrSend && originalXhrSend) {
-      xhrPrototype.send = originalXhrSend;
-    }
+
   };
 
   return { routeChanged, flush, stop };

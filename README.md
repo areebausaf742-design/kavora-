@@ -171,8 +171,9 @@ Follow these steps to inspect, purge, and finalize constraint validation once yo
 The invisible UX collector sends only allowlisted route categories, generic control types,
 viewport buckets and numeric metrics. It does not send text, element IDs, URLs or user
 identifiers. Run the UX migration to persist aggregates in Supabase; without Supabase,
-aggregates are ephemeral and process-local (not suitable for serverless diagnostics).
+development aggregates are ephemeral and process-local; production requests fail closed.
 Set the server-only `UX_TELEMETRY_REPORT_TOKEN` to protect GET `/api/telemetry/ux`.
 For the scheduled audit configure repository secrets `UX_TELEMETRY_REPORT_TOKEN` and
 variable `UX_TELEMETRY_REPORT_URL` (the HTTPS URL of that endpoint). The runner audits
 source statically; findings are review hints, not proof of browser layout or UX defects.
+See `docs/UX_TELEMETRY_SETUP.md` for deployment and verification details.
