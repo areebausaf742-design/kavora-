@@ -217,10 +217,10 @@ export async function POST(request: Request): Promise<Response> {
     const text = await request.text();
     if (text.trim()) {
       const parsed: unknown = JSON.parse(text);
-      const candidate =
-        parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-          ? (parsed as { scope?: unknown }).scope
-          : undefined;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return invalidScopeResponse();
+      }
+      const candidate = (parsed as { scope?: unknown }).scope;
       if (candidate !== undefined) {
         if (!isDeleteScope(candidate)) return invalidScopeResponse();
         scope = candidate;
