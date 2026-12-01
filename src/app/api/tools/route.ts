@@ -10,6 +10,7 @@ import {
   isServerProvidersEnabled,
   payloadTooLargeResponse,
   rateLimitResponse,
+  rateLimitPolicy,
   readJsonBody,
 } from '@/lib/ai/rate-limit';
 
@@ -20,6 +21,7 @@ export const toolsRateLimiter = createRateLimiter({
   limit: 30,
   windowMs: 60_000,
   prefix: 'tools',
+  ...rateLimitPolicy(),
 });
 
 export function resetToolsGuards(): void {

@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
@@ -11,6 +12,11 @@ import { Toaster } from '@/components/ui/sonner';
 import { UXFrictionTelemetry } from '@/components/telemetry/UXFrictionTelemetry';
 
 import './globals.css';
+
+// A nonce-based CSP (see src/proxy.ts) can only be applied while a document is
+// rendered per request; a prerendered document is written at build time, when
+// no nonce exists.
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: {
@@ -53,13 +59,17 @@ export const viewport: Viewport = {
   colorScheme: 'light dark',
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  // Read by the nonce-based CSP in src/proxy.ts; absent when the document is
+  // served outside the proxy's matcher (e.g. a prefetch), in which case the
+  // theme script simply renders without a nonce.
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
     <html lang="en" suppressHydrationWarning>
       <body>
         <MobileViewportController />
         <UXFrictionTelemetry />
-        <ThemeProvider>
+        <ThemeProvider {...(nonce ? { nonce } : {})}>
           <TooltipProvider>
             {children}
             <Toaster />

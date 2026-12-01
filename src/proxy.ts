@@ -1,0 +1,117 @@
+import { NextResponse, type NextRequest } from 'next/server';
+
+/**
+ * Kavora request proxy (Next.js 16 `proxy.ts` convention, the replacement for
+ * `middleware.ts`).
+ *
+ * Responsibility: attach a nonce-based Content Security Policy.
+ *
+ * Why a nonce instead of `'unsafe-inline'`: Kavora renders model output with
+ * `react-markdown`, which never injects raw HTML, but the app still streams
+ * untrusted web content into the UI. Blocking inline script outright removes
+ * the most common XSS payload shape. `'strict-dynamic'` keeps Next.js's own
+ * bootstrap and lazily loaded chunks working without listing every chunk URL,
+ * and the nonce is propagated by Next.js to the framework scripts, the
+ * hydration payload, and the `next-themes` blocking script automatically.
+ *
+ * Trade-off, restated here because it is a real cost: nonces require dynamic
+ * rendering, so the pages this proxy matches are no longer served from the
+ * static shell / CDN cache. Only page documents are matched — API routes,
+ * `_next/static`, `_next/image` and prefetch requests are excluded, so asset
+ * caching and every streaming API (chat SSE, deep research) are untouched.
+ */
+
+/** Directives shared by development and production. */
+const BASE_DIRECTIVES = [
+  "default-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  // Kept identical to next.config.ts X-Frame-Options: DENY (clickjacking).
+  "frame-src 'none'",
+  // First-party, self-hosted fonts only (@fontsource-variable/*).
+  "font-src 'self' data:",
+  // Blob URLs back the voice recorder and local previews; data: covers tiny
+  // inline SVG/canvas output. The external origins are the only hosts the
+  // server ever puts into answer Markdown: `answer-enhancer` renders verified
+  // reference photos exclusively from Wikimedia/Wikipedia, and
+  // `next.config.ts` `images.remotePatterns` allow-lists the same hosts for
+  // the image optimizer. Any other image origin stays blocked.
+  "img-src 'self' blob: data: https://upload.wikimedia.org https://*.wikimedia.org https://*.wikipedia.org https://images.unsplash.com",
+  "media-src 'self' blob:",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+];
+
+/**
+ * Browser-side network destinations.
+ *
+ * - `'self'` covers every Kavora API route (chat SSE, research SSE, tools…).
+ * - `https://*.supabase.co` + `wss://*.supabase.co`: optional auth/session
+ *   refresh in `use-settings.ts` (only used when the operator configures a
+ *   public Supabase URL; harmless otherwise).
+ * - `wss://generativelanguage.googleapis.com`: the Gemini Live voice socket
+ *   opened directly from the browser with a single-use ephemeral token.
+ *
+ * Deliberately absent: provider REST bases (OpenAI, Anthropic, Gemini,
+ * OpenRouter, Groq). Those are only ever called from the server, and leaving
+ * them out guarantees a leaked key cannot be exercised from the page.
+ */
+const CONNECT_SRC = [
+  "connect-src 'self' https://*.supabase.co wss://*.supabase.co wss://generativelanguage.googleapis.com",
+];
+
+function buildCsp(nonce: string, isDev: boolean): string {
+  // React needs eval() in development to rebuild server-side stacks in the
+  // browser. Neither React nor Next.js use eval() in a production build.
+  const scriptExtra = isDev ? " 'unsafe-eval'" : '';
+  // Inline style attributes are never emitted by the app itself, but the theme
+  // script and third-party shims have historically needed them; keeping
+  // style-src permissive with unsafe-inline while scripts stay nonce-gated is
+  // the documented Next.js compromise (style injection alone cannot execute JS).
+  const directives = [
+    ...BASE_DIRECTIVES,
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${scriptExtra}`,
+    "style-src 'self' 'unsafe-inline'",
+    ...CONNECT_SRC,
+  ];
+  if (!isDev) directives.push('upgrade-insecure-requests');
+  return directives.join('; ');
+}
+
+export function proxy(request: NextRequest): NextResponse {
+  const isDev = process.env.NODE_ENV === 'development';
+  const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
+  const csp = buildCsp(nonce, isDev);
+
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-nonce', nonce);
+  // Next.js parses the 'nonce-…' value out of this request header and applies
+  // it to every script it renders, so it must be set on the request too.
+  requestHeaders.set('Content-Security-Policy', csp);
+
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
+  response.headers.set('Content-Security-Policy', csp);
+  // A per-request nonce makes the page document uncacheable by shared caches.
+  response.headers.set('Cache-Control', 'no-store');
+  return response;
+}
+
+export const config = {
+  matcher: [
+    /*
+     * Page documents only. API routes stream SSE and set their own headers,
+     * `_next/static` and `_next/image` are immutable assets, and prefetches do
+     * not need a policy. Everything excluded here is served without a document
+     * CSP, which is exactly what Next.js documents.
+     */
+    {
+      source: '/((?!api|_next/static|_next/image|favicon.ico|icon.svg|apple-icon.png).*)',
+      missing: [
+        { type: 'header', key: 'next-router-prefetch' },
+        { type: 'header', key: 'purpose', value: 'prefetch' },
+      ],
+    },
+  ],
+};

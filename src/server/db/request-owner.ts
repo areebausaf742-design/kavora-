@@ -1,6 +1,7 @@
 import {
   createRateLimiter,
   getClientKey,
+  rateLimitPolicy,
   rateLimitResponse,
   withRateLimitHeaders,
   type RateLimiter,
@@ -51,24 +52,28 @@ export const dbReadIpRateLimiter = createRateLimiter({
   prefix: 'db-read-ip',
   limit: DB_READ_IP_RATE_LIMIT,
   windowMs: DB_RATE_LIMIT_WINDOW_MS,
+  ...rateLimitPolicy(),
 });
 
 export const dbReadOwnerRateLimiter = createRateLimiter({
   prefix: 'db-read-owner',
   limit: DB_READ_OWNER_RATE_LIMIT,
   windowMs: DB_RATE_LIMIT_WINDOW_MS,
+  ...rateLimitPolicy(),
 });
 
 export const dbWriteIpRateLimiter = createRateLimiter({
   prefix: 'db-write-ip',
   limit: DB_WRITE_IP_RATE_LIMIT,
   windowMs: DB_RATE_LIMIT_WINDOW_MS,
+  ...rateLimitPolicy(),
 });
 
 export const dbWriteOwnerRateLimiter = createRateLimiter({
   prefix: 'db-write-owner',
   limit: DB_WRITE_OWNER_RATE_LIMIT,
   windowMs: DB_RATE_LIMIT_WINDOW_MS,
+  ...rateLimitPolicy(),
 });
 
 /** Clear all thread/artifact IP and owner rate-limit buckets (tests or resets). */

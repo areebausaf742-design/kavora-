@@ -14,6 +14,7 @@ import {
   getClientKey,
   isServerProvidersEnabled,
   payloadTooLargeResponse,
+  rateLimitPolicy,
   rateLimitResponse,
   readJsonBody,
 } from '@/lib/ai/rate-limit';
@@ -29,6 +30,7 @@ export const verifyRateLimiter = createRateLimiter({
   limit: 20,
   windowMs: 60_000,
   prefix: 'providers-verify',
+  ...rateLimitPolicy(),
 });
 
 export function resetVerifyGuards(): void {

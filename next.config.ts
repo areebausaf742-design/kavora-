@@ -1,6 +1,14 @@
 import type { NextConfig } from 'next';
 
+/**
+ * Static security headers.
+ *
+ * The Content-Security-Policy is *not* here: it needs a per-request nonce and
+ * therefore lives in `src/proxy.ts`. Everything below is static and would
+ * otherwise have to be duplicated there.
+ */
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   images: {
     remotePatterns: [
       { protocol: 'https', hostname: 'upload.wikimedia.org' },
@@ -21,7 +29,28 @@ const nextConfig: NextConfig = {
             key: 'Permissions-Policy',
             value: 'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)',
           },
+          {
+            // Only sent over HTTPS in practice; browsers ignore it on http.
+            // `preload` is intentionally omitted: preloading is a one-way,
+            // hard-to-reverse commitment for the whole registrable domain.
+            key: 'Strict-Transport-Security',
+            value: 'max-age=63072000; includeSubDomains',
+          },
+          {
+            // Kavora never needs these cross-origin isolation primitives, and
+            // denying them stops a compromised embed from reading them.
+            key: 'Cross-Origin-Opener-Policy',
+            value: 'same-origin',
+          },
+          { key: 'Cross-Origin-Resource-Policy', value: 'same-origin' },
         ],
+      },
+      {
+        // Owner-scoped API responses must never be stored by a shared cache.
+        // Individual routes already set this; the header here is a backstop for
+        // any route that forgets.
+        source: '/api/:path*',
+        headers: [{ key: 'Cache-Control', value: 'no-store' }],
       },
     ];
   },

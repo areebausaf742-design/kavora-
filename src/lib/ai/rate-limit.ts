@@ -9,6 +9,12 @@ export interface RateLimitResult {
   resetAt: number;
   /** Milliseconds until resetAt. */
   retryAfterMs: number;
+  /**
+   * True when the distributed backend could not be consulted and the caller
+   * asked for fail-closed enforcement. Such a result is never an ordinary
+   * rate-limit rejection: routes must answer HTTP 503, not 429.
+   */
+  backendUnavailable?: boolean;
 }
 
 export interface RateLimiterOptions {
@@ -23,6 +29,22 @@ export interface RateLimiterOptions {
   /** Override Upstash credentials (tests). Defaults to env vars. */
   upstashUrl?: string;
   upstashToken?: string;
+  /**
+   * Enforcement policy when distributed Redis cannot be used.
+   *
+   * - `false` (default): keep the documented in-memory fallback. Documented,
+   *   per-process enforcement instead of no enforcement at all.
+   * - `true`: never silently downgrade to per-process enforcement. When the
+   *   credentials are missing (in production) or the Redis call fails, the
+   *   result carries `backendUnavailable: true` and routes answer 503.
+   *
+   * Fail-closed is forced off outside production: development, tests and CI
+   * must keep working without Redis credentials, and a 503 in development
+   * would be indistinguishable from a broken app.
+   */
+  failClosed?: boolean;
+  /** Environment source (tests). Defaults to `process.env`. */
+  env?: Record<string, string | undefined>;
 }
 
 export interface RateLimiter {
@@ -33,6 +55,7 @@ export interface RateLimiter {
    * otherwise falls back to the in-memory sliding window (with a one-time
    * server warning in production). The synchronous `check` is kept for
    * backward compatibility (Agent 1 / web-search) and always uses memory.
+   * It never reports `backendUnavailable` because it never consults Redis.
    */
   checkAsync(clientKey: string): Promise<RateLimitResult>;
   reset(clientKey?: string): void;
@@ -67,9 +90,25 @@ function warnInMemoryFallbackOnce(): void {
   );
 }
 
+let warnedFailClosedUnavailable = false;
+
+/**
+ * One-time, credential-free warning for the fail-closed path. Never log the
+ * Upstash URL or token: infrastructure details stay server-side.
+ */
+function warnBackendUnavailableOnce(reason: 'not_configured' | 'request_failed'): void {
+  if (warnedFailClosedUnavailable) return;
+  warnedFailClosedUnavailable = true;
+  console.error(
+    `[kavora] Distributed rate limiting is unavailable (${reason}) and fail-closed ` +
+      'enforcement is enabled; returning 503 instead of throttling per-process.',
+  );
+}
+
 /** Reset the one-time fallback warning flag (tests only). */
 export function __resetRateLimitWarningsForTests(): void {
   warnedInMemoryFallback = false;
+  warnedFailClosedUnavailable = false;
 }
 
 const UPSTASH_EVAL_SCRIPT = [
@@ -122,6 +161,23 @@ async function upstashCheck(
   };
 }
 
+/**
+ * Fail-closed result: the distributed backend could not be consulted, so the
+ * limiter refuses to admit traffic on unverified per-process accounting.
+ * Routes must translate this into HTTP 503 (`RATE_LIMIT_BACKEND_UNAVAILABLE`).
+ */
+function unavailableResult(limit: number, windowMs: number, timestamp: number): RateLimitResult {
+  const resetAt = timestamp + windowMs;
+  return {
+    allowed: false,
+    limit,
+    remaining: 0,
+    resetAt,
+    retryAfterMs: windowMs,
+    backendUnavailable: true,
+  };
+}
+
 async function upstashDelete(
   config: UpstashConfig,
   prefix: string,
@@ -151,6 +207,11 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
   const maxClients = options.maxClients ?? DEFAULT_MAX_CLIENTS;
   const now = options.now ?? Date.now;
   const prefix = options.prefix ?? 'default';
+  const env = options.env ?? process.env;
+  // Fail-closed is a production-only policy: outside production there are
+  // legitimately no Redis credentials, and a 503 there would only look like a
+  // broken app. Callers opt in explicitly; the default stays fail-open.
+  const failClosed = options.failClosed === true && env.NODE_ENV === 'production';
 
   if (!Number.isInteger(limit) || limit < 1) {
     throw new RangeError('Rate limit must be a positive integer.');
@@ -213,27 +274,34 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
     },
 
     async checkAsync(clientKey: string): Promise<RateLimitResult> {
+      const key = clientKey.trim() || 'anonymous';
       const config = getUpstashConfig({
-        url: options.upstashUrl,
-        token: options.upstashToken,
+        // Explicit option wins, then the injected env (tests), then process.env.
+        url: options.upstashUrl ?? env.UPSTASH_REDIS_REST_URL,
+        token: options.upstashToken ?? env.UPSTASH_REDIS_REST_TOKEN,
       });
-      if (!config) {
+      if (!config || typeof (options.fetchImpl ?? globalThis.fetch) !== 'function') {
+        if (failClosed) {
+          warnBackendUnavailableOnce('not_configured');
+          return unavailableResult(limit, windowMs, now());
+        }
         warnInMemoryFallbackOnce();
-        return limiter.check(clientKey);
+        return limiter.check(key);
       }
-      const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-      if (typeof fetchImpl !== 'function') {
-        warnInMemoryFallbackOnce();
-        return limiter.check(clientKey);
-      }
+      const fetchImpl = (options.fetchImpl ?? globalThis.fetch) as typeof fetch;
       try {
-        return await upstashCheck(config, prefix, clientKey.trim() || 'anonymous', limit, windowMs, now(), fetchImpl);
+        return await upstashCheck(config, prefix, key, limit, windowMs, now(), fetchImpl);
       } catch (error) {
+        if (failClosed) {
+          // Never surface the exception text: it can name the Redis endpoint.
+          warnBackendUnavailableOnce('request_failed');
+          return unavailableResult(limit, windowMs, now());
+        }
         console.warn(
           '[kavora] Upstash rate-limit check failed; falling back to in-memory limiter.',
           error instanceof Error ? error.message : error,
         );
-        return limiter.check(clientKey);
+        return limiter.check(key);
       }
     },
 
@@ -245,8 +313,9 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
     async resetAsync(clientKey?: string): Promise<void> {
       limiter.reset(clientKey);
       const config = getUpstashConfig({
-        url: options.upstashUrl,
-        token: options.upstashToken,
+        // Explicit option wins, then the injected env (tests), then process.env.
+        url: options.upstashUrl ?? env.UPSTASH_REDIS_REST_URL,
+        token: options.upstashToken ?? env.UPSTASH_REDIS_REST_TOKEN,
       });
       if (!config) return;
       const fetchImpl = options.fetchImpl ?? globalThis.fetch;
@@ -266,7 +335,57 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
   return limiter;
 }
 
-export const chatRateLimiter = createRateLimiter({ prefix: 'chat' });
+// ---------------------------------------------------------------------------
+// Deployment-wide enforcement policy
+// ---------------------------------------------------------------------------
+
+/**
+ * Opt-in env switch for fail-closed rate limiting on the expensive endpoints
+ * (chat, research, tools, live voice, DB writes).
+ *
+ * Off by default on purpose: production is only fail-closed once the Upstash
+ * credentials in that environment have been verified. Turning this on without
+ * working Redis credentials makes those endpoints answer 503 instead of
+ * silently throttling per process — the honest answer, but a hard outage, so
+ * it must be a deliberate deploy decision.
+ */
+export const FAIL_CLOSED_ENV_VAR = 'KAVORA_RATE_LIMIT_FAIL_CLOSED';
+
+/** True when the operator asked for fail-closed enforcement (production only). */
+export function isFailClosedRequested(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  if (env[FAIL_CLOSED_ENV_VAR]?.trim().toLowerCase() !== 'on') return false;
+  return env.NODE_ENV === 'production';
+}
+
+/**
+ * Whether the distributed rate-limit backend is actually usable, without
+ * revealing any credential. Used by readiness checks and diagnostics.
+ */
+export function isDistributedRateLimitConfigured(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return Boolean(
+    env.UPSTASH_REDIS_REST_URL?.trim() && env.UPSTASH_REDIS_REST_TOKEN?.trim(),
+  );
+}
+
+/**
+ * Effective policy for one limiter: fail-closed only when requested *and* the
+ * environment is production. Exported so route modules can construct their
+ * limiters with a single readable expression.
+ */
+export function rateLimitPolicy(
+  env: Record<string, string | undefined> = process.env,
+): { failClosed: boolean } {
+  return { failClosed: isFailClosedRequested(env) };
+}
+
+export const chatRateLimiter = createRateLimiter({
+  prefix: 'chat',
+  ...rateLimitPolicy(),
+});
 
 export function checkRateLimit(clientKey: string): RateLimitResult {
   return chatRateLimiter.check(clientKey);
@@ -425,14 +544,40 @@ export function withRateLimitHeaders(headers: Headers, result: RateLimitResult):
   headers.set('X-RateLimit-Reset', String(Math.ceil(result.resetAt / 1000)));
 }
 
+/** Header-safe, credential-free code for an infrastructure failure. */
+export const RATE_LIMIT_BACKEND_UNAVAILABLE_CODE = 'RATE_LIMIT_BACKEND_UNAVAILABLE';
+
+/**
+ * Build the response for a refused request.
+ *
+ * A genuine rate-limit rejection is 429. When the distributed limiter could
+ * not be reached under a fail-closed policy the request was never counted, so
+ * answering 429 would misreport an infrastructure failure as client abuse:
+ * that case is 503 with a distinct error code.
+ */
 export function rateLimitResponse(
   result: RateLimitResult,
   message = 'Too many requests. Please try again after the rate-limit window resets.',
 ): Response {
   const headers = new Headers();
   withRateLimitHeaders(headers, result);
-  headers.set('Retry-After', String(Math.max(1, Math.ceil(result.retryAfterMs / 1000))));
   headers.set('Content-Type', 'application/json; charset=utf-8');
+  if (result.backendUnavailable) {
+    // A short retry hint: the backend may recover on the next request.
+    headers.set('Retry-After', '5');
+    headers.set('Cache-Control', 'no-store');
+    return Response.json(
+      {
+        error: {
+          code: RATE_LIMIT_BACKEND_UNAVAILABLE_CODE,
+          message:
+            'Rate limiting is temporarily unavailable. Please try again in a moment.',
+        },
+      },
+      { status: 503, headers },
+    );
+  }
+  headers.set('Retry-After', String(Math.max(1, Math.ceil(result.retryAfterMs / 1000))));
   return Response.json(
     { error: { code: 'RATE_LIMITED', message, resetAt: result.resetAt } },
     { status: 429, headers },

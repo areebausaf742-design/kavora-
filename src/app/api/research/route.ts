@@ -11,6 +11,7 @@ import {
   getClientKey,
   isServerProvidersEnabled,
   payloadTooLargeResponse,
+  rateLimitPolicy,
   rateLimitResponse,
   readJsonBody,
 } from '@/lib/ai/rate-limit';
@@ -70,12 +71,14 @@ export const researchRateLimiter = createRateLimiter({
   limit: 20,
   windowMs: 60_000,
   prefix: 'research',
+  ...rateLimitPolicy(),
 });
 /** Deep Research is expensive (Tavily quota + pages + a long model call), so it gets its own, tighter budget. */
 export const deepResearchRateLimiter = createRateLimiter({
   limit: 6,
   windowMs: 60_000,
   prefix: 'deep-research',
+  ...rateLimitPolicy(),
 });
 export const DEEP_RESEARCH_MAX_QUERY_LENGTH = 4_000;
 export const DEEP_RESEARCH_MIN_QUERY_LENGTH = 12;
