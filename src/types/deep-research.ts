@@ -21,6 +21,15 @@ export const RESEARCH_SYNTHESIS_UNAVAILABLE_MESSAGE =
 export const RESEARCH_SYNTHESIS_INTERRUPTED_MESSAGE =
   'Research synthesis was interrupted — the brief below is incomplete';
 
+/**
+ * User-facing message when a run stops because it used the whole execution
+ * budget its route is allowed (`maxDuration`). The same string is used by the
+ * server engine and by the route's deadline watchdog, so a truncated run reads
+ * the same whichever side noticed first. Never presented as a finished report.
+ */
+export const RESEARCH_DEADLINE_EXCEEDED_MESSAGE =
+  'Deep research ran out of its execution budget before a brief was written. The sources found so far are kept; retry with a narrower question.';
+
 /** Maximum sources persisted on one research message (citation anchors [1]-[8]). */
 export const MAX_RESEARCH_SOURCES_PERSISTED = 8;
 

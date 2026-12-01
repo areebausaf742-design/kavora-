@@ -21,7 +21,7 @@ import {
 } from '@/server/research/deep-research-completer';
 import { runDeepResearch } from '@/server/research/deep-research-engine';
 import { getSteeringStore } from '@/server/research/steering-store';
-import type { DeepResearchEvent } from '@/types/deep-research';
+import { RESEARCH_DEADLINE_EXCEEDED_MESSAGE, type DeepResearchEvent } from '@/types/deep-research';
 import { canonicalUrlKey } from '@/server/search/url';
 import {
   RESEARCH_CACHE_MAX_ENTRIES,
@@ -37,6 +37,34 @@ import {
 
 export { clearResearchCache };
 
+// ---------------------------------------------------------------------------
+// Route segment configuration (Next.js App Router)
+// ---------------------------------------------------------------------------
+/**
+ * The file-system `route.ts` convention only recognises these exports, so they
+ * must stay top-level literals: no `as const`, no expressions, no re-exports.
+ */
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+/**
+ * Deep Research is a multi-hop run, not a single model call: up to 6 Tavily
+ * searches (10 s timeout each), up to 12 page reads (6 s each), then a
+ * synthesis call bounded by the provider client's 55 s total ceiling. Those
+ * stages alone can exceed 60 s, so the previous absence of any declared limit
+ * let Vercel fall back to the platform default and kill the stream mid-run.
+ *
+ * 300 s is the highest value Vercel supports on every plan: the Functions
+ * limit table specifies Hobby 300 s default and maximum, and Pro/Enterprise
+ * 300 s default (800 s / 1 800 s need plan-specific configuration). This
+ * route therefore runs at the platform ceiling without asking for a duration
+ * the active deployment cannot honour.
+ *
+ * Vercel may still terminate any invocation (a hard platform limit or an
+ * admin-configured cap). The SSE watchdog below makes sure that termination
+ * reaches the client as an honest `error` event, never as a silent `complete`.
+ */
+export const maxDuration = 300;
+
 export const RESEARCH_MAX_BODY_BYTES = 256_000;
 export const researchRateLimiter = createRateLimiter({
   limit: 20,
@@ -51,6 +79,37 @@ export const deepResearchRateLimiter = createRateLimiter({
 });
 export const DEEP_RESEARCH_MAX_QUERY_LENGTH = 4_000;
 export const DEEP_RESEARCH_MIN_QUERY_LENGTH = 12;
+
+/**
+ * Wall-clock budget for one Deep Research invocation, derived from the route's
+ * own `maxDuration` so the two can never drift apart.
+ */
+export const DEEP_RESEARCH_ROUTE_BUDGET_MS = maxDuration * 1_000;
+/**
+ * Headroom kept back from the platform limit. The pipeline is told to stop
+ * this long before Vercel terminates the invocation, which leaves room for
+ * the honest `error` frame to be written and the run record to be deleted.
+ * A container killed without that window cannot send anything at all, and the
+ * client would be left to guess that the run finished.
+ */
+export const DEEP_RESEARCH_DEADLINE_RESERVE_MS = 15_000;
+/** Longest wall clock an invocation lets the pipeline run before it must stop. */
+export const DEEP_RESEARCH_EXECUTION_LIMIT_MS =
+  DEEP_RESEARCH_ROUTE_BUDGET_MS - DEEP_RESEARCH_DEADLINE_RESERVE_MS;
+
+export const DEEP_RESEARCH_DEADLINE_MESSAGE = RESEARCH_DEADLINE_EXCEEDED_MESSAGE;
+
+/**
+ * A named cancellation reason. Keeping a named error (rather than a bare
+ * DOMException) lets the route tell a *deadline* abort apart from a client
+ * disconnect, so the two are reported to the user differently.
+ */
+export class DeepResearchDeadlineError extends Error {
+  constructor(message = DEEP_RESEARCH_DEADLINE_MESSAGE) {
+    super(message);
+    this.name = 'DeepResearchDeadlineError';
+  }
+}
 
 const wikiEnrichmentCache = new Map<string, { expiresAt: number; images: WebSearchImage[] }>();
 registerResearchCacheClearer(() => {
@@ -85,8 +144,16 @@ function readDeepResearchProviderConfig(
 }
 
 /** Failure message for the SSE `error` event: honest, coded, and safe to show. */
-function deepResearchErrorEvent(message = 'Deep research could not finish. Please try again.'): DeepResearchEvent {
-  return { type: 'error', code: 'deep_research_failed', message };
+function deepResearchErrorEvent(
+  message = 'Deep research could not finish. Please try again.',
+  code = 'deep_research_failed',
+): DeepResearchEvent {
+  return { type: 'error', code, message };
+}
+
+/** Terminal frame for a run stopped by its own execution budget. */
+function deepResearchDeadlineEvent(): DeepResearchEvent {
+  return deepResearchErrorEvent(DEEP_RESEARCH_DEADLINE_MESSAGE, 'research_deadline_exceeded');
 }
 
 /**
@@ -95,11 +162,17 @@ function deepResearchErrorEvent(message = 'Deep research could not finish. Pleas
  * run in the steering store, and streams plan/hop/source/delta/verified_claims/
  * complete events as `text/event-stream`. The steering run is always deleted
  * when the request settles or the client disconnects.
+ *
+ * The invocation is bounded twice: `runDeepResearch` receives an
+ * `executionDeadline` it checks between stages, and a backstop timer aborts the
+ * run if a single stage ignores that. Either way the run ends in an `error`
+ * event, never in a `complete` one and never by silently closing the stream.
  */
 async function handleDeepResearch(
   request: Request,
   ownerId: string,
   payload: Record<string, unknown>,
+  startedAt: number,
 ): Promise<Response> {
   const limit = await deepResearchRateLimiter.checkAsync(getClientKey(request));
   if (!limit.allowed) {
@@ -163,22 +236,43 @@ async function handleDeepResearch(
   );
   const encoder = new TextEncoder();
 
+  const trySend = (controller: ReadableStreamDefaultController<Uint8Array>, event: DeepResearchEvent) => {
+    try {
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       let closed = false;
       const send = (event: DeepResearchEvent) => {
         if (closed) return;
-        try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
-        } catch {
-          closed = true;
-        }
+        if (!trySend(controller, event)) closed = true;
       };
+
+      const executionDeadline = startedAt + DEEP_RESEARCH_EXECUTION_LIMIT_MS;
+      let deadlineFired = false;
+      /**
+       * Backstop for a stage that ignores the cooperative deadline (a stalled
+       * upstream that never settles). Aborting the shared signal makes the
+       * engine return an empty, non-complete result and guarantees that an
+       * honest `error` frame is written inside the reserved headroom.
+       */
+      const deadlineTimer = setTimeout(() => {
+        deadlineFired = true;
+        abortController.abort(new DeepResearchDeadlineError());
+      }, Math.max(0, executionDeadline - Date.now()));
+      (deadlineTimer as unknown as { unref?: () => void }).unref?.();
+
       try {
         const result = await runDeepResearch({
           runId,
           query,
           signal: abortController.signal,
+          executionDeadline,
           ...(byokTavilyKey ? { tavilyApiKey: byokTavilyKey } : {}),
           complete: completer,
           pollSteering: async () => (await store.take(runId).catch(() => [])) ?? [],
@@ -186,12 +280,28 @@ async function handleDeepResearch(
         });
         // The engine is responsible for its own terminal event. This is a
         // last-resort guard: a run that ends without a brief must not look complete.
-        if (result.status === 'error' && !result.aborted && !result.error?.code) {
-          send(deepResearchErrorEvent());
+        if (result.status === 'error') {
+          const outOfBudget =
+            deadlineFired || result.error?.code === 'research_deadline_exceeded';
+          if (outOfBudget) {
+            // The budget stopped the run. The engine stops silently (a stopped
+            // run emits no terminal frame), so the reason has to come from here:
+            // otherwise the client sees a closed stream and calls it finished.
+            send(deepResearchDeadlineEvent());
+          } else if (!result.aborted && !result.error?.code) {
+            // A client disconnect also emits nothing, and has no reader left.
+            send(deepResearchErrorEvent());
+          }
+        }
+        if (result.status !== 'error') {
+          // A brief exists: nothing was silently cut off, and the reserved
+          // headroom is no longer needed.
+          clearTimeout(deadlineTimer);
         }
       } catch {
         send(deepResearchErrorEvent());
       } finally {
+        clearTimeout(deadlineTimer);
         request.signal.removeEventListener('abort', abortWith);
         await store.delete(runId).catch(() => undefined);
         if (!closed) {
@@ -306,6 +416,10 @@ async function getCachedWikiImages(
 }
 
 export async function POST(request: Request): Promise<Response> {
+  // The execution budget starts when the request arrives: body read, owner
+  // resolution and the pipeline all share the same `maxDuration` window.
+  const startedAt = Date.now();
+
   if (contentLengthExceeds(request, RESEARCH_MAX_BODY_BYTES)) {
     return payloadTooLargeResponse();
   }
@@ -317,7 +431,7 @@ export async function POST(request: Request): Promise<Response> {
     const deepPayload = parsed.value;
     return withRequestOwner(
       request,
-      (ownerId) => handleDeepResearch(request, ownerId, deepPayload),
+      (ownerId) => handleDeepResearch(request, ownerId, deepPayload, startedAt),
       { operation: 'write' },
     );
   }
