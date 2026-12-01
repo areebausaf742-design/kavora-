@@ -160,13 +160,14 @@ export const MessageTurn = memo(function MessageTurn({
             <Button
               className="icon edit-trigger kv-msg-edit-trigger"
               aria-label="Edit and resubmit message"
+              title="Edit and resubmit"
               disabled={busy}
               onClick={() => {
                 setDraft(message.content);
                 setEditing(true);
               }}
             >
-              <Pencil />
+              <Pencil aria-hidden="true" />
             </Button>
             <p className="user-prompt kv-msg-user-bubble max-w-[80%] rounded-2xl bg-[var(--elevated)] px-4 py-2.5 text-[var(--text)]">
               {message.content}
@@ -285,54 +286,62 @@ export const MessageTurn = memo(function MessageTurn({
         <VerifiedClaims claims={message.verifiedClaims} />
       )}
       {message.artifact && <CodeBlock artifact={message.artifact} onOpen={onOpen} />}
-      {sources.length > 0 && <SourceList messageId={message.id} sources={sources} />}
       {message.status === 'stopped' && (
         <p className="response-status">Response stopped. Regenerate to try again.</p>
       )}
-      {isSearchTurn && (
-        <p className="kv-msg-searched">
-          <Globe aria-hidden="true" />
-          <span>Searched the web</span>
-        </p>
-      )}
-      {isDeepResearchTurn && (
-        <p className="kv-msg-searched">
-          <Microscope aria-hidden="true" />
-          <span>Researched with Multi-Hop Deep Research</span>
-        </p>
+      {(isSearchTurn || isDeepResearchTurn || sources.length > 0) && (
+        <div className="kv-msg-meta">
+          {isSearchTurn && (
+            <p className="kv-msg-searched">
+              <Globe aria-hidden="true" />
+              <span>Searched the web</span>
+            </p>
+          )}
+          {isDeepResearchTurn && (
+            <p className="kv-msg-searched">
+              <Microscope aria-hidden="true" />
+              <span>Researched with Multi-Hop Deep Research</span>
+            </p>
+          )}
+          {sources.length > 0 && <SourceList messageId={message.id} sources={sources} />}
+        </div>
       )}
       <div className={`response-actions kv-msg-actions${isLatest ? ' is-latest' : ''}`}>
         <Button
           className="icon kv-msg-action-btn"
           aria-label="Copy response"
+          title="Copy response"
           onClick={() => void handleCopyResponse()}
         >
-          {copied ? <Check /> : <Copy />}
+          {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
         </Button>
         <Button
           className="icon kv-msg-action-btn"
           aria-label="Regenerate response"
+          title="Regenerate response"
           data-ux-action="prompt-retry"
           disabled={busy}
           onClick={() => onRevise(message.id)}
         >
-          <RotateCcw />
+          <RotateCcw aria-hidden="true" />
         </Button>
         <Button
           className="icon kv-msg-action-btn"
           aria-label="Branch conversation"
+          title="Branch conversation"
           disabled={busy}
           onClick={() => onBranch(message.id)}
         >
-          <GitBranch />
+          <GitBranch aria-hidden="true" />
         </Button>
         {message.artifact && (
           <Button
             className="icon kv-msg-action-btn"
             aria-label="Open Artifact"
+            title="Open artifact"
             onClick={() => onOpen(message.artifact!)}
           >
-            <PanelRightOpen />
+            <PanelRightOpen aria-hidden="true" />
           </Button>
         )}
       </div>

@@ -1,10 +1,24 @@
-/* Kavora chat spec styles. Every new class uses kv-msg / kv-src / kv-code / kv-wb. */
+/* Kavora chat and response styles.
+
+   Every selector in this file belongs to the conversation surface
+   (kv-msg-* / kv-src-* / kv-code-* plus the shared message-* and
+   editorial-prose hooks). Shell geometry lives in shell.css, the composer in
+   composer.css, the workbench in the section at the end of this file.
+
+   Design contract
+   ---------------
+   Matte, neutral, editorial. No gradients, glows, glass or accent badges.
+   Assistant answers stay open text in a 720px column — only the user prompt
+   and the code block are allowed a surface.
+*/
 
 :root {
   --kv-web: #56b8a8;
 }
 
-/* Column: 720 centered, side padding 24 (mobile 16), gap 32, user->answer 20 */
+/* --------------------------------------------------------------------------
+   Reading column — 720px centered, 24px side padding (16px on phones)
+   -------------------------------------------------------------------------- */
 .conversation-scroll {
   overflow: auto;
   overscroll-behavior: contain;
@@ -12,6 +26,13 @@
   min-height: 0;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
+}
+
+/* A focusable scroll region needs a visible ring; inset so the mask does not
+   clip it. */
+.conversation-scroll:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--text) 22%, transparent);
 }
 
 .conversation-scroll::-webkit-scrollbar {
@@ -28,6 +49,8 @@
   border-radius: var(--radius-sm);
 }
 
+/* A short fade keeps the first and last turn from colliding with the edges
+   without implying a card. */
 .conversation-scroll.kv-msg-scroll {
   -webkit-mask-image: linear-gradient(
     to bottom,
@@ -56,17 +79,19 @@
   gap: 32px;
 }
 
+/* A turn is a block of text, not a card: no border, no background. */
 .message-turn {
   margin: 0;
   min-width: 0;
+  max-width: 100%;
   contain: layout style;
-  animation: message-turn-in 320ms var(--ease-standard);
+  animation: message-turn-in 240ms var(--ease-standard);
 }
 
 @keyframes message-turn-in {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -74,6 +99,7 @@
   }
 }
 
+/* Prompt -> answer reads as one unit (20px); answer -> prompt as a new one. */
 .message-list.kv-msg-list > .user-turn + .assistant-turn {
   margin-top: -12px;
 }
@@ -85,13 +111,20 @@
 @media (max-width: 768px) {
   .message-list.kv-msg-list {
     padding: 16px 16px 24px;
+    gap: 28px;
+  }
+
+  .message-list.kv-msg-list > .user-turn + .assistant-turn {
+    margin-top: -10px;
   }
 }
 
-/* User message */
+/* --------------------------------------------------------------------------
+   User message — the one filled surface in the thread
+   -------------------------------------------------------------------------- */
 .user-row {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   justify-content: flex-end;
   gap: 4px;
   padding-left: 48px;
@@ -99,91 +132,54 @@
 
 .user-prompt.kv-msg-user-bubble {
   min-width: 0;
-  background: var(--elevated);
-  border-radius: 20px;
-  padding: 10px 16px;
-  font-size: 16px;
-  line-height: 24px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
   max-width: 80%;
   margin: 0;
-}
-
-.edit-message {
-  width: 100%;
-}
-
-.edit-message textarea {
-  min-height: var(--space-24);
+  padding: 10px 16px;
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: 16px;
   background: var(--elevated);
-  padding: var(--s4);
-  font: inherit;
-}
-
-.edit-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--s2);
-  margin-top: var(--s2);
-}
-
-.text-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--s2);
-  padding: var(--s2);
-  font-size: var(--font-size-xs);
-  border-radius: var(--radius-sm);
-}
-
-.text-action.primary {
-  background: var(--accent);
-  color: var(--accent-contrast);
-}
-
-.text-action.primary:hover {
-  background: var(--accent-hover);
-}
-
-.response-status {
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-  margin: var(--s3) 0;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 26px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .light .user-prompt.kv-msg-user-bubble,
 [data-theme='light'] .user-prompt.kv-msg-user-bubble {
+  border-color: var(--hairline);
   background: var(--surface);
 }
 
-@media (max-width: 768px) {
-  .user-row {
-    padding-left: 0;
-  }
-
-  .user-prompt.kv-msg-user-bubble {
-    max-width: 88%;
-  }
-}
-
+/* Edit trigger sits on the prompt's first line and only materialises on
+   hover or keyboard focus, so a stacked thread stays quiet. */
 .user-row .edit-trigger.kv-msg-edit-trigger {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  margin-top: 1px;
   padding: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--text-faint);
   opacity: 0;
-  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+  transition:
+    opacity 120ms var(--ease-standard),
+    color 120ms var(--ease-standard),
+    background-color 120ms var(--ease-standard);
 }
 
 .user-row .edit-trigger.kv-msg-edit-trigger:hover {
   color: var(--text);
   background: var(--hover);
+}
+
+.user-row .edit-trigger.kv-msg-edit-trigger:active {
+  background: var(--active);
 }
 
 .user-row .edit-trigger.kv-msg-edit-trigger svg {
@@ -203,8 +199,75 @@
   }
 }
 
-/* Assistant prose */
+@media (max-width: 768px) {
+  .user-row {
+    padding-left: 0;
+  }
+
+  .user-prompt.kv-msg-user-bubble {
+    max-width: 88%;
+  }
+}
+
+/* Inline prompt editing */
+.edit-message {
+  width: 100%;
+}
+
+.edit-message textarea {
+  width: 100%;
+  min-height: var(--space-24);
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--elevated);
+  font: inherit;
+  line-height: 24px;
+}
+
+.edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+
+.text-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 500;
+}
+
+.text-action:hover {
+  background: var(--hover);
+}
+
+.text-action.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.text-action.primary:hover {
+  background: var(--accent-hover);
+}
+
+/* --------------------------------------------------------------------------
+   Assistant prose — open, editorial, 16/28
+   -------------------------------------------------------------------------- */
 .editorial-prose.kv-msg-prose {
+  min-width: 0;
+  max-width: 100%;
   font-size: 16px;
   line-height: 28px;
   overflow-wrap: anywhere;
@@ -235,14 +298,15 @@
   line-height: 28px;
   font-weight: 600;
   letter-spacing: -0.015em;
-  margin: 28px 0 8px;
+  margin: 28px 0 10px;
 }
 
 .editorial-prose.kv-msg-prose h3 {
   font-size: 18px;
-  line-height: 28px;
+  line-height: 26px;
   font-weight: 600;
-  margin: 24px 0 6px;
+  letter-spacing: -0.01em;
+  margin: 24px 0 8px;
 }
 
 .editorial-prose.kv-msg-prose h4 {
@@ -250,13 +314,13 @@
   line-height: 24px;
   font-weight: 600;
   color: var(--text-muted);
-  margin: 20px 0 4px;
+  margin: 20px 0 6px;
 }
 
 .editorial-prose.kv-msg-prose ul,
 .editorial-prose.kv-msg-prose ol {
   margin: 0 0 16px;
-  padding-left: 24px;
+  padding-left: 22px;
 }
 
 .editorial-prose.kv-msg-prose ul {
@@ -272,7 +336,7 @@
 }
 
 .editorial-prose.kv-msg-prose li {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
   padding-left: 4px;
 }
 
@@ -304,18 +368,19 @@
 .editorial-prose.kv-msg-prose :not(pre) > code {
   font-family: var(--font-code);
   font-size: 0.875em;
-  padding: 2px 6px;
+  padding: 2px 5px;
   border-radius: 6px;
   background: var(--surface);
   border: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
 }
 
 .editorial-prose.kv-msg-prose a {
   text-decoration-line: underline;
   text-decoration-thickness: 1px;
-  text-underline-offset: 0.2em;
-  text-decoration-color: color-mix(in srgb, var(--text) 40%, transparent);
-  transition: text-decoration-color 120ms;
+  text-underline-offset: 0.18em;
+  text-decoration-color: color-mix(in srgb, var(--text) 38%, transparent);
+  transition: text-decoration-color 120ms var(--ease-standard);
 }
 
 .editorial-prose.kv-msg-prose a:hover {
@@ -324,7 +389,7 @@
 
 .editorial-prose.kv-msg-prose blockquote {
   margin: 0 0 16px;
-  padding: 2px 0 2px 16px;
+  padding: 0 0 0 16px;
   border-left: 2px solid var(--border);
   color: var(--text-muted);
 }
@@ -336,20 +401,25 @@
 .editorial-prose.kv-msg-prose hr {
   border: 0;
   border-top: 1px solid var(--hairline);
-  margin: 20px 0;
+  margin: 24px 0;
 }
 
-/* Tables */
+/* Tables stay inside the reading column and scroll themselves, never the page. */
 .editorial-prose.kv-msg-prose .kavora-table-wrap,
 .kv-msg-table-wrap {
+  max-width: 100%;
   border-radius: 12px;
   border: 1px solid var(--hairline);
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .editorial-prose.kv-msg-prose table {
   border-collapse: collapse;
   width: 100%;
+  font-size: 14px;
+  line-height: 22px;
 }
 
 .editorial-prose.kv-msg-prose th {
@@ -357,56 +427,64 @@
   font-size: 13px;
   line-height: 20px;
   font-weight: 600;
-  padding: 8px 12px;
+  padding: 9px 12px;
   text-align: left;
   border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
 }
 
 .editorial-prose.kv-msg-prose td {
-  padding: 8px 12px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--hairline);
+  vertical-align: top;
 }
 
 .editorial-prose.kv-msg-prose tr:last-child td {
   border-bottom: 0;
 }
 
-/* Inline citations */
+/* --------------------------------------------------------------------------
+   Inline citations — footnotes, not badges
+   -------------------------------------------------------------------------- */
 .editorial-prose.kv-msg-prose a.citation-ref.kv-msg-citation,
 .kv-msg-prose a.citation-ref.kv-msg-citation,
 .kv-msg-citation {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
-  min-width: 16px;
-  min-height: 16px;
-  padding: 0;
-  font-size: 11px;
-  line-height: 16px;
-  font-weight: 600;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  color: var(--text-muted);
+  width: auto;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0 4px;
   margin: 0 2px;
-  vertical-align: 1px;
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   text-decoration: none;
+  vertical-align: 0.08em;
 }
 
 .editorial-prose.kv-msg-prose a.citation-ref.kv-msg-citation:hover,
 .kv-msg-prose a.citation-ref.kv-msg-citation:hover,
 .kv-msg-citation:hover {
   background: var(--hover);
+  border-color: var(--border);
   color: var(--text);
   text-decoration: none;
 }
 
-/* Thinking indicator — a soft light sweep passes across the label.
+/* --------------------------------------------------------------------------
+   Thinking indicator — a soft light sweep passes across the label.
    The sweep is a clipped ::after band animated with `transform` only, so it
    is composited off the main thread and never affects layout. It is purely
-   decorative (no text content), so it is not exposed to assistive tech. */
+   decorative (no text content), so it is not exposed to assistive tech.
+   -------------------------------------------------------------------------- */
 .kv-msg-thinking {
   --kv-thinking-sheen: rgb(255 255 255 / 0.16);
   position: relative;
@@ -462,8 +540,7 @@
   }
 }
 
-/* Legacy three-dot markup (still emitted by the pending placeholder in
-   MessageList until its markup is updated) is retired in favour of the sweep. */
+/* Legacy three-dot markup is retired in favour of the sweep. */
 .kv-msg-thinking-dots {
   display: none;
 }
@@ -487,7 +564,9 @@
   content: none !important;
 }
 
-/* Reasoning toggle */
+/* --------------------------------------------------------------------------
+   Reasoning disclosure
+   -------------------------------------------------------------------------- */
 .thought-process.kv-msg-reasoning {
   margin-bottom: 16px;
 }
@@ -496,7 +575,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 0;
+  padding: 2px 0;
   margin-left: 0;
   border-radius: 6px;
   background: transparent;
@@ -519,7 +598,7 @@
 .thought-process.kv-msg-reasoning .kv-msg-reasoning-toggle svg {
   width: 14px;
   height: 14px;
-  transition: transform 120ms ease;
+  transition: transform 120ms var(--ease-standard);
 }
 
 .thought-process.kv-msg-reasoning[open] .kv-msg-reasoning-toggle svg {
@@ -544,14 +623,17 @@
   margin-bottom: 4px;
 }
 
-/* Action row */
+/* --------------------------------------------------------------------------
+   Response action toolbar — 32px desktop, 44px on touch, quiet until needed
+   -------------------------------------------------------------------------- */
 .response-actions.kv-msg-actions {
   display: flex;
   align-items: center;
   gap: 2px;
-  margin: 8px 0 0;
+  margin: 12px 0 0;
+  min-height: 32px;
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity 140ms var(--ease-standard);
 }
 
 .assistant-turn:hover .response-actions.kv-msg-actions,
@@ -574,19 +656,26 @@
 }
 
 .response-actions.kv-msg-actions .icon.kv-msg-action-btn {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--text-faint);
+  transition:
+    color 120ms var(--ease-standard),
+    background-color 120ms var(--ease-standard);
 }
 
 .response-actions.kv-msg-actions .icon.kv-msg-action-btn:hover {
   color: var(--text);
   background: var(--hover);
+}
+
+.response-actions.kv-msg-actions .icon.kv-msg-action-btn:active {
+  background: var(--active);
 }
 
 .response-actions.kv-msg-actions .icon.kv-msg-action-btn svg {
@@ -595,23 +684,58 @@
   stroke-width: 1.5;
 }
 
+/* Meta block: how the answer was produced, then the sources it used. One
+   rhythm for both, so a search turn reads as prose -> meta -> sources ->
+   actions instead of four unrelated fragments. */
+.kv-msg-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 16px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* The source trigger carries its own Tailwind top margin; inside the meta
+   block the gap owns the rhythm. Type + class outranks the utility. */
+.kv-msg-meta > section {
+  margin-top: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kv-msg-meta > .kv-msg-searched {
+  margin: 0;
+}
+
+/* Meta labels: monochrome, 12px, no badge. */
 .kv-msg-searched {
   display: flex;
   align-items: center;
   gap: 6px;
+  margin: 0;
   font-size: 12px;
   line-height: 16px;
   color: var(--text-muted);
-  margin: 16px 0 0;
 }
 
 .kv-msg-searched svg {
   width: 12px;
   height: 12px;
-  color: var(--kv-web, #56b8a8);
+  color: var(--text-muted);
 }
 
-/* Search status */
+.response-status {
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-muted);
+}
+
+/* --------------------------------------------------------------------------
+   Web search progress
+   -------------------------------------------------------------------------- */
 .search-status.kv-src-status {
   display: flex;
   align-items: center;
@@ -619,7 +743,7 @@
   height: 20px;
   min-height: 20px;
   margin: 0 0 12px;
-  font-size: 14px;
+  font-size: 13px;
   line-height: 20px;
   color: var(--text-muted);
 }
@@ -627,7 +751,7 @@
 .search-status.kv-src-status svg {
   width: 14px;
   height: 14px;
-  color: var(--kv-web, #56b8a8);
+  color: var(--text-muted);
   flex-shrink: 0;
 }
 
@@ -658,23 +782,30 @@
   }
 }
 
-/* Source list */
+/* --------------------------------------------------------------------------
+   Sources — a compact summary trigger that opens hairline rows
+   -------------------------------------------------------------------------- */
 .kv-src-pill {
   display: inline-flex;
   align-items: center;
   height: 28px;
-  border-radius: 999px;
+  min-height: 28px;
   padding: 0 10px 0 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
   font-size: 13px;
   line-height: 16px;
   font-weight: 500;
-  border: 1px solid var(--hairline);
-  background: var(--surface);
-  color: var(--text);
+  transition:
+    background-color 120ms var(--ease-standard),
+    border-color 120ms var(--ease-standard);
 }
 
 .kv-src-pill:hover {
   background: var(--hover);
+  border-color: var(--border);
 }
 
 .kv-src-pill-favicons {
@@ -707,12 +838,13 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 52px;
+  min-height: 52px;
   border-radius: 12px;
   padding: 0 12px;
   border: 1px solid var(--hairline);
   background: var(--surface);
   text-decoration: none;
+  transition: background-color 120ms var(--ease-standard);
 }
 
 .kv-src-row:hover {
@@ -745,56 +877,63 @@
   text-overflow: ellipsis;
 }
 
-/* Error notice */
+/* --------------------------------------------------------------------------
+   Errors — a quiet inline notice, never a banner
+   -------------------------------------------------------------------------- */
 .search-error.kv-src-error {
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
-  background: color-mix(in srgb, var(--danger) 6%, transparent);
-  padding: 12px 14px;
-  margin: 16px 0 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  margin: 16px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-left: 2px solid color-mix(in srgb, var(--danger) 65%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--danger) 4%, transparent);
 }
 
 .kv-src-error-text {
+  margin: 0;
   font-size: 14px;
   line-height: 20px;
   color: var(--text);
-  margin: 0;
 }
 
 .search-error.kv-src-error .search-error-hint.kv-src-error-hint {
+  margin: 4px 0 0;
   font-size: 13px;
   line-height: 20px;
   color: var(--text-muted);
-  margin: 4px 0 0;
 }
 
 .search-error.kv-src-error .kv-src-retry {
   height: 32px;
-  border-radius: 8px;
+  min-height: 32px;
+  flex-shrink: 0;
+  padding: 0 12px;
   border: 1px solid var(--border);
+  border-radius: 8px;
   background: transparent;
   color: var(--text);
-  padding: 0 12px;
   font-size: 13px;
   font-weight: 500;
-  flex-shrink: 0;
 }
 
 .search-error.kv-src-error .kv-src-retry:hover:not(:disabled) {
   background: var(--hover);
 }
 
-/* Code block */
+/* --------------------------------------------------------------------------
+   Code — inside the column, scrolls itself
+   -------------------------------------------------------------------------- */
 .code-block.kv-code-block {
+  max-width: 100%;
+  margin: 20px 0;
+  border: 1px solid var(--hairline);
   border-radius: 12px;
   background: var(--surface);
-  border: 1px solid var(--hairline);
   overflow: hidden;
-  margin: 20px 0;
 }
 
 .workbench-content .code-block.kv-code-block {
@@ -808,8 +947,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 40px;
-  padding: 0 8px 0 16px;
+  gap: 12px;
+  min-height: 40px;
+  padding: 0 8px 0 14px;
   border-bottom: 1px solid var(--hairline);
   background: var(--surface);
 }
@@ -819,6 +959,9 @@
   font-size: 12px;
   line-height: 16px;
   color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .code-actions {
@@ -829,17 +972,21 @@
 }
 
 .kv-code-copy {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
-  padding: 0;
-  border-radius: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-muted);
+  transition:
+    color 120ms var(--ease-standard),
+    background-color 120ms var(--ease-standard);
 }
 
 .kv-code-copy:hover {
@@ -854,13 +1001,16 @@
 
 .code-block.kv-code-block pre.kv-code-body,
 .kv-code-body {
+  margin: 0;
   padding: 16px 20px;
+  background: var(--surface);
   font-family: var(--font-code);
   font-size: 13px;
   line-height: 20px;
   overflow-x: auto;
-  margin: 0;
-  background: var(--surface);
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
 }
 
 .kv-code-body code {
@@ -870,27 +1020,32 @@
 }
 
 .editorial-prose.kv-msg-prose pre {
+  margin: 0 0 16px;
+  max-width: 100%;
+  padding: 16px 20px;
+  border: 1px solid var(--hairline);
   border-radius: 12px;
   background: var(--surface);
-  border: 1px solid var(--hairline);
-  padding: 16px 20px;
   font-family: var(--font-code);
   font-size: 13px;
   line-height: 20px;
-  margin: 0 0 16px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .editorial-prose.kv-msg-prose pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
   font-family: inherit;
   font-size: inherit;
   line-height: inherit;
-  background: transparent;
-  border: 0;
-  padding: 0;
 }
 
-/* Jump to latest pill */
+/* --------------------------------------------------------------------------
+   Jump to latest
+   -------------------------------------------------------------------------- */
 .jump-to-latest-anchor {
   position: sticky;
   bottom: 0;
@@ -907,7 +1062,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  height: 36px;
   padding: 0 14px;
   pointer-events: auto;
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
@@ -915,6 +1070,7 @@
   background: var(--elevated);
   color: var(--text);
   font-size: 13px;
+  font-weight: 500;
   box-shadow: var(--shadow-md);
   animation: kv-msg-dock-in 160ms var(--ease-standard) both;
 }
@@ -939,6 +1095,117 @@
   }
 }
 
+/* --------------------------------------------------------------------------
+   Phones — purpose-built, not a squeezed desktop
+   -------------------------------------------------------------------------- */
+@media (max-width: 768px) {
+  .editorial-prose.kv-msg-prose {
+    line-height: 26px;
+  }
+
+  .editorial-prose.kv-msg-prose p {
+    margin: 0 0 14px;
+  }
+
+  .editorial-prose.kv-msg-prose h1 {
+    margin: 28px 0 10px;
+  }
+
+  .editorial-prose.kv-msg-prose h2 {
+    margin: 24px 0 8px;
+  }
+
+  .editorial-prose.kv-msg-prose h3 {
+    margin: 22px 0 6px;
+  }
+
+  .editorial-prose.kv-msg-prose table {
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .editorial-prose.kv-msg-prose th,
+  .editorial-prose.kv-msg-prose td {
+    padding: 8px 10px;
+  }
+
+  .code-block.kv-code-block,
+  .editorial-prose.kv-msg-prose pre {
+    border-radius: 10px;
+  }
+
+  .code-block.kv-code-block .kv-code-header {
+    padding: 0 6px 0 12px;
+  }
+
+  .code-block.kv-code-block pre.kv-code-body,
+  .kv-code-body,
+  .editorial-prose.kv-msg-prose pre {
+    padding: 12px 14px;
+    font-size: 12.5px;
+    line-height: 20px;
+  }
+
+  .search-error.kv-src-error {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .search-error.kv-src-error .kv-src-retry {
+    align-self: stretch;
+    height: 36px;
+    justify-content: center;
+  }
+
+  .kv-src-row {
+    min-height: 56px;
+  }
+
+  .jump-to-latest {
+    height: 40px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Touch — 44px targets wherever the pointer is coarse
+   -------------------------------------------------------------------------- */
+@media (pointer: coarse) {
+  .response-actions.kv-msg-actions {
+    gap: 4px;
+  }
+
+  .response-actions.kv-msg-actions .icon.kv-msg-action-btn,
+  .kv-code-copy,
+  .user-row .edit-trigger.kv-msg-edit-trigger {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .assistant-turn .response-actions.kv-msg-actions .icon.kv-msg-action-btn svg,
+  .user-row .edit-trigger.kv-msg-edit-trigger svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .kv-src-pill {
+    height: 44px;
+    min-height: 44px;
+    padding: 0 14px 0 10px;
+  }
+
+  .text-action,
+  .search-error.kv-src-error .kv-src-retry,
+  .jump-to-latest {
+    min-height: 44px;
+  }
+
+  .thought-process.kv-msg-reasoning .kv-msg-reasoning-toggle {
+    min-height: 44px;
+  }
+}
 /* Workbench */
 .workbench,
 .workbench.kv-wb-panel {
@@ -1120,14 +1387,6 @@
     }
   }
 }
-
-@media (pointer: coarse) {
-  .response-actions .icon {
-    width: 40px;
-    height: 40px;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .workbench,
   .response-actions,
