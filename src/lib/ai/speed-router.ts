@@ -145,7 +145,7 @@ const CURRENT_FACTS_PATTERN =
  * those are as often conceptual (and best answered by thinking) as factual.
  */
 const LIVE_FACTS_PATTERN =
-  /\b(?:latest|recent|news|today|tonight|tomorrow|currently|current|now|this\s+(?:week|month|year)|price[sd]?|weather|score[sd]?|release[sd]?|version[sd]?|who\s+(?:is|was|are|were)|when\s+(?:did|was|is|were)|where\s+(?:is|was|are)|history\s+of|overview|research|wikipedia|tell\s+me\s+about|forecast|election|tournament|stock|crypto|exchange\s+rate|20[2-9]\d|203\d)\b/i;
+  /\b(?:latest|recent|news|today|tonight|tomorrow|currently|current|now|this\s+(?:week|month|year)|price[sd]?|weather|score[sd]?|release[sd]?|version[sd]?|who\s+(?:is|was|are|were)|when\s+(?:did|was|is|were)|where\s+(?:is|was|are)|history\s+of|overview|research|wikipedia|webassembly|wasm|tell\s+me\s+about|forecast|election|tournament|stock|crypto|exchange\s+rate|20[2-9]\d|203\d)\b/i;
 
 /** Work a model does entirely offline; a network lookup only delays it. */
 const OFFLINE_WORK_PATTERN =

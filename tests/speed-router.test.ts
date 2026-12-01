@@ -380,6 +380,9 @@ describe('pre-answer network lookups', () => {
       plan('Explain the history of the Roman Republic and analyze why it collapsed'),
     ).toMatchObject({ tier: 'deep', allowNetworkTools: true });
     expect(
+      plan('What is WebAssembly and how is it sandboxed?', { extendedThinking: true }),
+    ).toMatchObject({ tier: 'deep', allowNetworkTools: true });
+    expect(
       plan(
         'Explain the implications of the CAP theorem for a multi-region payment system and recommend a consistency model.',
       ),
