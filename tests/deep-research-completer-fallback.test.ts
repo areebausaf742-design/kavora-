@@ -226,3 +226,94 @@ describe('resolveSynthesisLanes', () => {
     }
   });
 });
+
+describe('synthesis validation and failures', () => {
+  const quiet = () => undefined;
+  it('rejects invalid configured and chat providers without exposing their value', async () => {
+    for (const deps of [
+      { env: { KAVORA_DEEP_RESEARCH_PROVIDER: 'bad-secret-provider', OPENAI_API_KEY: 'sk-test-key-1234' } },
+      { env: {}, providerConfig: { provider: 'bad-secret-provider' } },
+    ]) {
+      const logs: string[] = [];
+      const fetchImpl = vi.fn<typeof fetch>();
+      const complete = createDeepResearchCompleter(new Headers(), { ...deps, fetchImpl, logger: (line) => logs.push(line) });
+      await expect(complete!(MESSAGES, { maxTokens: 100 })).rejects.toMatchObject({ kind: 'invalid_provider' });
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(logs.join()).not.toContain('bad-secret-provider');
+    }
+  });
+
+  it('rejects malformed model rather than substituting a default', async () => {
+    for (const deps of [
+      { env: { KAVORA_DEEP_RESEARCH_PROVIDER: 'openai', KAVORA_DEEP_RESEARCH_MODEL: 'bad model secret', OPENAI_API_KEY: 'sk-test-key-1234' } },
+      { env: {}, providerConfig: { provider: 'openai', upstreamModel: 'bad model secret', apiKey: 'sk-test-key-1234' } },
+    ]) {
+      const fetchImpl = vi.fn<typeof fetch>();
+      const complete = createDeepResearchCompleter(new Headers(), { ...deps, fetchImpl, logger: quiet });
+      await expect(complete!(MESSAGES, { maxTokens: 100 })).rejects.toMatchObject({ kind: 'invalid_model' });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([400, 404, 422])('classifies HTTP %i as invalid model and keeps provider details without response body', async (status) => {
+    const logs: string[] = [];
+    const complete = createDeepResearchCompleter(BYOK_HEADERS, {
+      env: {}, logger: (line) => logs.push(line),
+      fetchImpl: async () => new Response('secret provider body', { status }),
+    });
+    const error = await complete!(MESSAGES, { maxTokens: 100 }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ kind: 'invalid_model', status, provider: 'openai', model: 'gpt-4.1-mini' });
+    expect(JSON.stringify(error) + String(error) + logs.join()).not.toContain('secret provider body');
+  });
+
+  it('falls back from an invalid configured lane to a valid chat lane', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(OPENAI_SSE('valid fallback'), {
+      status: 200, headers: { 'content-type': 'text/event-stream' },
+    }));
+    const complete = createDeepResearchCompleter(BYOK_HEADERS, {
+      env: { KAVORA_DEEP_RESEARCH_PROVIDER: 'not-a-provider' }, fetchImpl, logger: quiet,
+    });
+    await expect(complete!(MESSAGES, { maxTokens: 100 })).resolves.toContain('valid fallback');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports missing key as failure rather than calling the built-in lane accidentally', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const complete = createDeepResearchCompleter(new Headers(), {
+      env: { KAVORA_DEEP_RESEARCH_PROVIDER: 'openai' }, fetchImpl, logger: quiet,
+    });
+    await expect(complete!(MESSAGES, { maxTokens: 100 })).rejects.toMatchObject({ kind: 'missing_api_key', provider: 'openai' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('reports failure when all providers are unavailable', async () => {
+    const complete = createDeepResearchCompleter(BYOK_HEADERS, {
+      env: { KAVORA_DEEP_RESEARCH_PROVIDER: 'groq', GROQ_API_KEY: 'gsk-test-key-1234' },
+      fetchImpl: async () => new Response('outage', { status: 503 }), logger: quiet,
+    });
+    await expect(complete!(MESSAGES, { maxTokens: 100 })).rejects.toMatchObject({ kind: 'provider_unavailable', provider: 'openai', status: 503 });
+  });
+
+  it('does not fall back after cancellation', async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      controller.abort();
+      throw new DOMException('aborted', 'AbortError');
+    });
+    const headers = new Headers(BYOK_HEADERS);
+    headers.set('x-kavora-default-live', 'true');
+    const complete = createDeepResearchCompleter(headers, { env: {}, fetchImpl, logger: quiet });
+    await expect(complete!(MESSAGES, { maxTokens: 100, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('deduplicates identical lanes and keeps the built-in lane last', () => {
+    const headers = new Headers(BYOK_HEADERS);
+    headers.set('x-kavora-default-live', 'true');
+    const lanes = resolveSynthesisLanes(headers, {
+      env: { KAVORA_DEEP_RESEARCH_PROVIDER: 'openai', KAVORA_DEEP_RESEARCH_MODEL: 'gpt-4.1-mini', OPENAI_API_KEY: 'sk-test-key-1234' },
+      logger: quiet,
+    });
+    expect(lanes.map((lane) => lane.id)).toEqual(['configured-deep-research', 'built-in-live']);
+  });
+});

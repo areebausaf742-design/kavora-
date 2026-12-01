@@ -8,6 +8,7 @@ import {
 import { withRequestOwner } from '@/server/db/request-owner';
 import { getAuthedUser } from '@/server/supabase/user';
 import { ragStore } from '@/server/rag/hybrid-retriever';
+import { payloadTooLargeResponse, readBoundedBody } from '@/lib/ai/rate-limit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -214,13 +215,15 @@ function invalidScopeResponse(): Response {
 export async function POST(request: Request): Promise<Response> {
   let scope: DeleteScope = 'all';
   try {
-    const text = await request.text();
+    const body = await readBoundedBody(request, 4096);
+    if (!body.ok) return payloadTooLargeResponse();
+    const text = body.text;
     if (text.trim()) {
       const parsed: unknown = JSON.parse(text);
-      const candidate =
-        parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-          ? (parsed as { scope?: unknown }).scope
-          : undefined;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return invalidScopeResponse();
+      }
+      const candidate = (parsed as { scope?: unknown }).scope;
       if (candidate !== undefined) {
         if (!isDeleteScope(candidate)) return invalidScopeResponse();
         scope = candidate;

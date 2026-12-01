@@ -3,13 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/providers/verify/route';
 import { ProviderHub } from '@/features/providers/ProviderHub';
 import {
+  activeProviderConfig,
   activeProviderHeaders,
   defaultState,
+  modelFor,
+  PROVIDER_STORAGE_KEY,
   readProviderState,
   saveProviderState,
   setCleanMode,
 } from '@/features/providers/provider-store';
-import { resolveConnection, streamProvider } from '@/lib/ai/provider-client';
+import {
+  providers,
+  resolveConnection,
+  streamProvider,
+  type Provider,
+} from '@/lib/ai/provider-client';
 import { initialThreads } from '@/lib/mock-threads';
 import { STORAGE_KEY } from '@/lib/workspace-storage';
 
@@ -29,6 +37,39 @@ afterEach(() => {
 });
 
 describe('Provider Hub', () => {
+  it('maps every provider tier to its own advertised model and switches providers cleanly', () => {
+    const tierIds = ['kavora', 'pro', 'light'] as const;
+    for (const provider of Object.keys(providers) as Provider[]) {
+      tierIds.forEach((tier, index) => {
+        expect(modelFor(defaultState, provider, tier)).toBe(providers[provider].models[index]);
+      });
+    }
+    const state = {
+      ...defaultState,
+      activeProvider: 'openai' as Provider,
+      models: { openai: { pro: providers.openai.models[1] } },
+    };
+    expect(activeProviderConfig(state, 'pro')?.provider).toBe('openai');
+    expect(activeProviderConfig({ ...state, activeProvider: 'anthropic' }, 'pro')).toMatchObject({
+      provider: 'anthropic',
+      upstreamModel: providers.anthropic.models[1],
+    });
+  });
+
+  it('rejects invalid persisted and newly saved model preferences', () => {
+    localStorage.setItem(
+      PROVIDER_STORAGE_KEY,
+      JSON.stringify({ models: { openai: { pro: 'not-a-model' } } }),
+    );
+    expect(() => readProviderState(localStorage)).toThrow('no longer supported');
+    expect(() =>
+      saveProviderState(localStorage, {
+        ...defaultState,
+        models: { openai: { pro: 'not-a-model' } },
+      }),
+    ).toThrow('Unsupported openai model');
+  });
+
   it('round trips the active provider, local credential and tier mapping', () => {
     saveProviderState(localStorage, {
       ...defaultState,

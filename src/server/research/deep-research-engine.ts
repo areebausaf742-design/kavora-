@@ -32,6 +32,7 @@ import { canonicalUrlKey, domainFromUrl, normalizeSourceUrl } from '@/server/sea
 import { cleanSnippet, cleanText } from '@/server/search/web-search';
 import { verifyClaims, type ClaimToVerify, type EvidenceSourceText } from './claim-verifier';
 import {
+  RESEARCH_DEADLINE_EXCEEDED_MESSAGE,
   RESEARCH_SYNTHESIS_INTERRUPTED_MESSAGE,
   RESEARCH_SYNTHESIS_UNAVAILABLE_MESSAGE,
   type DeepResearchEvent,
@@ -94,6 +95,14 @@ export interface DeepResearchEngineOptions {
   runId: string;
   query: string;
   signal?: AbortSignal;
+  /**
+   * Wall-clock (epoch ms) after which the run must stop before its request
+   * budget is exhausted. Checked between stages; an expired deadline ends the
+   * run as an honest, non-complete error instead of letting the platform kill
+   * the response mid-stream. The route also aborts `signal` at the deadline as
+   * a backstop for a stage that never settles.
+   */
+  executionDeadline?: number;
   fetchImpl?: typeof fetch;
   /** BYOK Tavily key; server keys are used only when server providers are enabled. */
   tavilyApiKey?: string;
@@ -815,11 +824,19 @@ async function runDeepResearchPipeline(
   };
 
   const aborted = () => options.signal?.aborted === true;
+  /**
+   * The request budget is spent. Unlike an abort this is checked between
+   * stages, so the run stops by itself with every fetched source preserved.
+   */
+  const deadlineExpired = () =>
+    options.executionDeadline !== undefined && now() >= options.executionDeadline;
+  const mustStop = () => aborted() || deadlineExpired();
   const sourcesReadCount = () => state.sources.filter((source) => source.citationIndex > 0).length;
   /**
-   * An aborted run produced no brief at all. It is never `complete`: reporting a
-   * cancelled search as a finished research report is exactly the failure this
-   * status exists to prevent.
+   * A stopped run produced no brief at all. It is never `complete`: reporting a
+   * cancelled or out-of-budget search as a finished research report is exactly
+   * the failure this status exists to prevent. Sources already read are kept
+   * so the caller can still show what the run found.
    */
   const emptyResult = (markdown: string): DeepResearchResult => ({
     markdown,
@@ -831,7 +848,9 @@ async function runDeepResearchPipeline(
     steered: state.steered,
     aborted: true,
     status: 'error',
-    error: { code: 'research_aborted', message: 'Deep research was stopped before a brief was written.' },
+    error: deadlineExpired()
+      ? { code: 'research_deadline_exceeded', message: RESEARCH_DEADLINE_EXCEEDED_MESSAGE }
+      : { code: 'research_aborted', message: 'Deep research was stopped before a brief was written.' },
   });
 
   // Progress heartbeats. A synthesis call can stay silent for most of a minute;
@@ -907,7 +926,7 @@ async function runDeepResearchPipeline(
 
   // ---------- Plan ----------
   let subQueries = fallbackSubQueries(query);
-  if (options.complete && !aborted()) {
+  if (options.complete && !mustStop()) {
     try {
       const planned = await options.complete(
         [
@@ -940,7 +959,7 @@ async function runDeepResearchPipeline(
     subQueryId: string,
     question: string,
   ): Promise<{ subQueryId: string; question: string; hits: ProviderHit[] } | null> => {
-    if (!tavilyKey || state.searchesUsed >= DEEP_RESEARCH_MAX_SEARCHES || aborted()) return null;
+    if (!tavilyKey || state.searchesUsed >= DEEP_RESEARCH_MAX_SEARCHES || mustStop()) return null;
     state.searchesUsed += 1;
     const result = await searchTavily(question, {
       apiKey: tavilyKey,
@@ -1071,7 +1090,7 @@ async function runDeepResearchPipeline(
     let next = 0;
     const worker = async (): Promise<void> => {
       for (;;) {
-        if (aborted()) return;
+        if (mustStop()) return;
         if (remainingSlots() <= 0 || readAttempts >= DEEP_RESEARCH_MAX_READ_ATTEMPTS) return;
         const index = next;
         next += 1;
@@ -1137,7 +1156,7 @@ async function runDeepResearchPipeline(
   await readTopPages(null, 4, 1);
   await drainSteering();
   stopHeartbeat();
-  if (aborted()) return emptyResult('');
+  if (mustStop()) return emptyResult('');
 
   const usable = () => state.sources.filter((s) => s.citationIndex > 0 && !s.banned && s.fullText.length > 0);
 
@@ -1240,7 +1259,7 @@ async function runDeepResearchPipeline(
     }
   }
   await drainSteering();
-  if (aborted()) return emptyResult('');
+  if (mustStop()) return emptyResult('');
   if (state.stopEarly) stopHeartbeat();
 
   function toWebSource(source: DeepSource): WebSource {
@@ -1278,7 +1297,7 @@ async function runDeepResearchPipeline(
     stopHeartbeat();
   }
   await drainSteering();
-  if (aborted()) return emptyResult('');
+  if (mustStop()) return emptyResult('');
 
   // ---------- Evidence assembly (budget-bound, sub-query ranked) ----------
   const usableSources = usable().sort((a, b) => a.citationIndex - b.citationIndex);
@@ -1423,7 +1442,7 @@ async function runDeepResearchPipeline(
         }
       } catch (error) {
         const partialBrief = markdown.slice(stopNote.length).trim();
-        if (aborted()) return emptyResult('');
+        if (mustStop()) return emptyResult('');
         // A provider that dies after streaming some text leaves a half-written
         // brief behind. It is useful, but it must never be labelled complete.
         if (partialBrief && hasBriefBody(partialBrief)) {

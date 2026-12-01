@@ -97,7 +97,10 @@ export function readProviderState(storage: Storage): ProviderState {
     if (typeof key === 'string' && key) state.keys[provider] = key.slice(0, 512);
     for (const tier of tierIds) {
       const model = saved?.models?.[provider]?.[tier];
-      if (providers[provider].models.some((candidate) => candidate === model)) {
+      if (model !== undefined) {
+        if (!providers[provider].models.some((candidate) => candidate === model)) {
+          throw new Error(`Saved ${provider} model for ${tier} is no longer supported.`);
+        }
         (state.models[provider] ??= {})[tier] = model;
       }
     }
@@ -107,6 +110,16 @@ export function readProviderState(storage: Storage): ProviderState {
 }
 
 export function saveProviderState(storage: Storage, state: ProviderState) {
+  // Only persist identifiers advertised by the selected provider. This guards
+  // both callers other than ProviderHub and stale/tampered browser state.
+  for (const provider of providerIds) {
+    for (const tier of tierIds) {
+      const model = state.models[provider]?.[tier];
+      if (model !== undefined && !providers[provider].models.includes(model as never)) {
+        throw new Error(`Unsupported ${provider} model selection for ${tier}.`);
+      }
+    }
+  }
   const rememberedKeys: ProviderKeys = {};
   const sessionKeys: ProviderKeys = {};
   for (const provider of providerIds) {
