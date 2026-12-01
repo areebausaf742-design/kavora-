@@ -1,17 +1,12 @@
 /* Kavora composer dock. Every class in this file starts with kv-composer. */
 
-@property --kv-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
-
 .kv-composer-root {
   width: 100%;
   max-width: 720px;
   margin-inline: auto;
 }
 
+/* A neutral surface with a soft rose cast in the surrounding shadow. */
 .kv-composer-box {
   position: relative;
   display: flex;
@@ -19,187 +14,42 @@
   border-radius: 24px;
   background: var(--elevated);
   padding: 16px 12px 12px 16px;
-  border: 1px solid rgb(255 255 255 / 0.09);
+  border: 1px solid rgb(255 255 255 / 0.1);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.04),
-    0 12px 32px -12px rgb(0 0 0 / 0.55);
-  transition:
-    border-color 200ms cubic-bezier(0.2, 0, 0, 1),
-    box-shadow 200ms cubic-bezier(0.2, 0, 0, 1);
+    0 16px 36px -16px rgb(0 0 0 / 0.65),
+    0 12px 42px -22px rgb(204 105 127 / 0.24);
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.kv-composer-box:hover {
+  border-color: rgb(255 255 255 / 0.17);
+}
+
+.kv-composer-box:focus-within {
+  border-color: rgb(214 151 163 / 0.42);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.05),
+    0 16px 36px -16px rgb(0 0 0 / 0.65),
+    0 12px 46px -20px rgb(204 105 127 / 0.32),
+    0 0 0 3px rgb(204 105 127 / 0.08);
 }
 
 [data-theme='light'] .kv-composer-box,
 .light .kv-composer-box {
-  border-color: rgb(17 17 16 / 0.1);
-  box-shadow:
-    0 1px 2px rgb(17 17 16 / 0.06),
-    0 12px 32px -14px rgb(17 17 16 / 0.16);
-}
-
-.kv-composer-box:hover {
-  border-color: rgb(255 255 255 / 0.14);
+  border-color: rgb(39 31 32 / 0.14);
+  box-shadow: 0 2px 6px rgb(39 31 32 / 0.06), 0 14px 32px -18px rgb(80 46 51 / 0.2);
 }
 
 [data-theme='light'] .kv-composer-box:hover,
 .light .kv-composer-box:hover {
-  border-color: rgb(17 17 16 / 0.16);
-}
-
-.kv-composer-box:focus-within {
-  border-color: rgb(255 255 255 / 0.22);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.04),
-    0 12px 32px -12px rgb(0 0 0 / 0.55),
-    0 0 0 4px rgb(255 255 255 / 0.04);
+  border-color: rgb(39 31 32 / 0.24);
 }
 
 [data-theme='light'] .kv-composer-box:focus-within,
 .light .kv-composer-box:focus-within {
-  border-color: rgb(17 17 16 / 0.26);
-  box-shadow:
-    0 1px 2px rgb(17 17 16 / 0.06),
-    0 12px 32px -14px rgb(17 17 16 / 0.16),
-    0 0 0 4px rgb(17 17 16 / 0.05);
-}
-
-/* Active web-search mode tints the box with the web accent. */
-.kv-composer-box[data-composer-mode='web'] {
-  border-color: color-mix(in srgb, var(--kv-web, #56b8a8) 50%, transparent);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.04),
-    0 12px 32px -12px rgb(0 0 0 / 0.55),
-    0 0 0 4px color-mix(in srgb, var(--kv-web, #56b8a8) 10%, transparent),
-    0 0 40px -12px color-mix(in srgb, var(--kv-web, #56b8a8) 28%, transparent);
-}
-
-[data-theme='light'] .kv-composer-box[data-composer-mode='web'],
-.light .kv-composer-box[data-composer-mode='web'] {
-  border-color: color-mix(in srgb, var(--kv-web, #56b8a8) 50%, transparent);
-  box-shadow:
-    0 1px 2px rgb(17 17 16 / 0.06),
-    0 12px 32px -14px rgb(17 17 16 / 0.16),
-    0 0 0 4px color-mix(in srgb, var(--kv-web, #56b8a8) 10%, transparent),
-    0 0 40px -12px color-mix(in srgb, var(--kv-web, #56b8a8) 16%, transparent);
-}
-
-/* Active deep-research mode tints the box with the deep research accent. */
-.kv-composer-box[data-composer-mode='research'] {
-  border-color: color-mix(in srgb, var(--kv-deep) 50%, transparent);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.04),
-    0 12px 32px -12px rgb(0 0 0 / 0.55),
-    0 0 0 4px color-mix(in srgb, var(--kv-deep) 10%, transparent),
-    0 0 40px -12px color-mix(in srgb, var(--kv-deep) 28%, transparent);
-}
-
-[data-theme='light'] .kv-composer-box[data-composer-mode='research'],
-.light .kv-composer-box[data-composer-mode='research'] {
-  border-color: color-mix(in srgb, var(--kv-deep) 50%, transparent);
-  box-shadow:
-    0 1px 2px rgb(17 17 16 / 0.06),
-    0 12px 32px -14px rgb(17 17 16 / 0.16),
-    0 0 0 4px color-mix(in srgb, var(--kv-deep) 10%, transparent),
-    0 0 40px -12px color-mix(in srgb, var(--kv-deep) 16%, transparent);
-}
-
-/* Active think mode tints the box with the think accent. */
-.kv-composer-box[data-composer-mode='deep'] {
-  border-color: color-mix(in srgb, var(--kv-think, #d9ae62) 50%, transparent);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.04),
-    0 12px 32px -12px rgb(0 0 0 / 0.55),
-    0 0 0 4px color-mix(in srgb, var(--kv-think, #d9ae62) 10%, transparent),
-    0 0 40px -12px color-mix(in srgb, var(--kv-think, #d9ae62) 28%, transparent);
-}
-
-[data-theme='light'] .kv-composer-box[data-composer-mode='deep'],
-.light .kv-composer-box[data-composer-mode='deep'] {
-  border-color: color-mix(in srgb, var(--kv-think, #d9ae62) 50%, transparent);
-  box-shadow:
-    0 1px 2px rgb(17 17 16 / 0.06),
-    0 12px 32px -14px rgb(17 17 16 / 0.16),
-    0 0 0 4px color-mix(in srgb, var(--kv-think, #d9ae62) 10%, transparent),
-    0 0 40px -12px color-mix(in srgb, var(--kv-think, #d9ae62) 16%, transparent);
-}
-
-/* 1px ring sweep while a deep-research turn streams. */
-.kv-composer-box[data-streaming='true'][data-composer-mode='research']::before {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  padding: 1px;
-  border-radius: inherit;
-  background: conic-gradient(
-    from var(--kv-angle),
-    transparent 0 72%,
-    color-mix(in srgb, var(--kv-deep) 70%, transparent) 86%,
-    transparent 100%
-  );
-  -webkit-mask:
-    linear-gradient(white 0 0) content-box,
-    linear-gradient(white 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(white 0 0) content-box,
-    linear-gradient(white 0 0);
-  mask-composite: exclude;
-  animation: kv-composer-ring-sweep 3.2s linear infinite;
-  pointer-events: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .kv-composer-box[data-streaming='true'][data-composer-mode='research']::before {
-    animation: none;
-    background: conic-gradient(
-      from 0deg,
-      transparent 0 60%,
-      color-mix(in srgb, var(--kv-deep) 40%, transparent) 86%,
-      transparent 100%
-    );
-  }
-}
-
-/* 1px ring sweep while a web-search turn streams. */
-.kv-composer-box[data-streaming='true'][data-composer-mode='web']::before {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  padding: 1px;
-  border-radius: inherit;
-  background: conic-gradient(
-    from var(--kv-angle),
-    transparent 0 72%,
-    color-mix(in srgb, var(--kv-web, #56b8a8) 70%, transparent) 86%,
-    transparent 100%
-  );
-  -webkit-mask:
-    linear-gradient(white 0 0) content-box,
-    linear-gradient(white 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(white 0 0) content-box,
-    linear-gradient(white 0 0);
-  mask-composite: exclude;
-  animation: kv-composer-ring-sweep 3.2s linear infinite;
-  pointer-events: none;
-}
-
-@keyframes kv-composer-ring-sweep {
-  to {
-    --kv-angle: 360deg;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .kv-composer-box[data-streaming='true'][data-composer-mode='web']::before {
-    animation: none;
-    background: conic-gradient(
-      from 0deg,
-      transparent 0 60%,
-      color-mix(in srgb, var(--kv-web, #56b8a8) 40%, transparent) 86%,
-      transparent 100%
-    );
-  }
+  border-color: rgb(151 76 91 / 0.55);
+  box-shadow: 0 2px 6px rgb(39 31 32 / 0.06), 0 14px 32px -18px rgb(80 46 51 / 0.2), 0 0 0 3px rgb(151 76 91 / 0.12);
 }
 
 .kv-composer-input {
@@ -298,22 +148,18 @@
   cursor: default;
 }
 
-.kv-composer-pill-web[aria-pressed='true'] {
-  color: var(--kv-web, #56b8a8);
-  background: color-mix(in srgb, var(--kv-web, #56b8a8) 12%, transparent);
-  border-color: color-mix(in srgb, var(--kv-web, #56b8a8) 40%, transparent);
+/* Pressed controls carry the mode indication without recoloring the entire dock. */
+.kv-composer-pill[aria-pressed='true'] {
+  color: rgb(239 190 199);
+  background: rgb(204 105 127 / 0.12);
+  border-color: rgb(204 105 127 / 0.24);
 }
 
-.kv-composer-pill-deep[aria-pressed='true'] {
-  color: var(--kv-deep);
-  background: color-mix(in srgb, var(--kv-deep) 12%, transparent);
-  border-color: color-mix(in srgb, var(--kv-deep) 40%, transparent);
-}
-
-.kv-composer-pill-think[aria-pressed='true'] {
-  color: var(--kv-think, #d9ae62);
-  background: color-mix(in srgb, var(--kv-think, #d9ae62) 12%, transparent);
-  border-color: color-mix(in srgb, var(--kv-think, #d9ae62) 40%, transparent);
+[data-theme='light'] .kv-composer-pill[aria-pressed='true'],
+.light .kv-composer-pill[aria-pressed='true'] {
+  color: rgb(122 48 64);
+  background: rgb(151 76 91 / 0.09);
+  border-color: rgb(151 76 91 / 0.22);
 }
 
 .kv-composer-send {
@@ -326,10 +172,41 @@
   border-radius: 999px;
   border: 0;
   padding: 0;
-  background: var(--text);
-  color: var(--bg);
+  background: rgb(231 185 194);
+  color: rgb(40 27 30);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 3px 10px rgb(0 0 0 / 0.2);
   cursor: pointer;
-  transition: transform 120ms ease;
+  transition: transform 120ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+[data-theme='light'] .kv-composer-send:not(:disabled),
+.light .kv-composer-send:not(:disabled) {
+  background: rgb(119 52 67);
+  color: white;
+}
+
+.kv-composer-send:hover:not(:disabled) {
+  background: rgb(245 204 211);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), 0 4px 14px rgb(120 50 65 / 0.25);
+}
+
+[data-theme='light'] .kv-composer-send:hover:not(:disabled),
+.light .kv-composer-send:hover:not(:disabled) {
+  background: rgb(94 38 51);
+}
+
+.kv-composer-icon-btn:focus-visible,
+.kv-composer-pill:focus-visible,
+.kv-composer-send:focus-visible,
+.kv-composer-menu-item:focus-visible,
+.kv-composer-context-chip button:focus-visible {
+  outline: 2px solid rgb(207 133 148);
+  outline-offset: 2px;
+}
+
+[data-theme='light'] .kv-composer-box button:focus-visible,
+.light .kv-composer-box button:focus-visible {
+  outline-color: rgb(119 52 67);
 }
 
 .kv-composer-send:active:not(:disabled) {
@@ -425,6 +302,7 @@
 
 @media (max-width: 640px) {
   .kv-composer-root {
+    width: calc(100% - 24px);
     margin-inline: 12px;
   }
 
@@ -464,5 +342,18 @@
     content: '';
     position: absolute;
     inset: -4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-composer-box,
+  .kv-composer-send {
+    transition: none;
+  }
+
+  .kv-composer-menu {
+    animation: none;
+    opacity: 1;
+    transform: none;
   }
 }
