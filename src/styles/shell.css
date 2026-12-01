@@ -890,8 +890,7 @@ html.light {
 }
 
 /* The composer (kv-composer-*) and chat column (kv-msg-*) own their own
-   styles; both consume --kv-web / --kv-think and the 24px composer radius
-   from the shell tokens above. */
+   styles. The composer uses the shared 20px --radius-composer token from tokens.css. */
 
 /* --------------------------------------------------------------------------
    Tooltips

@@ -6,14 +6,34 @@ import { ComposerDock } from '@/components/chat/ComposerDock';
 const css = readFileSync('src/styles/composer.css', 'utf8');
 
 describe('premium composer', () => {
-  it('keeps a restrained rose surface, visible focus, light theme and reduced motion', () => {
-    expect(css).toContain('rgb(204 105 127 / 0.24)');
-    expect(css).toContain('.kv-composer-box:focus-within');
-    expect(css).toContain('.kv-composer-send:focus-visible');
-    expect(css).toContain("[data-theme='light'] .kv-composer-box:focus-within");
-    expect(css).toContain("[data-theme='light'] .kv-composer-pill[aria-pressed='true']");
-    expect(css).toContain('@media (prefers-reduced-motion: reduce)');
-    expect(css).not.toMatch(/conic-gradient|ring-sweep/);
+  it('uses neutral tokens for the composer surface, active modes, and send button', () => {
+    expect(css).toMatch(
+      /\.kv-composer-box\s*\{[^}]*background: var\(--surface\);[^}]*border: 1px solid var\(--border\);/,
+    );
+    expect(css).toMatch(
+      /\.kv-composer-pill\[aria-pressed='true'\],\s*\.kv-composer-pill-web\[aria-pressed='true'\]\s*\{[^}]*color: var\(--text\);[^}]*background: var\(--active\);[^}]*border-color: var\(--border\);/,
+    );
+    expect(css).toMatch(
+      /\.kv-composer-send\s*\{[^}]*width: 36px;[^}]*height: 36px;[^}]*background: var\(--text\);[^}]*color: var\(--bg\);/,
+    );
+    expect(css).toMatch(
+      /\.kv-composer-send:disabled\s*\{[^}]*background: var\(--active\);[^}]*color: var\(--text-faint\);/,
+    );
+    expect(css).not.toMatch(/gradient\(|ring-sweep|rgb\(204 105 127/);
+  });
+
+  it('keeps visible focus, light theme, reduced motion, and mobile gutters', () => {
+    expect(css).toMatch(
+      /\.kv-composer-box:focus-within\s*\{[^}]*border-color: color-mix\(in srgb, var\(--text\) 24%, var\(--border\)\);/,
+    );
+    expect(css).toMatch(
+      /\.kv-composer-send:focus-visible,[^{]*\{[^}]*outline: 2px solid var\(--text-muted\);[^}]*outline-offset: 2px;/,
+    );
+    expect(css).toContain(":where([data-theme='light'], .light) .kv-composer-box {");
+    expect(css).toContain(":where([data-theme='light'], .light) .kv-composer-box:focus-within {");
+    expect(css).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.kv-composer-box,\s*\.kv-composer-send\s*\{\s*transition: none;/,
+    );
     expect(css).toContain('width: calc(100% - 24px)');
   });
 

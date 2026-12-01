@@ -89,12 +89,12 @@ describe('shell palette tokens', () => {
     expect(lightBlock).toContain('--shadow-menu: 0 8px 24px -6px rgb(17 17 16 / 0.14);');
   });
 
-  it('keeps the radius scale: 8 rows/inputs, 12 cards/menus/code, 16 dialogs, 24 composer, 999 pills', () => {
+  it('keeps the radius scale: 8 rows/inputs, 12 cards/menus/code, 16 dialogs, 20 composer, 999 pills', () => {
     expect(darkBlock).toContain('--radius-sm: 8px;');
     expect(darkBlock).toContain('--radius-md: 12px;');
     expect(darkBlock).toContain('--radius-lg: 16px;');
     expect(darkBlock).toContain('--radius-card: 12px;');
-    expect(darkBlock).toContain('--radius-composer: 24px;');
+    expect(darkBlock).toContain('--radius-composer: 20px;');
     expect(darkBlock).toContain('--pill-radius: 999px;');
   });
 

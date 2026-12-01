@@ -10,7 +10,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  border-radius: 20px;
+  border-radius: var(--radius-composer);
   background: var(--surface);
   padding: 16px 16px 12px;
   border: 1px solid var(--border);
@@ -283,7 +283,6 @@
   }
 
   .kv-composer-box {
-    border-radius: 22px;
     padding: 14px 10px 10px 14px;
   }
 
