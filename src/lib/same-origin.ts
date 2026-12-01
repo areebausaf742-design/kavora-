@@ -29,13 +29,39 @@ function parseOriginList(raw: string | undefined): string[] {
     .filter(Boolean);
 }
 
-/** The request's own origin, derived from the URL the platform handed us. */
-function requestOrigin(request: Request): string | null {
+/**
+ * The request's own origin.
+ *
+ * `request.url` is NOT reliable behind a proxy: Vercel terminates TLS and
+ * forwards the request with an internal origin (it was observed arriving as
+ * `http://localhost:3000` in production), while the browser's `Origin` is the
+ * public `https://<deployment>` origin. Comparing against `request.url` alone
+ * rejected legitimate same-origin requests, so the forwarded/host headers are
+ * consulted first and both the scheme and the host are matched.
+ */
+export function forwardedOrigins(request: Request): string[] {
+  const origins = new Set<string>();
   try {
-    return new URL(request.url).origin;
+    origins.add(new URL(request.url).origin);
   } catch {
-    return null;
+    /* Unparseable URL: fall through to the headers. */
   }
+  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const host = forwardedHost || request.headers.get('host')?.split(',')[0]?.trim();
+  const forwardedProto =
+    request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().replace(':', '') ||
+    (request.url.startsWith('https:') ? 'https' : 'http');
+  if (host) {
+    const safeHost = host.replace(/[^A-Za-z0-9.:\-\[\]]/g, '');
+    if (safeHost) {
+      origins.add(`${forwardedProto}://${safeHost}`);
+      // A proxy may report http while the public origin is https; both are the
+      // same site, so accept either scheme for the same host.
+      origins.add(`https://${safeHost}`);
+      origins.add(`http://${safeHost}`);
+    }
+  }
+  return [...origins];
 }
 
 export interface OriginCheckOptions {
@@ -51,9 +77,8 @@ export function isSameOriginRequest(
   const origin = request.headers.get('origin');
   if (!origin) return true;
   const env = options.env ?? process.env;
-  const own = requestOrigin(request);
   const normalized = origin.trim().replace(/\/+$/, '');
-  if (own && normalized === own) return true;
+  if (forwardedOrigins(request).includes(normalized)) return true;
   const trusted = parseOriginList(env[TRUSTED_ORIGINS_ENV_VAR]);
   return trusted.includes(normalized);
 }

@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   TRUSTED_ORIGINS_ENV_VAR,
   crossOriginRejectionResponse,
+  forwardedOrigins,
   isSameOriginRequest,
 } from '@/lib/same-origin';
 import { POST as postChat } from '@/app/api/chat/route';
@@ -68,6 +69,49 @@ describe('isSameOriginRequest', () => {
     expect(isSameOriginRequest(request('https://evil.example'), { env: { [TRUSTED_ORIGINS_ENV_VAR]: ' , ' } })).toBe(
       false,
     );
+  });
+});
+
+describe('proxy-terminated requests', () => {
+  /**
+   * Regression: behind Vercel the forwarded request URL carries an internal
+   * origin (`http://localhost:3000`), so an origin check that only compared
+   * against `request.url` rejected legitimate same-origin traffic.
+   */
+  function proxied(origin: string, headers: Record<string, string> = {}): Request {
+    return new Request('http://localhost:3000/api/chat', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-real-ip': '203.0.113.21',
+        origin,
+        host: 'localhost:3016',
+        'x-forwarded-host': 'kavora.example.com',
+        'x-forwarded-proto': 'https',
+        ...headers,
+      },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Hello there' }] }),
+    });
+  }
+
+  it('derives the public origin from the forwarded headers', () => {
+    const origins = forwardedOrigins(proxied('https://kavora.example.com'));
+    expect(origins).toContain('https://kavora.example.com');
+  });
+
+  it('accepts the public origin even though request.url is internal', () => {
+    expect(isSameOriginRequest(proxied('https://kavora.example.com'), { env: {} })).toBe(true);
+  });
+
+  it('still rejects a different site behind the proxy', () => {
+    expect(isSameOriginRequest(proxied('https://evil.example'), { env: {} })).toBe(false);
+  });
+
+  it('ignores header-injected host characters', () => {
+    const origins = forwardedOrigins(
+      proxied('https://kavora.example.com', { 'x-forwarded-host': 'evil.test/@kavora.example.com' }),
+    );
+    expect(origins.join(' ')).not.toContain('@');
   });
 });
 

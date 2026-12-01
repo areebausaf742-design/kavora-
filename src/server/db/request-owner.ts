@@ -13,6 +13,9 @@ import { crossOriginRejectionResponse, isSameOriginRequest } from '@/lib/same-or
 
 export type DbRateLimitOperation = 'read' | 'write';
 
+/** Error code returned when the deployment cannot sign owner cookies. */
+export const OWNER_IDENTITY_UNAVAILABLE_CODE = 'OWNER_IDENTITY_UNAVAILABLE';
+
 export interface RequestOwnerOptions {
   /**
    * Explicitly classify this route handler as a read or write operation.
@@ -199,6 +202,31 @@ export function ownerQuotaExceededResponse(check: OwnerRecordQuotaCheck): Respon
   );
 }
 
+/** True for the deliberate "owner signing secret is missing" error. */
+function isOwnerSecretConfigurationError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message.includes('KAVORA_OWNER_SECRET is not configured')
+  );
+}
+
+/**
+ * 503 for a deployment that cannot sign owner cookies. The message names the
+ * missing configuration but never a value, and no owner data is touched.
+ */
+export function ownerIdentityUnavailableResponse(): Response {
+  return Response.json(
+    {
+      error: {
+        code: OWNER_IDENTITY_UNAVAILABLE_CODE,
+        message:
+          'This deployment is not configured for workspace storage (owner identity is unavailable).',
+      },
+    },
+    { status: 503, headers: { ...NO_STORE_HEADERS } },
+  );
+}
+
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export function resolveRateLimitOperation(method: string): DbRateLimitOperation {
@@ -300,6 +328,13 @@ export async function withRequestOwner(
   try {
     owner = await getOwner(request);
   } catch (error) {
+    // `getOwner` only throws for a deployment misconfiguration (the owner
+    // signing secret is missing in production). Reporting that as a generic
+    // 500 hid the real cause from operators, so it is an explicit, honest 503:
+    // the service is misconfigured, not the request.
+    if (isOwnerSecretConfigurationError(error)) {
+      return finalizeResponse(ownerIdentityUnavailableResponse(), ipLimit);
+    }
     return finalizeResponse(toErrorResponse(error), ipLimit);
   }
 
