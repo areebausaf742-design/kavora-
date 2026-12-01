@@ -1,15 +1,53 @@
+/**
+ * The built-in default live lane: the current Pollinations API
+ * (`gen.pollinations.ai`) with server-side model discovery, SSE streaming,
+ * retries, cancellation, failover to the local synthesizer, and BYOK priority.
+ */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/chat/route';
 import { isDefaultLiveEnabled } from '@/lib/ai/engine';
-import { isBuiltInLiveEnabled, streamBuiltInFreeProvider } from '@/lib/ai/provider-client';
+import {
+  BUILT_IN_LIVE_ENDPOINT,
+  BUILT_IN_LIVE_MODELS_ENDPOINT,
+  builtInLiveApiKey,
+  isBuiltInLiveEnabled,
+  peekBuiltInLiveModelId,
+  resetBuiltInLiveModelCache,
+  resolveBuiltInLiveModel,
+  streamBuiltInFreeProvider,
+} from '@/lib/ai/provider-client';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
 
-const ENDPOINT = 'https://text.pollinations.ai/openai';
 const OPT_IN = { 'x-kavora-default-live': 'true' };
+/** A real entry from the live Pollinations catalogue (`GET /v1/models`). */
+const DISCOVERED_MODEL = 'openai/gpt-5.4-nano';
+const catalogue = () =>
+  Response.json({
+    object: 'list',
+    data: [
+      {
+        id: DISCOVERED_MODEL,
+        object: 'model',
+        category: 'text',
+        output_modalities: ['text'],
+        supported_endpoints: ['/v1/chat/completions', '/v1/responses', '/v1/messages'],
+        supported_parameters: ['max_tokens', 'stream', 'tools'],
+        paid_only: false,
+        community: false,
+        health: { status: 'healthy' },
+      },
+    ],
+  });
 const sse = (frames: unknown[]) =>
-  new Response(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('') + 'data: [DONE]\n\n');
+  new Response(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('') + 'data: [DONE]\n\n', {
+    headers: { 'content-type': 'text/event-stream' },
+  });
 const completion = (content: string) => Response.json({ choices: [{ message: { content } }] });
 const delta = (content: string) => ({ choices: [{ delta: { content } }] });
+const isModelsCall = (input: Parameters<typeof fetch>[0]) =>
+  String(input) === BUILT_IN_LIVE_MODELS_ENDPOINT;
+const isChatCall = (input: Parameters<typeof fetch>[0]) =>
+  String(input) === BUILT_IN_LIVE_ENDPOINT;
 const chatRequest = (content: string, extra: Record<string, unknown> = {}) =>
   new Request('http://localhost/api/chat', {
     method: 'POST',
@@ -34,7 +72,8 @@ const collect = async (stream: AsyncGenerator<string>) => {
 
 beforeEach(() => {
   resetRateLimitStore();
-  ['OPENAI', 'ANTHROPIC', 'GEMINI', 'GROQ', 'OPENROUTER'].forEach((k) =>
+  resetBuiltInLiveModelCache();
+  ['OPENAI', 'ANTHROPIC', 'GEMINI', 'GROQ', 'OPENROUTER', 'POLLINATIONS'].forEach((k) =>
     vi.stubEnv(`${k}_API_KEY`, ''),
   );
 });
@@ -50,57 +89,166 @@ describe('built-in default live provider', () => {
     // Vitest is the unit-test runtime: no implicit outbound calls happen here.
     expect(isBuiltInLiveEnabled(new Headers())).toBe(false);
     expect(isDefaultLiveEnabled(new Headers(OPT_IN))).toBe(true);
+    // Before discovery has run there is no model id to advertise (the route
+    // then writes its enabled marker); disabled requests advertise nothing.
+    expect(resolveBuiltInLiveModel(new Headers(OPT_IN))).toBeNull();
+    expect(resolveBuiltInLiveModel(new Headers({ 'x-kavora-default-live': 'false' }))).toBeNull();
+    expect(resolveBuiltInLiveModel(new Headers())).toBeNull();
   });
 
-  it('streams keyless SSE deltas with the system prompt, JSON body and abort timeout', async () => {
-    const upstream = vi.fn<typeof fetch>().mockResolvedValue(sse([delta('Real '), delta('live.')]));
+  it('streams SSE deltas from the current endpoint with a discovered model id', async () => {
+    const upstream = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async (input) =>
+        isModelsCall(input) ? catalogue() : sse([delta('Real '), delta('live.')]),
+      );
     const chunks = await collect(
       streamBuiltInFreeProvider([{ role: 'user', content: 'Hi' }], 'You are Kavora.', undefined, {
         fetchImpl: upstream,
       }),
     );
     expect(chunks.join('')).toBe('Real live.');
-    const [url, init] = upstream.mock.calls[0]!;
-    expect(url).toBe(ENDPOINT);
+
+    const discoveryCall = upstream.mock.calls.find(([url]) => isModelsCall(url))!;
+    expect(discoveryCall).toBeDefined();
+    const chatCall = upstream.mock.calls.find(([url]) => isChatCall(url))!;
+    expect(chatCall).toBeDefined();
+    const [, init] = chatCall;
     expect(init?.method).toBe('POST');
     expect(init?.signal).toBeInstanceOf(AbortSignal);
+    // The model id is discovered from the live catalogue — never a placeholder.
     expect(JSON.parse(String(init?.body))).toEqual({
-      model: 'openai',
+      model: DISCOVERED_MODEL,
       messages: [
         { role: 'system', content: 'You are Kavora.' },
         { role: 'user', content: 'Hi' },
       ],
       stream: true,
     });
+    // No server key is configured in this runtime shape: nothing is forwarded.
     expect(new Headers(init?.headers).get('authorization')).toBeNull();
   });
 
   it('accepts a buffered, non-streaming JSON completion body', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn<typeof fetch>(async () => completion('Buffered.')),
-    );
+    const upstream = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async (input) =>
+        isModelsCall(input) ? catalogue() : completion('Buffered.'),
+      );
     expect(
-      await collect(streamBuiltInFreeProvider([{ role: 'user', content: 'Hi' }], 'Be brief.')),
+      await collect(streamBuiltInFreeProvider([{ role: 'user', content: 'Hi' }], 'Be brief.', undefined, {
+        fetchImpl: upstream,
+      })),
     ).toEqual(['Buffered.']);
   });
 
+  it('retries one transient 503 before the first token, and honors noRetry', async () => {
+    const flaky = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      if (isModelsCall(input)) return catalogue();
+      return flaky.mock.calls.filter(([url]) => isChatCall(url)).length === 1
+        ? new Response('busy', { status: 503 })
+        : sse([delta('Recovered.')]);
+    });
+    expect(
+      await collect(
+        streamBuiltInFreeProvider([{ role: 'user', content: 'Hi' }], '', undefined, {
+          fetchImpl: flaky,
+        }),
+      ),
+    ).toEqual(['Recovered.']);
+    expect(flaky.mock.calls.filter(([url]) => isChatCall(url))).toHaveLength(2);
+
+    resetBuiltInLiveModelCache();
+    const strict = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      if (isModelsCall(input)) return catalogue();
+      return new Response('busy', { status: 503 });
+    });
+    await expect(
+      collect(
+        streamBuiltInFreeProvider([{ role: 'user', content: 'Hi' }], '', undefined, {
+          fetchImpl: strict,
+          noRetry: true,
+        }),
+      ),
+    ).rejects.toThrow(/unavailable \(HTTP 503\)/);
+    expect(strict.mock.calls.filter(([url]) => isChatCall(url))).toHaveLength(1);
+  });
+
+  it('cancellation aborts the upstream request and stops the stream', async () => {
+    const controller = new AbortController();
+    let upstreamSignal: AbortSignal | undefined;
+    const upstream = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      if (isModelsCall(input)) return catalogue();
+      upstreamSignal = init?.signal ?? undefined;
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(streamController) {
+          // One token, then silence: the stream only ends when the abort
+          // signal errors it, exactly like a real upstream fetch body.
+          streamController.enqueue(encoder.encode(`data: ${JSON.stringify(delta('a'))}\n\n`));
+          init?.signal?.addEventListener(
+            'abort',
+            () => streamController.error(new DOMException('Aborted', 'AbortError')),
+            { once: true },
+          );
+        },
+      });
+      return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+    });
+    const stream = streamBuiltInFreeProvider(
+      [{ role: 'user', content: 'Long answer.' }],
+      '',
+      controller.signal,
+      { fetchImpl: upstream },
+    );
+    expect((await stream.next()).value).toBe('a');
+    controller.abort();
+    await expect(collect(stream)).rejects.toThrow();
+    expect(upstreamSignal?.aborted).toBe(true);
+  });
+
+  it('discovers the model once and caches it across streams', async () => {
+    const upstream = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async (input) =>
+        isModelsCall(input) ? catalogue() : sse([delta('Cached.')]),
+      );
+    await collect(streamBuiltInFreeProvider([{ role: 'user', content: 'One' }], '', undefined, {
+      fetchImpl: upstream,
+    }));
+    await collect(streamBuiltInFreeProvider([{ role: 'user', content: 'Two' }], '', undefined, {
+      fetchImpl: upstream,
+    }));
+    expect(upstream.mock.calls.filter(([url]) => isModelsCall(url))).toHaveLength(1);
+    expect(peekBuiltInLiveModelId()).toBe(DISCOVERED_MODEL);
+  });
+
   it('streams default-live tokens through POST /api/chat with ReAct grounding', async () => {
-    const upstream = vi.fn<typeof fetch>(async () => completion('Grounded live reply.'));
+    const upstream = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async (input) =>
+        isModelsCall(input) ? catalogue() : completion('Grounded live reply.'),
+      );
     vi.stubGlobal('fetch', upstream);
     // Deep tier keeps the ReAct grounding pass; fast turns answer without a lookup.
     const response = await POST(chatRequest('What is the CAP theorem?', { extendedThinking: true }));
     expect(response.status).toBe(200);
-    expect(response.headers.get('X-Kavora-Default-Live')).toBe('openai');
+    // Cold cache: the lane is advertised as enabled before discovery has run.
+    expect(response.headers.get('X-Kavora-Default-Live')).toBe('1');
     const events = await readEvents(response);
     expect(textOf(events)).toBe('Grounded live reply.');
     expect(events).toContainEqual(
       expect.objectContaining({ type: 'meta', usage: expect.objectContaining({ mode: 'live' }) }),
     );
     expect(events.at(-1)).toEqual({ type: 'done' });
-    // The ReAct loop grounds the live prompt before the keyless model answers.
-    const liveCall = upstream.mock.calls.find(([url]) => url === ENDPOINT)!;
+    // The ReAct loop grounds the live prompt before the model answers.
+    const liveCall = upstream.mock.calls.find(([url]) => isChatCall(url))!;
     expect(String(liveCall[1]?.body)).toContain('Verified server-side tool observations');
+
+    // A second turn advertises the discovered model id (discovery is cached).
+    const warm = await POST(chatRequest('And the BASE theorem?', { extendedThinking: true }));
+    expect(warm.headers.get('X-Kavora-Default-Live')).toBe(DISCOVERED_MODEL);
+    await warm.text();
   });
 
   it('surfaces a live-provider error instead of synthesizing when the endpoint is unreachable', async () => {
@@ -113,5 +261,71 @@ describe('built-in default live provider', () => {
     expect(events.at(-1)).toEqual({ type: 'done' });
     expect(events.some((event) => event.type === 'meta')).toBe(false);
     expect(JSON.stringify(events)).not.toContain('offline');
+    expect(JSON.stringify(events)).not.toContain('catalogue');
+  });
+
+  it('fails over from a broken BYOK provider to the built-in lane', async () => {
+    const upstream = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('https://api.openai.com')) return new Response('down', { status: 500 });
+      if (isModelsCall(input)) return catalogue();
+      return sse([delta('Built-in answers after failover.')]);
+    });
+    vi.stubGlobal('fetch', upstream);
+    const events = await readEvents(
+      await POST(
+        chatRequest('What is the CAP theorem?', {
+          extendedThinking: true,
+          providerConfig: {
+            provider: 'openai',
+            apiKey: 'sk-test-key-1234',
+            upstreamModel: 'gpt-4.1-mini',
+          },
+        }),
+      ),
+    );
+    expect(upstream.mock.calls.some(([url]) => String(url).startsWith('https://api.openai.com'))).toBe(
+      true,
+    );
+    expect(textOf(events)).toBe('Built-in answers after failover.');
+    expect(events.some((event) => event.type === 'error')).toBe(false);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'meta', usage: expect.objectContaining({ mode: 'live' }) }),
+    );
+  });
+
+  it('keeps BYOK priority: a working provider never touches the built-in lane', async () => {
+    const upstream = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('https://api.openai.com')) return sse([delta('BYOK reply.')]);
+      // Any call to the built-in lane fails this test's intent.
+      return sse([delta('built-in leaked')]);
+    });
+    vi.stubGlobal('fetch', upstream);
+    const events = await readEvents(
+      await POST(
+        chatRequest('Quick question.', {
+          providerConfig: {
+            provider: 'openai',
+            apiKey: 'sk-test-key-1234',
+            upstreamModel: 'gpt-4.1-mini',
+          },
+        }),
+      ),
+    );
+    expect(textOf(events)).toBe('BYOK reply.');
+    expect(
+      upstream.mock.calls.some(
+        ([url]) => isModelsCall(url) || isChatCall(url) || String(url).includes('pollinations'),
+      ),
+    ).toBe(false);
+  });
+
+  it('never exposes the server key to browser JavaScript', () => {
+    vi.stubEnv('POLLINATIONS_API_KEY', 'sk-pollinations-should-never-reach-the-browser');
+    // The module guards env reads behind a server-only check: in a browser-like
+    // runtime the key must be invisible, no matter what the environment holds.
+    expect(builtInLiveApiKey()).toBeUndefined();
+    expect(peekBuiltInLiveModelId()).toBeNull();
   });
 });

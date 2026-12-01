@@ -6,7 +6,11 @@
  * lane gets a turn. A lane that hits its output cap must report `truncated` so
  * the engine can label the brief partial instead of finished.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  BUILT_IN_LIVE_MODELS_ENDPOINT,
+  resetBuiltInLiveModelCache,
+} from '@/lib/ai/provider-client';
 import {
   createDeepResearchCompleter,
   resolveSynthesisLanes,
@@ -17,6 +21,27 @@ const MESSAGES = [
   { role: 'system' as const, content: 'You write briefs.' },
   { role: 'user' as const, content: 'Research question: test.' },
 ];
+
+/** Live-catalogue response for the built-in lane's server-side model discovery. */
+const modelCatalogue = () =>
+  Response.json({
+    object: 'list',
+    data: [
+      {
+        id: 'openai/gpt-5.4-nano',
+        object: 'model',
+        category: 'text',
+        output_modalities: ['text'],
+        supported_endpoints: ['/v1/chat/completions'],
+        supported_parameters: ['stream'],
+        paid_only: false,
+      },
+    ],
+  });
+
+beforeEach(() => {
+  resetBuiltInLiveModelCache();
+});
 
 const OPENAI_SSE = (text: string, finish = 'stop'): string =>
   `data: ${JSON.stringify({ choices: [{ delta: { content: text }, finish_reason: finish }] })}\n\n` +
@@ -170,6 +195,9 @@ describe('createDeepResearchCompleter — provider fallback', () => {
         // The watchdog aborts the request; the fetch rejects with a TimeoutError.
         throw new DOMException('Live stream went idle.', 'TimeoutError');
       }
+      // Built-in lane model discovery on the current Pollinations API; only the
+      // completions call counts as "the built-in lane ran".
+      if (url === BUILT_IN_LIVE_MODELS_ENDPOINT) return modelCatalogue();
       builtInCalls += 1;
       return new Response(OPENAI_SSE('fallback brief'), { status: 200 });
     });
