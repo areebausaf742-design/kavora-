@@ -651,23 +651,62 @@ function stripDuplicatedVisual(frame: string, imageUrl: string): string | null {
  * `EAGER_VISUAL_FLUSH_CHARS` (prepend the verified photo, then release), or the
  * stream ends (prepend, then release). Non-visual turns never get this wrapper.
  */
+/**
+ * Wrap the chat SSE stream so a resolved verified photo is always the first
+ * thing in the answer.
+ *
+ * `visual` may be a resolved `ResolvedVisual`, or a `Promise` of one. When a
+ * Promise is supplied, the opening of the answer is held only until the promise
+ * settles (or the answer opening grows past `EAGER_VISUAL_FLUSH_CHARS`, or the
+ * stream ends), so the first token is never blocked on the Wikipedia lookup.
+ *
+ * The opening is held until one of three things happens: the model itself emits
+ * the photo (release as-is), the held text grows past `EAGER_VISUAL_FLUSH_CHARS`
+ * (prepend the verified photo, then release), or the stream ends (prepend, then
+ * release). Non-visual turns never get this wrapper.
+ */
 export function withGuaranteedVisualStream(
   source: ReadableStream<Uint8Array>,
-  visual: ResolvedVisual | null | undefined,
+  visual: ResolvedVisual | null | undefined | Promise<ResolvedVisual | null | undefined>,
 ): ReadableStream<Uint8Array> {
-  if (!visual || !isVerifiedImageUrl(visual.imageUrl)) return source;
+  // Fast path: nothing to guarantee.
+  if (!visual) return source;
+  if (!(visual instanceof Promise) && !isVerifiedImageUrl(visual.imageUrl)) return source;
 
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const reader = source.getReader();
-  const imageUrl = markdownImageUrl(visual);
 
+  // `imageUrl` is only known once a Promise visual settles; until then a
+  // model-placed photo cannot be detected, so the opening is simply held.
+  let imageUrl: string | null = visual instanceof Promise ? null : markdownImageUrl(visual);
+  let resolvedVisual: ResolvedVisual | null = visual instanceof Promise ? null : visual;
+  let visualPending = visual instanceof Promise;
   let carry = '';
   let heldFrames: string[] = [];
   let heldText = '';
-  let decided = false;
+  let released = false;
+  let drainTail = false;
   let visualEmitted = false;
   let closed = false;
+  let releasePromise: Promise<void> | null = null;
+
+  const settleVisual = (): Promise<void> => {
+    if (!visualPending) return Promise.resolve();
+    visualPending = false;
+    return Promise.resolve(visual)
+      .then((resolved) => {
+        resolvedVisual = resolved ?? null;
+        if (resolvedVisual && isVerifiedImageUrl(resolvedVisual.imageUrl)) {
+          imageUrl = markdownImageUrl(resolvedVisual);
+        } else {
+          resolvedVisual = null;
+        }
+      })
+      .catch(() => {
+        resolvedVisual = null;
+      });
+  };
 
   return new ReadableStream<Uint8Array>({
     start(controller) {
@@ -680,70 +719,109 @@ export function withGuaranteedVisualStream(
         }
       };
       const pushFrame = (frame: string) => push(`${frame}\n\n`);
+      const tail: string[] = [];
 
-      const emitVisualPrefix = () => {
-        if (visualEmitted) return;
-        visualEmitted = true;
-        const prefix = visualPrefixFor(heldText, visual);
-        if (prefix) pushFrame(deltaFrame(prefix));
+      const forward = (frame: string) => {
+        if (visualEmitted && imageUrl) {
+          const stripped = stripDuplicatedVisual(frame, imageUrl);
+          if (stripped) pushFrame(stripped);
+          return;
+        }
+        pushFrame(frame);
       };
 
-      const releaseHeld = () => {
+      const flushHeld = (prependPhoto: boolean) => {
+        if (prependPhoto && resolvedVisual && !visualEmitted && heldText.length > 0) {
+          visualEmitted = true;
+          // Only the async path learns of the photo after the stream starts.
+          if (visualPending) {
+            pushFrame(
+              `data: ${JSON.stringify({
+                type: 'reasoning',
+                step: `Resolved a verified reference photo of ${resolvedVisual.title} from Wikipedia.`,
+              })}`,
+            );
+          }
+          const prefix = visualPrefixFor(heldText, resolvedVisual);
+          if (prefix) pushFrame(deltaFrame(prefix));
+        }
         const frames = heldFrames;
         heldFrames = [];
-        heldText = '';
         for (const frame of frames) pushFrame(frame);
       };
 
-      const settle = () => {
-        if (decided) return;
-        decided = true;
-        // Only caption an answer that actually has text; otherwise place nothing.
-        if (heldText.length > 0) emitVisualPrefix();
-        releaseHeld();
+      // Release the buffered opening. `prependPhoto` asks us to prepend the
+      // verified photo once it resolves; `false` forwards the opening untouched
+      // (the model already placed a photo, or the opening grew past the cap).
+      const release = (prependPhoto: boolean): Promise<void> => {
+        if (released) return releasePromise ?? Promise.resolve();
+        released = true;
+        releasePromise = (async () => {
+          if (prependPhoto) await settleVisual();
+          flushHeld(prependPhoto && Boolean(resolvedVisual));
+          // From here on, any frame that arrived during the await (or arrives
+          // later) is forwarded immediately in arrival order.
+          drainTail = true;
+          // Copy before clearing so late-arriving frames (e.g. `done`) are
+          // forwarded in arrival order even though they share the buffer.
+          const tailFrames = [...tail];
+          tail.length = 0;
+          for (const frame of tailFrames) forward(frame);
+        })();
+        return releasePromise;
       };
 
       const handleFrame = (frame: string) => {
         const trimmed = frame.trim();
         if (!trimmed) return;
 
-        if (!decided) {
-          const event = parseEventFrame(trimmed);
-          if (event?.type === 'delta' && typeof event.content === 'string') {
-            heldText += event.content;
-            heldFrames.push(trimmed);
-            if (heldText.includes(imageUrl) || hasVisualMarkdown(heldText)) {
-              // The model already placed its own photo; forward it untouched.
-              decided = true;
-              visualEmitted = true;
-              releaseHeld();
-            } else if (heldText.length >= EAGER_VISUAL_FLUSH_CHARS) {
-              settle();
-            }
-            return;
-          }
-          // The answer is starting (meta/done) and no photo was placed yet.
-          if (event?.type === 'meta' || event?.type === 'done') settle();
-          pushFrame(trimmed);
+        if (released) {
+          // Once the held opening has flushed, forward everything in order;
+          // until then, buffer late frames so they keep their place.
+          if (drainTail) forward(trimmed);
+          else tail.push(trimmed);
           return;
         }
 
-        if (visualEmitted) {
-          const stripped = stripDuplicatedVisual(trimmed, imageUrl);
-          if (stripped) pushFrame(stripped);
+        // Hold the opening until a release condition is met.
+        const event = parseEventFrame(trimmed);
+        if (event?.type === 'delta' && typeof event.content === 'string') {
+          heldText += event.content;
+          heldFrames.push(trimmed);
+          if (imageUrl && (heldText.includes(imageUrl) || hasVisualMarkdown(heldText))) {
+            // The model already placed its own photo; forward it untouched.
+            void release(false);
+            return;
+          }
+          if (heldText.length >= EAGER_VISUAL_FLUSH_CHARS) {
+            // Opening already large: release now rather than block the stream.
+            void release(false);
+          }
           return;
         }
-        pushFrame(trimmed);
+
+        if (event?.type === 'meta' || event?.type === 'done') {
+          // The answer is finishing without a model-placed photo: await the
+          // verified visual and prepend it once resolved.
+          heldFrames.push(trimmed);
+          void release(true);
+          return;
+        }
+
+        // Other events (reasoning, search, …) stay buffered until release.
+        heldFrames.push(trimmed);
       };
 
       const pump = async () => {
         try {
-          pushFrame(
-            `data: ${JSON.stringify({
-              type: 'reasoning',
-              step: `Resolved a verified reference photo of ${visual.title} from Wikipedia.`,
-            })}`,
-          );
+          if (!visualPending && resolvedVisual) {
+            pushFrame(
+              `data: ${JSON.stringify({
+                type: 'reasoning',
+                step: `Resolved a verified reference photo of ${resolvedVisual.title} from Wikipedia.`,
+              })}`,
+            );
+          }
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -756,13 +834,14 @@ export function withGuaranteedVisualStream(
           }
           const rest = (carry + decoder.decode()).trim();
           if (rest) handleFrame(rest);
-          settle();
+          // Flush whatever remains, prepending the verified photo if it resolved.
+          await release(true);
           if (!closed) {
             closed = true;
             controller.close();
           }
         } catch (error) {
-          settle();
+          await release(false);
           if (!closed) {
             closed = true;
             try {

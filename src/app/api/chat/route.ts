@@ -1,4 +1,13 @@
-import { buildEnhancedSystemPrompt, trimRedundantContext } from '@/lib/ai/answer-enhancer';
+import {
+  buildEnhancedSystemPrompt,
+  detectVisualIntent,
+  isVisualEnhancementEnabled,
+  latestUserMessage,
+  prepareVisualContext,
+  trimRedundantContext,
+  withGuaranteedVisualStream,
+  type ResolvedVisual,
+} from '@/lib/ai/answer-enhancer';
 import { createChatStream, isDefaultLiveEnabled } from '@/lib/ai/engine';
 import { providers, resolveBuiltInLiveModel } from '@/lib/ai/provider-client';
 import {
@@ -155,12 +164,38 @@ export async function POST(request: Request): Promise<Response> {
     ].filter((section): section is string => Boolean(section && section.trim())).join('\n\n'),
   };
 
+  // Contextual image answers: for self-generated (keyless default-lane) turns with
+  // genuine visual intent, resolve a verified reference photo and prepend it to the
+  // streamed answer. The lookup runs concurrently with the model so the first token
+  // is not blocked; non-visual, web-search, and BYOK turns are untouched (provider
+  // behavior preserved, no extra latency on the user's key). The lane is gated by
+  // KAVORA_VISUALS and is a no-op inside the unit-test runtime.
+  const latestUserText = latestUserMessage(validation.data.messages);
+  const visualIntent = latestUserText ? detectVisualIntent(latestUserText) : null;
+  const visualEnabled =
+    isVisualEnhancementEnabled() &&
+    !validation.data.webSearch &&
+    !hasByok &&
+    isDefaultLiveEnabled(request.headers) &&
+    visualIntent !== null;
+
+  const visualPromise: Promise<ResolvedVisual | null> = visualEnabled
+    ? prepareVisualContext(latestUserText, {
+        signal: request.signal,
+        fetchImpl,
+      }).then((context) => context?.visual ?? null)
+    : Promise.resolve(null);
+
   const stream = createChatStream(enhancedRequest, {
     signal: request.signal,
     headers: request.headers,
     fetchImpl,
     allowServerProviders: isServerProvidersEnabled(),
   });
+
+  const sourceStream = visualEnabled
+    ? withGuaranteedVisualStream(stream, visualPromise)
+    : stream;
 
   // Send a valid SSE comment immediately while the model request starts.
   let streamReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -169,7 +204,7 @@ export async function POST(request: Request): Promise<Response> {
     start(controller) {
       const encoder = new TextEncoder();
       controller.enqueue(encoder.encode(': ready\n\n'));
-      const reader = stream.getReader();
+      const reader = sourceStream.getReader();
       streamReader = reader;
       keepAliveTimer = setInterval(() => {
         try {
@@ -196,7 +231,7 @@ export async function POST(request: Request): Promise<Response> {
     cancel(reason) {
       clearInterval(keepAliveTimer);
       if (streamReader) void streamReader.cancel(reason);
-      else void stream.cancel(reason);
+      else void sourceStream.cancel(reason);
     },
   });
 
