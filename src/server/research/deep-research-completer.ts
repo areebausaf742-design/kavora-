@@ -37,9 +37,10 @@ import type { DeepResearchComplete, DeepResearchMessage } from './deep-research-
 const MAX_COMPLETION_CHARACTERS = 24_000;
 
 export type SynthesisFailureKind =
+  | 'invalid_provider'
+  | 'invalid_model'
   | 'missing_api_key'
   | 'authentication'
-  | 'invalid_model'
   | 'timeout'
   | 'empty_response'
   | 'network_error'
@@ -92,13 +93,21 @@ export interface DeepResearchCompleterOptions {
 
 type Env = Record<string, string | undefined>;
 
-interface SynthesisLane {
+export interface SynthesisLane {
   id: 'configured-deep-research' | 'chat-provider' | 'built-in-live';
   label: string;
   provider?: Provider;
   model: string;
   apiKey?: string;
   envVar?: string;
+  /**
+   * Explicit validation failure for this lane (invalid provider/model or
+   * missing key). When present, `runLane` throws it immediately without
+   * touching the network, so an invalid configuration is rejected instead
+   * of being silently replaced with an unrelated model. The completer
+   * still falls through to the next lane because nothing was emitted.
+   */
+  failure?: DeepResearchSynthesisError;
 }
 
 function readEnv(deps: DeepResearchCompleterOptions): Env {
@@ -124,11 +133,57 @@ function configuredDeepResearchLane(
   const configuredModel = envPresent(env, 'KAVORA_DEEP_RESEARCH_MODEL');
   if (!configuredProvider && !configuredModel) return null;
 
-  let provider: Provider | undefined = isProvider(configuredProvider) ? configuredProvider : undefined;
+  // Reject an explicitly configured provider that is not a known provider.
+  // Never fall through to an unrelated provider: that would silently run a
+  // different model than the operator configured.
+  let provider: Provider | undefined;
+  if (configuredProvider) {
+    if (!isProvider(configuredProvider)) {
+      logLine(deps, 'configured deep-research lane rejected: invalid provider.');
+      return {
+        id: 'configured-deep-research',
+        label: 'configured deep-research model (invalid provider)',
+        model: 'invalid',
+        failure: new DeepResearchSynthesisError(
+          'invalid_provider',
+          'Configured deep-research provider is invalid.',
+        ),
+      };
+    }
+    provider = configuredProvider;
+  }
+
+  // Reject a malformed configured model instead of substituting the
+  // provider default. A substituted model would produce a brief from a
+  // different model than the one the operator asked for.
+  if (configuredModel && !isModel(configuredModel)) {
+    logLine(
+      deps,
+      `configured deep-research lane rejected: invalid model${provider ? ` for ${provider}` : ''}.`,
+    );
+    return {
+      id: 'configured-deep-research',
+      label: provider
+        ? `configured deep-research model (${provider}/invalid model)`
+        : 'configured deep-research model (invalid model)',
+      ...(provider ? { provider } : {}),
+      model: 'invalid',
+      ...(provider ? { envVar: providers[provider].env } : {}),
+      failure: new DeepResearchSynthesisError(
+        'invalid_model',
+        'Configured deep-research model is invalid.',
+        provider ? { provider } : {},
+      ),
+    };
+  }
+
   if (!provider) {
     // A model override without a provider uses the configured primary provider,
     // or the first provider that actually has a server key.
     const primary = envPresent(env, 'KAVORA_PRIMARY_PROVIDER');
+    if (primary && !isProvider(primary)) {
+      logLine(deps, 'configured deep-research lane: invalid primary provider ignored for inference.');
+    }
     if (isProvider(primary) && envPresent(env, providers[primary].env)) {
       provider = primary;
     } else {
@@ -139,19 +194,39 @@ function configuredDeepResearchLane(
   }
   if (!provider) {
     logLine(deps, 'configured deep-research lane has no usable provider API key environment variable.');
-    return null;
+    return {
+      id: 'configured-deep-research',
+      label: 'configured deep-research model (missing provider key)',
+      model: configuredModel ?? 'unknown',
+      failure: new DeepResearchSynthesisError(
+        'missing_api_key',
+        'Configured deep-research provider key is missing.',
+      ),
+    };
   }
 
   const envVar = providers[provider].env;
   const apiKey = envPresent(env, envVar);
-  if (!apiKey) {
+  const fallbackModel = providers[provider].models[0]!;
+  const model = configuredModel ?? fallbackModel;
+  if (!isApiKey(apiKey)) {
     logLine(deps, `configured deep-research lane ${provider} is missing ${envVar}.`);
-    return null;
+    return {
+      id: 'configured-deep-research',
+      label: `configured deep-research model (${provider})`,
+      provider,
+      model,
+      envVar,
+      failure: new DeepResearchSynthesisError(
+        'missing_api_key',
+        `Configured deep-research provider key is missing (${envVar}).`,
+        { provider, model },
+      ),
+    };
   }
-  const model = isModel(configuredModel) ? configuredModel! : providers[provider].models[0]!;
   return {
     id: 'configured-deep-research',
-    label: `configured deep-research model (${provider}/${model})`,
+    label: `configured deep-research model (${provider})`,
     provider,
     model,
     apiKey,
@@ -165,22 +240,62 @@ function chatProviderLane(
   deps: DeepResearchCompleterOptions,
 ): SynthesisLane | null {
   const config = deps.providerConfig;
-  const rawProvider = config?.provider ?? headers.get('x-kavora-provider') ?? undefined;
-  if (!isProvider(rawProvider)) return null;
+  const rawProviderValue = config?.provider ?? headers.get('x-kavora-provider') ?? undefined;
+  const rawProvider = typeof rawProviderValue === 'string' ? rawProviderValue.trim() : undefined;
+  // No provider supplied at all: there is no chat lane (the built-in lane
+  // may still apply). An explicitly supplied but unknown provider is
+  // rejected instead of silently falling back to a default model.
+  if (rawProviderValue === undefined) return null;
+  if (!isProvider(rawProvider)) {
+    logLine(deps, 'chat provider lane rejected: invalid provider.');
+    return {
+      id: 'chat-provider',
+      label: 'chat provider (invalid provider)',
+      model: 'invalid',
+      failure: new DeepResearchSynthesisError('invalid_provider', 'Chat provider is invalid.'),
+    };
+  }
   const provider = rawProvider;
-  const rawModel = config?.upstreamModel ?? headers.get('x-kavora-model') ?? undefined;
-  const model = isModel(rawModel) ? rawModel : providers[provider].models[0]!;
+  const rawModelValue = config?.upstreamModel ?? headers.get('x-kavora-model') ?? undefined;
+  const rawModel = typeof rawModelValue === 'string' ? rawModelValue.trim() : undefined;
+  // An absent model means "provider default". A present but malformed
+  // model is rejected; it is never replaced with the provider default.
+  if (rawModelValue !== undefined && !isModel(rawModel)) {
+    logLine(deps, `chat provider lane rejected: invalid model for ${provider}.`);
+    return {
+      id: 'chat-provider',
+      label: `chat provider (${provider}/invalid model)`,
+      provider,
+      model: 'invalid',
+      envVar: providers[provider].env,
+      failure: new DeepResearchSynthesisError('invalid_model', 'Chat provider model is invalid.', {
+        provider,
+      }),
+    };
+  }
+  const model = rawModel ? rawModel : providers[provider].models[0]!;
   const rawKey = config?.apiKey ?? headers.get('x-kavora-api-key') ?? undefined;
   const envVar = providers[provider].env;
   const serverKey = isServerProvidersEnabled(env) ? envPresent(env, envVar) : undefined;
   const apiKey = isApiKey(rawKey) ? rawKey : serverKey;
   if (!apiKey) {
     logLine(deps, `chat provider lane ${provider} is missing ${envVar}.`);
-    return null;
+    return {
+      id: 'chat-provider',
+      label: `chat provider (${provider})`,
+      provider,
+      model,
+      envVar,
+      failure: new DeepResearchSynthesisError(
+        'missing_api_key',
+        `Chat provider key is missing (${envVar}).`,
+        { provider, model },
+      ),
+    };
   }
   return {
     id: 'chat-provider',
-    label: `chat provider (${provider}/${model})`,
+    label: `chat provider (${provider})`,
     provider,
     model,
     apiKey,
@@ -197,8 +312,9 @@ export function resolveSynthesisLanes(
   const add = (lane: SynthesisLane | null) => {
     if (!lane) return;
     if (
-      lanes.some(
+      !lane.failure && lanes.some(
         (existing) =>
+          !existing.failure &&
           existing.provider === lane.provider &&
           existing.model === lane.model &&
           existing.apiKey === lane.apiKey,
@@ -238,7 +354,7 @@ export function classifySynthesisFailure(
           : status === 408 || status === 504
             ? 'timeout'
             : 'provider_unavailable';
-    return new DeepResearchSynthesisError(kind, error.message, { ...details, status });
+    return new DeepResearchSynthesisError(kind, `Provider request failed (HTTP ${status}).`, { ...details, status });
   }
   const name = typeof error === 'object' && error !== null ? (error as { name?: unknown }).name : '';
   if (name === 'TimeoutError') {
@@ -267,11 +383,15 @@ async function runLane(
   },
   markProduced: () => void,
 ): Promise<string> {
+  if (lane.failure) throw lane.failure;
+  if (lane.id !== 'built-in-live' && (!lane.provider || !lane.apiKey)) {
+    throw new DeepResearchSynthesisError('missing_api_key', 'Provider key is missing.');
+  }
   let text = '';
   const append = (chunk: string) => {
     if (text.length >= MAX_COMPLETION_CHARACTERS) return;
     text += chunk;
-    if (chunk.trim()) markProduced();
+    if (chunk.length > 0) markProduced();
     options.onDelta?.(chunk);
   };
 
@@ -360,6 +480,9 @@ export function createDeepResearchCompleter(
             produced = true;
           },
         );
+        if (options.signal?.aborted) {
+          throw options.signal.reason ?? new DOMException('Aborted', 'AbortError');
+        }
         if (!text.trim()) {
           throw new DeepResearchSynthesisError(
             'empty_response',
@@ -373,12 +496,7 @@ export function createDeepResearchCompleter(
         if (options.signal?.aborted) {
           throw options.signal.reason ?? new DOMException('Aborted', 'AbortError');
         }
-        // A provider that stalls without emitting a token wastes the whole run if
-        // it is allowed to burn its 55 s total ceiling before the next lane gets
-        // a turn. Treat "no content after this long" as a lane failure so the
-        // fallback lane still gets a chance to write the brief.
-        const stalled = isSilentTimeout(error, produced);
-        const failure = classifySynthesisFailure(stalled ? new TypeError('Provider stalled before streaming.') : error, lane);
+        const failure = classifySynthesisFailure(error, lane);
         lastFailure = failure;
         const envNote = failure.kind === 'missing_api_key' && lane.envVar ? ` (${lane.envVar})` : '';
         logLine(
@@ -398,15 +516,4 @@ export function createDeepResearchCompleter(
       new DeepResearchSynthesisError('provider_unavailable', 'No synthesis provider completed.')
     );
   };
-}
-
-/**
- * A watchdog timeout that happened before any content arrived. These are safe
- * to retry on the next lane: nothing has been shown to the user yet.
- */
-function isSilentTimeout(error: unknown, produced: boolean): boolean {
-  if (produced) return false;
-  if (typeof error !== 'object' || error === null) return false;
-  const name = (error as { name?: unknown }).name;
-  return name === 'TimeoutError' || name === 'AbortError';
 }
