@@ -1,9 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, Check } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Button, Input } from '@/components/ui';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   isApiKey,
   providers,
@@ -25,18 +26,17 @@ import {
   type Tier,
 } from './provider-store';
 
+// Real application routes only — retired destinations are never linked.
 const navigation = [
   ['Workspace', '/'],
-  ['Arena', '/compare'],
-  ['Prompts', '/prompts'],
+  ['Providers', '/providers'],
   ['Memory', '/memory'],
-  ['Workflows', '/workflows'],
-  ['Analytics', '/analytics'],
   ['Artifacts', '/artifacts'],
-];
+  ['Settings', '/settings'],
+] as const;
 
-const control =
-  'rounded-[var(--radius-sm)]! border! border-border/60! bg-elevated! px-3! py-1.5! text-xs! font-medium! text-foreground! transition-colors! hover:bg-background! disabled:opacity-50!';
+const SEGMENT_BASE =
+  'kv-segment rounded-[var(--radius-sm)] font-medium whitespace-nowrap';
 
 function ProviderCard({
   provider,
@@ -50,11 +50,24 @@ function ProviderCard({
   const [tier, setTier] = useState<Tier>('kavora');
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<Verification>();
+  const [saved, setSaved] = useState(false);
   const { name, models } = providers[provider];
   const apiKey = state.keys[provider] ?? '';
   const rememberKey = state.rememberKeys?.[provider] === true;
   const model = modelFor(state, provider, tier);
   const active = state.activeProvider === provider;
+
+  useEffect(() => {
+    if (!saved) return;
+    const timer = window.setTimeout(() => setSaved(false), 2400);
+    return () => window.clearTimeout(timer);
+  }, [saved]);
+
+  function persist(next: ProviderState) {
+    setResult(undefined);
+    setSaved(true);
+    save(next);
+  }
 
   async function verify() {
     setPending(true);
@@ -89,23 +102,32 @@ function ProviderCard({
     }
   }
 
+  const feedback = result?.message ?? (saved ? 'Changes saved to this browser.' : '');
+
   return (
-    <article
-      aria-label={name}
-      className="flex flex-col gap-4 rounded-[var(--radius-md)] border border-border/60 bg-surface p-5"
-    >
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-base font-semibold text-foreground">{name}</h2>
-        {result?.valid && (
-          <span className="text-xs font-medium text-success">
+    <article aria-label={name} className="kv-feature-card kv-provider-card">
+      <header className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2 className="truncate text-sm font-semibold text-foreground">{name}</h2>
+          <p className="kv-feature-meta">
+            {active ? 'Active brain for this workspace' : 'Configured but not active'}
+          </p>
+        </div>
+        {result?.valid ? (
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-success">
+            <Check aria-hidden="true" className="size-3.5" />
             {result.mode === 'server-env' ? 'Server Env' : 'Connected · Live'}
           </span>
-        )}
-      </div>
-      <label className="grid gap-1.5 text-sm">
-        <span className="text-xs font-medium text-muted-foreground">{name} API key</span>
+        ) : null}
+      </header>
+
+      <div className="flex flex-col gap-2">
+        <label htmlFor={`${provider}-api-key`} className="kv-feature-overline">
+          {name} API key
+        </label>
         <Input
-          className="w-full! rounded-[var(--radius-sm)]! border! border-border/60! bg-background! px-3! py-2! text-sm! text-foreground! placeholder:text-muted-foreground! disabled:opacity-50!"
+          id={`${provider}-api-key`}
+          className="h-10 rounded-[var(--radius-sm)] border-[var(--border)] bg-[var(--bg)] px-3 text-sm text-foreground placeholder:text-muted-foreground"
           value={apiKey}
           type="password"
           autoComplete="off"
@@ -113,21 +135,25 @@ function ProviderCard({
           maxLength={512}
           disabled={pending}
           placeholder="Leave blank to check server configuration"
-          onChange={(event) => {
-            setResult(undefined);
-            save({ ...state, keys: { ...state.keys, [provider]: event.target.value } });
-          }}
+          onChange={(event) =>
+            persist({ ...state, keys: { ...state.keys, [provider]: event.target.value } })
+          }
         />
-      </label>
-      <div className="grid gap-1.5 text-xs text-muted-foreground">
-        <label className="flex w-fit items-center gap-2">
+        <p className="kv-feature-meta">
+          Sent only to {name} from this browser. Never stored on Kavora servers.
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <label className="flex min-h-10 items-center gap-2 text-sm text-foreground">
           <input
             type="checkbox"
+            className="size-4 shrink-0 accent-[var(--accent)]"
             checked={rememberKey}
             disabled={pending}
             aria-describedby={`${provider}-remember-key-warning`}
             onChange={(event) =>
-              save({
+              persist({
                 ...state,
                 rememberKeys: { ...state.rememberKeys, [provider]: event.target.checked },
               })
@@ -135,37 +161,38 @@ function ProviderCard({
           />
           Remember key on this device
         </label>
-        <p id={`${provider}-remember-key-warning`}>
+        <p id={`${provider}-remember-key-warning`} className="kv-feature-meta">
           Stored in your browser unencrypted. Anyone with access to this browser profile can read
           it.
         </p>
         <Button
           type="button"
-          className={`${control} w-fit`}
+          variant="ghost"
+          className="h-10 w-fit px-3 text-sm"
           disabled={pending || (!apiKey && !rememberKey)}
           onClick={() => {
-            setResult(undefined);
             const keys = { ...state.keys };
             const rememberKeys = { ...state.rememberKeys };
             delete keys[provider];
             delete rememberKeys[provider];
-            save({ ...state, keys, rememberKeys });
+            persist({ ...state, keys, rememberKeys });
           }}
         >
           Delete saved key
         </Button>
       </div>
-      <div className="grid gap-2">
-        <span className="text-xs font-medium text-muted-foreground">Model mapping</span>
-        <div role="group" aria-label={`${name} tiers`} className="flex flex-wrap gap-1.5">
+
+      <div className="flex flex-col gap-2">
+        <span className="kv-feature-overline">Model mapping</span>
+        <div role="group" aria-label={`${name} tiers`} className="kv-segmented w-fit">
           {tierIds.map((id) => (
             <Button
               key={id}
+              type="button"
+              variant="ghost"
               disabled={pending}
-              className={`rounded-[var(--radius-sm)]! border! px-2.5! py-1! text-xs! transition-colors! ${
-                tier === id
-                  ? 'border-border/60! bg-elevated! font-medium! text-foreground!'
-                  : 'border-transparent! bg-transparent! text-muted-foreground! hover:bg-elevated/60! hover:text-foreground!'
+              className={`${SEGMENT_BASE} ${
+                tier === id ? 'bg-[var(--elevated)] text-foreground' : 'text-muted-foreground'
               }`}
               aria-pressed={tier === id}
               onClick={() => {
@@ -180,56 +207,53 @@ function ProviderCard({
         <div
           role="group"
           aria-label={`${name} models for ${tiers[tier]}`}
-          className="flex flex-wrap gap-1.5"
+          className="kv-provider-models"
         >
           {models.map((id) => (
             <Button
               key={id}
+              type="button"
+              variant="ghost"
               disabled={pending}
-              className={`rounded-[var(--radius-sm)]! border! px-2.5! py-1! font-mono! text-xs! transition-colors! ${
-                model === id
-                  ? 'border-border/60! bg-elevated! font-medium! text-foreground!'
-                  : 'border-border/40! bg-transparent! text-muted-foreground! hover:bg-elevated/60! hover:text-foreground!'
+              className={`${SEGMENT_BASE} font-mono ${
+                model === id ? 'bg-[var(--elevated)] text-foreground' : 'text-muted-foreground'
               }`}
               aria-pressed={model === id}
-              onClick={() => {
-                setResult(undefined);
-                save({
+              onClick={() =>
+                persist({
                   ...state,
                   models: {
                     ...state.models,
                     [provider]: { ...state.models[provider], [tier]: id },
                   },
-                });
-              }}
+                })
+              }
             >
               {id}
             </Button>
           ))}
         </div>
       </div>
-      <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border/60 pt-4">
-        <Button className={control} disabled={pending} onClick={verify}>
+
+      <footer className="mt-auto flex flex-wrap items-center gap-2 border-t border-[var(--hairline)] pt-4">
+        <Button type="button" variant="outline" className="h-10" disabled={pending} onClick={verify}>
           {pending ? 'Verifying…' : 'Verify Connection'}
         </Button>
         <Button
-          className={
-            active
-              ? 'rounded-[var(--radius-sm)]! border! border-transparent! bg-primary! px-3! py-1.5! text-xs! font-medium! text-primary-foreground! transition-colors! hover:bg-primary-hover!'
-              : control
-          }
+          type="button"
+          variant={active ? 'primary' : 'outline'}
+          className="h-10"
           aria-pressed={active}
-          onClick={() => save({ ...state, activeProvider: active ? null : provider })}
+          onClick={() => persist({ ...state, activeProvider: active ? null : provider })}
         >
           {active ? 'Active Brain' : 'Set as Active Brain'}
         </Button>
-      </div>
-      {result && (
-        <p role="status" className="text-xs text-muted-foreground">
-          {result.message}
-          {result.valid && result.mode === 'live-cloud' ? ` · ${result.latencyMs} ms` : ''}
-        </p>
-      )}
+      </footer>
+
+      <p role="status" aria-live="polite" className="kv-feature-meta min-h-5">
+        {feedback}
+        {result?.valid && result.mode === 'live-cloud' ? ` · ${result.latencyMs} ms` : ''}
+      </p>
     </article>
   );
 }
@@ -276,47 +300,55 @@ export function ProviderHub() {
   }
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <header className="border-b border-border/60 bg-background">
-        <nav
-          aria-label="Kavora navigation"
-          className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-5 gap-y-2 px-6 py-3.5 text-sm"
-        >
-          <Link href="/providers" aria-current="page" className="font-semibold text-foreground">
-            Provider Hub
-          </Link>
+    <div className="min-h-dvh bg-background text-foreground">
+      <main className="kv-feature-page">
+        <nav aria-label="Kavora navigation" className="kv-feature-nav">
           {navigation.map(([label, href]) => (
-            <Link key={href} href={href} className="text-muted-foreground hover:text-foreground">
+            <Link
+              key={href}
+              href={href}
+              aria-current={href === '/providers' ? 'page' : undefined}
+            >
               {label}
             </Link>
           ))}
         </nav>
-      </header>
-      <main className="mx-auto flex max-w-7xl flex-col gap-6 px-6 py-8">
-        <section className="border-b border-border/60 pb-6">
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-            Bring your own key
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Connect a provider, map models to Kavora tiers, and choose your active brain. Keys are
-            kept for this browser tab’s session unless you choose to remember them.
+
+        <header className="kv-feature-header">
+          <div className="min-w-0">
+            <h1 className="kv-feature-title">Bring your own key</h1>
+            <p className="kv-feature-description">
+              Connect a provider, map models to Kavora tiers, and choose your active brain. Keys are
+              kept for this browser tab’s session unless you choose to remember them.
+            </p>
+          </div>
+          <p className="kv-feature-meta shrink-0 tabular-nums">
+            {providerIds.length} providers · {state.activeProvider ? '1 active' : 'none active'}
           </p>
-        </section>
-        <section className="flex flex-wrap items-center justify-between gap-4 border-b border-border/60 pb-6">
-          <div>
+        </header>
+
+        {error ? (
+          <p role="alert" className="mb-6 text-sm text-danger">
+            {error}
+          </p>
+        ) : null}
+
+        <section
+          aria-label="Clean Workspace Mode"
+          className="kv-feature-card mb-6 flex flex-wrap items-center justify-between gap-4 p-5"
+        >
+          <div className="min-w-0">
             <h2 className="text-sm font-medium text-foreground">Clean Workspace Mode</h2>
-            <p id="clean-help" className="mt-0.5 text-xs text-muted-foreground">
+            <p id="clean-help" className="kv-feature-meta mt-1">
               Hide saved demo threads without deleting your own conversations.
             </p>
           </div>
           <Button
-            role="switch"
-            className={`rounded-[var(--radius-sm)]! border! px-3! py-1.5! text-xs! font-medium! transition-colors! ${
-              state.cleanMode
-                ? 'border-transparent! bg-primary! text-primary-foreground!'
-                : 'border-border/60! bg-surface! text-foreground! hover:bg-elevated!'
-            }`}
+            type="button"
+            variant="outline"
+            className="h-10 shrink-0"
             disabled={!ready}
+            role="switch"
             aria-checked={state.cleanMode}
             aria-describedby="clean-help"
             onClick={() => update(() => setCleanMode(localStorage, state, !state.cleanMode))}
@@ -324,15 +356,8 @@ export function ProviderHub() {
             Real AI Only Mode · {state.cleanMode ? 'On' : 'Off'}
           </Button>
         </section>
-        {error && (
-          <p role="alert" className="text-sm text-danger">
-            {error}
-          </p>
-        )}
-        <section
-          aria-label="Available providers"
-          className="grid gap-4 md:grid-cols-2 xl:grid-cols-3"
-        >
+
+        <section aria-label="Available providers" className="kv-provider-grid">
           {ready &&
             providerIds.map((provider) => (
               <ProviderCard
@@ -348,9 +373,10 @@ export function ProviderHub() {
               />
             ))}
         </section>
+
         <Link
           href="/"
-          className="flex w-fit items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+          className="mt-10 inline-flex min-h-10 items-center gap-1.5 text-sm text-muted-foreground transition hover:text-foreground"
         >
           Back to Workspace <ArrowUpRight size={14} aria-hidden />
         </Link>

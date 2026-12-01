@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, CircleCheck, Loader2, Pin, Plus, RotateCcw, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowLeft, ChevronDown, CircleCheck, Loader2, Pin, Plus, RotateCcw, Search, Trash2, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,12 +39,12 @@ import {
 
 type CategoryFilter = MemoryCategory | "All";
 
-const STUDIO_NAV_LINKS: ReadonlyArray<{ href: string; label: string }> = [
+const STUDIO_NAV_LINKS = [
   { href: "/", label: "Workspace" },
-  { href: "/compare", label: "Compare" },
-  { href: "/workflows", label: "Workflows" },
+  { href: "/providers", label: "Providers" },
   { href: "/memory", label: "Memory" },
   { href: "/artifacts", label: "Artifacts" },
+  { href: "/settings", label: "Settings" },
 ] as const;
 
 const RETRIEVAL_BUDGET = DEFAULT_TOKEN_BUDGET;
@@ -233,431 +233,443 @@ export function MemoryVault() {
 
   return (
     <div className="min-h-dvh bg-background text-foreground">
-      <header className="border-b border-border/60">
-        <div className="mx-auto w-full max-w-[var(--page-max-width)] px-6 py-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
+      <main className="kv-feature-page">
+        <nav aria-label="Studio navigation" className="kv-feature-nav">
+          {STUDIO_NAV_LINKS.map((link) => (
             <Link
-              href="/"
-              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition hover:text-foreground"
-              aria-label="← Workspace"
+              key={link.href}
+              href={link.href}
+              aria-current={link.href === "/memory" ? "page" : undefined}
             >
-              <ArrowLeft aria-hidden="true" className="size-3.5" />
-              <span>Workspace</span>
+              {link.label}
             </Link>
-            <nav aria-label="Studio navigation" className="flex flex-wrap items-center gap-x-5 gap-y-2">
-              {STUDIO_NAV_LINKS.map((link) => (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  aria-current={link.href === "/memory" ? "page" : undefined}
-                  className="text-sm text-muted-foreground transition hover:text-foreground aria-[current=page]:font-medium aria-[current=page]:text-foreground"
-                >
-                  {link.label}
-                </Link>
-              ))}
-            </nav>
-          </div>
-          <div className="mt-6 flex flex-wrap items-end justify-between gap-6">
-            <div className="min-w-0">
-              <h1
-                aria-label="Kavora Memory · Context & Knowledge Vault"
-                className="text-2xl font-semibold tracking-tight"
+          ))}
+        </nav>
+
+        <header className="kv-feature-header">
+          <div className="min-w-0">
+            <h1
+              aria-label="Kavora Memory · Context & Knowledge Vault"
+              className="kv-feature-title"
+            >
+              Memory
+            </h1>
+            <p className="kv-feature-description">
+              Save notes, rules, and reference context to ground future answers.
+            </p>
+            {visibleSyncStatus.state === "idle" ? null : (
+              <p
+                role="status"
+                aria-live="polite"
+                data-testid="vault-sync-status"
+                data-state={visibleSyncStatus.state}
+                className={`mt-3 flex max-w-2xl items-start gap-1.5 text-xs ${SYNC_BANNER_CLASSES[visibleSyncStatus.state]}`}
               >
-                Memory
-              </h1>
-              <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-                Save notes, rules, and reference context to ground future answers.
+                {visibleSyncStatus.state === "synced" ? (
+                  <CircleCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                ) : visibleSyncStatus.state === "syncing" ? (
+                  <Loader2 aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 animate-spin" />
+                ) : (
+                  <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                )}
+                <span>{visibleSyncStatus.message}</span>
               </p>
-              {visibleSyncStatus.state === "idle" ? null : (
-                <p
-                  role="status"
-                  aria-live="polite"
-                  data-testid="vault-sync-status"
-                  data-state={visibleSyncStatus.state}
-                  className={`mt-2 flex max-w-2xl items-start gap-1.5 text-xs ${SYNC_BANNER_CLASSES[visibleSyncStatus.state]}`}
-                >
-                  {visibleSyncStatus.state === "synced" ? (
-                    <CircleCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                  ) : visibleSyncStatus.state === "syncing" ? (
-                    <Loader2 aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 animate-spin" />
-                  ) : (
-                    <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                  )}
-                  <span>{visibleSyncStatus.message}</span>
-                </p>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-6">
-              <div aria-label="Active Context Budget" className="flex min-w-56 flex-col gap-1.5">
-                <span className="text-xs text-muted-foreground">Context budget</span>
-                <span className="tabular-nums text-sm text-foreground">
-                  {pinnedTotal} tokens pinned
-                </span>
-                <span className="tabular-nums text-xs text-muted-foreground">
-                  {pinnedCount} active memories · budget {MEMORY_BUDGET_TOKENS} tokens
-                </span>
+            )}
+          </div>
+          <div className="flex shrink-0 flex-col items-start gap-3 lg:items-end">
+            <div aria-label="Active Context Budget" className="flex min-w-56 flex-col gap-1.5">
+              <span className="kv-feature-overline">Context budget</span>
+              <span className="tabular-nums text-sm text-foreground">
+                {pinnedTotal} tokens pinned
+              </span>
+              <span className="tabular-nums text-xs text-muted-foreground">
+                {pinnedCount} active memories · budget {MEMORY_BUDGET_TOKENS} tokens
+              </span>
+              <span
+                role="progressbar"
+                aria-label="Pinned token budget used"
+                aria-valuenow={budgetPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="mt-1 block h-1 w-full overflow-hidden rounded-[var(--radius-sm)] bg-elevated"
+              >
                 <span
-                  role="progressbar"
-                  aria-label="Pinned token budget used"
-                  aria-valuenow={budgetPercent}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  className="mt-1 block h-1 w-full overflow-hidden rounded-[var(--radius-sm)] bg-elevated"
-                >
-                  <span
-                    className="block h-full rounded-[var(--radius-sm)] bg-accent"
-                    style={{ width: `${budgetPercent}%` }}
-                  />
-                </span>
-              </div>
-              <Button variant="ghost" size="sm" onClick={handleReset}>
-                <RotateCcw aria-hidden="true" />
-                Reset vault
-              </Button>
+                  className="block h-full rounded-[var(--radius-sm)] bg-accent"
+                  style={{ width: `${budgetPercent}%` }}
+                />
+              </span>
             </div>
+            <Button variant="outline" onClick={handleReset}>
+              <RotateCcw aria-hidden="true" />
+              Reset vault
+            </Button>
           </div>
-        </div>
-      </header>
+        </header>
 
-      <main className="mx-auto grid max-w-[var(--page-max-width)] grid-cols-1 gap-8 px-6 py-6 lg:grid-cols-2">
-        <section
-          aria-label="Your memory"
-          className="flex flex-col gap-5"
-        >
-          <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-border/60 pb-4">
-            <h2 className="text-base font-semibold tracking-tight">Your memory</h2>
-            <span className="tabular-nums text-xs text-muted-foreground">
-              {filtered.length} of {memories.length} entries
-            </span>
-          </div>
+        <div className="kv-memory-split">
+          <section aria-label="Your memory" className="flex min-w-0 flex-col gap-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--hairline)] pb-3">
+              <h2 className="kv-feature-section-title">Your memory</h2>
+              <span className="tabular-nums text-xs text-muted-foreground">
+                {filtered.length} of {memories.length} entries
+              </span>
+            </div>
 
-          <div role="group" aria-label="Filter by category" className="flex flex-wrap items-center gap-1">
-            {(["All", ...MEMORY_CATEGORIES] as const).map((category) => (
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="memory-search" className="kv-feature-overline">
+                Search memories
+              </Label>
+              <div className="kv-feature-search">
+                <Search aria-hidden="true" />
+                <Input
+                  id="memory-search"
+                  className="h-10 rounded-[var(--radius-sm)] border-[var(--border)] bg-[var(--bg)] text-sm text-foreground placeholder:text-muted-foreground"
+                  placeholder="Search memory"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div role="group" aria-label="Filter by category" className="kv-feature-toolbar-group">
+                {(["All", ...MEMORY_CATEGORIES] as const).map((category) => (
+                  <Button
+                    key={category}
+                    size="sm"
+                    variant="ghost"
+                    aria-pressed={categoryFilter === category}
+                    onClick={() => setCategoryFilter(category)}
+                    className={`kv-segment ${
+                      categoryFilter === category
+                        ? "bg-[var(--elevated)] text-foreground"
+                        : "text-muted-foreground"
+                    }`}
+                  >
+                    {category}
+                  </Button>
+                ))}
+              </div>
               <Button
-                key={category}
-                size="sm"
                 variant="ghost"
-                aria-pressed={categoryFilter === category}
-                onClick={() => setCategoryFilter(category)}
-                className={`rounded-[var(--radius-sm)] px-2 text-xs ${
-                  categoryFilter === category
-                    ? "bg-elevated text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
+                aria-pressed={hybridMode}
+                onClick={() => setHybridMode((value) => !value)}
+                className={`kv-segment ${
+                  hybridMode ? "bg-[var(--elevated)] text-foreground" : "text-muted-foreground"
                 }`}
               >
-                {category}
+                Search
               </Button>
-            ))}
-          </div>
-
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="memory-search" className="text-xs text-muted-foreground">
-              Search memories
-            </Label>
-            <Input
-              id="memory-search"
-              placeholder="Search memory"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-pressed={hybridMode}
-              onClick={() => setHybridMode((value) => !value)}
-              className={`rounded-[var(--radius-sm)] px-2 text-xs ${
-                hybridMode ? "bg-elevated text-foreground" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Search
-            </Button>
-            <Button size="sm" onClick={() => setDialogOpen(true)} className="gap-2">
-              <Plus aria-hidden="true" />
-              Add memory
-            </Button>
-          </div>
-          {hybridMode && searchQuery.trim() ? (
-            <div aria-label="Memory search results" className="flex flex-col gap-2 border-y border-border/60 py-3">
-              {hybridResults.filter((result) => memories.some((entry) =>
-                (result.chunkId === entry.id || result.chunkId.startsWith(`${entry.id}:`)) && entry.content.includes(result.text) &&
-                (categoryFilter === "All" || entry.category === categoryFilter)
-              )).slice(0, 5).map((result) => (
-                <article key={result.chunkId} className="py-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-medium">{result.title}</h3>
-                    {result.source === "local" ? (
-                      <span className="text-xs text-muted-foreground">Match</span>
-                    ) : (
-                      <span className="rounded-full border border-border bg-elevated px-2 py-0.5 tabular-nums text-xs text-muted-foreground">
-                        {formatRelevancePercent(result.fusedScore, result.vectorScore, result.bm25Score)}% match
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{result.text}</p>
-                </article>
-              ))}
             </div>
-          ) : null}
 
-          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Add memory</DialogTitle>
-                <DialogDescription>
-                  Add a knowledge entry Kavora can retrieve as context.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="flex flex-col gap-4">
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="new-memory-title">Title</Label>
-                  <Input
-                    id="new-memory-title"
-                    placeholder="e.g. Release checklist"
-                    value={newTitle}
-                    onChange={(event) => setNewTitle(event.target.value)}
-                  />
-                </div>
-                <div className="flex flex-col gap-2">
-                  <span id="new-memory-category-label" className="text-sm font-medium">Category</span>
-                  <div role="radiogroup" aria-labelledby="new-memory-category-label" className="flex flex-wrap gap-2">
-                    {MEMORY_CATEGORIES.map((category) => (
-                      <Button key={category} type="button" role="radio" aria-checked={newCategory === category}
-                        variant={newCategory === category ? "primary" : "outline"} size="sm" onClick={() => setNewCategory(category)}>
-                        {category}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="new-memory-content">Content (Markdown)</Label>
-                  <Textarea
-                    id="new-memory-content"
-                    placeholder="What should Kavora remember?"
-                    value={newContent}
-                    onChange={(event) => setNewContent(event.target.value)}
-                  />
-                  <p className="tabular-nums text-xs text-muted-foreground">
-                    {newContentTokens} tokens estimated
-                  </p>
-                </div>
-                <div className="flex justify-end gap-2">
-                  <Button variant="outline" onClick={() => setDialogOpen(false)}>
-                    Cancel
-                  </Button>
-                  <Button
-                    onClick={handleCreate}
-                    disabled={!newTitle.trim() || !newContent.trim()}
-                  >
-                    Save memory
-                  </Button>
-                </div>
+            {hybridMode && searchQuery.trim() ? (
+              <div aria-label="Memory search results" className="flex flex-col gap-2 border-y border-[var(--hairline)] py-3">
+                {hybridResults.filter((result) => memories.some((entry) =>
+                  (result.chunkId === entry.id || result.chunkId.startsWith(`${entry.id}:`)) && entry.content.includes(result.text) &&
+                  (categoryFilter === "All" || entry.category === categoryFilter)
+                )).slice(0, 5).map((result) => (
+                  <article key={result.chunkId} className="py-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-medium">{result.title}</h3>
+                      {result.source === "local" ? (
+                        <span className="text-xs text-muted-foreground">Match</span>
+                      ) : (
+                        <span className="rounded-full border border-border bg-elevated px-2 py-0.5 tabular-nums text-xs text-muted-foreground">
+                          {formatRelevancePercent(result.fusedScore, result.vectorScore, result.bm25Score)}% match
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{result.text}</p>
+                  </article>
+                ))}
               </div>
-            </DialogContent>
-          </Dialog>
+            ) : null}
 
-          <div className="border-t border-border/60" />
-
-          {filtered.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No memories match the current filter.
-            </p>
-          ) : (
-            <ul className="flex flex-col divide-y divide-border/60">
-              {filtered.map((item) => {
-                const isSelected = selectedMemory?.id === item.id;
-                return (
-                  <li key={item.id}>
-                    <article
-                      onClick={() => setSelectedId(item.id)}
-                      data-selected={isSelected}
-                      aria-label={`Memory: ${item.title}`}
-                      className={
-                        isSelected
-                          ? "flex cursor-pointer items-start justify-between gap-4 rounded-[var(--radius-md)] bg-elevated p-4"
-                          : "flex cursor-pointer items-start justify-between gap-4 rounded-[var(--radius-md)] p-4 transition hover:bg-elevated/60"
-                      }
+            <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Add memory</DialogTitle>
+                  <DialogDescription>
+                    Add a knowledge entry Kavora can retrieve as context.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="new-memory-title">Title</Label>
+                    <Input
+                      id="new-memory-title"
+                      placeholder="e.g. Release checklist"
+                      value={newTitle}
+                      onChange={(event) => setNewTitle(event.target.value)}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <span id="new-memory-category-label" className="text-sm font-medium">Category</span>
+                    <div role="radiogroup" aria-labelledby="new-memory-category-label" className="flex flex-wrap gap-2">
+                      {MEMORY_CATEGORIES.map((category) => (
+                        <Button key={category} type="button" role="radio" aria-checked={newCategory === category}
+                          variant={newCategory === category ? "primary" : "outline"} size="sm" onClick={() => setNewCategory(category)}>
+                          {category}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="new-memory-content">Content (Markdown)</Label>
+                    <Textarea
+                      id="new-memory-content"
+                      placeholder="What should Kavora remember?"
+                      value={newContent}
+                      onChange={(event) => setNewContent(event.target.value)}
+                    />
+                    <p className="tabular-nums text-xs text-muted-foreground">
+                      {newContentTokens} tokens estimated
+                    </p>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button variant="outline" onClick={() => setDialogOpen(false)}>
+                      Cancel
+                    </Button>
+                    <Button
+                      onClick={handleCreate}
+                      disabled={!newTitle.trim() || !newContent.trim()}
                     >
-                      <div className="flex min-w-0 flex-col gap-1.5">
-                        <h3 className="text-sm font-medium">{item.title}</h3>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                          <span>{item.category}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">{item.tokenCount} tokens</span>
-                          {item.pinned ? (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>Active</span>
-                            </>
-                          ) : null}
-                        </div>
-                        <p className="mt-1 line-clamp-3 text-sm text-muted-foreground">
-                          {item.content}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 flex-col gap-2">
-                        <Button
-                          size="sm"
-                          variant={item.pinned ? "secondary" : "outline"}
-                          aria-pressed={item.pinned}
-                          aria-label={
-                            item.pinned ? `Unpin ${item.title}` : `Pin ${item.title}`
-                          }
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleTogglePin(item.id);
-                          }}
-                        >
-                          <Pin aria-hidden="true" />
-                          {item.pinned ? "Active" : "Pin"}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`Delete ${item.title}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleDelete(item.id);
-                          }}
-                        >
-                          <Trash2 aria-hidden="true" />
-                          Delete
-                        </Button>
-                      </div>
-                    </article>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
+                      Save memory
+                    </Button>
+                  </div>
+                </div>
+              </DialogContent>
+            </Dialog>
 
-        <section
-          aria-label="Context Preview"
-          className="flex flex-col gap-5 border-t border-border/60 pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0"
-        >
-          <div className="flex flex-col gap-1.5 border-b border-border/60 pb-4">
-            <h2 className="text-base font-semibold tracking-tight">Context Preview</h2>
-            <span className="sr-only">Live Context Simulator</span>
-            <p className="text-sm text-muted-foreground">
-              Chunk Inspector for the selected memory. Ask a question to preview which passages will be included.
-            </p>
-          </div>
-
-          {selectedMemory ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <h3 className="truncate text-sm font-medium">{selectedMemory.title}</h3>
-                <span className="text-xs text-muted-foreground">{selectedMemory.category}</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
-                <span>{selectedMemory.tokenCount} tokens</span>
-                <span>{selectedChunks.length} passages</span>
-              </div>
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              Select a memory to inspect its passages.
-            </p>
-          )}
-
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="retrieval-query">Test Retrieval Query</Label>
-            <Input
-              id="retrieval-query"
-              placeholder="e.g. How should I style buttons?"
-              value={retrievalQuery}
-              onChange={(event) => setRetrievalQuery(event.target.value)}
-            />
-            <p className="tabular-nums text-xs text-muted-foreground">
-              Retrieval budget {RETRIEVAL_BUDGET} tokens · top 5 passages
-            </p>
-          </div>
-
-          {retrievalQuery.trim() ? (
-            <div
-              aria-label="Retrieval results"
-              className="flex flex-col gap-3 border-y border-border/60 py-4"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-sm font-medium">Injected chunks</h3>
-                <span className="tabular-nums text-sm font-medium">
-                  {retrievalCost} tokens
-                </span>
-              </div>
-              <p className="tabular-nums text-xs text-muted-foreground">
-                Total injected: {retrievalCost} tokens across {retrievalResults.length} passages
-              </p>
-              {retrievalResults.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No matching passages found for this query.
+            {filtered.length === 0 ? (
+              <div className="kv-feature-empty">
+                <p className="text-sm font-medium text-foreground">No memories match the current filter.</p>
+                <p className="kv-feature-meta">
+                  Clear the search box or pick another category to see the rest of your vault.
                 </p>
-              ) : (
-                <ul className="flex flex-col gap-2">
-                  {retrievalResults.map((result) => (
-                    <li
-                      key={`${result.sourceId}-${result.chunk.id}`}
-                      className="flex flex-col gap-1 border-l border-border/60 pl-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-medium">
-                          {result.sourceTitle} · {result.chunk.heading}
-                        </span>
-                        <span className="tabular-nums text-xs text-muted-foreground">
-                          {result.chunk.tokenCount} tokens · score {result.score.toFixed(2)}
-                        </span>
-                      </div>
-                      <p className="text-sm text-muted-foreground">{result.chunk.content}</p>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          ) : null}
-
-          <div className="border-t border-border/60" />
-
-          <div className="flex flex-col gap-3">
-            <h3 className="text-sm font-medium">Excerpts</h3>
-            {selectedChunks.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No excerpts to inspect.</p>
+              </div>
             ) : (
-              <ol className="flex flex-col gap-3">
-                {selectedChunks.map((chunk) => {
-                  const isInjected = selectedMemory
-                    ? injectedKeys.has(`${selectedMemory.id}:${chunk.id}`)
-                    : false;
+              <ul className="kv-memory-list">
+                {filtered.map((item) => {
+                  const isSelected = selectedMemory?.id === item.id;
                   return (
-                    <li
-                      key={chunk.id}
-                      data-injected={isInjected}
-                      className={
-                        isInjected
-                          ? "flex flex-col gap-2 rounded-[var(--radius-md)] bg-elevated p-4"
-                          : "flex flex-col gap-2 rounded-[var(--radius-md)] p-4"
-                      }
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-medium">
-                          Passage {chunk.index + 1} · {chunk.heading}
-                        </span>
-                        <span className="flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
-                          <span>{chunk.tokenCount} tokens</span>
-                          {isInjected ? <span>Injected</span> : null}
-                        </span>
+                    <li key={item.id}>
+                      <div className="kv-memory-row" data-selected={isSelected}>
+                        <button
+                          type="button"
+                          className="kv-memory-row-select"
+                          aria-pressed={isSelected}
+                          aria-label={`Memory: ${item.title}`}
+                          onClick={() => setSelectedId(item.id)}
+                        >
+                          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="kv-memory-row-title">{item.title}</span>
+                            {item.pinned ? (
+                              <span className="kv-feature-overline text-[var(--text)]">Active</span>
+                            ) : null}
+                          </span>
+                          <span className="kv-feature-meta">{item.category}</span>
+                          <span className="kv-memory-row-excerpt">{item.content}</span>
+                        </button>
+                        <div className="kv-memory-row-actions">
+                          <Button
+                            size="sm"
+                            variant={item.pinned ? "secondary" : "outline"}
+                            className="kv-memory-pin"
+                            data-pinned={item.pinned ? "true" : "false"}
+                            aria-pressed={item.pinned}
+                            aria-label={
+                              item.pinned ? `Unpin ${item.title}` : `Pin ${item.title}`
+                            }
+                            onClick={() => handleTogglePin(item.id)}
+                          >
+                            <Pin aria-hidden="true" />
+                            {item.pinned ? "Active" : "Pin"}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Delete ${item.title}`}
+                            onClick={() => handleDelete(item.id)}
+                          >
+                            <Trash2 aria-hidden="true" />
+                            Delete
+                          </Button>
+                        </div>
                       </div>
-                      <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                        {chunk.content}
-                      </p>
                     </li>
                   );
                 })}
-              </ol>
+              </ul>
             )}
-          </div>
-        </section>
+
+            <div>
+              <Button size="md" onClick={() => setDialogOpen(true)} className="gap-2">
+                <Plus aria-hidden="true" />
+                Add memory
+              </Button>
+            </div>
+          </section>
+
+          <section
+            aria-label="Context Preview"
+            className="kv-feature-card kv-artifact-inspector flex min-w-0 flex-col gap-5"
+          >
+            <div className="flex flex-col gap-1.5 border-b border-[var(--hairline)] pb-4">
+              <h2 className="kv-feature-section-title">Context Preview</h2>
+              <span className="sr-only">Live Context Simulator</span>
+              <p className="kv-feature-meta">
+                Chunk Inspector for the selected memory. Ask a question to preview which passages will be included.
+              </p>
+            </div>
+
+            {selectedMemory ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <h3 className="truncate text-sm font-medium">{selectedMemory.title}</h3>
+                  <span className="kv-feature-meta">{selectedMemory.category}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+                  <span>{selectedMemory.tokenCount} tokens</span>
+                  <span>{selectedChunks.length} passages</span>
+                </div>
+              </div>
+            ) : (
+              <p className="kv-feature-meta">
+                Select a memory to inspect its passages.
+              </p>
+            )}
+
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="retrieval-query" className="kv-feature-overline">
+                Test Retrieval Query
+              </Label>
+              <Input
+                id="retrieval-query"
+                className="h-10 rounded-[var(--radius-sm)] border-[var(--border)] bg-[var(--bg)] text-sm text-foreground placeholder:text-muted-foreground"
+                placeholder="e.g. How should I style buttons?"
+                value={retrievalQuery}
+                onChange={(event) => setRetrievalQuery(event.target.value)}
+              />
+              <p className="tabular-nums text-xs text-muted-foreground">
+                Retrieval budget {RETRIEVAL_BUDGET} tokens · top 5 passages
+              </p>
+            </div>
+
+            {retrievalQuery.trim() ? (
+              <div
+                aria-label="Retrieval results"
+                className="flex flex-col gap-3 border-y border-[var(--hairline)] py-4"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-sm font-medium">Injected chunks</h3>
+                  <span className="tabular-nums text-sm font-medium">
+                    {retrievalCost} tokens
+                  </span>
+                </div>
+                <p className="tabular-nums text-xs text-muted-foreground">
+                  Total injected: {retrievalCost} tokens across {retrievalResults.length} passages
+                </p>
+                {retrievalResults.length === 0 ? (
+                  <p className="kv-feature-meta">
+                    No matching passages found for this query.
+                  </p>
+                ) : (
+                  <>
+                    <ul className="flex flex-col gap-2">
+                      {retrievalResults.map((result) => (
+                        <li
+                          key={`${result.sourceId}-${result.chunk.id}`}
+                          className="flex flex-col gap-1 border-l border-[var(--border)] pl-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-medium">
+                              {result.sourceTitle} · {result.chunk.heading}
+                            </span>
+                            <span className="tabular-nums text-xs text-muted-foreground">
+                              {result.chunk.tokenCount} tokens
+                            </span>
+                          </div>
+                          <p className="text-sm text-muted-foreground">{result.chunk.content}</p>
+                        </li>
+                      ))}
+                    </ul>
+                    <details className="kv-disclosure">
+                      <summary>
+                        Scoring details
+                        <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+                      </summary>
+                      <div className="kv-disclosure-body">
+                        <ul className="flex flex-col gap-1">
+                          {retrievalResults.map((result) => (
+                            <li
+                              key={`${result.sourceId}-${result.chunk.id}-score`}
+                              className="flex items-center justify-between gap-3 text-xs text-muted-foreground"
+                            >
+                              <span className="min-w-0 truncate">
+                                {result.sourceTitle} · {result.chunk.heading}
+                              </span>
+                              <span className="shrink-0 tabular-nums">
+                                score {result.score.toFixed(2)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </details>
+                  </>
+                )}
+              </div>
+            ) : null}
+
+            <div className="flex flex-col gap-3">
+              <h3 className="text-sm font-medium">Excerpts</h3>
+              {selectedChunks.length === 0 ? (
+                <p className="kv-feature-meta">No excerpts to inspect.</p>
+              ) : (
+                <ol className="flex flex-col gap-3">
+                  {selectedChunks.map((chunk) => {
+                    const isInjected = selectedMemory
+                      ? injectedKeys.has(`${selectedMemory.id}:${chunk.id}`)
+                      : false;
+                    return (
+                      <li
+                        key={chunk.id}
+                        data-injected={isInjected}
+                        className={
+                          isInjected
+                            ? "flex flex-col gap-2 rounded-[var(--radius-md)] bg-elevated p-4"
+                            : "flex flex-col gap-2 rounded-[var(--radius-md)] p-4"
+                        }
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-medium">
+                            Passage {chunk.index + 1} · {chunk.heading}
+                          </span>
+                          <span className="flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
+                            <span>{chunk.tokenCount} tokens</span>
+                            {isInjected ? <span>Injected</span> : null}
+                          </span>
+                        </div>
+                        <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+                          {chunk.content}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </div>
+          </section>
+        </div>
+
+        <Link
+          href="/"
+          className="mt-10 inline-flex min-h-10 items-center gap-1.5 text-sm text-muted-foreground transition hover:text-foreground"
+        >
+          <ArrowLeft aria-hidden="true" className="size-3.5" />
+          Back to Workspace
+        </Link>
       </main>
     </div>
   );

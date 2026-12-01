@@ -7,7 +7,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { ArtifactGallery } from '@/features/artifacts/ArtifactGallery';
 import { MemoryVault } from '@/features/memory/MemoryVault';
 
-const STUDIO_ROUTES = ['/', '/compare', '/workflows', '/memory', '/artifacts'] as const;
+// Real application routes only. `/compare` and `/workflows` were retired along
+// with their pages, so linking to them produced dead navigation.
+const STUDIO_ROUTES = ['/', '/providers', '/memory', '/artifacts', '/settings'] as const;
+const RETIRED_ROUTES = ['/compare', '/workflows', '/prompts', '/analytics'] as const;
 
 const STUDIO_FILES = [
   'src/features/memory/MemoryVault.tsx',
@@ -81,13 +84,17 @@ describe('Claude Audit Priority #5 — Studio Navigation, 100dvh Geometry & Prod
     expect(h1).not.toBeNull();
     expect(h1?.textContent?.trim()).toBe(title);
 
-    // Fix D7: top Studio navigation strip includes /, /compare, /workflows, /memory, /artifacts
+    // Fix D7: top Studio navigation strip includes /, /providers, /memory, /artifacts, /settings
     const nav = screen.getByRole('navigation', { name: 'Studio navigation' });
     const links = within(nav).getAllByRole('link');
     const hrefs = links.map((link) => link.getAttribute('href'));
     for (const route of STUDIO_ROUTES) {
       expect(hrefs).toContain(route);
     }
+    for (const route of RETIRED_ROUTES) {
+      expect(hrefs).not.toContain(route);
+    }
+    expect(hrefs).toHaveLength(STUDIO_ROUTES.length);
 
     const activeLink = links.find((link) => link.getAttribute('href') === currentHref);
     expect(activeLink).toBeDefined();
