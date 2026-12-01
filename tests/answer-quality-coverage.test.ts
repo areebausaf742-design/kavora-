@@ -266,6 +266,12 @@ describe('Knowledge index coverage and scoring precision', () => {
     );
   });
 
+  it('ranks programming syntax-error help strongly enough to avoid unrelated live research', () => {
+    const syntax = queryKnowledgeIndex({ query: 'fix this TypeScript syntax error' });
+    expect(syntax.entries[0]?.id).toBe('syntax-error-debugging');
+    expect(syntax.entries[0]!.relevanceScore).toBeGreaterThanOrEqual(24);
+  });
+
   it('keeps the public tool descriptors aligned with question coverage', () => {
     const tools = listServerTools();
     expect(tools.map((tool) => tool.name)).toEqual([

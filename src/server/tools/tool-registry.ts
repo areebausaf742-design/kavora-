@@ -1613,6 +1613,7 @@ export interface KnowledgeReferenceEntry {
     | 'security'
     | 'performance'
     | 'algorithms'
+    | 'programming'
     | 'science'
     | 'history'
     | 'education'
@@ -1799,6 +1800,29 @@ export const KNOWLEDGE_REFERENCE_INDEX: readonly KnowledgeReferenceEntry[] = [
       'Size worker pools and connection pools explicitly against downstream saturation limits.',
       'Evaluate service health using p95/p99 tail latencies and error-budget burn rates rather than averages.',
       'Shed load early with bounded queues and explicit timeouts when upstream dependencies degrade.',
+    ],
+  },
+  {
+    id: 'syntax-error-debugging',
+    title: 'Debugging Programming Syntax Errors',
+    domain: 'programming',
+    tags: [
+      'programming',
+      'typescript',
+      'javascript',
+      'python',
+      'syntax',
+      'syntax error',
+      'compiler error',
+      'parser error',
+      'debugging',
+    ],
+    summary:
+      'Programming syntax errors usually come from malformed tokens or structure, such as unmatched delimiters, missing separators, misspelled keywords, or invalid statement order. Compiler diagnostics identify where parsing first failed, which may be after the original mistake.',
+    keyPrinciples: [
+      'Start with the first compiler or parser diagnostic, inspect the reported line and the preceding line, and fix one error at a time.',
+      'Check matching parentheses, brackets, and braces; quotes and template literals; commas, colons, semicolons, and language-specific statement rules.',
+      'Use the smallest reproducing snippet and rerun the language parser or type checker after each fix; do not infer a specific correction without seeing the code.',
     ],
   },
   {
@@ -2394,7 +2418,7 @@ const TOOL_REGISTRY: Record<ServerToolName, ServerToolDefinition> = {
         domain: {
           type: 'string',
           description:
-            'Optional domain filter (e.g., distributed-systems, databases, security, ai-systems).',
+            'Optional domain filter (e.g., programming, distributed-systems, databases, security, ai-systems).',
         },
         limit: {
           type: 'integer',
