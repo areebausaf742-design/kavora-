@@ -6,50 +6,44 @@
   margin-inline: auto;
 }
 
-/* A neutral surface with a soft rose cast in the surrounding shadow. */
 .kv-composer-box {
   position: relative;
   display: flex;
   flex-direction: column;
-  border-radius: 24px;
-  background: var(--elevated);
-  padding: 16px 12px 12px 16px;
-  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: var(--radius-composer);
+  background: var(--surface);
+  padding: 16px 16px 12px;
+  border: 1px solid var(--border);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.04),
-    0 16px 36px -16px rgb(0 0 0 / 0.65),
-    0 12px 42px -22px rgb(204 105 127 / 0.24);
-  transition: border-color 200ms ease, box-shadow 200ms ease;
+    inset 0 1px 0 rgb(255 255 255 / 0.025),
+    0 10px 28px rgb(0 0 0 / 0.16);
+  transition:
+    border-color 160ms cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 160ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .kv-composer-box:hover {
-  border-color: rgb(255 255 255 / 0.17);
+  border-color: color-mix(in srgb, var(--text-muted) 28%, var(--border));
 }
 
 .kv-composer-box:focus-within {
-  border-color: rgb(214 151 163 / 0.42);
+  border-color: color-mix(in srgb, var(--text) 24%, var(--border));
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.05),
-    0 16px 36px -16px rgb(0 0 0 / 0.65),
-    0 12px 46px -20px rgb(204 105 127 / 0.32),
-    0 0 0 3px rgb(204 105 127 / 0.08);
+    inset 0 1px 0 rgb(255 255 255 / 0.025),
+    0 10px 28px rgb(0 0 0 / 0.16),
+    0 0 0 3px color-mix(in srgb, var(--text) 7%, transparent);
 }
 
-[data-theme='light'] .kv-composer-box,
-.light .kv-composer-box {
-  border-color: rgb(39 31 32 / 0.14);
-  box-shadow: 0 2px 6px rgb(39 31 32 / 0.06), 0 14px 32px -18px rgb(80 46 51 / 0.2);
+:where([data-theme='light'], .light) .kv-composer-box {
+  border-color: var(--border);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.06);
 }
 
-[data-theme='light'] .kv-composer-box:hover,
-.light .kv-composer-box:hover {
-  border-color: rgb(39 31 32 / 0.24);
-}
-
-[data-theme='light'] .kv-composer-box:focus-within,
-.light .kv-composer-box:focus-within {
-  border-color: rgb(151 76 91 / 0.55);
-  box-shadow: 0 2px 6px rgb(39 31 32 / 0.06), 0 14px 32px -18px rgb(80 46 51 / 0.2), 0 0 0 3px rgb(151 76 91 / 0.12);
+:where([data-theme='light'], .light) .kv-composer-box:focus-within {
+  border-color: color-mix(in srgb, var(--text) 24%, var(--border));
+  box-shadow:
+    0 6px 18px rgb(0 0 0 / 0.06),
+    0 0 0 3px color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .kv-composer-input {
@@ -148,68 +142,37 @@
   cursor: default;
 }
 
-/* Pressed controls carry the mode indication without recoloring the entire dock. */
+/* Active modes stay monochrome. */
 .kv-composer-pill[aria-pressed='true'],
 .kv-composer-pill-web[aria-pressed='true'] {
-  color: rgb(239 190 199);
-  background: rgb(204 105 127 / 0.12);
-  border-color: rgb(204 105 127 / 0.24);
-}
-
-[data-theme='light'] .kv-composer-pill[aria-pressed='true'],
-.light .kv-composer-pill[aria-pressed='true'],
-[data-theme='light'] .kv-composer-pill-web[aria-pressed='true'],
-.light .kv-composer-pill-web[aria-pressed='true'] {
-  color: rgb(122 48 64);
-  background: rgb(151 76 91 / 0.09);
-  border-color: rgb(151 76 91 / 0.22);
+  color: var(--text);
+  background: var(--active);
+  border-color: var(--border);
 }
 
 .kv-composer-send {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   flex-shrink: 0;
-  border-radius: 999px;
   border: 0;
+  border-radius: 10px;
   padding: 0;
-  background: rgb(231 185 194);
-  color: rgb(40 27 30);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 3px 10px rgb(0 0 0 / 0.2);
+  background: var(--text);
+  color: var(--bg);
+  box-shadow: none;
   cursor: pointer;
-  transition: transform 120ms ease, background-color 160ms ease, box-shadow 160ms ease;
-}
-
-[data-theme='light'] .kv-composer-send:not(:disabled),
-.light .kv-composer-send:not(:disabled) {
-  background: rgb(119 52 67);
-  color: white;
+  transition:
+    background-color 140ms ease,
+    transform 120ms ease,
+    opacity 140ms ease;
 }
 
 .kv-composer-send:hover:not(:disabled) {
-  background: rgb(245 204 211);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), 0 4px 14px rgb(120 50 65 / 0.25);
-}
-
-[data-theme='light'] .kv-composer-send:hover:not(:disabled),
-.light .kv-composer-send:hover:not(:disabled) {
-  background: rgb(94 38 51);
-}
-
-.kv-composer-icon-btn:focus-visible,
-.kv-composer-pill:focus-visible,
-.kv-composer-send:focus-visible,
-.kv-composer-menu-item:focus-visible,
-.kv-composer-context-chip button:focus-visible {
-  outline: 2px solid rgb(207 133 148);
-  outline-offset: 2px;
-}
-
-[data-theme='light'] .kv-composer-box button:focus-visible,
-.light .kv-composer-box button:focus-visible {
-  outline-color: rgb(119 52 67);
+  background: var(--text-muted);
+  color: var(--bg);
 }
 
 .kv-composer-send:active:not(:disabled) {
@@ -217,9 +180,19 @@
 }
 
 .kv-composer-send:disabled {
-  background: var(--active, var(--elevated));
+  background: var(--active);
   color: var(--text-faint);
+  box-shadow: none;
   cursor: default;
+}
+
+.kv-composer-icon-btn:focus-visible,
+.kv-composer-pill:focus-visible,
+.kv-composer-send:focus-visible,
+.kv-composer-menu-item:focus-visible,
+.kv-composer-context-chip button:focus-visible {
+  outline: 2px solid var(--text-muted);
+  outline-offset: 2px;
 }
 
 .kv-composer-more {
@@ -310,7 +283,6 @@
   }
 
   .kv-composer-box {
-    border-radius: 22px;
     padding: 14px 10px 10px 14px;
   }
 
