@@ -10,7 +10,7 @@ type TopBarProps = {
   toggle: () => void;
   selectModel: (id: string) => void;
   threadTitle?: string;
-  messages: Message[];
+  messages?: Message[];
 };
 
 function areTopBarPropsEqual(prev: TopBarProps, next: TopBarProps): boolean {
@@ -19,8 +19,7 @@ function areTopBarPropsEqual(prev: TopBarProps, next: TopBarProps): boolean {
     prev.modelId === next.modelId &&
     prev.threadTitle === next.threadTitle &&
     prev.toggle === next.toggle &&
-    prev.selectModel === next.selectModel &&
-    (prev.messages.length > 0) === (next.messages.length > 0)
+    prev.selectModel === next.selectModel
   );
 }
 
@@ -30,14 +29,13 @@ export const TopBar = memo(function TopBar({
   toggle,
   selectModel,
   threadTitle,
-  messages,
 }: TopBarProps) {
   return (
     <header
-      className="topbar kv-topbar flex h-12 shrink-0 items-center justify-between gap-2 bg-[var(--bg)] px-3 pt-[env(safe-area-inset-top)]"
+      className="topbar kv-topbar flex h-12 min-w-0 shrink-0 items-center justify-between gap-2 bg-[var(--bg)] px-3 pt-[env(safe-area-inset-top)]"
       aria-label="Workspace controls"
     >
-      <div className="topbar-side flex items-center gap-1.5">
+      <div className="topbar-side flex shrink-0 items-center gap-1.5">
         <Tooltip label="Toggle sidebar · ⌘B">
           <Button
             className={`icon kv-icon-button ${collapsed ? '' : 'kv-mobile-only'}`}
@@ -76,9 +74,6 @@ export const TopBar = memo(function TopBar({
           {threadTitle}
         </span>
       )}
-      <div className="topbar-side flex items-center justify-end gap-1.5">
-
-      </div>
     </header>
   );
 }, areTopBarPropsEqual);
