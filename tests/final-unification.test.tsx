@@ -158,7 +158,7 @@ describe('useWorkspace live BYOK provider, Memory Vault, and clean mode wiring',
       ...defaultState,
       activeProvider: 'openai',
       keys: { openai: 'sk-live-byok-test-key' },
-      models: { openai: { pro: 'gpt-4.1' } },
+      models: { openai: { kavora: 'gpt-4.1' } },
     });
 
     const memories: MemoryItem[] = [

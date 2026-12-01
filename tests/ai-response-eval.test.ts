@@ -298,7 +298,7 @@ describe('AI response evaluation (mock upstream)', () => {
         start(controller) {
           controller.enqueue(
             encoder.encode(
-              `data: ${JSON.stringify({ choices: [{ delta: { content: 'a' } }] })}\n\n`,
+              `data: ${JSON.stringify({ choices: [{ delta: { content: 'a\n' } }] })}\n\n`,
             ),
           );
           // The upstream never finishes on its own.
