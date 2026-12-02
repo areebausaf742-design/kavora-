@@ -1,11 +1,14 @@
 /** Server-side PostgREST access. Fail closed when unconfigured or unavailable. */
 function config() {
-  // Same dual-name fallback as the PostgREST adapter and prod-env-check:
-  // `SUPABASE_URL` alone must configure server-side persistence.
+  // Server-side persistence requires the service_role key. The anon key must
+  // never be used here: direct table access is revoked from anon/authenticated
+  // by the migrations (service_role-only grants). Missing credentials fail
+  // closed (isSupabaseConfigured() returns false) so callers degrade to
+  // in-memory storage instead of silently writing to the wrong role.
   const url = (
     process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || ''
   ).replace(/\/+$/, '');
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   return url && key ? { url, key } : null;
 }
 
