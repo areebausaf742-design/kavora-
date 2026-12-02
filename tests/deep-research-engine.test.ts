@@ -153,7 +153,7 @@ const briefCompleter: DeepResearchComplete = async (_messages, options) => {
 function makeOptions(
   overrides: Partial<DeepResearchEngineOptions> & Pick<DeepResearchEngineOptions, 'runId'>,
 ): DeepResearchEngineOptions {
-  const { events, emit } = collectEvents();
+  const { emit } = collectEvents();
   return {
     query: QUERY,
     lookup: PUBLIC_LOOKUP,
@@ -432,7 +432,7 @@ describe('runDeepResearch — end-to-end claim verification', () => {
   it('emits verified / conflicting / unverified claims and hides the claims block from streamed text', async () => {
     const { fetchMock } = createFetchMock();
     const { events, emit } = collectEvents();
-    const result = await runDeepResearch({
+    await runDeepResearch({
       runId: 'run-claims-00000001',
       query: QUERY,
       fetchImpl: fetchMock,

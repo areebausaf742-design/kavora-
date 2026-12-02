@@ -8,7 +8,6 @@ import {
   ChevronDown,
   ExternalLink,
   HelpCircle,
-  Loader2,
   Quote,
   ShieldCheck,
   Square,
@@ -20,7 +19,6 @@ import {
   RESEARCH_SYNTHESIS_UNAVAILABLE_MESSAGE,
   safeDeepResearchUrl,
   type ResearchState,
-  type SteeringAction,
   type VerifiedClaim,
 } from '@/types/deep-research';
 import { DEEP_RESEARCH_STATUS_LABELS } from '@/lib/deep-research-client';
@@ -238,6 +236,7 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
         <ul className="kv-dr-domains" aria-label="Domains being read">
           {domains.map((entry) => (
             <li key={`${entry.citationIndex ?? 0}-${entry.domain}`} className={`kv-dr-domain is-${entry.status}`}>
+              {/* eslint-disable-next-line @next/next/no-img-element -- Favicons are arbitrary bytes from the local /api/favicon proxy (SVG/ICO included); the image optimizer cannot process them and 16px icons gain nothing from it. */}
               <img
                 src={faviconUrl(entry.domain)}
                 alt=""

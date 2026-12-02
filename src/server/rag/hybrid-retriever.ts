@@ -380,7 +380,10 @@ export class HybridRetriever {
   stats() { return { dimensions: VECTOR_DIMENSIONS, vectors: this.entries.size, terms: this.postings.size }; }
 
   query(query: string, options: QueryOptions = {}) {
-    if (!this.entries.size) void this.hydrateFromSupabaseIfNeeded();
+    // Fire-and-forget warm-up only: failures surface on the request-time
+    // `ensureHydrated` path (503 PERSISTENCE_UNAVAILABLE), never as an
+    // unhandled rejection at module scope or inside a read query.
+    if (!this.entries.size) void this.hydrateFromSupabaseIfNeeded().catch(() => undefined);
     const start = performance.now();
     const topK = options.topK ?? 5, maxTokens = options.maxTokens ?? 2048;
     const entries = [...this.entries.values()].filter((e) => {
@@ -426,4 +429,18 @@ export class HybridRetriever {
 const globalStore = globalThis as typeof globalThis & { __kavoraRagStore?: HybridRetriever };
 export const ragStore = globalStore.__kavoraRagStore ??= new HybridRetriever();
 
-void ragStore.hydrateFromSupabaseIfNeeded();
+// Best-effort warm-up so the first request is not a cold start. Importing this
+// module during `next build` page-data collection must never throw: building a
+// route does not require a persistence backend, and a missing Supabase config in
+// the build environment previously produced repeated `RagPersistenceError`
+// logs. Request-time hydration (`ensureHydrated`) still fails closed with 503
+// PERSISTENCE_UNAVAILABLE when persistence is required but unavailable.
+const isBuildPhase = process.env.NEXT_PHASE === 'phase-production-build';
+if (!isBuildPhase && isSupabaseConfigured()) {
+  void ragStore.hydrateFromSupabaseIfNeeded().catch((error: unknown) => {
+    console.warn(
+      '[kavora] RAG warm-up hydration did not complete:',
+      error instanceof Error ? error.message : error,
+    );
+  });
+}

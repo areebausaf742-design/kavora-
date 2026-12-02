@@ -10,7 +10,6 @@ import {
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { useWorkspace } from '@/hooks/use-workspace';
-import { STORAGE_KEY } from '@/lib/workspace-storage';
 import type { Artifact } from '@/types/workspace';
 
 beforeAll(() => {
