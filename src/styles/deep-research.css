@@ -510,3 +510,28 @@
   .kv-dr-claim-source { flex-wrap: wrap; }
   .kv-dr-hint-form { flex-basis: 100%; }
 }
+
+/* Elapsed-time pill next to the search budget while a run is in flight. */
+.kv-dr-elapsed {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Retry action inside the research error panel. */
+.kv-dr-retry {
+  align-self: flex-start;
+  margin-top: 0.2rem;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-sans, inherit);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  padding: 0.35rem 0.8rem;
+  cursor: pointer;
+}
+.kv-dr-retry:hover:not(:disabled) { background: var(--hover); }
+.kv-dr-retry:disabled { opacity: 0.5; cursor: default; }

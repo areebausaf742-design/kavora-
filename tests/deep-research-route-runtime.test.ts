@@ -494,3 +494,99 @@ describe('POST /api/research — cleanup', () => {
     await response.text();
   });
 });
+
+describe('POST /api/research — heartbeat during planning', () => {
+  it('emits a planning progress heartbeat before the plan event when the provider is slow', async () => {
+    // Hold the planning completion for several heartbeat intervals: the wire
+    // must still carry proof of life, otherwise the browser's idle watchdog
+    // aborts the run before the plan arrives (the "Planning the research
+    // 0/6 searches" stuck state users hit).
+    let releasePlanning!: () => void;
+    const planningGate = new Promise<void>((resolve) => {
+      releasePlanning = resolve;
+    });
+    let planningStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      planningStarted = resolve;
+    });
+    const slowPlanningFetch = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url === OPENAI) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { max_tokens?: number };
+        if ((body.max_tokens ?? 0) <= 300) {
+          planningStarted();
+          await planningGate;
+        }
+        const content =
+          (body.max_tokens ?? 0) <= 300
+            ? '{"subQueries":[{"id":"sq-a","question":"first research angle here"},{"id":"sq-b","question":"second research angle here"}]}'
+            : GOOD_BRIEF;
+        return new Response(
+          `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      }
+      if (url === TAVILY) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                title: 'Alpha Systems field review',
+                url: 'https://alpha-source.com/field-review',
+                content: 'Field data on coastal containers.',
+                raw_content: PAGE_TEXT,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.startsWith('https://alpha-source.com/')) {
+        return new Response(
+          `<!doctype html><html><body><main><p>${PAGE_TEXT}</p></main></body></html>`,
+          { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+        );
+      }
+      throw new Error(`Unexpected outbound request: ${url}`);
+    });
+    vi.stubGlobal('fetch', slowPlanningFetch);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+
+    const response = await researchPOST(makeRequest(deepBody()));
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let raw = '';
+    const firstFrame = (async () => {
+      while (!raw.includes('\n\n')) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        raw += decoder.decode(value, { stream: true });
+      }
+    })();
+
+    await started;
+    // Cross at least one 8 s heartbeat while planning is still blocked.
+    await vi.advanceTimersByTimeAsync(8_500);
+    await firstFrame;
+    const first = JSON.parse(raw.split('\n\n')[0]!.replace(/^data: /, '')) as DeepResearchEvent;
+    expect(first.type).toBe('progress');
+    if (first.type === 'progress') {
+      expect(first.stage).toBe('planning');
+      expect(first.message).toMatch(/planning/i);
+    }
+
+    releasePlanning();
+    await vi.advanceTimersByTimeAsync(1_000);
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      raw += decoder.decode(value, { stream: true });
+    }
+    const events = parseSse(raw);
+    expect(events.map((event) => event.type)).toContain('plan');
+    expect(events.at(-1)?.type).toBe('complete');
+    // The plan event follows the early heartbeat, not the other way around.
+    expect(events.findIndex((event) => event.type === 'plan')).toBeGreaterThan(0);
+    vi.useRealTimers();
+  }, 20_000);
+});

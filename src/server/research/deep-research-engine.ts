@@ -36,6 +36,7 @@ import {
   RESEARCH_SYNTHESIS_INTERRUPTED_MESSAGE,
   RESEARCH_SYNTHESIS_UNAVAILABLE_MESSAGE,
   type DeepResearchEvent,
+  type ResearchProgressStage,
   type SteeringSignal,
   type VerifiedClaim,
 } from '@/types/deep-research';
@@ -848,9 +849,13 @@ async function runDeepResearchPipeline(
       : { code: 'research_aborted', message: 'Deep research was stopped before a brief was written.' },
   });
 
-  // Progress heartbeats. A synthesis call can stay silent for most of a minute;
-  // without frames the browser's idle watchdog aborts a run that is still working.
+  // Progress heartbeats. A provider call (planning or synthesis) or a batch of
+  // page reads can stay silent for most of a minute; without frames the
+  // browser's idle watchdog aborts a run that is still working. The heartbeat
+  // therefore starts BEFORE planning, not only once searches begin.
   let heartbeat: ReturnType<typeof setInterval> | null = null;
+  let heartbeatStage: ResearchProgressStage = 'planning';
+  let heartbeatHop: number | undefined;
   let progressMessage = 'Planning the research';
   const stopHeartbeat = () => {
     if (heartbeat !== null) {
@@ -860,7 +865,7 @@ async function runDeepResearchPipeline(
   };
   heartbeatRef.stop = stopHeartbeat;
   const emitProgress = (
-    stage: 'reading' | 'evidence' | 'synthesis',
+    stage: ResearchProgressStage,
     message: string,
     hop?: number,
   ) => {
@@ -874,16 +879,49 @@ async function runDeepResearchPipeline(
       searchesUsed: state.searchesUsed,
     });
   };
-  /** Restart the heartbeat with a stage-appropriate message. */
-  const beat = (stage: 'reading' | 'evidence' | 'synthesis', message: string, hop?: number) => {
-    stopHeartbeat();
-    emitProgress(stage, message, hop);
+  const startHeartbeatTimer = () => {
+    if (heartbeat !== null) return;
     heartbeat = setInterval(() => {
-      emitProgress(stage, progressMessage, hop);
+      emitProgress(heartbeatStage, progressMessage, heartbeatHop);
     }, PROGRESS_HEARTBEAT_MS);
     // Server runtimes keep the event loop alive for the timer; a completed run
     // clears it, and this guard makes sure a finished run is never held open.
     (heartbeat as unknown as { unref?: () => void }).unref?.();
+  };
+  /**
+   * Arm the heartbeat without emitting a frame. Used before the first `plan`
+   * event so the wire order stays `plan` first: the interval's first tick is
+   * one heartbeat away, which is well inside the client's idle watchdog.
+   */
+  const startHeartbeat = (stage: ResearchProgressStage, message: string, hop?: number) => {
+    heartbeatStage = stage;
+    heartbeatHop = hop;
+    progressMessage = message;
+    startHeartbeatTimer();
+  };
+  /**
+   * Restart the heartbeat with a stage-appropriate message and emit one frame
+   * immediately. The stage/hop are remembered because the interval re-emits
+   * `progressMessage` — if a later stage only updates the message, the beat
+   * must still use that stage.
+   */
+  const beat = (stage: ResearchProgressStage, message: string, hop?: number) => {
+    stopHeartbeat();
+    heartbeatStage = stage;
+    heartbeatHop = hop;
+    emitProgress(stage, message, hop);
+    startHeartbeatTimer();
+  };
+  /**
+   * Change the heartbeat's stage/message without emitting an immediate frame.
+   * The timer is re-armed because hop boundaries stop it: a search batch that
+   * follows a completed read must not run in silence.
+   */
+  const setProgressStage = (stage: ResearchProgressStage, message: string, hop?: number) => {
+    heartbeatStage = stage;
+    heartbeatHop = hop;
+    progressMessage = message;
+    startHeartbeatTimer();
   };
 
   const drainSteering = async (): Promise<void> => {
@@ -920,9 +958,15 @@ async function runDeepResearchPipeline(
   };
 
   // ---------- Plan ----------
+  // Start the heartbeat before the planning call: a slow provider (or the
+  // keyless lane's model discovery) can keep this stage silent for tens of
+  // seconds. Without frames the browser's idle watchdog aborts the run before
+  // the first plan event, leaving the UI stuck on "Planning the research".
+  startHeartbeat('planning', 'Planning the research');
   let subQueries = fallbackSubQueries(query);
   if (options.complete && !mustStop()) {
     try {
+      setProgressStage('planning', 'Planning the research');
       const planned = await options.complete(
         [
           {
@@ -949,6 +993,9 @@ async function runDeepResearchPipeline(
     hops: 3,
     subQueries: subQueries.map(({ id, question }) => ({ id, question })),
   });
+  // Searches are next; keep the heartbeat alive across a slow search provider
+  // (each Tavily call can take up to 10 s and they run in parallel).
+  beat('searching', 'Searching the web for sources', 1);
 
   const search = async (
     subQueryId: string,
@@ -1240,6 +1287,7 @@ async function runDeepResearchPipeline(
     } else {
       const label = gaps.length > 0 ? 'Hop 2 · Gap follow-up' : 'Hop 2 · Multi-hop entity follow-up';
       emit({ type: 'hop_start', hop: 2, label });
+      setProgressStage('searching', 'Searching for follow-up sources', 2);
       const hop2 = await Promise.all(
         followUps.map((followUp) => search(followUp.branchId, followUp.question)),
       );
@@ -1281,6 +1329,7 @@ async function runDeepResearchPipeline(
   } else {
     const allowed = fallbackCounterQueries(query).slice(0, Math.min(DEEP_RESEARCH_MAX_DISPROOF_QUERIES, DEEP_RESEARCH_MAX_SEARCHES - state.searchesUsed));
     emit({ type: 'disproof_start', queries: allowed });
+    setProgressStage('searching', 'Searching for counter-evidence', 3);
     const hop3 = await Promise.all(allowed.map((q, index) => search(`sq-disproof-${index + 1}`, q)));
     ingestHits(
       hop3.filter(
@@ -1330,6 +1379,7 @@ async function runDeepResearchPipeline(
     return picked;
   };
 
+  setProgressStage('evidence', 'Assembling the evidence for the brief');
   const evidenceLines: string[] = [];
   for (const source of usableSources) {
     if (remainingTokens() <= 64) break;
