@@ -1,30 +1,33 @@
-name: Autonomous UX improver
+name: UX accessibility audit
 on:
   schedule:
     - cron: '0 */6 * * *'
   workflow_dispatch:
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 concurrency:
-  group: autonomous-ux-improver
+  group: ux-accessibility-audit
   cancel-in-progress: false
 jobs:
   audit:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
           cache: npm
       - run: npm ci
-      - name: Audit and apply conservative fixes
-        run: node scripts/autonomous-ux-improver.mjs --fix > ux-remediation-report.json
+      - name: Audit accessibility hints
+        run: node scripts/autonomous-ux-improver.mjs > ux-remediation-report.json
         env:
           UX_TELEMETRY_REPORT_URL: ${{ vars.UX_TELEMETRY_REPORT_URL }}
           UX_TELEMETRY_REPORT_TOKEN: ${{ secrets.UX_TELEMETRY_REPORT_TOKEN }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ux-remediation-report
           path: ux-remediation-report.json
@@ -32,21 +35,3 @@ jobs:
       - run: npm run lint
       - run: npx vitest run tests/ux-telemetry.test.ts
       - run: npm run build
-      - name: Create pull request for verified fixes
-        id: pr
-        uses: peter-evans/create-pull-request@v7
-        with:
-          branch: automation/ux-improvements
-          delete-branch: true
-          add-paths: |
-            src/components/**
-            src/features/**
-          commit-message: 'fix: apply verified UX accessibility improvements'
-          title: 'fix: apply verified UX accessibility improvements'
-          body: 'Conservative accessibility fixes from the scheduled UX audit. Typecheck, lint, focused tests and build passed.'
-      - name: Squash merge verified pull request
-        if: steps.pr.outputs.pull-request-number != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
-        run: gh pr merge "$PR_NUMBER" --squash
