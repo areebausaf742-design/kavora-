@@ -197,8 +197,12 @@ export function createRedisSteeringStore(
     await command(['SET', keyFor(record.runId), JSON.stringify(record), 'PX', String(ttl)]);
   };
 
-  // Read-modify-write is not atomic; a rare lost signal is preferable to a
-  // blocked hop, and the engine polls at every hop boundary.
+  // NOTE: Read-modify-write is not atomic across concurrent Redis clients.
+  // Two concurrent take() calls can both read the same signals, and one
+  // signal set can be lost. A rare lost signal is preferable to a blocked hop,
+  // and the engine polls at every hop boundary so a missed signal is retried
+  // on the next hop. TODO: replace with an atomic Lua script (EVAL) or
+  // GETDEL+SET pattern when Upstash REST supports server-side scripting.
   return {
     async create(input) {
       const record: SteeringRunRecord = {

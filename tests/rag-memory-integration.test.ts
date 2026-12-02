@@ -116,4 +116,27 @@ describe('RAG memory integration', () => {
     });
   });
 
+  describe('production fail-closed persistence (Fix 2)', () => {
+    it('getDatabaseForRequest throws PERSISTENCE_UNAVAILABLE in production when PostgREST is unconfigured', async () => {
+      process.env.NODE_ENV = 'production';
+      delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const { getDatabaseForRequest } = await import('@/server/db/repository');
+      await expect(getDatabaseForRequest('test-owner')).rejects.toMatchObject({
+        code: 'PERSISTENCE_UNAVAILABLE',
+        status: 503,
+      });
+    });
+
+    it('getDatabaseForRequest returns in-memory DB in development when PostgREST is unconfigured', async () => {
+      process.env.NODE_ENV = 'development';
+      delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const { getDatabaseForRequest } = await import('@/server/db/repository');
+      const db = await getDatabaseForRequest('test-owner');
+      expect(db).toBeDefined();
+      expect(typeof db.listThreads).toBe('function');
+    });
+  });
+
 });

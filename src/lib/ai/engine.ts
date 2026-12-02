@@ -94,6 +94,14 @@ const MARKDOWN_FENCE = '`'.repeat(3);
 let artifactSequence = 0;
 const modelIndex: Record<ModelId, number> = { kavora: 0, 'kavora-pro': 1, 'kavora-light': 2 };
 
+/** Safely index into a provider's model catalogue, falling back to index 0
+ *  when the tier index is out of bounds. Prevents undefined model access if
+ *  a provider's catalogue shrinks below three entries. */
+function modelAt(provider: Provider, tierIndex: number): string {
+  const models = providers[provider].models;
+  return models[tierIndex] ?? models[0];
+}
+
 export function resolveProviderConnection(
   modelId: ModelId = 'kavora',
   config?: ValidatedChatRequest['providerConfig'],
@@ -104,7 +112,7 @@ export function resolveProviderConnection(
     return {
       provider: config.provider,
       apiKey: config.apiKey,
-      model: config.upstreamModel ?? providers[config.provider].models[modelIndex[modelId]],
+      model: config.upstreamModel ?? modelAt(config.provider, modelIndex[modelId]),
     };
   }
 
@@ -131,7 +139,7 @@ export function resolveProviderConnection(
         model:
           config?.provider === provider && config.upstreamModel
             ? config.upstreamModel
-            : providers[provider].models[modelIndex[modelId]],
+            : modelAt(provider, modelIndex[modelId]),
       };
     }
   }
@@ -187,8 +195,8 @@ export function resolveProviderChain(
       apiKey,
       model:
         tier === 'fast'
-          ? providers[provider].models[2]
-          : providers[provider].models[modelIndex[request.modelId]],
+          ? modelAt(provider, 2)
+          : modelAt(provider, modelIndex[request.modelId]),
     });
   }
   return chain;

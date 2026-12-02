@@ -135,7 +135,7 @@ describe('streamProvider request parameters and errors', () => {
   it('uses the stable Gemini model IDs for the three Kavora tiers', () => {
     expect(providers.gemini.models).toEqual([
       'gemini-3.8-flash',
-      'gemini-3.8-flash',
+      'gemini-3.8-flash-lite',
       'gemini-3.5-flash-lite',
     ]);
   });

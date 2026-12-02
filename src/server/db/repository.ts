@@ -818,6 +818,7 @@ export function parseUpdateThreadInput(payload: unknown): ValidationResult<Updat
       'conflicting_fields',
       'Send either message or messages, not both.',
     );
+    if (issues.length > 0) return { ok: false, issues };
   }
   const messages = [...(single ? [single] : []), ...(many ?? [])].slice(
     0,
