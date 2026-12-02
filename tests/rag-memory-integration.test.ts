@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isSupabaseConfigured, supabaseSelect, supabaseUpsert, supabaseDelete } from '@/server/supabase/client';
+import { isPostgrestConfigured } from '@/server/db/postgrest';
 import { HybridRetriever } from '@/server/rag/hybrid-retriever';
 import { DEFAULT_MEMORIES, MEMORY_STORAGE_KEY, searchServerHybridRag, syncVaultToServerRag } from '@/features/memory/memory-store';
 
@@ -80,6 +81,39 @@ describe('RAG memory integration', () => {
     store.removeDocument('saved');
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith('https://example.test/rest/v1/kavora_rag_documents?id=eq.saved', expect.objectContaining({ method: 'DELETE' })));
     expect(store.stats().vectors).toBe(0);
+  });
+
+  describe('service-role-only configuration (no anon-key fallback)', () => {
+    it('is NOT configured when only NEXT_PUBLIC_SUPABASE_ANON_KEY is present', () => {
+      process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.test/';
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-key';
+      delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      expect(isSupabaseConfigured()).toBe(false);
+    });
+
+    it('is NOT configured when SUPABASE_URL + anon key present but no service role key', () => {
+      process.env.SUPABASE_URL = 'https://example.test/';
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-key';
+      delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      expect(isPostgrestConfigured()).toBe(false);
+    });
+
+    it('fails closed for upsert/select/delete when only the anon key is present', async () => {
+      process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.test/';
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-key';
+      delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      expect(await supabaseUpsert('kavora_rag_documents', [{ id: 'a' }])).toBe(false);
+      expect(await supabaseSelect('kavora_threads')).toEqual([]);
+      expect(await supabaseDelete('kavora_rag_documents', 'a')).toBe(false);
+    });
+
+    it('is configured when SUPABASE_SERVICE_ROLE_KEY is present (even without anon key)', () => {
+      process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.test/';
+      process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
+      delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      expect(isSupabaseConfigured()).toBe(true);
+      expect(isPostgrestConfigured()).toBe(true);
+    });
   });
 
 });
