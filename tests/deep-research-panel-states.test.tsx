@@ -117,3 +117,46 @@ describe('deep research panel — honest brief states', () => {
   });
 });
 
+
+describe('deep research panel — recovery actions', () => {
+  it('offers a retry action for a transient timeout', () => {
+    const onRetry = vi.fn();
+    render(
+      <DeepResearchPanel
+        research={{
+          status: 'error',
+          error: { code: 'timeout', message: 'Deep research took too long to respond.' },
+          sourcesRead: 0,
+          searchesUsed: 0,
+          sources: [],
+        }}
+        busy={false}
+        onBanDomain={vi.fn()}
+        onAddHint={vi.fn()}
+        onSkipBranch={vi.fn()}
+        onStopEarly={vi.fn()}
+        onRetry={onRetry}
+      />,
+    );
+    const retry = screen.getByRole('button', { name: /try again/i });
+    retry.click();
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows elapsed time while a run is in flight', () => {
+    render(
+      <DeepResearchPanel
+        research={{
+          status: 'planning',
+          startedAt: new Date(Date.now() - 5_000).toISOString(),
+        }}
+        busy
+        onBanDomain={vi.fn()}
+        onAddHint={vi.fn()}
+        onSkipBranch={vi.fn()}
+        onStopEarly={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/^\d+s$/)).toBeInTheDocument();
+  });
+});

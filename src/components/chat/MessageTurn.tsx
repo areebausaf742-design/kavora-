@@ -224,6 +224,7 @@ export const MessageTurn = memo(function MessageTurn({
             onAddHint={(hint) => steer({ action: 'addHint', hint })}
             onSkipBranch={(subQueryId) => steer({ action: 'skipBranch', subQueryId })}
             onStopEarly={() => steer({ action: 'stopEarly' })}
+            onRetry={() => onRevise(message.id)}
           />
         </div>
       )}

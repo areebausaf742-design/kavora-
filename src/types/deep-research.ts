@@ -132,6 +132,14 @@ export type ResearchState = {
   sources?: WebSource[];
 };
 
+/** Server-side stages that can emit a heartbeat while the run is in flight. */
+export type ResearchProgressStage =
+  | 'planning'
+  | 'searching'
+  | 'reading'
+  | 'evidence'
+  | 'synthesis';
+
 /** Server → client SSE events for a deep-research run (one JSON object per `data:` frame). */
 export type DeepResearchEvent =
   | {
@@ -170,13 +178,13 @@ export type DeepResearchEvent =
     }
   | { type: 'disproof_start'; queries: string[] }
   /**
-   * Heartbeat + human-readable stage while the server works (page reads,
-   * evidence assembly, synthesis). It carries no user content; it exists so the
-   * client never mistakes a long synthesis for a dead stream.
+   * Heartbeat + human-readable stage while the server works (planning, searches,
+   * page reads, evidence assembly, synthesis). It carries no user content; it
+   * exists so the client never mistakes a long silent stage for a dead stream.
    */
   | {
       type: 'progress';
-      stage: 'reading' | 'evidence' | 'synthesis';
+      stage: ResearchProgressStage;
       message: string;
       /** 1-based hop currently running, when applicable. */
       hop?: number;
@@ -530,7 +538,11 @@ export function sanitizeDeepResearchEvent(raw: unknown): DeepResearchEvent | nul
     }
     case 'progress': {
       const stage =
-        raw.stage === 'reading' || raw.stage === 'evidence' || raw.stage === 'synthesis'
+        raw.stage === 'planning' ||
+        raw.stage === 'searching' ||
+        raw.stage === 'reading' ||
+        raw.stage === 'evidence' ||
+        raw.stage === 'synthesis'
           ? raw.stage
           : null;
       const message = stringOrUndefined(raw.message, 160);
