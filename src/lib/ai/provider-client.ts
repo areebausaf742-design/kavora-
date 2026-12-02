@@ -169,6 +169,10 @@ export interface BuiltInLiveModel {
   paidOnly: boolean;
   healthy: boolean;
   community: boolean;
+  /** True when catalogue metadata advertises reasoning support. */
+  reasoning: boolean;
+  /** True when `supported_parameters` includes `reasoning_effort`. */
+  supportsReasoningEffort: boolean;
 }
 
 function stringList(value: unknown): string[] | undefined {
@@ -204,6 +208,11 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
   const parameters = stringList(record.supported_parameters);
   if (parameters && !parameters.includes('stream')) return null;
 
+  const capabilities = stringList(record.capabilities);
+  const reasoning =
+    record.reasoning === true || (capabilities?.includes('reasoning') ?? false);
+  const supportsReasoningEffort = parameters?.includes('reasoning_effort') ?? false;
+
   const health = record.health;
   const healthStatus =
     typeof health === 'object' && health !== null
@@ -214,16 +223,23 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
     paidOnly: record.paid_only === true,
     healthy: healthStatus === undefined ? true : healthStatus === 'healthy',
     community: record.community === true,
+    reasoning,
+    supportsReasoningEffort,
   };
 }
 
 /**
  * Pick the built-in chat model from a raw `GET /v1/models` payload. Free,
- * healthy, official models win and catalogue order breaks ties. Per the
- * Pollinations library rules no model name is hardcoded — the choice is always
- * validated against the live catalogue that was actually fetched.
+ * healthy, official models win and catalogue order breaks ties. When
+ * `preferReasoning` is true, models verified to support `reasoning` and
+ * `reasoning_effort` are prioritized. Per the Pollinations library rules no
+ * model name is hardcoded — the choice is always validated against the live
+ * catalogue that was actually fetched.
  */
-export function selectBuiltInLiveModel(payload: unknown): BuiltInLiveModel | null {
+export function selectBuiltInLiveModel(
+  payload: unknown,
+  options: { preferReasoning?: boolean } = {},
+): BuiltInLiveModel | null {
   if (typeof payload !== 'object' || payload === null) return null;
   const data = (payload as { data?: unknown }).data;
   if (!Array.isArray(data)) return null;
@@ -231,12 +247,19 @@ export function selectBuiltInLiveModel(payload: unknown): BuiltInLiveModel | nul
     .map(parseBuiltInLiveModel)
     .filter((model): model is BuiltInLiveModel => model !== null);
   if (usable.length === 0) return null;
-  return [...usable].sort(
-    (a, b) =>
+  return [...usable].sort((a, b) => {
+    if (options.preferReasoning) {
+      const aVerified = Number(a.reasoning && a.supportsReasoningEffort);
+      const bVerified = Number(b.reasoning && b.supportsReasoningEffort);
+      if (aVerified !== bVerified) return bVerified - aVerified;
+      if (a.reasoning !== b.reasoning) return Number(b.reasoning) - Number(a.reasoning);
+    }
+    return (
       Number(a.paidOnly) - Number(b.paidOnly) ||
       Number(!a.healthy) - Number(!b.healthy) ||
-      Number(a.community) - Number(b.community),
-  )[0]!;
+      Number(a.community) - Number(b.community)
+    );
+  })[0]!;
 }
 
 type DiscoveryCache = {
@@ -260,7 +283,10 @@ export function peekBuiltInLiveModelId(): string | null {
   return cached && cached.expiresAt > Date.now() ? cached.value.id : null;
 }
 
-async function fetchBuiltInLiveModelCatalogue(fetchImpl: typeof fetch): Promise<BuiltInLiveModel> {
+async function fetchBuiltInLiveModelCatalogue(
+  fetchImpl: typeof fetch,
+  options: { preferReasoning?: boolean } = {},
+): Promise<BuiltInLiveModel> {
   if (typeof fetchImpl !== 'function') throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
   let response: Response;
   try {
@@ -280,7 +306,7 @@ async function fetchBuiltInLiveModelCatalogue(fetchImpl: typeof fetch): Promise<
       throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
     }
     const payload: unknown = await response.json();
-    const model = selectBuiltInLiveModel(payload);
+    const model = selectBuiltInLiveModel(payload, { preferReasoning: options.preferReasoning });
     if (!model) throw new Error(BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE);
     return model;
   } catch (error) {
@@ -304,18 +330,26 @@ async function fetchBuiltInLiveModelCatalogue(fetchImpl: typeof fetch): Promise<
  * catalogue is never fetched per message; failures are remembered briefly and
  * retried afterwards. Errors are safe and secret-free.
  */
-export async function resolveBuiltInLiveModelId(
-  options: { fetchImpl?: typeof fetch; now?: () => number } = {},
-): Promise<string> {
+export async function resolveBuiltInLiveModelEntry(
+  options: { fetchImpl?: typeof fetch; now?: () => number; preferReasoning?: boolean } = {},
+): Promise<BuiltInLiveModel> {
   const now = options.now ?? Date.now;
   const cached = discoveryCache.model;
-  if (cached && cached.expiresAt > now()) return cached.value.id;
+  if (
+    cached &&
+    cached.expiresAt > now() &&
+    (!options.preferReasoning || (cached.value.reasoning && cached.value.supportsReasoningEffort))
+  ) {
+    return cached.value;
+  }
   const failure = discoveryCache.failure;
   if (failure && failure.expiresAt > now()) throw failure.reason;
   if (!discoveryCache.inflight) {
     const fetchImpl = options.fetchImpl ?? globalThis.fetch;
     const startedAt = now();
-    discoveryCache.inflight = fetchBuiltInLiveModelCatalogue(fetchImpl)
+    discoveryCache.inflight = fetchBuiltInLiveModelCatalogue(fetchImpl, {
+      preferReasoning: options.preferReasoning,
+    })
       .then((model) => {
         discoveryCache.model = {
           value: model,
@@ -337,7 +371,14 @@ export async function resolveBuiltInLiveModelId(
         discoveryCache.inflight = undefined;
       });
   }
-  return (await discoveryCache.inflight).id;
+  return discoveryCache.inflight;
+}
+
+export async function resolveBuiltInLiveModelId(
+  options: { fetchImpl?: typeof fetch; now?: () => number; preferReasoning?: boolean } = {},
+): Promise<string> {
+  const model = await resolveBuiltInLiveModelEntry(options);
+  return model.id;
 }
 
 /** Keys the built-in streamer must not forward upstream. */
@@ -670,6 +711,7 @@ export async function* streamBuiltInFreeProvider(
     headers?: HeadersInit;
     firstChunkMs?: number;
     noRetry?: boolean;
+    reasoningEffort?: 'low' | 'medium' | 'high';
   } = {},
 ): AsyncGenerator<string> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
@@ -677,7 +719,11 @@ export async function* streamBuiltInFreeProvider(
   // Discover the model before opening the upstream stream. Discovery is cached;
   // a missing catalogue or unusable catalogue throws a safe error so the caller
   // can fall back — no generic placeholder model is ever sent upstream.
-  const model = await resolveBuiltInLiveModelId({ fetchImpl });
+  const discovered = await resolveBuiltInLiveModelEntry({
+    fetchImpl,
+    preferReasoning: options.reasoningEffort === 'high',
+  });
+  const model = discovered.id;
   if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
   const system = systemPrompt.trim();
   const turns = messages.filter(
@@ -703,6 +749,9 @@ export async function* streamBuiltInFreeProvider(
           model,
           messages: [...(system ? [{ role: 'system' as const, content: system }] : []), ...turns],
           stream: true,
+          ...(options.reasoningEffort && discovered.supportsReasoningEffort
+            ? { reasoning_effort: options.reasoningEffort }
+            : {}),
         }),
         signal: watchdog.signal,
         redirect: 'error',

@@ -1752,6 +1752,8 @@ export function createChatStream(
               const builtInSpeedOptions = {
                 firstChunkMs: plan.tier === 'fast' ? 8_000 : 25_000,
                 noRetry: plan.tier === 'fast',
+                reasoningEffort:
+                  plan.thinkingLevel === 'high' ? ('high' as const) : undefined,
               };
               const lanes = [...chain, ...(builtInLane ? ['builtin' as const] : [])];
               let emittedAny = false;
