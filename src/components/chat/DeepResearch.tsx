@@ -236,7 +236,7 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
         <ul className="kv-dr-domains" aria-label="Domains being read">
           {domains.map((entry) => (
             <li key={`${entry.citationIndex ?? 0}-${entry.domain}`} className={`kv-dr-domain is-${entry.status}`}>
-              {/* eslint-disable-next-line @next/next/no-img-element -- Favicons are arbitrary bytes from the local /api/favicon proxy (SVG/ICO included); the image optimizer cannot process them and 16px icons gain nothing from it. */}
+              {/* eslint-disable-next-line @next/next/no-img-element -- Favicons are arbitrary bytes from the local /api/favicon proxy (SVG/ICO included); the image optimizer cannot process them and at this size they gain nothing from it. */}
               <img
                 src={faviconUrl(entry.domain)}
                 alt=""
