@@ -188,7 +188,7 @@ export const MessageList = memo(function MessageList({
                     data-active="true"
                     data-streaming-indicator="true"
                   >
-                    <span className="kv-msg-thinking-label">Thinking</span>
+                    <span className="kv-msg-thinking-label">Working</span>
                   </div>
                 </div>
               )}

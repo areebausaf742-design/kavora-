@@ -1,7 +1,9 @@
 import {
+  documentedReasoningModel,
   isProvider,
   providers,
   streamProvider,
+  supportsDocumentedReasoning,
   type Connection,
   type Provider,
   type ProviderUsage,
@@ -624,30 +626,35 @@ const CODE_TARGETS: readonly ModelTarget[] = [
 
 /** Deep math / multi-step reasoning: reasoning-specialized models first. */
 const REASONING_TARGETS: readonly ModelTarget[] = [
-  target('openai', 'gpt-4.1', 'reasoning', 'OpenAI GPT-4.1', {
+  target('anthropic', sonnet, 'reasoning', 'Claude Sonnet (adaptive thinking)', {
     maxOutputTokens: 8_192,
     supportsThinking: true,
     supportsTemperature: false,
-    estimatedTtftMs: 700,
-    tokensPerSecond: 70,
-  }),
-  target('openrouter', 'anthropic/claude-sonnet-4.6', 'reasoning', 'Claude Sonnet 4.6 via OpenRouter', {
-    maxOutputTokens: 8_192,
-    supportsThinking: true,
-    supportsTemperature: false,
-    estimatedTtftMs: 900,
-    tokensPerSecond: 60,
-  }),
-  target('anthropic', sonnet, 'reasoning', 'Claude Sonnet (extended thinking)', {
-    maxOutputTokens: 8_192,
-    supportsThinking: true,
     estimatedTtftMs: 600,
   }),
   target('gemini', geminiFlash, 'reasoning', 'Gemini Flash (high thinking)', {
     maxOutputTokens: 8_192,
     supportsThinking: true,
+    supportsTemperature: false,
   }),
-  target('openai', openaiFlagship, 'reasoning', 'GPT-4.1', { maxOutputTokens: 8_192 }),
+  target('groq', 'openai/gpt-oss-120b', 'reasoning', 'GPT-OSS 120B (Groq reasoning)', {
+    maxOutputTokens: 8_192,
+    supportsThinking: true,
+    supportsTemperature: false,
+  }),
+  target(
+    'openrouter',
+    'anthropic/claude-sonnet-4.6',
+    'reasoning',
+    'Claude Sonnet 4.6 via OpenRouter',
+    {
+      maxOutputTokens: 8_192,
+      supportsThinking: true,
+      supportsTemperature: false,
+      estimatedTtftMs: 900,
+      tokensPerSecond: 60,
+    },
+  ),
 ];
 
 /** Real-time chat / greetings / quick edits: ultra-low-latency inference first. */
@@ -753,10 +760,12 @@ export function routeModel(input: RouteInput): RouteDecision {
   const analysis = analyzePrompt({ prompt: input.prompt, history: input.history, settings });
 
   let tier: ModelTier = 'balanced';
-  if (settings.webSearch) tier = 'research';
+  // An explicit reasoning choice must survive other routing signals, including
+  // code and web search; those features are composed with reasoning-capable lanes.
+  if (settings.extendedThinking) tier = 'reasoning';
+  else if (settings.webSearch) tier = 'research';
   else if (analysis.needsCode) tier = 'code';
   else if (
-    settings.extendedThinking ||
     analysis.needsMath ||
     (analysis.intent === 'reasoning' && analysis.complexityScore >= 0.35)
   ) {
@@ -844,12 +853,19 @@ export function resolveRouteConnections(
   const env = options.env ?? (typeof process === 'undefined' ? {} : process.env);
   const byokKey = options.providerConfig?.apiKey?.trim();
   const excluded = new Set(options.excludeProviders ?? []);
+  const reasoningRequired = decision.primary.tier === 'reasoning';
 
   if (byokKey && options.providerConfig) {
     const { provider, upstreamModel } = options.providerConfig;
     const catalogueModel = decision.targets.find(
       (candidate) => candidate.provider === provider,
     )?.model;
+    if (reasoningRequired) {
+      const model = upstreamModel ?? catalogueModel ?? documentedReasoningModel(provider);
+      return model && supportsDocumentedReasoning(provider, model)
+        ? [{ provider, apiKey: byokKey, model }]
+        : [];
+    }
     const tierIndex =
       decision.targets[0]!.tier === 'fast' ? 2 : decision.targets[0]!.tier === 'balanced' ? 0 : 1;
     const fallbackModel =
@@ -867,6 +883,8 @@ export function resolveRouteConnections(
 
   const lanes: Connection[] = [];
   for (const candidate of decision.targets) {
+    if (reasoningRequired && !supportsDocumentedReasoning(candidate.provider, candidate.model))
+      continue;
     if (excluded.has(candidate.provider)) continue;
     if (lanes.some((lane) => lane.provider === candidate.provider)) continue;
     const apiKey = readEnv(env, providers[candidate.provider].env);
@@ -1048,7 +1066,11 @@ export async function* streamWithFailover(
         throw first.error;
       }
 
-      if (first.result.done || typeof first.result.value !== 'string' || !first.result.value.trim()) {
+      if (
+        first.result.done ||
+        typeof first.result.value !== 'string' ||
+        !first.result.value.trim()
+      ) {
         // A lane that closes or yields only an empty delta has not produced an
         // answer token: treat it as a failure and fail over before output.
         const empty = new Error(`${providers[lane.provider].name} returned no text.`);

@@ -20,7 +20,8 @@ import { resetRateLimitStore } from '@/lib/ai/rate-limit';
 
 const OPT_IN = { 'x-kavora-default-live': 'true' };
 /** A real entry from the live Pollinations catalogue (`GET /v1/models`). */
-const DISCOVERED_MODEL = 'openai/gpt-5.4-nano';
+const DISCOVERED_MODEL = 'catalog/ordinary-model';
+const REASONING_MODEL = 'catalog/verified-reasoning-model';
 const catalogue = () =>
   Response.json({
     object: 'list',
@@ -36,6 +37,18 @@ const catalogue = () =>
         community: false,
         health: { status: 'healthy' },
       },
+      {
+        id: REASONING_MODEL,
+        object: 'model',
+        category: 'text',
+        output_modalities: ['text'],
+        supported_endpoints: ['/v1/chat/completions'],
+        supported_parameters: ['stream', 'reasoning_effort'],
+        reasoning: true,
+        paid_only: false,
+        community: false,
+        health: { status: 'healthy' },
+      },
     ],
   });
 const sse = (frames: unknown[]) =>
@@ -46,8 +59,7 @@ const completion = (content: string) => Response.json({ choices: [{ message: { c
 const delta = (content: string) => ({ choices: [{ delta: { content } }] });
 const isModelsCall = (input: Parameters<typeof fetch>[0]) =>
   String(input) === BUILT_IN_LIVE_MODELS_ENDPOINT;
-const isChatCall = (input: Parameters<typeof fetch>[0]) =>
-  String(input) === BUILT_IN_LIVE_ENDPOINT;
+const isChatCall = (input: Parameters<typeof fetch>[0]) => String(input) === BUILT_IN_LIVE_ENDPOINT;
 const chatRequest = (content: string, extra: Record<string, unknown> = {}) =>
   new Request('http://localhost/api/chat', {
     method: 'POST',
@@ -136,9 +148,11 @@ describe('built-in default live provider', () => {
         isModelsCall(input) ? catalogue() : completion('Buffered.'),
       );
     expect(
-      await collect(streamBuiltInFreeProvider([{ role: 'user', content: 'Hi' }], 'Be brief.', undefined, {
-        fetchImpl: upstream,
-      })),
+      await collect(
+        streamBuiltInFreeProvider([{ role: 'user', content: 'Hi' }], 'Be brief.', undefined, {
+          fetchImpl: upstream,
+        }),
+      ),
     ).toEqual(['Buffered.']);
   });
 
@@ -213,12 +227,16 @@ describe('built-in default live provider', () => {
       .mockImplementation(async (input) =>
         isModelsCall(input) ? catalogue() : sse([delta('Cached.')]),
       );
-    await collect(streamBuiltInFreeProvider([{ role: 'user', content: 'One' }], '', undefined, {
-      fetchImpl: upstream,
-    }));
-    await collect(streamBuiltInFreeProvider([{ role: 'user', content: 'Two' }], '', undefined, {
-      fetchImpl: upstream,
-    }));
+    await collect(
+      streamBuiltInFreeProvider([{ role: 'user', content: 'One' }], '', undefined, {
+        fetchImpl: upstream,
+      }),
+    );
+    await collect(
+      streamBuiltInFreeProvider([{ role: 'user', content: 'Two' }], '', undefined, {
+        fetchImpl: upstream,
+      }),
+    );
     expect(upstream.mock.calls.filter(([url]) => isModelsCall(url))).toHaveLength(1);
     expect(peekBuiltInLiveModelId()).toBe(DISCOVERED_MODEL);
   });
@@ -231,7 +249,9 @@ describe('built-in default live provider', () => {
       );
     vi.stubGlobal('fetch', upstream);
     // Deep tier keeps the ReAct grounding pass; fast turns answer without a lookup.
-    const response = await POST(chatRequest('What is the CAP theorem?', { extendedThinking: true }));
+    const response = await POST(
+      chatRequest('What is the CAP theorem?', { extendedThinking: true }),
+    );
     expect(response.status).toBe(200);
     // Cold cache: the lane is advertised as enabled before discovery has run.
     expect(response.headers.get('X-Kavora-Default-Live')).toBe('1');
@@ -245,9 +265,10 @@ describe('built-in default live provider', () => {
     const liveCall = upstream.mock.calls.find(([url]) => isChatCall(url))!;
     expect(String(liveCall[1]?.body)).toContain('Verified server-side tool observations');
 
-    // A second turn advertises the discovered model id (discovery is cached).
+    // The reasoning cache is isolated from normal discovery, so the route
+    // advertises only the generic enabled marker until ordinary discovery runs.
     const warm = await POST(chatRequest('And the BASE theorem?', { extendedThinking: true }));
-    expect(warm.headers.get('X-Kavora-Default-Live')).toBe(DISCOVERED_MODEL);
+    expect(warm.headers.get('X-Kavora-Default-Live')).toBe('1');
     await warm.text();
   });
 
@@ -284,9 +305,11 @@ describe('built-in default live provider', () => {
         }),
       ),
     );
-    expect(upstream.mock.calls.some(([url]) => String(url).startsWith('https://api.openai.com'))).toBe(
-      true,
-    );
+    // The unsupported OpenAI model is rejected before any provider request;
+    // the only attempted lane is the verified Pollinations reasoning model.
+    expect(
+      upstream.mock.calls.some(([url]) => String(url).startsWith('https://api.openai.com')),
+    ).toBe(false);
     expect(textOf(events)).toBe('Built-in answers after failover.');
     expect(events.some((event) => event.type === 'error')).toBe(false);
     expect(events).toContainEqual(
@@ -363,18 +386,35 @@ describe('built-in default live provider', () => {
     expect(body.reasoning_effort).toBe('high');
   });
 
-  it('omits reasoning_effort when the discovered model does not advertise it', async () => {
+  it('fails clearly when discovery has no verified reasoning-capable model', async () => {
     const upstream = vi.fn<typeof fetch>().mockImplementation(async (input) => {
-      if (isModelsCall(input)) return catalogue();
-      return sse([delta('Standard answer.')]);
+      if (isModelsCall(input))
+        return Response.json({
+          data: [
+            {
+              id: DISCOVERED_MODEL,
+              category: 'text',
+              output_modalities: ['text'],
+              supported_endpoints: ['/v1/chat/completions'],
+              supported_parameters: ['stream'],
+              reasoning: false,
+            },
+          ],
+        });
+      return sse([delta('This ordinary answer must never be used.')]);
     });
     vi.stubGlobal('fetch', upstream);
     const events = await readEvents(
       await POST(chatRequest('Prove that sqrt(2) is irrational.', { extendedThinking: true })),
     );
-    expect(textOf(events)).toBe('Standard answer.');
-    const chatCall = upstream.mock.calls.find(([url]) => isChatCall(url))!;
-    const body = JSON.parse(String(chatCall[1]?.body ?? '{}'));
-    expect(body.reasoning_effort).toBeUndefined();
+    expect(textOf(events)).toBe('');
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'error',
+        code: 'reasoning_unavailable',
+        message: expect.stringContaining('Deep Reasoning is currently unavailable'),
+      }),
+    );
+    expect(upstream.mock.calls.some(([url]) => isChatCall(url))).toBe(false);
   });
 });

@@ -24,6 +24,7 @@ import {
   resolveBuiltInLiveModelId,
   selectBuiltInLiveModel,
   streamBuiltInFreeProvider,
+  ReasoningUnavailableError,
 } from '@/lib/ai/provider-client';
 
 /** A realistic catalogue entry shaped like the live `GET /v1/models` response. */
@@ -40,8 +41,7 @@ const entry = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const catalogue = (models: unknown[]) =>
-  Response.json({ object: 'list', data: models });
+const catalogue = (models: unknown[]) => Response.json({ object: 'list', data: models });
 
 const collect = async (stream: AsyncGenerator<string>) => {
   const chunks: string[] = [];
@@ -84,11 +84,13 @@ describe('built-in live model discovery', () => {
     const model = selectBuiltInLiveModel(payload);
     expect(model?.id).toBe('official/free-healthy');
     // Entries that cannot serve the required path are rejected outright.
-    expect(parseBuiltInLiveModel(entry({ id: 'img/flux', category: 'image', output_modalities: ['image'] }))).toBeNull();
     expect(
       parseBuiltInLiveModel(
-        entry({ id: 'text/no-chat', supported_endpoints: ['/v1/responses'] }),
+        entry({ id: 'img/flux', category: 'image', output_modalities: ['image'] }),
       ),
+    ).toBeNull();
+    expect(
+      parseBuiltInLiveModel(entry({ id: 'text/no-chat', supported_endpoints: ['/v1/responses'] })),
     ).toBeNull();
     expect(
       parseBuiltInLiveModel(entry({ id: 'text/no-stream', supported_parameters: ['tools'] })),
@@ -126,7 +128,11 @@ describe('built-in live model discovery', () => {
   it('never silently uses an unsupported model', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       catalogue([
-        entry({ id: 'black-forest-labs/flux.1-schnell', category: 'image', supported_endpoints: ['/v1/images/generations'] }),
+        entry({
+          id: 'black-forest-labs/flux.1-schnell',
+          category: 'image',
+          supported_endpoints: ['/v1/images/generations'],
+        }),
         entry({ id: 'text/no-chat-endpoint', supported_endpoints: ['/v1/messages'] }),
         entry({ id: 'text/no-streaming', supported_parameters: ['tools', 'temperature'] }),
       ]),
@@ -136,17 +142,21 @@ describe('built-in live model discovery', () => {
     );
     // The chat streamer must fail the same safe way and never POST upstream.
     resetBuiltInLiveModelCache();
-    const streamFetch = vi.fn<typeof fetch>().mockResolvedValue(catalogue([
-      entry({ id: 'image-only', category: 'image', output_modalities: ['image'] }),
-    ]));
+    const streamFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        catalogue([entry({ id: 'image-only', category: 'image', output_modalities: ['image'] })]),
+      );
     await expect(
-      collect(streamBuiltInFreeProvider([{ role: 'user', content: 'Hi' }], '', undefined, {
-        fetchImpl: streamFetch,
-      })),
+      collect(
+        streamBuiltInFreeProvider([{ role: 'user', content: 'Hi' }], '', undefined, {
+          fetchImpl: streamFetch,
+        }),
+      ),
     ).rejects.toThrow(BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE);
-    expect(
-      streamFetch.mock.calls.some(([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT),
-    ).toBe(false);
+    expect(streamFetch.mock.calls.some(([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT)).toBe(
+      false,
+    );
   });
 
   it('caches discovery instead of fetching the catalogue for every message', async () => {
@@ -208,6 +218,162 @@ describe('built-in live model discovery', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(peekBuiltInLiveModelId()).toBe('fresh/model-1');
   });
+  it('selects only a verified reasoning model when Deep Reasoning is required', () => {
+    const picked = selectBuiltInLiveModel(
+      {
+        data: [
+          entry({ id: 'ordinary/best-ranked' }),
+          entry({
+            id: 'verified/reasoning',
+            reasoning: true,
+            supported_parameters: ['stream', 'reasoning_effort'],
+          }),
+        ],
+      },
+      { requireReasoning: true },
+    );
+    expect(picked?.id).toBe('verified/reasoning');
+    expect(
+      selectBuiltInLiveModel(
+        {
+          data: [
+            entry({
+              id: 'missing-endpoint-metadata',
+              supported_endpoints: undefined,
+              reasoning: true,
+              supported_parameters: ['stream', 'reasoning_effort'],
+            }),
+          ],
+        },
+        { requireReasoning: true },
+      ),
+    ).toBeNull();
+    expect(
+      selectBuiltInLiveModel(
+        {
+          data: [
+            entry({
+              id: 'unhealthy/reasoning',
+              reasoning: true,
+              supported_parameters: ['stream', 'reasoning_effort'],
+              health: { status: 'unhealthy' },
+            }),
+          ],
+        },
+        { requireReasoning: true },
+      ),
+    ).toBeNull();
+  });
+
+  it('fails closed without calling an ordinary model if no reasoning model exists', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(catalogue([entry()]));
+    await expect(
+      resolveBuiltInLiveModelId({ fetchImpl, requireReasoning: true }),
+    ).rejects.toBeInstanceOf(ReasoningUnavailableError);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls.some(([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT)).toBe(
+      false,
+    );
+  });
+
+  it('isolates normal discovery from reasoning discovery in either cache order', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () =>
+      catalogue([
+        entry({ id: 'normal/cache-model' }),
+        entry({
+          id: 'reasoning/cache-model',
+          reasoning: true,
+          supported_parameters: ['stream', 'reasoning_effort'],
+        }),
+      ]),
+    );
+    await expect(resolveBuiltInLiveModelId({ fetchImpl })).resolves.toBe('normal/cache-model');
+    await expect(resolveBuiltInLiveModelId({ fetchImpl, requireReasoning: true })).resolves.toBe(
+      'reasoning/cache-model',
+    );
+    await expect(resolveBuiltInLiveModelId({ fetchImpl, requireReasoning: true })).resolves.toBe(
+      'reasoning/cache-model',
+    );
+    await expect(resolveBuiltInLiveModelId({ fetchImpl })).resolves.toBe('normal/cache-model');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps reasoning-first cache entries from changing normal discovery', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () =>
+      catalogue([
+        entry({ id: 'normal/reverse-order' }),
+        entry({
+          id: 'reasoning/reverse-order',
+          reasoning: true,
+          supported_parameters: ['stream', 'reasoning_effort'],
+        }),
+      ]),
+    );
+    await expect(resolveBuiltInLiveModelId({ fetchImpl, requireReasoning: true })).resolves.toBe(
+      'reasoning/reverse-order',
+    );
+    await expect(resolveBuiltInLiveModelId({ fetchImpl })).resolves.toBe('normal/reverse-order');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps concurrent normal and reasoning discoveries capability-isolated', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () =>
+      catalogue([
+        entry({ id: 'normal/concurrent' }),
+        entry({
+          id: 'reasoning/concurrent',
+          reasoning: true,
+          supported_parameters: ['stream', 'reasoning_effort'],
+        }),
+      ]),
+    );
+    const [normal, reasoning] = await Promise.all([
+      resolveBuiltInLiveModelId({ fetchImpl }),
+      resolveBuiltInLiveModelId({ fetchImpl, requireReasoning: true }),
+    ]);
+    expect(normal).toBe('normal/concurrent');
+    expect(reasoning).toBe('reasoning/concurrent');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not let a cached reasoning discovery failure block normal discovery', async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(catalogue([entry({ id: 'ordinary/only' })]))
+      .mockResolvedValueOnce(catalogue([entry({ id: 'ordinary/only' })]));
+    await expect(
+      resolveBuiltInLiveModelId({ fetchImpl, requireReasoning: true }),
+    ).rejects.toBeInstanceOf(ReasoningUnavailableError);
+    await expect(resolveBuiltInLiveModelId({ fetchImpl })).resolves.toBe('ordinary/only');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends reasoning_effort high only for a verified catalogue model', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      if (String(input) === BUILT_IN_LIVE_MODELS_ENDPOINT) {
+        return catalogue([
+          entry({ id: 'ordinary/first' }),
+          entry({
+            id: 'verified/reasoning',
+            reasoning: true,
+            supported_parameters: ['stream', 'reasoning_effort'],
+          }),
+        ]);
+      }
+      return Response.json({ choices: [{ message: { content: 'ok' } }] });
+    });
+    await collect(
+      streamBuiltInFreeProvider([{ role: 'user', content: 'Prove this.' }], '', undefined, {
+        fetchImpl,
+        reasoningEffort: 'high',
+      }),
+    );
+    const chat = fetchImpl.mock.calls.find(([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT)!;
+    expect(JSON.parse(String(chat[1]?.body))).toMatchObject({
+      model: 'verified/reasoning',
+      reasoning_effort: 'high',
+    });
+  });
 });
 
 describe('built-in live authentication', () => {
@@ -222,10 +388,10 @@ describe('built-in live authentication', () => {
       if (String(input) === BUILT_IN_LIVE_MODELS_ENDPOINT) {
         return catalogue([entry({ id: 'auth/model-1' })]);
       }
-      return new Response(
-        'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n',
-        { status: 200, headers: { 'content-type': 'text/event-stream' } },
-      );
+      return new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n', {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
     });
     await collect(
       streamBuiltInFreeProvider([{ role: 'user', content: 'Hi' }], 'Be brief.', undefined, {
@@ -235,7 +401,9 @@ describe('built-in live authentication', () => {
     const discoveryCall = routingFetch.mock.calls.find(
       ([url]) => String(url) === BUILT_IN_LIVE_MODELS_ENDPOINT,
     )!;
-    const chatCall = routingFetch.mock.calls.find(([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT)!;
+    const chatCall = routingFetch.mock.calls.find(
+      ([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT,
+    )!;
     expect(new Headers(discoveryCall[1]?.headers).get('authorization')).toBe(
       'Bearer sk-pollinations-server-key-4242',
     );
@@ -261,10 +429,10 @@ describe('built-in live authentication', () => {
       if (String(input) === BUILT_IN_LIVE_MODELS_ENDPOINT) {
         return catalogue([entry({ id: 'safe/model-1' })]);
       }
-      return new Response(
-        'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n',
-        { status: 200, headers: { 'content-type': 'text/event-stream' } },
-      );
+      return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
     });
     // The stale inbound `Authorization`/`x-kavora-api-key` must be dropped and
     // replaced by exactly the server-side Bearer token.
@@ -279,7 +447,9 @@ describe('built-in live authentication', () => {
       }),
     );
     expect(chunks.join('')).toBe('ok');
-    const chatCall = routingFetch.mock.calls.find(([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT)!;
+    const chatCall = routingFetch.mock.calls.find(
+      ([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT,
+    )!;
     const outbound = new Headers(chatCall[1]?.headers);
     expect(outbound.get('authorization')).toBe('Bearer sk-pollinations-server-key-9999');
     expect(String(chatCall[1]?.body ?? '')).not.toContain('sk-pollinations-server-key-9999');

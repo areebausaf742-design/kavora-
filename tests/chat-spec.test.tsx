@@ -132,7 +132,7 @@ describe('chat spec', () => {
     expect(container.querySelector('.kv-msg-prose')!.className).not.toContain('is-streaming');
   });
 
-  it('shows Thinking with a light sweep and no dots before the first token', () => {
+  it('shows Working with a light sweep and no dots before the first token', () => {
     const { container } = render(
       createElement(MessageList, {
         messages: [
@@ -145,7 +145,7 @@ describe('chat spec', () => {
         onBranch: noop,
       }),
     );
-    expect(screen.getByText('Thinking')).toBeInTheDocument();
+    expect(screen.getByText('Working')).toBeInTheDocument();
     const thinking = container.querySelector('.kv-msg-thinking');
     expect(thinking).toHaveAttribute('data-streaming-indicator', 'true');
     // Plain content, not a second live region: MessageList's sr-only status
@@ -197,7 +197,7 @@ describe('chat spec', () => {
     expect(screen.getByText('Searched the web')).toBeInTheDocument();
   });
 
-  it('shows Show reasoning only when thoughts exist', () => {
+  it('shows Show progress only when thoughts exist', () => {
     const { container, rerender } = render(
       createElement(MessageList, {
         messages: [{ id: 'a1', role: 'assistant', content: 'Answer', status: 'complete' }],
@@ -208,7 +208,7 @@ describe('chat spec', () => {
       }),
     );
     expect(container.querySelector('.kv-msg-reasoning')).toBeNull();
-    expect(screen.queryByText(/Show reasoning/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Show progress/)).not.toBeInTheDocument();
 
     rerender(
       createElement(MessageList, {
@@ -227,6 +227,6 @@ describe('chat spec', () => {
         onBranch: noop,
       }),
     );
-    expect(screen.getByText(/Show reasoning/)).toBeInTheDocument();
+    expect(screen.getByText(/Show progress/)).toBeInTheDocument();
   });
 });

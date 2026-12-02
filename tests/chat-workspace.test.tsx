@@ -4,13 +4,11 @@ import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { STORAGE_KEY, parseWorkspace } from '@/lib/workspace-storage';
 
 beforeAll(() => {
-  window.matchMedia = vi
-    .fn()
-    .mockImplementation(() => ({
-      matches: false,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    }));
+  window.matchMedia = vi.fn().mockImplementation(() => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
   window.PointerEvent = MouseEvent as typeof PointerEvent;
   window.HTMLElement.prototype.hasPointerCapture = () => false;
@@ -40,10 +38,10 @@ describe('editorial conversation workspace', () => {
   });
   it('expands and collapses the illustrative Thought Process trace', () => {
     render(<WorkspaceShell />);
-    const summary = screen.getByText(/Show reasoning/);
+    const summary = screen.getByText(/Show progress/);
     const details = summary.closest('details')!;
     expect(details.open).toBe(false);
-    expect(summary.textContent).toContain('Show reasoning');
+    expect(summary.textContent).toContain('Show progress');
     fireEvent.click(summary);
     expect(details.open).toBe(true);
     expect(
@@ -64,9 +62,7 @@ describe('editorial conversation workspace', () => {
   it('shows only the centered heading and composer in an empty thread', () => {
     render(<WorkspaceShell />);
     startThread();
-    expect(
-      screen.getByRole('heading', { name: 'Where should we begin?' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Where should we begin?' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Starter prompts')).not.toBeInTheDocument();
     expect(screen.queryByText(/Responses stream from Kavora/)).not.toBeInTheDocument();

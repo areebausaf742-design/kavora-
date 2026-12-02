@@ -272,6 +272,49 @@ describe('POST /api/chat with web search', () => {
     expect(events.at(-1)?.type).toBe('done');
   });
 
+  it('preserves Deep Reasoning and web search together on a verified Groq reasoning model', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.startsWith(TAVILY)) return tavilyOk();
+      if (url.includes('api.groq.com')) return openAIStream('Grounded reasoning answer [1].');
+      throw new Error(`Unexpected outbound request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const events = await readEvents(
+      await POST(
+        chatRequest({
+          ...searchBody({
+            extendedThinking: true,
+            providerConfig: {
+              provider: 'groq',
+              apiKey: 'groq-web-search-test-0001',
+              upstreamModel: 'openai/gpt-oss-120b',
+            },
+          }),
+        }),
+      ),
+    );
+
+    expect(searchEvents(events).map(({ status }) => status)).toEqual([
+      'searching',
+      'synthesizing',
+      'complete',
+    ]);
+    expect(
+      events
+        .filter(({ type }) => type === 'delta')
+        .map(({ content }) => content)
+        .join(''),
+    ).toContain('[1]');
+    const synthesis = fetchMock.mock.calls.find(([url]) => String(url).includes('api.groq.com'));
+    expect(JSON.parse(String(synthesis?.[1]?.body))).toMatchObject({
+      model: 'openai/gpt-oss-120b',
+      reasoning_effort: 'high',
+      reasoning_format: 'hidden',
+    });
+  });
+
   it('rejects malformed webSearch flags and searches with no user text', async () => {
     const badType = await POST(chatRequest({ ...searchBody(), webSearch: 'yes' }));
     expect(badType.status).toBe(400);

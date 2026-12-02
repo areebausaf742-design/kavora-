@@ -65,6 +65,16 @@ export const BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE =
 /** Safe error thrown when the catalogue holds no usable chat model. */
 export const BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE =
   'Built-in live model catalogue returned no usable chat model.';
+export const REASONING_UNAVAILABLE_MESSAGE =
+  'Deep Reasoning is currently unavailable for this model/provider. Choose a supported model or turn off Deep Reasoning to continue.';
+
+/** A safe, typed failure used when no verified reasoning-capable lane exists. */
+export class ReasoningUnavailableError extends Error {
+  constructor() {
+    super(REASONING_UNAVAILABLE_MESSAGE);
+    this.name = 'ReasoningUnavailableError';
+  }
+}
 /** Retained for compatibility; live streams now use a per-chunk idle watchdog instead. */
 export const BUILT_IN_LIVE_TIMEOUT_MS = 15_000;
 /** Time allowed for the first upstream chunk, including model thinking time. */
@@ -80,6 +90,48 @@ export const DEFAULT_LIVE_HEADER = 'x-kavora-default-live';
 
 export type Provider = keyof typeof providers;
 export type Connection = { provider: Provider; model: string; apiKey: string };
+
+/**
+ * Explicitly verified reasoning configurations. These are model IDs and API
+ * shapes documented by each provider, not inferred from a model's marketing name.
+ * Providers/models absent here fail closed whenever Deep Reasoning is requested.
+ */
+const DOCUMENTED_REASONING_MODELS: Record<Provider, readonly string[]> = {
+  openai: [],
+  anthropic: ['claude-sonnet-4-6', 'claude-opus-4-6'],
+  gemini: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+  groq: ['openai/gpt-oss-120b'],
+  openrouter: ['anthropic/claude-sonnet-4.6'],
+};
+
+export function supportsDocumentedReasoning(provider: Provider, model: string): boolean {
+  return DOCUMENTED_REASONING_MODELS[provider].includes(model);
+}
+
+/** The model selected for a provider's verified reasoning lane, if configured. */
+export function documentedReasoningModel(provider: Provider): string | undefined {
+  return providers[provider].models.find((model) => supportsDocumentedReasoning(provider, model));
+}
+
+/** Native request fields for a verified provider/model pair; undefined means fail closed. */
+function reasoningRequestFields(
+  provider: Provider,
+  model: string,
+): Record<string, unknown> | undefined {
+  if (!supportsDocumentedReasoning(provider, model)) return undefined;
+  switch (provider) {
+    case 'anthropic':
+      return { thinking: { type: 'adaptive' }, output_config: { effort: 'high' } };
+    case 'gemini':
+      return { thinkingConfig: { thinkingLevel: 'high' } };
+    case 'groq':
+      return { reasoning_effort: 'high', reasoning_format: 'hidden' };
+    case 'openrouter':
+      return { reasoning: { effort: 'high', exclude: true } };
+    case 'openai':
+      return undefined;
+  }
+}
 export type Verification = {
   valid: boolean;
   provider: string;
@@ -169,6 +221,10 @@ export interface BuiltInLiveModel {
   paidOnly: boolean;
   healthy: boolean;
   community: boolean;
+  /** True only when the catalogue explicitly advertises chat completions. */
+  supportsChatCompletions: boolean;
+  /** True only when the catalogue explicitly advertises streaming. */
+  supportsStreaming: boolean;
   /** True when catalogue metadata advertises reasoning support. */
   reasoning: boolean;
   /** True when `supported_parameters` includes `reasoning_effort`. */
@@ -200,17 +256,14 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
   if (category === undefined && outputs === undefined) return null;
 
   const endpoints = stringList(record.supported_endpoints);
-  // A catalogue that lists endpoints must list ours; an entry without endpoint
-  // metadata is assumed to speak the OpenAI-style chat contract (its text
-  // modelship was already proven above).
+  // Preserve ordinary discovery's existing compatibility behavior when a
+  // catalogue omits capability metadata, but reject explicit incompatibility.
   if (endpoints && !endpoints.includes('/v1/chat/completions')) return null;
 
   const parameters = stringList(record.supported_parameters);
   if (parameters && !parameters.includes('stream')) return null;
 
-  const capabilities = stringList(record.capabilities);
-  const reasoning =
-    record.reasoning === true || (capabilities?.includes('reasoning') ?? false);
+  const reasoning = record.reasoning === true;
   const supportsReasoningEffort = parameters?.includes('reasoning_effort') ?? false;
 
   const health = record.health;
@@ -223,6 +276,8 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
     paidOnly: record.paid_only === true,
     healthy: healthStatus === undefined ? true : healthStatus === 'healthy',
     community: record.community === true,
+    supportsChatCompletions: endpoints?.includes('/v1/chat/completions') === true,
+    supportsStreaming: parameters?.includes('stream') === true,
     reasoning,
     supportsReasoningEffort,
   };
@@ -238,14 +293,23 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
  */
 export function selectBuiltInLiveModel(
   payload: unknown,
-  options: { preferReasoning?: boolean } = {},
+  options: { requireReasoning?: boolean; preferReasoning?: boolean } = {},
 ): BuiltInLiveModel | null {
   if (typeof payload !== 'object' || payload === null) return null;
   const data = (payload as { data?: unknown }).data;
   if (!Array.isArray(data)) return null;
   const usable = data
     .map(parseBuiltInLiveModel)
-    .filter((model): model is BuiltInLiveModel => model !== null);
+    .filter((model): model is BuiltInLiveModel => model !== null)
+    .filter(
+      (model) =>
+        !options.requireReasoning ||
+        (model.reasoning &&
+          model.supportsReasoningEffort &&
+          model.supportsChatCompletions &&
+          model.supportsStreaming &&
+          model.healthy),
+    );
   if (usable.length === 0) return null;
   return [...usable].sort((a, b) => {
     if (options.preferReasoning) {
@@ -268,24 +332,24 @@ type DiscoveryCache = {
   failure?: { reason: Error; expiresAt: number };
 };
 
-// Module-level on purpose: one discovery serves every chat message and Deep
-// Research synthesis on the process, instead of fetching the catalogue per call.
-let discoveryCache: DiscoveryCache = {};
+// Capability requirements are part of the cache key: normal discovery, strict
+// reasoning discovery, failures, and concurrent work never share results.
+let discoveryCache = new Map<'normal' | 'preferred' | 'reasoning', DiscoveryCache>();
 
 /** Drop the cached catalogue selection (test hook and redeploy hygiene). */
 export function resetBuiltInLiveModelCache(): void {
-  discoveryCache = {};
+  discoveryCache = new Map();
 }
 
-/** The cached, discovered model id without refetching, or `null` before discovery. */
+/** The ordinary cached model id without refetching, or `null` before discovery. */
 export function peekBuiltInLiveModelId(): string | null {
-  const cached = discoveryCache.model;
+  const cached = discoveryCache.get('normal')?.model;
   return cached && cached.expiresAt > Date.now() ? cached.value.id : null;
 }
 
 async function fetchBuiltInLiveModelCatalogue(
   fetchImpl: typeof fetch,
-  options: { preferReasoning?: boolean } = {},
+  options: { requireReasoning?: boolean; preferReasoning?: boolean } = {},
 ): Promise<BuiltInLiveModel> {
   if (typeof fetchImpl !== 'function') throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
   let response: Response;
@@ -306,14 +370,19 @@ async function fetchBuiltInLiveModelCatalogue(
       throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
     }
     const payload: unknown = await response.json();
-    const model = selectBuiltInLiveModel(payload, { preferReasoning: options.preferReasoning });
+    const model = selectBuiltInLiveModel(payload, {
+      requireReasoning: options.requireReasoning,
+      preferReasoning: options.preferReasoning,
+    });
+    if (!model && options.requireReasoning) throw new ReasoningUnavailableError();
     if (!model) throw new Error(BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE);
     return model;
   } catch (error) {
     if (
-      error instanceof Error &&
-      (error.message === BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE ||
-        error.message === BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE)
+      error instanceof ReasoningUnavailableError ||
+      (error instanceof Error &&
+        (error.message === BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE ||
+          error.message === BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE))
     ) {
       throw error;
     }
@@ -331,51 +400,59 @@ async function fetchBuiltInLiveModelCatalogue(
  * retried afterwards. Errors are safe and secret-free.
  */
 export async function resolveBuiltInLiveModelEntry(
-  options: { fetchImpl?: typeof fetch; now?: () => number; preferReasoning?: boolean } = {},
+  options: {
+    fetchImpl?: typeof fetch;
+    now?: () => number;
+    requireReasoning?: boolean;
+    /** @deprecated Prefer requireReasoning; retained for ordinary model ordering. */
+    preferReasoning?: boolean;
+  } = {},
 ): Promise<BuiltInLiveModel> {
   const now = options.now ?? Date.now;
-  const cached = discoveryCache.model;
-  if (
-    cached &&
-    cached.expiresAt > now() &&
-    (!options.preferReasoning || (cached.value.reasoning && cached.value.supportsReasoningEffort))
-  ) {
-    return cached.value;
-  }
-  const failure = discoveryCache.failure;
-  if (failure && failure.expiresAt > now()) throw failure.reason;
-  if (!discoveryCache.inflight) {
+  const requireReasoning = options.requireReasoning === true;
+  const key = requireReasoning ? 'reasoning' : options.preferReasoning ? 'preferred' : 'normal';
+  const cache = discoveryCache.get(key) ?? {};
+  discoveryCache.set(key, cache);
+  if (cache.model && cache.model.expiresAt > now()) return cache.model.value;
+  if (cache.failure && cache.failure.expiresAt > now()) throw cache.failure.reason;
+  if (!cache.inflight) {
     const fetchImpl = options.fetchImpl ?? globalThis.fetch;
     const startedAt = now();
-    discoveryCache.inflight = fetchBuiltInLiveModelCatalogue(fetchImpl, {
+    cache.inflight = fetchBuiltInLiveModelCatalogue(fetchImpl, {
+      requireReasoning,
       preferReasoning: options.preferReasoning,
     })
       .then((model) => {
-        discoveryCache.model = {
+        cache.model = {
           value: model,
           expiresAt: startedAt + BUILT_IN_LIVE_MODEL_CACHE_TTL_MS,
         };
-        discoveryCache.failure = undefined;
+        cache.failure = undefined;
         return model;
       })
       .catch((error: unknown) => {
         const reason =
           error instanceof Error ? error : new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
-        discoveryCache.failure = {
+        cache.failure = {
           reason,
           expiresAt: startedAt + BUILT_IN_LIVE_MODEL_ERROR_TTL_MS,
         };
         throw reason;
       })
       .finally(() => {
-        discoveryCache.inflight = undefined;
+        cache.inflight = undefined;
       });
   }
-  return discoveryCache.inflight;
+  return cache.inflight;
 }
 
 export async function resolveBuiltInLiveModelId(
-  options: { fetchImpl?: typeof fetch; now?: () => number; preferReasoning?: boolean } = {},
+  options: {
+    fetchImpl?: typeof fetch;
+    now?: () => number;
+    requireReasoning?: boolean;
+    preferReasoning?: boolean;
+  } = {},
 ): Promise<string> {
   const model = await resolveBuiltInLiveModelEntry(options);
   return model.id;
@@ -712,18 +789,24 @@ export async function* streamBuiltInFreeProvider(
     firstChunkMs?: number;
     noRetry?: boolean;
     reasoningEffort?: 'low' | 'medium' | 'high';
+    requireReasoning?: boolean;
   } = {},
 ): AsyncGenerator<string> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   if (typeof fetchImpl !== 'function') throw new Error('No fetch implementation is available.');
-  // Discover the model before opening the upstream stream. Discovery is cached;
-  // a missing catalogue or unusable catalogue throws a safe error so the caller
-  // can fall back — no generic placeholder model is ever sent upstream.
+  const requireReasoning = options.requireReasoning === true || options.reasoningEffort === 'high';
+  // Capability-aware discovery never returns an ordinary model for a required
+  // reasoning turn, including cached and in-flight catalogue results.
   const discovered = await resolveBuiltInLiveModelEntry({
     fetchImpl,
+    requireReasoning,
     preferReasoning: options.reasoningEffort === 'high',
   });
   const model = discovered.id;
+  const reasoningEffort = requireReasoning
+    ? (options.reasoningEffort ?? 'high')
+    : options.reasoningEffort;
+  if (reasoningEffort && !discovered.supportsReasoningEffort) throw new ReasoningUnavailableError();
   if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
   const system = systemPrompt.trim();
   const turns = messages.filter(
@@ -749,9 +832,7 @@ export async function* streamBuiltInFreeProvider(
           model,
           messages: [...(system ? [{ role: 'system' as const, content: system }] : []), ...turns],
           stream: true,
-          ...(options.reasoningEffort && discovered.supportsReasoningEffort
-            ? { reasoning_effort: options.reasoningEffort }
-            : {}),
+          ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         }),
         signal: watchdog.signal,
         redirect: 'error',
@@ -773,6 +854,46 @@ export async function* streamBuiltInFreeProvider(
     if (emitted === 0) throw new Error('Built-in live provider returned no text.');
   } finally {
     watchdog.cancel();
+  }
+}
+
+async function openRouterModelVerifiesHighReasoning(
+  connection: Connection,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+  try {
+    const response = await fetchImpl(`${providers.openrouter.base}/models`, {
+      method: 'GET',
+      headers: { ...auth(connection), Accept: 'application/json' },
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(5_000)])
+        : AbortSignal.timeout(5_000),
+      redirect: 'error',
+      cache: 'no-store',
+      credentials: 'omit',
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return false;
+    }
+    const payload: unknown = await response.json();
+    if (typeof payload !== 'object' || payload === null) return false;
+    const data = (payload as { data?: unknown }).data;
+    if (!Array.isArray(data)) return false;
+    const model = data.find(
+      (item) =>
+        typeof item === 'object' &&
+        item !== null &&
+        (item as { id?: unknown }).id === connection.model,
+    ) as Record<string, unknown> | undefined;
+    if (!model || typeof model.reasoning !== 'object' || model.reasoning === null) return false;
+    const efforts = stringList((model.reasoning as Record<string, unknown>).supported_efforts);
+    return efforts?.includes('high') === true;
+  } catch {
+    if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+    return false;
   }
 }
 
@@ -976,7 +1097,18 @@ export async function* streamProvider(
   const turns = messages.filter((m) => m.role !== 'system');
   const maxOutputTokens = options.maxOutputTokens;
   const temperature = options.temperature;
-  const sampling = temperature === undefined ? {} : { temperature };
+  const sampling = temperature === undefined || options.extendedThinking ? {} : { temperature };
+  const reasoningFields = options.extendedThinking
+    ? reasoningRequestFields(provider, model)
+    : undefined;
+  if (options.extendedThinking && !reasoningFields) throw new ReasoningUnavailableError();
+  if (
+    options.extendedThinking &&
+    provider === 'openrouter' &&
+    !(await openRouterModelVerifiesHighReasoning(connection, fetchImpl, signal))
+  ) {
+    throw new ReasoningUnavailableError();
+  }
   let path = '/chat/completions';
   let body: object = {
     model,
@@ -984,6 +1116,7 @@ export async function* streamProvider(
     stream: true,
     ...(maxOutputTokens === undefined ? {} : { max_tokens: maxOutputTokens }),
     ...sampling,
+    ...reasoningFields,
   };
   if (provider === 'anthropic') {
     path = '/messages';
@@ -995,6 +1128,7 @@ export async function* streamProvider(
       // Anthropic requires an explicit output cap; 4096 is the historical default.
       max_tokens: maxOutputTokens ?? 4096,
       ...sampling,
+      ...reasoningFields,
     };
   } else if (provider === 'gemini') {
     path = `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
@@ -1012,7 +1146,7 @@ export async function* streamProvider(
           thinkingLevel === 'high'
             ? Math.max(8192, maxOutputTokens ?? 0)
             : Math.max(2048, maxOutputTokens ?? 0),
-        thinkingConfig: { thinkingLevel },
+        ...(reasoningFields ?? { thinkingConfig: { thinkingLevel } }),
       },
     };
   }
@@ -1040,6 +1174,7 @@ export async function* streamProvider(
     );
     if (
       provider === 'gemini' &&
+      !options.extendedThinking &&
       response.status === 400 &&
       'generationConfig' in body &&
       typeof body.generationConfig === 'object' &&

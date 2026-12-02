@@ -3,6 +3,7 @@ import {
   extractFinishReason,
   extractProviderUsage,
   ProviderHttpError,
+  ReasoningUnavailableError,
   streamProvider,
   providers,
 } from '@/lib/ai/provider-client';
@@ -211,5 +212,120 @@ describe('streamProvider request parameters and errors', () => {
     expect(text.join('')).toBe('Hello');
     expect(usage).toEqual([{ promptTokens: 7, completionTokens: 2 }]);
     expect(finishes).toEqual(['length']);
+  });
+});
+
+describe('documented Deep Reasoning configurations', () => {
+  it.each([
+    {
+      provider: 'gemini' as const,
+      model: 'gemini-3.8-flash',
+      frames: [{ candidates: [{ content: { parts: [{ text: 'Reasoned.' }] } }] }],
+      check: (body: Record<string, unknown>) => {
+        expect(body.generationConfig).toMatchObject({ thinkingConfig: { thinkingLevel: 'high' } });
+      },
+    },
+    {
+      provider: 'anthropic' as const,
+      model: 'claude-sonnet-4-6',
+      frames: [{ type: 'content_block_delta', delta: { text: 'Reasoned.' } }],
+      check: (body: Record<string, unknown>) => {
+        expect(body).toMatchObject({
+          thinking: { type: 'adaptive' },
+          output_config: { effort: 'high' },
+        });
+        expect(body).not.toHaveProperty('temperature');
+      },
+    },
+    {
+      provider: 'groq' as const,
+      model: 'openai/gpt-oss-120b',
+      frames: [{ choices: [{ delta: { content: 'Reasoned.' } }] }],
+      check: (body: Record<string, unknown>) => {
+        expect(body).toMatchObject({ reasoning_effort: 'high', reasoning_format: 'hidden' });
+      },
+    },
+    {
+      provider: 'openrouter' as const,
+      model: 'anthropic/claude-sonnet-4.6',
+      frames: [{ choices: [{ delta: { content: 'Reasoned.' } }] }],
+      check: (body: Record<string, unknown>) => {
+        expect(body.reasoning).toEqual({ effort: 'high', exclude: true });
+      },
+    },
+  ])(
+    '$provider sends only its documented reasoning configuration',
+    async ({ provider, model, frames, check }) => {
+      const upstream = vi.fn<typeof fetch>(async (input) => {
+        if (provider === 'openrouter' && String(input).endsWith('/models')) {
+          return Response.json({
+            data: [{ id: model, reasoning: { supported_efforts: ['high', 'medium', 'low'] } }],
+          });
+        }
+        return sse(frames);
+      });
+      await collect(
+        streamProvider(
+          { provider, apiKey: 'provider-test-key-0001', model },
+          [{ role: 'user', content: 'Analyze this carefully.' }],
+          undefined,
+          { extendedThinking: true, maxOutputTokens: 16_000, fetchImpl: upstream },
+        ),
+      );
+      check(bodyOf(upstream, provider === 'openrouter' ? 1 : 0));
+    },
+  );
+
+  it.each([
+    ['openai', 'gpt-4.1'],
+    ['anthropic', 'claude-haiku-4-5'],
+    ['gemini', 'gemini-3.8-flash-lite'],
+    ['groq', 'llama-3.3-70b-versatile'],
+    ['openrouter', 'openai/gpt-4.1-mini'],
+  ] as const)(
+    'rejects an unverified %s model before sending a request',
+    async (provider, model) => {
+      const upstream = vi.fn<typeof fetch>();
+      await expect(
+        collect(
+          streamProvider(
+            { provider, apiKey: 'provider-test-key-0002', model },
+            [{ role: 'user', content: 'Think deeply.' }],
+            undefined,
+            { extendedThinking: true, fetchImpl: upstream },
+          ),
+        ),
+      ).rejects.toBeInstanceOf(ReasoningUnavailableError);
+      expect(upstream).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('OpenRouter reasoning model metadata', () => {
+  it('fails closed when the live model catalogue does not verify high reasoning effort', async () => {
+    const upstream = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith('/models')) {
+        return Response.json({
+          data: [{ id: 'anthropic/claude-sonnet-4.6', reasoning: { supported_efforts: ['low'] } }],
+        });
+      }
+      return sse([{ choices: [{ delta: { content: 'Not allowed.' } }] }]);
+    });
+    await expect(
+      collect(
+        streamProvider(
+          {
+            provider: 'openrouter',
+            apiKey: 'openrouter-test-key-0003',
+            model: 'anthropic/claude-sonnet-4.6',
+          },
+          [{ role: 'user', content: 'Think deeply.' }],
+          undefined,
+          { extendedThinking: true, fetchImpl: upstream },
+        ),
+      ),
+    ).rejects.toBeInstanceOf(ReasoningUnavailableError);
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(String(upstream.mock.calls[0]?.[0])).toContain('/models');
   });
 });
