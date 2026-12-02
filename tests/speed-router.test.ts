@@ -82,12 +82,12 @@ describe('web search turns keep their plan', () => {
     });
   });
 
-  it('keeps web search on its own path even when extended thinking is on', () => {
+  it('preserves high thinking on web search when extended thinking is on', () => {
     const result = plan('Compare the latest fusion results.', {
       webSearch: true,
       extendedThinking: true,
     });
-    expect(result).toMatchObject({ tier: 'fast', thinkingLevel: 'low', allowNetworkTools: false });
+    expect(result).toMatchObject({ tier: 'fast', thinkingLevel: 'high', allowNetworkTools: false });
   });
 });
 

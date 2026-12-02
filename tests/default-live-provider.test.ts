@@ -328,4 +328,53 @@ describe('built-in default live provider', () => {
     expect(builtInLiveApiKey()).toBeUndefined();
     expect(peekBuiltInLiveModelId()).toBeNull();
   });
+
+  it('sends reasoning_effort when extendedThinking is enabled and the discovered model supports it', async () => {
+    const upstream = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      if (isModelsCall(input)) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'reasoning-model',
+                category: 'text',
+                output_modalities: ['text'],
+                supported_endpoints: ['/v1/chat/completions'],
+                supported_parameters: ['stream', 'reasoning_effort'],
+                reasoning: true,
+                paid_only: false,
+                health: { status: 'healthy' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return sse([delta('Reasoned answer.')]);
+    });
+    vi.stubGlobal('fetch', upstream);
+    const events = await readEvents(
+      await POST(chatRequest('Prove that sqrt(2) is irrational.', { extendedThinking: true })),
+    );
+    expect(textOf(events)).toBe('Reasoned answer.');
+    const chatCall = upstream.mock.calls.find(([url]) => isChatCall(url))!;
+    const body = JSON.parse(String(chatCall[1]?.body ?? '{}'));
+    expect(body.model).toBe('reasoning-model');
+    expect(body.reasoning_effort).toBe('high');
+  });
+
+  it('omits reasoning_effort when the discovered model does not advertise it', async () => {
+    const upstream = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      if (isModelsCall(input)) return catalogue();
+      return sse([delta('Standard answer.')]);
+    });
+    vi.stubGlobal('fetch', upstream);
+    const events = await readEvents(
+      await POST(chatRequest('Prove that sqrt(2) is irrational.', { extendedThinking: true })),
+    );
+    expect(textOf(events)).toBe('Standard answer.');
+    const chatCall = upstream.mock.calls.find(([url]) => isChatCall(url))!;
+    const body = JSON.parse(String(chatCall[1]?.body ?? '{}'));
+    expect(body.reasoning_effort).toBeUndefined();
+  });
 });

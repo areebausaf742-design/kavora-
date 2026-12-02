@@ -293,4 +293,23 @@ describe('built-in live authentication', () => {
     expect(String(error)).not.toContain('sk-attacker-key');
     expect(String(error)).toContain('temporarily unavailable');
   });
+
+  it('prefers verified reasoning-capable models when preferReasoning is true', () => {
+    const picked = selectBuiltInLiveModel(
+      {
+        data: [
+          entry({ id: 'fast/no-reasoning', reasoning: false, supported_parameters: ['stream'] }),
+          entry({
+            id: 'deep/verified-reasoning',
+            reasoning: true,
+            supported_parameters: ['stream', 'reasoning_effort'],
+          }),
+        ],
+      },
+      { preferReasoning: true },
+    );
+    expect(picked?.id).toBe('deep/verified-reasoning');
+    expect(picked?.reasoning).toBe(true);
+    expect(picked?.supportsReasoningEffort).toBe(true);
+  });
 });

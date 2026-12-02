@@ -395,13 +395,21 @@ export interface PlanSpeedInput {
  */
 export function planSpeed(input: PlanSpeedInput): SpeedPlan {
   if (input.webSearch) {
+    const highThinking = input.extendedThinking;
+
     return {
       tier: 'fast',
-      firstTokenMs: FIRST_TOKEN_BUDGET_MS.webSearch,
-      firstTokenTargetMs: TARGETS.webSearch.firstTokenMs,
-      totalTargetMs: TARGETS.webSearch.totalMs,
+      firstTokenMs: highThinking
+        ? FIRST_TOKEN_BUDGET_MS.deepHighThinking
+        : FIRST_TOKEN_BUDGET_MS.webSearch,
+      firstTokenTargetMs: highThinking
+        ? TARGETS.deepHighThinking.firstTokenMs
+        : TARGETS.webSearch.firstTokenMs,
+      totalTargetMs: highThinking
+        ? TARGETS.deepHighThinking.totalMs
+        : TARGETS.webSearch.totalMs,
       maxOutputTokens: OUTPUT_TOKENS.webSearch,
-      thinkingLevel: 'low',
+      thinkingLevel: highThinking ? 'high' : 'low',
       allowNetworkTools: false,
       slimPrompt: false,
     };
