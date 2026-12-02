@@ -169,9 +169,6 @@ interface SubQuery {
   question: string;
 }
 
-const clampInt = (value: number, min: number, max: number) =>
-  Math.max(min, Math.min(max, Math.trunc(value)));
-
 const SUB_QUERY_STOP_WORDS = new Set([
   'about', 'according', 'after', 'also', 'and', 'are', 'been', 'being', 'between',
   'both', 'could', 'does', 'from', 'have', 'into', 'more', 'most', 'over', 'same',
@@ -454,7 +451,7 @@ export function fallbackSubQueries(query: string): SubQuery[] {
   ];
 }
 
-const normalizeSubQueries = (value: unknown, query: string): SubQuery[] | null => {
+const normalizeSubQueries = (value: unknown): SubQuery[] | null => {
   if (!Array.isArray(value)) return null;
   const seen = new Set<string>();
   const result: SubQuery[] = [];
@@ -809,8 +806,6 @@ async function runDeepResearchPipeline(
     (isServerProvidersEnabled()
       ? (process.env.TAVILY_SEARCH_API_KEY?.trim() || process.env.TAVILY_API_KEY?.trim() || '')
       : '');
-  const startedAt = new Date(now()).toISOString();
-
   const state: EngineState = {
     sources: [],
     citationsAssigned: 0,
@@ -940,7 +935,7 @@ async function runDeepResearchPipeline(
         { maxTokens: 300, temperature: 0, signal: options.signal },
       );
       const parsed = safeExtractJsonObject(planned);
-      const normalized = parsed ? normalizeSubQueries(parsed.subQueries, query) : null;
+      const normalized = parsed ? normalizeSubQueries(parsed.subQueries) : null;
       if (normalized) subQueries = normalized;
     } catch {
       // Deterministic fallback below is already in place.

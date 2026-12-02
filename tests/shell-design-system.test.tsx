@@ -7,10 +7,6 @@ import { viewport } from '@/app/layout';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopBar } from '@/components/layout/TopBar';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
-import {
-  PROVIDER_STORAGE_KEY,
-  readProviderState,
-} from '@/features/providers/provider-store';
 import { models } from '@/lib/mock-threads';
 import type { Message, Thread } from '@/types/workspace';
 

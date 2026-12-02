@@ -42,7 +42,6 @@ import {
 } from '@/types/web-search';
 import {
   sanitizeDeepResearchEvent,
-  type DeepResearchEvent,
   type ResearchState,
   type SteeringAction,
 } from '@/types/deep-research';
@@ -934,7 +933,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       });
       return true;
     },
-    [],
+    [setState],
   );
 
   /** Local streaming synthesis — the offline / test / no-fetch fallback. */

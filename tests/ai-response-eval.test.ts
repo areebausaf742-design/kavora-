@@ -213,6 +213,13 @@ describe('AI response evaluation (mock upstream)', () => {
         { fetchImpl, headers: new Headers({ 'x-kavora-default-live': 'true' }) },
       ),
     );
+    // Guard the grounding path explicitly: when the built-in lane never attempts the
+    // Wikipedia retrieval, fail with a clear signal instead of a mysterious delimiter
+    // mismatch four assertions later.
+    expect(
+      fetchImpl.mock.calls.some(([url]) => String(url).includes('wikipedia.org')),
+      'built-in lane must attempt the live-intelligence retrieval for reference questions',
+    ).toBe(true);
     const liveCall = fetchImpl.mock.calls.find(([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT);
     const body = JSON.parse(String(liveCall?.[1]?.body ?? '{}')) as Json;
     const sent = messagesOf(body);
