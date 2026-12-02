@@ -52,6 +52,12 @@ function ProviderCard({
   const [result, setResult] = useState<Verification>();
   const [saved, setSaved] = useState(false);
   const { name, models } = providers[provider];
+  // Some providers advertise the same model id for more than one tier (Gemini
+  // maps both its Kavora and Kavora Pro lanes to `gemini-3.8-flash`). The raw
+  // list would render two identical buttons under duplicate React keys, so the
+  // picker shows each distinct id exactly once; tier defaults still resolve
+  // through `modelFor`, which keeps its index-based mapping.
+  const distinctModels = Array.from(new Set<string>(models));
   const apiKey = state.keys[provider] ?? '';
   const rememberKey = state.rememberKeys?.[provider] === true;
   const model = modelFor(state, provider, tier);
@@ -209,7 +215,7 @@ function ProviderCard({
           aria-label={`${name} models for ${tiers[tier]}`}
           className="kv-provider-models"
         >
-          {models.map((id) => (
+          {distinctModels.map((id) => (
             <Button
               key={id}
               type="button"
@@ -270,11 +276,18 @@ export function ProviderHub() {
         setState(readProviderState(localStorage));
         setReady(true);
       } catch (cause) {
+        // A saved model that no longer exists (or unreadable storage) must not
+        // dead-end the page: the banner below tells the user to choose a valid
+        // model, so the provider cards have to render for that to be possible.
+        // Fall back to defaults; the next successful save overwrites the bad
+        // entry, and `update()` clears the error.
+        setState(defaultState);
         setError(
           cause instanceof Error && cause.message.includes('no longer supported')
             ? 'A saved provider model is no longer supported. Choose a valid model in Provider Hub.'
             : 'Browser storage is unavailable.',
         );
+        setReady(true);
       }
     };
     const onStorage = (event: StorageEvent) => {

@@ -6,17 +6,25 @@ import { Check } from 'lucide-react';
 /**
  * Bottom sheet for select pickers and confirmations: 24px top radius,
  * 36x4 drag handle, 52px option rows with a 20px check on the selected row.
+ *
+ * Picker sheets render `SheetOption` radios, which must live inside a
+ * labelled `radiogroup` to be announced and navigable by assistive tech;
+ * pass `listRole="radiogroup"` for those. Confirmation sheets keep the
+ * default (no group role) because their children are plain buttons.
  */
 export function BottomSheet({
   open,
   onClose,
   title,
   children,
+  listRole,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
   children: ReactNode;
+  /** Set to "radiogroup" for sheets whose children are SheetOption radios. */
+  listRole?: 'radiogroup';
 }) {
   const sheetRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -51,7 +59,12 @@ export function BottomSheet({
       <div ref={sheetRef} tabIndex={-1} className="kv-settings-sheet" role="dialog" aria-modal="true" aria-label={title}>
         <div className="kv-settings-sheet-handle" aria-hidden="true" />
         <h2 className="kv-settings-sheet-title">{title}</h2>
-        <div>{children}</div>
+        <div
+          role={listRole}
+          aria-label={listRole ? title : undefined}
+        >
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -76,7 +89,10 @@ export function SheetOption({
     >
       <span>{label}</span>
       {selected ? (
-        <Check className="kv-settings-sheet-check" strokeWidth={2} aria-label="Selected" />
+        // Decorative: the selection state is already announced through
+        // aria-checked, and a label here would pollute the option's accessible
+        // name (e.g. "System Selected" instead of "System").
+        <Check className="kv-settings-sheet-check" strokeWidth={2} aria-hidden="true" />
       ) : null}
     </button>
   );

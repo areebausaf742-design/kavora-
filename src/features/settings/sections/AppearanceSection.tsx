@@ -49,7 +49,12 @@ export function AppearanceSection() {
         </SettingsCard>
       </div>
 
-      <BottomSheet open={sheet === 'theme'} onClose={() => setSheet(null)} title="Theme">
+      <BottomSheet
+        open={sheet === 'theme'}
+        onClose={() => setSheet(null)}
+        title="Theme"
+        listRole="radiogroup"
+      >
         {THEME_OPTIONS.map((option) => (
           <SheetOption
             key={option.value}
@@ -59,7 +64,12 @@ export function AppearanceSection() {
           />
         ))}
       </BottomSheet>
-      <BottomSheet open={sheet === 'textSize'} onClose={() => setSheet(null)} title="Text size">
+      <BottomSheet
+        open={sheet === 'textSize'}
+        onClose={() => setSheet(null)}
+        title="Text size"
+        listRole="radiogroup"
+      >
         {TEXT_SIZE_OPTIONS.map((option) => (
           <SheetOption
             key={option.value}

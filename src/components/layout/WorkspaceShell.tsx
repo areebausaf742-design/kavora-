@@ -295,8 +295,13 @@ export function WorkspaceShell() {
 
   return (
     <div className="workspace kv-shell flex h-dvh min-h-0 w-full overflow-hidden">
+      {/* The collapsed rail stays visible and focusable (its icon buttons are
+          the only way back to New chat, Search, Theme and Settings), so it must
+          stay in the accessibility tree — an aria-hidden region that still
+          contains focusable controls is a WCAG 4.1.2 failure. On mobile the
+          aside is display:none via CSS, which already removes it from both the
+          tab order and the a11y tree. */}
       <aside
-        aria-hidden={collapsed ? 'true' : 'false'}
         className={`desktop-sidebar hidden shrink-0 overflow-hidden transition-[width] md:flex ${
           collapsed
             ? 'collapsed md:w-14! md:translate-x-0! md:opacity-100! md:visible! md:pointer-events-auto!'

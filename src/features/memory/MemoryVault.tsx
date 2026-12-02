@@ -19,6 +19,7 @@ import { chunkDocument, retrieveRelevantChunks, DEFAULT_TOKEN_BUDGET } from "@/l
 import { estimateMarkdownTokens } from "@/lib/token-estimator";
 import {
   addMemory,
+  DEFAULT_MEMORIES,
   filterMemories,
   getPinnedTokenTotal,
   loadMemories,
@@ -90,7 +91,16 @@ const SYNC_BANNER_CLASSES: Record<SyncUiState, string> = {
 };
 
 export function MemoryVault() {
-  const [memories, setMemories] = useState<MemoryItem[]>(() => loadMemories());
+  // Seed with the deterministic defaults on both server and client so the
+  // hydration pass always matches; the user's saved vault is loaded in an
+  // effect below (same pattern the rest of the app uses for localStorage
+  // state). Reading localStorage during the first render would produce
+  // server/client mismatches for returning users and force a full client
+  // re-render of the page.
+  const [memories, setMemories] = useState<MemoryItem[]>(() =>
+    DEFAULT_MEMORIES.map((item) => ({ ...item })),
+  );
+  const [loaded, setLoaded] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [hybridMode, setHybridMode] = useState(false);
@@ -117,7 +127,21 @@ export function MemoryVault() {
     if (isServerSyncEnabled()) setSyncStatus(SYNC_IN_FLIGHT_STATUS);
   };
 
+  // Load the saved vault exactly once, after hydration. Guarded with a ref so
+  // StrictMode's double-invoked effects do not clobber a quick first edit
+  // with a stale snapshot.
+  const loadedRef = useRef(false);
   useEffect(() => {
+    if (loadedRef.current) return;
+    loadedRef.current = true;
+    setMemories(loadMemories());
+    setLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    // Never persist the seeded defaults over a stored vault that has not been
+    // loaded yet.
+    if (!loaded) return;
     saveMemories(memories);
     if (!isServerSyncEnabled()) return;
     const run = syncQueue.current
@@ -131,7 +155,7 @@ export function MemoryVault() {
       .catch(() => {
         setSyncStatus(SYNC_FAILED_STATUS);
       });
-  }, [memories]);
+  }, [loaded, memories]);
 
   useEffect(() => {
     if (!hybridMode || !searchQuery.trim()) return;
