@@ -95,7 +95,7 @@ export function SourceList({ messageId, sources }: { messageId: string; sources:
         aria-expanded={expanded}
         aria-controls={panelId}
         onClick={() => setExpanded((value) => !value)}
-        title="Built from search result snippets. The pages themselves were not opened or verified."
+        title="Built from search result snippets. The pages themselves were not opened or verified." aria-label="Built from search result snippets. The pages themselves were not opened or verified."
         className="kv-src-pill inline-flex h-7 items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] leading-4 font-medium text-[var(--text)] hover:bg-[var(--hover)]"
       >
         <span aria-hidden="true" className="kv-src-pill-favicons flex -space-x-1">
