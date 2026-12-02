@@ -16,10 +16,12 @@ function supabaseConfig(): { url: string; key: string } | null {
   const url = (
     process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || ''
   ).replace(/\/+$/, '');
-  const key =
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
-    '';
+  // Server-side auth verification requires the service_role key. The anon key
+  // must never be used here: direct table access is revoked from
+  // anon/authenticated by the migrations (service_role-only grants). Missing
+  // credentials fail closed: getAuthedUser resolves to null (guest) instead
+  // of silently using the weaker anon key.
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   return url && key ? { url, key } : null;
 }
 

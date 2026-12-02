@@ -15,7 +15,7 @@ export const providers = {
     name: 'Google Gemini',
     env: 'GEMINI_API_KEY',
     base: 'https://generativelanguage.googleapis.com/v1beta',
-    models: ['gemini-3.8-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+    models: ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-3.5-flash-lite'],
   },
   groq: {
     name: 'Groq',

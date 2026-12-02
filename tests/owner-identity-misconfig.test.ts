@@ -27,11 +27,12 @@ describe('owner identity misconfiguration', () => {
   it('answers 503 with a specific code instead of a generic 500', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('KAVORA_OWNER_SECRET', '');
+    vi.stubEnv('KAVORA_ALLOW_NO_ORIGIN', 'true');
 
     const response = await withRequestOwner(
       new Request('https://kavora.example.com/api/threads', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.30' },
+        headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.30', origin: 'https://kavora.example.com' },
         body: JSON.stringify({ title: 'Smoke' }),
       }),
       async () => Response.json({ ok: true }),
@@ -48,11 +49,12 @@ describe('owner identity misconfiguration', () => {
   it('does not create any owner data when identity cannot be signed', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('KAVORA_OWNER_SECRET', '');
+    vi.stubEnv('KAVORA_ALLOW_NO_ORIGIN', 'true');
     let handlerCalls = 0;
     const response = await withRequestOwner(
       new Request('https://kavora.example.com/api/threads', {
         method: 'POST',
-        headers: { 'x-real-ip': '203.0.113.31' },
+        headers: { 'x-real-ip': '203.0.113.31', origin: 'https://kavora.example.com' },
         body: '{}',
       }),
       async () => {
@@ -68,10 +70,11 @@ describe('owner identity misconfiguration', () => {
   it('exposes the same contract at the route level', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('KAVORA_OWNER_SECRET', '');
+    vi.stubEnv('KAVORA_ALLOW_NO_ORIGIN', 'true');
     const response = await postThreads(
       new Request('https://kavora.example.com/api/threads', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.32' },
+        headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.32', origin: 'https://kavora.example.com' },
         body: JSON.stringify({ title: 'Smoke' }),
       }),
     );

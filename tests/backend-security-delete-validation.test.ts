@@ -20,6 +20,8 @@ describe('delete-data request validation', () => {
     expect(withOwner).not.toHaveBeenCalled();
   });
   it('allows valid scope objects through the owner guard', async () => {
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'test-service-key');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://example.test/');
     withOwner.mockClear();
     const response = await POST(new Request('https://example.com/api/user/delete-data', { method: 'POST', body: '{"scope":"chats"}' }));
     expect(response.status).toBe(204);

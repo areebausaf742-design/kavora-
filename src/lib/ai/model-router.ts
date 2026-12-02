@@ -624,14 +624,14 @@ const CODE_TARGETS: readonly ModelTarget[] = [
 
 /** Deep math / multi-step reasoning: reasoning-specialized models first. */
 const REASONING_TARGETS: readonly ModelTarget[] = [
-  target('openai', 'o3-mini', 'reasoning', 'OpenAI o3-mini', {
+  target('openai', 'gpt-4.1', 'reasoning', 'OpenAI GPT-4.1', {
     maxOutputTokens: 8_192,
     supportsThinking: true,
     supportsTemperature: false,
     estimatedTtftMs: 700,
     tokensPerSecond: 70,
   }),
-  target('openrouter', 'deepseek/deepseek-r1', 'reasoning', 'DeepSeek R1', {
+  target('openrouter', 'anthropic/claude-sonnet-4.6', 'reasoning', 'Claude Sonnet 4.6 via OpenRouter', {
     maxOutputTokens: 8_192,
     supportsThinking: true,
     supportsTemperature: false,
@@ -690,7 +690,7 @@ const RESEARCH_TARGETS: readonly ModelTarget[] = [
   target('anthropic', sonnet, 'research', 'Claude Sonnet', { maxOutputTokens: 4_096 }),
   target('gemini', geminiFlash, 'research', 'Gemini Flash', { maxOutputTokens: 4_096 }),
   target('openai', openaiFlagship, 'research', 'GPT-4.1', { maxOutputTokens: 4_096 }),
-  target('openrouter', 'openai/gpt-4.1', 'research', 'GPT-4.1 via OpenRouter', {
+  target('openrouter', 'openai/gpt-4.1-mini', 'research', 'GPT-4.1 mini via OpenRouter', {
     maxOutputTokens: 4_096,
   }),
   target('groq', groqVersatile, 'research', 'Llama 3.3 70B', { maxOutputTokens: 3_072 }),

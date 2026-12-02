@@ -3,8 +3,10 @@ function config() {
   // Server-side persistence requires the service_role key. The anon key must
   // never be used here: direct table access is revoked from anon/authenticated
   // by the migrations (service_role-only grants). Missing credentials fail
-  // closed (isSupabaseConfigured() returns false) so callers degrade to
-  // in-memory storage instead of silently writing to the wrong role.
+  // closed (isSupabaseConfigured() returns false). In production, callers that
+  // reach getDatabaseForRequest() receive 503 PERSISTENCE_UNAVAILABLE instead
+  // of degrading to in-memory storage. In development, they fall back to the
+  // in-memory database.
   const url = (
     process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || ''
   ).replace(/\/+$/, '');
@@ -50,7 +52,11 @@ export async function supabaseSelectResult<T>(table: string, query = ''): Promis
   }
 }
 
-/** Backward-compatible best-effort helper for callers that historically expected [] on errors. */
+/** Backward-compatible best-effort helper for callers that historically expected [] on errors.
+ * @deprecated For callers that need to distinguish empty data from database unavailability,
+ * use {@link supabaseSelectResult} instead. This function returns [] on error — it cannot
+ * distinguish an empty table from a database outage.
+ */
 export async function supabaseSelect<T>(table: string, query = ''): Promise<T[]> {
   const result = await supabaseSelectResult<T>(table, query);
   return result.ok ? result.data : [];

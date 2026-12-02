@@ -20,6 +20,10 @@
  */
 
 export const TRUSTED_ORIGINS_ENV_VAR = 'KAVORA_TRUSTED_ORIGINS';
+/** When set to 'true' in production, allows requests with no Origin header
+ *  (trusted non-browser clients). Unset in production rejects origin-less
+ *  requests with 403. Ignored in development. */
+export const ALLOW_NO_ORIGIN_ENV_VAR = 'KAVORA_ALLOW_NO_ORIGIN';
 
 function parseOriginList(raw: string | undefined): string[] {
   if (!raw) return [];
@@ -75,7 +79,17 @@ export function isSameOriginRequest(
   options: OriginCheckOptions = {},
 ): boolean {
   const origin = request.headers.get('origin');
-  if (!origin) return true;
+  if (!origin) {
+    // No Origin header: non-browser clients and same-origin form posts send
+    // none. In production, reject unless KAVORA_ALLOW_NO_ORIGIN is explicitly
+    // 'true' (trusted non-browser clients only). Development always allows it
+    // so local tools and tests keep working.
+    if (process.env.NODE_ENV === 'production') {
+      const env = options.env ?? process.env;
+      return env[ALLOW_NO_ORIGIN_ENV_VAR] === 'true';
+    }
+    return true;
+  }
   const env = options.env ?? process.env;
   const normalized = origin.trim().replace(/\/+$/, '');
   if (forwardedOrigins(request).includes(normalized)) return true;
