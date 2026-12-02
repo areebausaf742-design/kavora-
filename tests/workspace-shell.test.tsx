@@ -23,14 +23,16 @@ describe('workspace shell', () => {
   it('toggles the sidebar with its button and keyboard shortcut', () => {
     render(<WorkspaceShell />);
     fireEvent.click(screen.getByRole('button', { name: 'Close sidebar' }));
-    expect(
-      screen.getByRole('navigation', { name: 'Threads', hidden: true }).parentElement,
-    ).toHaveAttribute('aria-hidden', 'true');
+    // The collapsed rail is still visible and focusable, so it must remain in
+    // the accessibility tree: hiding it with aria-hidden while keeping its
+    // buttons tabbable strands keyboard focus in content screen readers skip
+    // (WCAG 4.1.2). A plain (non-hidden) role query must find it.
+    const collapsedNav = screen.getByRole('navigation', { name: 'Threads' });
+    expect(collapsedNav.parentElement).not.toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New thread' })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
-    expect(screen.getByRole('navigation', { name: 'Threads' }).parentElement).toHaveAttribute(
-      'aria-hidden',
-      'false',
-    );
+    expect(screen.getByRole('button', { name: 'Close sidebar' })).toBeInTheDocument();
   });
   it('switches models through the custom dropdown', async () => {
     render(<WorkspaceShell />);

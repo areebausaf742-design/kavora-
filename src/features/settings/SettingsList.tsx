@@ -182,6 +182,7 @@ export function SettingsList() {
         open={styleSheetOpen}
         onClose={() => setStyleSheetOpen(false)}
         title="Response style"
+        listRole="radiogroup"
       >
         {RESPONSE_STYLE_OPTIONS.map((option) => (
           <SheetOption

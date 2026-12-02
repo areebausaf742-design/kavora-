@@ -469,6 +469,7 @@ function VoiceControls() {
         open={sheet === 'voice'}
         onClose={() => setSheet(null)}
         title="Voice model"
+        listRole="radiogroup"
       >
         <SheetOption
           label="System default"
@@ -502,6 +503,7 @@ function VoiceControls() {
         open={sheet === 'speed'}
         onClose={() => setSheet(null)}
         title="Playback speed"
+        listRole="radiogroup"
       >
         {PLAYBACK_SPEED_OPTIONS.map((option) => (
           <SheetOption
