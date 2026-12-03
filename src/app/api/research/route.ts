@@ -206,6 +206,23 @@ async function handleDeepResearch(
     request.headers.get('x-tavily-api-key')?.trim() ||
     (typeof payload.tavilyApiKey === 'string' ? payload.tavilyApiKey.trim().slice(0, 512) : '');
 
+  const effectiveTavilyKey =
+    byokTavilyKey || (isServerProvidersEnabled() ? process.env.TAVILY_SEARCH_API_KEY?.trim() : '');
+
+  // Deep Research requires Tavily search to gather evidence. Without a key
+  // (BYOK or server-configured) every hop returns empty and the run can never
+  // produce a brief. Fail fast with an honest message instead of making the
+  // user wait through empty searches.
+  if (!effectiveTavilyKey) {
+    return Response.json(
+      {
+        error:
+          'Deep research is not configured. A Tavily Search API key is required to run a multi-hop investigation. Set TAVILY_SEARCH_API_KEY on the server or supply x-tavily-api-key with the request.',
+      },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
   const runId = crypto.randomUUID();
   const store = getSteeringStore();
   try {

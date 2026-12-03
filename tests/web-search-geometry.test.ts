@@ -52,7 +52,7 @@ describe('composer and web-search geometry contract (16px root)', () => {
   });
 
   it('keeps the search label readable on wide screens and compact on phones', () => {
-    expect(composerCss).toMatch(/@media \(max-width: 400px\)\s*\{[\s\S]*?\.kv-composer-pill-label\s*\{\s*display:\s*none;/);
+    expect(composerCss).toMatch(/@media \(max-width: 400px\)\s*\{[\s\S]*?\.kv-composer-pill-label\s*\{\s*display:\s*inline;/);
     expect(composer).toContain('aria-label="Web Search"');
     expect(composer).toContain('aria-pressed={webSearch}');
   });

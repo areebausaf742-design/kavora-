@@ -603,7 +603,7 @@ const groqVersatile = providers.groq.models[0];
 const groqInstant = providers.groq.models[2];
 const openaiFlagship = providers.openai.models[1];
 const openaiMini = providers.openai.models[0];
-const openaiNano = providers.openai.models[2];
+const openaiNano = providers.openai.models[0];
 
 /** Code / UI / architecture / artifacts: frontier coding models first. */
 const CODE_TARGETS: readonly ModelTarget[] = [
@@ -673,7 +673,7 @@ const FAST_TARGETS: readonly ModelTarget[] = [
     maxOutputTokens: 1_024,
     estimatedTtftMs: 300,
   }),
-  target('openai', openaiNano, 'fast', 'GPT-4.1 nano', {
+  target('openai', openaiNano, 'fast', 'GPT-4.1 mini', {
     maxOutputTokens: 1_024,
     estimatedTtftMs: 380,
   }),

@@ -208,7 +208,9 @@ export function resolveProviderChain(
       provider,
       apiKey,
       model:
-        tier === 'fast' ? modelAt(provider, 2) : modelAt(provider, modelIndex[request.modelId]),
+        tier === 'fast'
+          ? modelAt(provider, 2)
+          : modelAt(provider, modelIndex[request.modelId]),
     });
   }
   return chain;
@@ -1346,6 +1348,10 @@ function usageEvent(input: {
   estimatedPromptTokens: number;
   finalText: string;
   providerUsage?: ProviderUsage;
+  /** The provider selected for this turn (live mode only). */
+  provider?: string;
+  /** The upstream model selected for this turn (live mode only). */
+  model?: string;
 }): Extract<ChatStreamEvent, { type: 'meta' }>['usage'] {
   const reported = input.providerUsage;
   const hasReported =
@@ -1367,6 +1373,8 @@ function usageEvent(input: {
     latencyMs: input.latencyMs,
     mode: input.mode,
     usageSource: hasReported ? 'provider' : 'estimated',
+    ...(input.provider !== undefined ? { provider: input.provider } : {}),
+    ...(input.model !== undefined ? { model: input.model } : {}),
   };
 }
 
@@ -1732,6 +1740,7 @@ export function createChatStream(
                 estimatedPromptTokens: turn.promptTokens ?? estimatedPromptTokens,
                 finalText: turn.text,
                 providerUsage: turn.providerUsage,
+                ...(credentials ? { provider: credentials.provider, model: credentials.model } : {}),
               }),
             });
             emit({ type: 'done' });
@@ -1922,6 +1931,7 @@ export function createChatStream(
               estimatedPromptTokens,
               finalText,
               providerUsage,
+              ...(credentials ? { provider: credentials.provider, model: credentials.model } : {}),
             }),
           });
           emit({ type: 'done' });

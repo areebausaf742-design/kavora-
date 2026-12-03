@@ -366,7 +366,12 @@ describe('POST /api/research (deep-research mode)', () => {
     vi.stubGlobal('fetch', hangingFetch);
 
     const response = await researchPOST(
-      makeRequest('/api/research', { body: { mode: 'deep-research', query }, signal: controller.signal, ip: '203.0.113.68' }),
+      makeRequest('/api/research', {
+        body: { mode: 'deep-research', query },
+        signal: controller.signal,
+        ip: '203.0.113.68',
+        headers: { 'x-tavily-api-key': 'tvly-test-key-1234' },
+      }),
     );
     expect(response.status).toBe(200);
     const runId = String(response.headers.get('x-kavora-run-id'));
