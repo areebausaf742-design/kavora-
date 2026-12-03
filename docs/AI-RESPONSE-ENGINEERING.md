@@ -23,6 +23,28 @@ This document describes how Kavora assembles, budgets, streams, and grounds live
 
 **Web Search turns** (`webSearch: true`) follow the same pipeline. `runWebSearchTurn` searches (Tavily, through `src/server/search/web-search.ts`), then answers only from the snippets. The `<search_results>` block (numbered `[1]`, `[2]`, and so on) travels in the latest user turn, under the same budget and untrusted-content rules. The search-specific rules (cite `[n]`, do not claim to have opened a page) stay in the system prompt. Failures end the turn with a typed `search` error and never produce an ungrounded answer.
 
+## Answer depth tiers (everyday vs deep)
+
+Most turns answer in the concise everyday style. When a turn genuinely needs a professional long-form answer, the engine appends `KAVORA_LONGFORM_WRITING_RULES` (a scoped "deep-answer writing contract") to the system prompt. Detection lives in `src/lib/ai/longform-intent.ts` (`detectAnswerDepth`) and is deliberately conservative — false positives would bloat simple answers, which is the failure mode the tier exists to prevent.
+
+The contract fires on, in priority order:
+
+1. **Think mode** (`extendedThinking`) — always deep.
+2. **An explicit depth request in the message** — "detailed", "comprehensive", "in-depth", "deep dive", "essay", "report", "white paper", "roadmap", "full analysis", "write a thorough/professional …", "explain everything", "tell me everything about …", "compare and contrast". This wins even over a standing Concise preference: the per-turn ask is the stronger signal. Bare topic words ("guide me", "trade-offs", "analysis") do NOT trigger, and code requests never trigger.
+3. **The Detailed response style** in settings.
+4. **Multi-part questions** — 2+ question marks in a message of 120+ characters.
+
+The contract itself is distilled from published style guidance at the major labs (OpenAI's prompting guidance and slop-word blocklist, Anthropic's consistency/examples guidance, Google/enterprise writing standards):
+
+- **Answer-first (BLUF):** the opening paragraph states the conclusion in 2–4 sentences; no preamble, no restating the question.
+- **Development order:** context → analysis → trade-offs with a clear recommendation → concrete next steps; skip any stage that adds nothing.
+- **Plain-text structure:** past ~350 words, short bare-line section labels (no markdown symbols — the plain-text contract still holds); one idea per paragraph; every paragraph must teach, clarify, decide, warn, or advance the argument.
+- **Precision:** specific numbers/names/dates over vague qualifiers; consistent terminology; active voice; concrete verbs.
+- **Anti-slop blocklist:** never "delve", "leverage" as a verb, "tapestry", "it's worth noting", "in today's rapidly evolving landscape", "not just X but Y", "in conclusion", emoji, rhetorical three-item rhythms, previews/recaps, or a summary paragraph after the takeaway.
+- **Honesty at length:** facts vs assumptions vs open questions separated; uncertainty stated once, specifically; nothing invented to fill length.
+
+The contract explicitly supersedes only the everyday brevity and no-section-label rules for the turn it is attached to; every other persona rule (including plain-text-only) still applies. The speculative pre-execution lane (`speculative-engine.ts`) applies the same detection so pre-computed first chunks and committed answers stay stylistically consistent. Pinned by `tests/ai-longform-writing.test.ts` (detector cases, contract content, and engine injection through a mocked upstream).
+
 ## Context policy
 
 Budget: `resolveInputBudget` gives `(contextWindow − min(maxTokens, window/2)) × 0.9` input tokens. For BYOK models this is about 111.5k tokens for `kavora` (128k window, 4096 output). The keyless built-in lane is assumed to have a 16k window, because its upstream does not publish one. This is an assumption, not a verified capability. `KAVORA_INPUT_TOKEN_BUDGET` can lower the budget. Invalid values are ignored, and values are clamped to the window.
