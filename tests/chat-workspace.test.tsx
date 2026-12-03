@@ -68,7 +68,7 @@ describe('editorial conversation workspace', () => {
     expect(screen.queryByText(/Responses stream from Kavora/)).not.toBeInTheDocument();
     expect(screen.queryByText(/tokens$/)).not.toBeInTheDocument();
   });
-  it('persists conversations and the selected thread across remounts', async () => {
+  it('persists conversations across remounts; fresh empty chat on initial load', async () => {
     const first = render(<WorkspaceShell />);
     startThread();
     fireEvent.change(screen.getByRole('textbox', { name: 'Message Kavora' }), {
@@ -81,9 +81,16 @@ describe('editorial conversation workspace', () => {
     );
     first.unmount();
     render(<WorkspaceShell />);
-    expect(await screen.findByLabelText('Your message')).toHaveTextContent(
-      'Remember this local draft',
+    // Fresh empty chat: no conversation auto-selected on remount
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'Where should we begin?' })).toBeInTheDocument(),
     );
+    // But the conversation is preserved in storage and can be reopened
+    const stored = JSON.parse(
+      localStorage.getItem(STORAGE_KEY)!,
+    ) as { conversations: Record<string, { content: string }[]> };
+    const contents = Object.values(stored.conversations).flat().map((m) => m.content);
+    expect(contents).toContain('Remember this local draft');
   });
   it('finishes streaming and exposes an artifact', () => {
     render(<WorkspaceShell />);
