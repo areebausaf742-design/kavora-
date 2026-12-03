@@ -745,6 +745,7 @@ export function extractStreamText(payload: unknown): string | undefined {
 export async function* iterateCompletionStream(
   body: ReadableStream<Uint8Array>,
   onChunk?: () => void,
+  onFinish?: (reason: 'length' | 'stop' | 'other') => void,
 ): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -781,6 +782,8 @@ export async function* iterateCompletionStream(
         } catch {
           continue;
         }
+        const finish = extractFinishReason('openai', parsed as Parameters<typeof extractFinishReason>[1]);
+        if (finish) onFinish?.(finish);
         const text = extractStreamText(parsed);
         if (text) yield text;
       }
@@ -861,6 +864,7 @@ export async function* streamBuiltInFreeProvider(
     noRetry?: boolean;
     reasoningEffort?: 'low' | 'medium' | 'high';
     requireReasoning?: boolean;
+    onFinish?: (reason: 'length' | 'stop' | 'other') => void;
   } = {},
 ): AsyncGenerator<string> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
@@ -922,9 +926,12 @@ export async function* streamBuiltInFreeProvider(
       throw new Error(`Built-in live provider unavailable (HTTP ${response.status}).`);
     }
     let emitted = 0;
-    for await (const text of iterateCompletionStream(response.body, watchdog.poke)) {
+    for await (const text of iterateCompletionStream(response.body, watchdog.poke, options.onFinish)) {
       emitted += text.length;
-      if (emitted > BUILT_IN_LIVE_MAX_CHARACTERS) break;
+      if (emitted > BUILT_IN_LIVE_MAX_CHARACTERS) {
+        options.onFinish?.('length');
+        break;
+      }
       yield text;
     }
     if (emitted === 0) throw new Error('Built-in live provider returned no text.');
