@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { STORAGE_KEY } from '@/lib/workspace-storage';
 
-it('restores saved selection and protects navigation through delayed remote hydration', async () => {
+it('opens a fresh empty chat on initial load while preserving saved threads', async () => {
   const thread = {
     id: 'existing',
     title: 'Existing',
@@ -55,7 +55,10 @@ it('restores saved selection and protects navigation through delayed remote hydr
   const { result, unmount } = renderHook(() => useWorkspace({ sync: true, transport: 'local' }));
   try {
     await waitFor(() => expect(result.current.ready).toBe(true));
-    expect(result.current.state.activeId).toBe('existing');
+    // Fresh empty chat: no active conversation selected on initial load
+    expect(result.current.state.activeId).toBeNull();
+    // But saved threads and history are preserved in the sidebar
+    expect(result.current.state.threads.some((t) => t.id === 'existing')).toBe(true);
     expect(result.current.state.conversations.existing[0].content).toBe('Keep this history');
 
     act(() => result.current.newThread());
@@ -71,7 +74,10 @@ it('restores saved selection and protects navigation through delayed remote hydr
     expect(result.current.state.activeId).toBeNull();
     expect(result.current.state.threads.some((t) => t.id === 'existing')).toBe(true);
 
+    // Clicking a saved conversation opens it normally
     act(() => result.current.setState((s) => ({ ...s, activeId: 'existing' })));
+    expect(result.current.state.activeId).toBe('existing');
+
     act(() => window.dispatchEvent(new Event('kavora:workspace-sync')));
     expect(result.current.state.activeId).toBe('existing');
     act(() => {

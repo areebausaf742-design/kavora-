@@ -304,6 +304,9 @@ describe('persistence and revisiting', () => {
       },
     ]);
     render(<WorkspaceShell />);
+    // Fresh empty chat on initial load; saved thread is in the sidebar, not auto-opened
+    await screen.findByRole('heading', { name: 'Where should we begin?' });
+    fireEvent.click(screen.getByRole('button', { name: 'Solar cycle' }));
 
     const sources = await screen.findByRole('region', { name: 'Sources' });
     fireEvent.click(within(sources).getByRole('button', { name: /2 sources/i }));
@@ -324,6 +327,9 @@ describe('persistence and revisiting', () => {
       },
     ]);
     render(<WorkspaceShell />);
+    // Fresh empty chat on initial load; open the saved thread
+    await screen.findByRole('heading', { name: 'Where should we begin?' });
+    fireEvent.click(screen.getByRole('button', { name: 'Solar cycle' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The search was interrupted');
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
@@ -344,6 +350,9 @@ describe('persistence and revisiting', () => {
     const fetchMock = vi.fn().mockResolvedValue(sse(successFrames()));
     vi.stubGlobal('fetch', fetchMock);
     render(<WorkspaceShell />);
+    // Fresh empty chat on initial load; open the saved thread
+    await screen.findByRole('heading', { name: 'Where should we begin?' });
+    fireEvent.click(screen.getByRole('button', { name: 'Solar cycle' }));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Edit and resubmit message' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Edit message' }), {
@@ -366,6 +375,9 @@ describe('persistence and revisiting', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     render(<WorkspaceShell />);
+    // Fresh empty chat on initial load; open the saved thread
+    await screen.findByRole('heading', { name: 'Where should we begin?' });
+    fireEvent.click(screen.getByRole('button', { name: 'Solar cycle' }));
 
     await screen.findByLabelText('Your message');
     const turn = document.getElementById('turn-a1') as HTMLElement;
