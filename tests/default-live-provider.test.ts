@@ -21,7 +21,11 @@ import { resetRateLimitStore } from '@/lib/ai/rate-limit';
 const OPT_IN = { 'x-kavora-default-live': 'true' };
 /** A real entry from the live Pollinations catalogue (`GET /v1/models`). */
 const DISCOVERED_MODEL = 'catalog/ordinary-model';
-const REASONING_MODEL = 'catalog/verified-reasoning-model';
+/**
+ * A real Pollinations model documented for `high` reasoning effort — the API
+ * reference's own reasoning example uses it with `reasoning_effort: "high"`.
+ */
+const REASONING_MODEL = 'openai/gpt-5.4-nano';
 const catalogue = () =>
   Response.json({
     object: 'list',
@@ -32,7 +36,14 @@ const catalogue = () =>
         category: 'text',
         output_modalities: ['text'],
         supported_endpoints: ['/v1/chat/completions', '/v1/responses', '/v1/messages'],
-        supported_parameters: ['max_tokens', 'stream', 'tools'],
+        supported_parameters: [
+          'max_tokens',
+          'max_completion_tokens',
+          'stream',
+          'tools',
+          'temperature',
+        ],
+        capabilities: ['tool_calling'],
         paid_only: false,
         community: false,
         health: { status: 'healthy' },
@@ -43,7 +54,18 @@ const catalogue = () =>
         category: 'text',
         output_modalities: ['text'],
         supported_endpoints: ['/v1/chat/completions'],
-        supported_parameters: ['stream', 'reasoning_effort'],
+        supported_parameters: [
+          'max_tokens',
+          'max_completion_tokens',
+          'stream',
+          'tools',
+          'tool_choice',
+          'response_format',
+          'reasoning_effort',
+          'parallel_tool_calls',
+          'verbosity',
+        ],
+        capabilities: ['tool_calling', 'reasoning'],
         reasoning: true,
         paid_only: false,
         community: false,
@@ -359,11 +381,24 @@ describe('built-in default live provider', () => {
           JSON.stringify({
             data: [
               {
-                id: 'reasoning-model',
+                // A real catalogue shape: `supports_streaming` is omitted
+                // because the model streams, and the id is documented for high.
+                id: 'openai/gpt-5.4-nano',
                 category: 'text',
                 output_modalities: ['text'],
                 supported_endpoints: ['/v1/chat/completions'],
-                supported_parameters: ['stream', 'reasoning_effort'],
+                supported_parameters: [
+                  'max_tokens',
+                  'max_completion_tokens',
+                  'stream',
+                  'tools',
+                  'tool_choice',
+                  'response_format',
+                  'reasoning_effort',
+                  'parallel_tool_calls',
+                  'verbosity',
+                ],
+                capabilities: ['tool_calling', 'reasoning'],
                 reasoning: true,
                 paid_only: false,
                 health: { status: 'healthy' },
@@ -382,7 +417,7 @@ describe('built-in default live provider', () => {
     expect(textOf(events)).toBe('Reasoned answer.');
     const chatCall = upstream.mock.calls.find(([url]) => isChatCall(url))!;
     const body = JSON.parse(String(chatCall[1]?.body ?? '{}'));
-    expect(body.model).toBe('reasoning-model');
+    expect(body.model).toBe('openai/gpt-5.4-nano');
     expect(body.reasoning_effort).toBe('high');
   });
 
@@ -396,7 +431,8 @@ describe('built-in default live provider', () => {
               category: 'text',
               output_modalities: ['text'],
               supported_endpoints: ['/v1/chat/completions'],
-              supported_parameters: ['stream'],
+              supported_parameters: ['max_tokens', 'stream', 'temperature'],
+              capabilities: ['tool_calling'],
               reasoning: false,
             },
           ],

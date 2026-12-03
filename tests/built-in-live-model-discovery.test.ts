@@ -25,6 +25,7 @@ import {
   selectBuiltInLiveModel,
   streamBuiltInFreeProvider,
   ReasoningUnavailableError,
+  supportsDocumentedHighReasoningEffort,
 } from '@/lib/ai/provider-client';
 
 /** A realistic catalogue entry shaped like the live `GET /v1/models` response. */
@@ -34,7 +35,22 @@ const entry = (overrides: Record<string, unknown> = {}) => ({
   category: 'text',
   output_modalities: ['text'],
   supported_endpoints: ['/v1/chat/completions', '/v1/responses', '/v1/messages'],
-  supported_parameters: ['max_tokens', 'stream', 'tools'],
+  // OpenAI-compatible chat controls as Pollinations lists them for its default
+  // text model (shared/registry CHAT_PARAMETERS.azureGpt). `supports_streaming`
+  // is omitted by Pollinations when the model streams.
+  supported_parameters: [
+    'max_tokens',
+    'max_completion_tokens',
+    'stream',
+    'tools',
+    'tool_choice',
+    'response_format',
+    'reasoning_effort',
+    'parallel_tool_calls',
+    'verbosity',
+  ],
+  capabilities: ['tool_calling', 'reasoning'],
+  reasoning: true,
   paid_only: false,
   community: false,
   health: { status: 'healthy', success_rate: 99, requests: 100 },
@@ -42,6 +58,13 @@ const entry = (overrides: Record<string, unknown> = {}) => ({
 });
 
 const catalogue = (models: unknown[]) => Response.json({ object: 'list', data: models });
+
+/**
+ * A real Pollinations model whose `high` reasoning effort is documented by the
+ * provider (see `DOCUMENTED_HIGH_EFFORT_MODELS`): the API reference's own
+ * reasoning example uses it with `reasoning_effort: "high"`.
+ */
+const DOCUMENTED_REASONING_MODEL = 'openai/gpt-5.4-nano';
 
 const collect = async (stream: AsyncGenerator<string>) => {
   const chunks: string[] = [];
@@ -92,8 +115,16 @@ describe('built-in live model discovery', () => {
     expect(
       parseBuiltInLiveModel(entry({ id: 'text/no-chat', supported_endpoints: ['/v1/responses'] })),
     ).toBeNull();
+    // Streaming is a dedicated catalogue field, not a `supported_parameters` entry.
     expect(
-      parseBuiltInLiveModel(entry({ id: 'text/no-stream', supported_parameters: ['tools'] })),
+      parseBuiltInLiveModel(entry({ id: 'text/no-streaming', supports_streaming: false })),
+    ).toBeNull();
+    expect(
+      parseBuiltInLiveModel(entry({ id: 'text/streaming', supports_streaming: true })),
+    ).not.toBeNull();
+    expect(parseBuiltInLiveModel(entry({ id: 'text/stream-omitted' }))).not.toBeNull();
+    expect(
+      parseBuiltInLiveModel(entry({ id: 'text/bad-streaming', supports_streaming: 'yes' })),
     ).toBeNull();
     expect(parseBuiltInLiveModel(entry({ id: 'not a model id!' }))).toBeNull();
     expect(parseBuiltInLiveModel({ id: 'mystery/model' })).toBeNull();
@@ -134,7 +165,7 @@ describe('built-in live model discovery', () => {
           supported_endpoints: ['/v1/images/generations'],
         }),
         entry({ id: 'text/no-chat-endpoint', supported_endpoints: ['/v1/messages'] }),
-        entry({ id: 'text/no-streaming', supported_parameters: ['tools', 'temperature'] }),
+        entry({ id: 'text/buffered', supports_streaming: false }),
       ]),
     );
     await expect(resolveBuiltInLiveModelId({ fetchImpl })).rejects.toThrow(
@@ -224,24 +255,25 @@ describe('built-in live model discovery', () => {
         data: [
           entry({ id: 'ordinary/best-ranked' }),
           entry({
-            id: 'verified/reasoning',
+            id: DOCUMENTED_REASONING_MODEL,
             reasoning: true,
-            supported_parameters: ['stream', 'reasoning_effort'],
+            supported_parameters: ['reasoning_effort'],
           }),
         ],
       },
       { requireReasoning: true },
     );
-    expect(picked?.id).toBe('verified/reasoning');
+    expect(picked?.id).toBe(DOCUMENTED_REASONING_MODEL);
+    // Parameter presence alone never verifies `high`: an otherwise eligible
+    // model without documented effort levels is not a reasoning lane.
     expect(
       selectBuiltInLiveModel(
         {
           data: [
             entry({
-              id: 'missing-endpoint-metadata',
-              supported_endpoints: undefined,
+              id: 'param-only/reasoning',
               reasoning: true,
-              supported_parameters: ['stream', 'reasoning_effort'],
+              supported_parameters: ['reasoning_effort'],
             }),
           ],
         },
@@ -253,9 +285,24 @@ describe('built-in live model discovery', () => {
         {
           data: [
             entry({
-              id: 'unhealthy/reasoning',
+              id: DOCUMENTED_REASONING_MODEL,
+              supported_endpoints: undefined,
               reasoning: true,
-              supported_parameters: ['stream', 'reasoning_effort'],
+              supported_parameters: ['reasoning_effort'],
+            }),
+          ],
+        },
+        { requireReasoning: true },
+      ),
+    ).toBeNull();
+    expect(
+      selectBuiltInLiveModel(
+        {
+          data: [
+            entry({
+              id: DOCUMENTED_REASONING_MODEL,
+              reasoning: true,
+              supported_parameters: ['reasoning_effort'],
               health: { status: 'unhealthy' },
             }),
           ],
@@ -265,8 +312,44 @@ describe('built-in live model discovery', () => {
     ).toBeNull();
   });
 
+  it('refuses high effort for a model that only advertises the parameter', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      if (String(input) === BUILT_IN_LIVE_MODELS_ENDPOINT) {
+        return catalogue([
+          entry({
+            id: 'undocumented/reasoning',
+            reasoning: true,
+            supported_parameters: ['reasoning_effort'],
+            health: { status: 'healthy' },
+          }),
+        ]);
+      }
+      return Response.json({ choices: [{ message: { content: 'must not be used' } }] });
+    });
+    await expect(
+      collect(
+        streamBuiltInFreeProvider([{ role: 'user', content: 'Prove this.' }], '', undefined, {
+          fetchImpl,
+          reasoningEffort: 'high',
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ReasoningUnavailableError);
+    expect(fetchImpl.mock.calls.some(([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT)).toBe(
+      false,
+    );
+  });
+
   it('fails closed without calling an ordinary model if no reasoning model exists', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(catalogue([entry()]));
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      catalogue([
+        entry({
+          id: 'catalog/ordinary-only',
+          supported_parameters: ['max_tokens', 'stream', 'temperature'],
+          capabilities: ['tool_calling'],
+          reasoning: false,
+        }),
+      ]),
+    );
     await expect(
       resolveBuiltInLiveModelId({ fetchImpl, requireReasoning: true }),
     ).rejects.toBeInstanceOf(ReasoningUnavailableError);
@@ -281,18 +364,18 @@ describe('built-in live model discovery', () => {
       catalogue([
         entry({ id: 'normal/cache-model' }),
         entry({
-          id: 'reasoning/cache-model',
+          id: DOCUMENTED_REASONING_MODEL,
           reasoning: true,
-          supported_parameters: ['stream', 'reasoning_effort'],
+          supported_parameters: ['reasoning_effort'],
         }),
       ]),
     );
     await expect(resolveBuiltInLiveModelId({ fetchImpl })).resolves.toBe('normal/cache-model');
     await expect(resolveBuiltInLiveModelId({ fetchImpl, requireReasoning: true })).resolves.toBe(
-      'reasoning/cache-model',
+      DOCUMENTED_REASONING_MODEL,
     );
     await expect(resolveBuiltInLiveModelId({ fetchImpl, requireReasoning: true })).resolves.toBe(
-      'reasoning/cache-model',
+      DOCUMENTED_REASONING_MODEL,
     );
     await expect(resolveBuiltInLiveModelId({ fetchImpl })).resolves.toBe('normal/cache-model');
     expect(fetchImpl).toHaveBeenCalledTimes(2);
@@ -303,14 +386,14 @@ describe('built-in live model discovery', () => {
       catalogue([
         entry({ id: 'normal/reverse-order' }),
         entry({
-          id: 'reasoning/reverse-order',
+          id: DOCUMENTED_REASONING_MODEL,
           reasoning: true,
-          supported_parameters: ['stream', 'reasoning_effort'],
+          supported_parameters: ['reasoning_effort'],
         }),
       ]),
     );
     await expect(resolveBuiltInLiveModelId({ fetchImpl, requireReasoning: true })).resolves.toBe(
-      'reasoning/reverse-order',
+      DOCUMENTED_REASONING_MODEL,
     );
     await expect(resolveBuiltInLiveModelId({ fetchImpl })).resolves.toBe('normal/reverse-order');
     expect(fetchImpl).toHaveBeenCalledTimes(2);
@@ -321,9 +404,9 @@ describe('built-in live model discovery', () => {
       catalogue([
         entry({ id: 'normal/concurrent' }),
         entry({
-          id: 'reasoning/concurrent',
+          id: DOCUMENTED_REASONING_MODEL,
           reasoning: true,
-          supported_parameters: ['stream', 'reasoning_effort'],
+          supported_parameters: ['reasoning_effort'],
         }),
       ]),
     );
@@ -332,7 +415,7 @@ describe('built-in live model discovery', () => {
       resolveBuiltInLiveModelId({ fetchImpl, requireReasoning: true }),
     ]);
     expect(normal).toBe('normal/concurrent');
-    expect(reasoning).toBe('reasoning/concurrent');
+    expect(reasoning).toBe(DOCUMENTED_REASONING_MODEL);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
@@ -348,15 +431,123 @@ describe('built-in live model discovery', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it('reads streaming from the dedicated supports_streaming field, not supported_parameters', () => {
+    // Realistic Pollinations catalogue entries: `supported_parameters` is
+    // omitted for community models and only lists honored controls, while
+    // `supports_streaming` is the authoritative streaming flag.
+    const streaming = parseBuiltInLiveModel(
+      entry({ id: 'pollinations/openai', supports_streaming: true }),
+    );
+    expect(streaming).not.toBeNull();
+    expect(streaming?.supportsStreaming).toBe(true);
+
+    // `['temperature']` with `supports_streaming: true` is a valid streaming
+    // model even though `stream` never appears in `supported_parameters`.
+    const temperatureOnly = parseBuiltInLiveModel(
+      entry({
+        id: 'community/acme-chat',
+        supported_parameters: ['temperature'],
+        supports_streaming: true,
+      }),
+    );
+    expect(temperatureOnly).not.toBeNull();
+    expect(temperatureOnly?.supportsStreaming).toBe(true);
+
+    // `false` means the whole answer is buffered: unusable for token streaming.
+    expect(
+      parseBuiltInLiveModel(
+        entry({
+          id: 'ovhcloud/qwen3guard-8b',
+          supported_parameters: ['temperature'],
+          supports_streaming: false,
+        }),
+      ),
+    ).toBeNull();
+
+    // Omitted means the model streams (Pollinations documents the field as
+    // omitted when streaming works).
+    const omitted = entry({ id: 'pollinations/streams-by-default' });
+    delete (omitted as Record<string, unknown>).supports_streaming;
+    const parsed = parseBuiltInLiveModel(omitted);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.supportsStreaming).toBe(true);
+  });
+
+  it('requires documented high effort plus verified health, not just the reasoning_effort parameter', () => {
+    const eligible = (overrides: Record<string, unknown> = {}) =>
+      entry({
+        id: DOCUMENTED_REASONING_MODEL,
+        capabilities: ['tool_calling', 'reasoning'],
+        reasoning: true,
+        supported_parameters: ['reasoning_effort'],
+        health: { status: 'healthy' },
+        ...overrides,
+      });
+
+    // Valid reasoning metadata: documented model, healthy, streams.
+    expect(
+      selectBuiltInLiveModel({ data: [eligible()] }, { requireReasoning: true }),
+    ).not.toBeNull();
+
+    // Unknown health metadata is not confirmed health.
+    expect(
+      selectBuiltInLiveModel(
+        { data: [eligible({ health: undefined })] },
+        { requireReasoning: true },
+      ),
+    ).toBeNull();
+    // ...and it stays unknown rather than being reported as healthy.
+    const unverified = parseBuiltInLiveModel(eligible({ health: undefined }));
+    expect(unverified?.healthStatus).toBe('unknown');
+    expect(unverified?.healthVerified).toBe(false);
+    expect(unverified?.healthy).toBe(true);
+
+    // An undocumented model never gets a reasoning lane from parameter presence.
+    expect(
+      selectBuiltInLiveModel(
+        { data: [eligible({ id: 'unknown/vendor-model' })] },
+        { requireReasoning: true },
+      ),
+    ).toBeNull();
+
+    // Missing reasoning advertising or the parameter itself also fails closed.
+    expect(
+      selectBuiltInLiveModel(
+        { data: [eligible({ capabilities: ['tool_calling'], reasoning: undefined })] },
+        { requireReasoning: true },
+      ),
+    ).toBeNull();
+    expect(
+      selectBuiltInLiveModel(
+        { data: [eligible({ supported_parameters: ['temperature'] })] },
+        { requireReasoning: true },
+      ),
+    ).toBeNull();
+    // A buffered model is never eligible for a streamed reasoning lane.
+    expect(
+      selectBuiltInLiveModel(
+        { data: [eligible({ supports_streaming: false })] },
+        { requireReasoning: true },
+      ),
+    ).toBeNull();
+  });
+
+  it('only treats the documented model list as verified for high effort', () => {
+    expect(supportsDocumentedHighReasoningEffort('openai/gpt-5.4-nano')).toBe(true);
+    expect(supportsDocumentedHighReasoningEffort('openai/gpt-oss-20b')).toBe(true);
+    expect(supportsDocumentedHighReasoningEffort('anthropic/claude-sonnet-4.6')).toBe(false);
+    expect(supportsDocumentedHighReasoningEffort('')).toBe(false);
+  });
+
   it('sends reasoning_effort high only for a verified catalogue model', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (input) => {
       if (String(input) === BUILT_IN_LIVE_MODELS_ENDPOINT) {
         return catalogue([
           entry({ id: 'ordinary/first' }),
           entry({
-            id: 'verified/reasoning',
+            id: DOCUMENTED_REASONING_MODEL,
             reasoning: true,
-            supported_parameters: ['stream', 'reasoning_effort'],
+            supported_parameters: ['reasoning_effort'],
           }),
         ]);
       }
@@ -370,7 +561,7 @@ describe('built-in live model discovery', () => {
     );
     const chat = fetchImpl.mock.calls.find(([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT)!;
     expect(JSON.parse(String(chat[1]?.body))).toMatchObject({
-      model: 'verified/reasoning',
+      model: DOCUMENTED_REASONING_MODEL,
       reasoning_effort: 'high',
     });
   });
@@ -468,17 +659,17 @@ describe('built-in live authentication', () => {
     const picked = selectBuiltInLiveModel(
       {
         data: [
-          entry({ id: 'fast/no-reasoning', reasoning: false, supported_parameters: ['stream'] }),
+          entry({ id: 'fast/no-reasoning', reasoning: false }),
           entry({
-            id: 'deep/verified-reasoning',
+            id: DOCUMENTED_REASONING_MODEL,
             reasoning: true,
-            supported_parameters: ['stream', 'reasoning_effort'],
+            supported_parameters: ['reasoning_effort'],
           }),
         ],
       },
       { preferReasoning: true },
     );
-    expect(picked?.id).toBe('deep/verified-reasoning');
+    expect(picked?.id).toBe(DOCUMENTED_REASONING_MODEL);
     expect(picked?.reasoning).toBe(true);
     expect(picked?.supportsReasoningEffort).toBe(true);
   });

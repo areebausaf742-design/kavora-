@@ -40,9 +40,11 @@ const modelCatalogue = () =>
         category: 'text',
         output_modalities: ['text'],
         supported_endpoints: ['/v1/chat/completions'],
-        supported_parameters: ['stream', 'reasoning_effort'],
+        supported_parameters: ['max_tokens', 'stream', 'tools', 'reasoning_effort'],
+        capabilities: ['tool_calling', 'reasoning'],
         reasoning: true,
         paid_only: false,
+        health: { status: 'healthy', success_rate: 99, requests: 100 },
       },
     ],
   });

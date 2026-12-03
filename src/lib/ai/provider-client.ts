@@ -125,7 +125,11 @@ function reasoningRequestFields(
     case 'gemini':
       return { thinkingConfig: { thinkingLevel: 'high' } };
     case 'groq':
-      return { reasoning_effort: 'high', reasoning_format: 'hidden' };
+      // Groq's GPT-OSS reasoning models accept `reasoning_effort` and document
+      // `include_reasoning: false` for suppressing the reasoning channel;
+      // `reasoning_format` is rejected for these models and cannot be combined
+      // with `include_reasoning` (they are mutually exclusive).
+      return { reasoning_effort: 'high', include_reasoning: false };
     case 'openrouter':
       return { reasoning: { effort: 'high', exclude: true } };
     case 'openai':
@@ -214,21 +218,70 @@ export function builtInLiveAuthHeaders(): Record<string, string> {
   return key ? { Authorization: `Bearer ${key}` } : {};
 }
 
+/**
+ * Models whose `high` reasoning-effort level is documented model by model by
+ * the upstream provider. The live catalogue only advertises that the
+ * `reasoning_effort` parameter is honored; it does not list the accepted effort
+ * levels ("Reasoning effort levels ... remain model-specific", Pollinations
+ * API docs, Models → Chat parameters), so parameter presence alone never
+ * verifies `high`. A model absent from this registry fails closed for Deep
+ * Reasoning even when the catalogue advertises the parameter.
+ *
+ * - `openai/gpt-5.4-nano` (Pollinations' default text model, free): the
+ *   Pollinations API docs use exactly this model with `"reasoning_effort":
+ *   "high"` in the Reasoning example, and its route forwards `reasoning_effort`
+ *   (`CHAT_PARAMETERS.azureGpt`). Azure OpenAI documents `high` for the GPT-5.x
+ *   reasoning family.
+ * - `openai/gpt-oss-20b` (free, routed through OVH GPT-OSS): OpenAI's GPT-OSS
+ *   model card documents `low`, `medium`, and `high` reasoning effort, and its
+ *   route forwards `reasoning_effort` (`CHAT_PARAMETERS.ovhGptOss`).
+ *
+ * Reviewed 2026-12-03 against `pollinations/pollinations@main` APIDOCS.md and
+ * shared/registry. Adding a model here requires a documented `high` level.
+ */
+const DOCUMENTED_HIGH_EFFORT_MODELS: ReadonlySet<string> = new Set([
+  'openai/gpt-5.4-nano',
+  'openai/gpt-oss-20b',
+]);
+
+/** True only when `high` reasoning effort is documented for this catalogue model. */
+export function supportsDocumentedHighReasoningEffort(model: string): boolean {
+  return DOCUMENTED_HIGH_EFFORT_MODELS.has(model);
+}
+
+/**
+ * Health as reported by the catalogue. `unknown` means the entry carried no
+ * usable health metadata and must never be treated as confirmed healthy.
+ */
+export type BuiltInLiveHealth = 'healthy' | 'unhealthy' | 'unknown';
+
 /** One usable entry from the live Pollinations model catalogue. */
 export interface BuiltInLiveModel {
   id: string;
   /** `paid_only: true` models bill the server key; the built-in lane prefers free ones. */
   paidOnly: boolean;
+  /** True unless the catalogue explicitly reports a non-healthy status. */
   healthy: boolean;
+  /** Catalogue health, including the unverified `unknown` state. */
+  healthStatus: BuiltInLiveHealth;
+  /** True only when the catalogue explicitly reports `status: "healthy"`. */
+  healthVerified: boolean;
   community: boolean;
   /** True only when the catalogue explicitly advertises chat completions. */
   supportsChatCompletions: boolean;
-  /** True only when the catalogue explicitly advertises streaming. */
+  /**
+   * Pollinations documents `supports_streaming: false` as "the upstream does
+   * not stream" and omits the field when the model streams. Entries that
+   * explicitly opt out are rejected during parsing, so this is true for every
+   * parsed model.
+   */
   supportsStreaming: boolean;
   /** True when catalogue metadata advertises reasoning support. */
   reasoning: boolean;
   /** True when `supported_parameters` includes `reasoning_effort`. */
   supportsReasoningEffort: boolean;
+  /** True only when `high` effort is documented for this exact model. */
+  supportsHighEffort: boolean;
 }
 
 function stringList(value: unknown): string[] | undefined {
@@ -238,8 +291,8 @@ function stringList(value: unknown): string[] | undefined {
 /**
  * Validate one catalogue entry for the built-in chat lane. Returns `null` when
  * the model cannot serve the required OpenAI-compatible streaming chat path
- * (not a text model, no `/v1/chat/completions` support, or no streaming), so an
- * unsupported model is never silently used.
+ * (not a text model, no `/v1/chat/completions` support, or `supports_streaming:
+ * false`), so an unsupported model is never silently used.
  */
 export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
   if (typeof entry !== 'object' || entry === null) return null;
@@ -260,35 +313,50 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
   // catalogue omits capability metadata, but reject explicit incompatibility.
   if (endpoints && !endpoints.includes('/v1/chat/completions')) return null;
 
-  const parameters = stringList(record.supported_parameters);
-  if (parameters && !parameters.includes('stream')) return null;
+  // Streaming is documented by a dedicated field, not by `supported_parameters`.
+  // `false` means the whole answer is buffered: unfit for token streaming.
+  // `true` and an omitted field both mean the model streams.
+  const supportsStreaming = record.supports_streaming;
+  if (supportsStreaming === false) return null;
+  if (supportsStreaming !== undefined && typeof supportsStreaming !== 'boolean') return null;
 
-  const reasoning = record.reasoning === true;
+  const capabilities = stringList(record.capabilities);
+  const parameters = stringList(record.supported_parameters);
+  const reasoning = record.reasoning === true || capabilities?.includes('reasoning') === true;
+  // Parameter presence proves the control is honored, never the accepted levels.
   const supportsReasoningEffort = parameters?.includes('reasoning_effort') ?? false;
 
   const health = record.health;
-  const healthStatus =
+  const rawHealth =
     typeof health === 'object' && health !== null
       ? (health as { status?: unknown }).status
       : undefined;
+  const healthStatus: BuiltInLiveHealth =
+    rawHealth === 'healthy' ? 'healthy' : rawHealth === undefined ? 'unknown' : 'unhealthy';
   return {
     id,
     paidOnly: record.paid_only === true,
-    healthy: healthStatus === undefined ? true : healthStatus === 'healthy',
+    healthy: healthStatus !== 'unhealthy',
+    healthStatus,
+    healthVerified: healthStatus === 'healthy',
     community: record.community === true,
     supportsChatCompletions: endpoints?.includes('/v1/chat/completions') === true,
-    supportsStreaming: parameters?.includes('stream') === true,
+    supportsStreaming: true,
     reasoning,
     supportsReasoningEffort,
+    supportsHighEffort: reasoning && supportsDocumentedHighReasoningEffort(id),
   };
 }
 
 /**
  * Pick the built-in chat model from a raw `GET /v1/models` payload. Free,
  * healthy, official models win and catalogue order breaks ties. When
- * `preferReasoning` is true, models verified to support `reasoning` and
- * `reasoning_effort` are prioritized. Per the Pollinations library rules no
- * model name is hardcoded — the choice is always validated against the live
+ * `preferReasoning` is true, models documented to support `high` effort are
+ * prioritized. When `requireReasoning` is true, only a model that is
+ * documented for `high` effort, advertises `reasoning` and `reasoning_effort`,
+ * serves `/v1/chat/completions`, streams, and has verified healthy catalogue
+ * status is eligible — anything less fails closed. Per the Pollinations library
+ * rules no model name is hardcoded: a model is only ever chosen from the live
  * catalogue that was actually fetched.
  */
 export function selectBuiltInLiveModel(
@@ -306,15 +374,18 @@ export function selectBuiltInLiveModel(
         !options.requireReasoning ||
         (model.reasoning &&
           model.supportsReasoningEffort &&
+          model.supportsHighEffort &&
           model.supportsChatCompletions &&
           model.supportsStreaming &&
-          model.healthy),
+          // A reasoning lane needs confirmed health: missing metadata is unknown,
+          // never healthy.
+          model.healthVerified),
     );
   if (usable.length === 0) return null;
   return [...usable].sort((a, b) => {
     if (options.preferReasoning) {
-      const aVerified = Number(a.reasoning && a.supportsReasoningEffort);
-      const bVerified = Number(b.reasoning && b.supportsReasoningEffort);
+      const aVerified = Number(a.supportsHighEffort);
+      const bVerified = Number(b.supportsHighEffort);
       if (aVerified !== bVerified) return bVerified - aVerified;
       if (a.reasoning !== b.reasoning) return Number(b.reasoning) - Number(a.reasoning);
     }
@@ -807,6 +878,11 @@ export async function* streamBuiltInFreeProvider(
     ? (options.reasoningEffort ?? 'high')
     : options.reasoningEffort;
   if (reasoningEffort && !discovered.supportsReasoningEffort) throw new ReasoningUnavailableError();
+  // `high` additionally needs the documented, model-specific effort level; the
+  // parameter merely being honored does not prove a particular level.
+  if (reasoningEffort === 'high' && !discovered.supportsHighEffort) {
+    throw new ReasoningUnavailableError();
+  }
   if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
   const system = systemPrompt.trim();
   const turns = messages.filter(

@@ -308,11 +308,14 @@ describe('POST /api/chat with web search', () => {
         .join(''),
     ).toContain('[1]');
     const synthesis = fetchMock.mock.calls.find(([url]) => String(url).includes('api.groq.com'));
-    expect(JSON.parse(String(synthesis?.[1]?.body))).toMatchObject({
+    const synthesisBody = JSON.parse(String(synthesis?.[1]?.body)) as Record<string, unknown>;
+    expect(synthesisBody).toMatchObject({
       model: 'openai/gpt-oss-120b',
       reasoning_effort: 'high',
-      reasoning_format: 'hidden',
+      include_reasoning: false,
     });
+    // Groq rejects `reasoning_format` for GPT-OSS, so it is never forwarded.
+    expect(synthesisBody).not.toHaveProperty('reasoning_format');
   });
 
   it('rejects malformed webSearch flags and searches with no user text', async () => {

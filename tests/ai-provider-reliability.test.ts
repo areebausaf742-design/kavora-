@@ -242,7 +242,11 @@ describe('documented Deep Reasoning configurations', () => {
       model: 'openai/gpt-oss-120b',
       frames: [{ choices: [{ delta: { content: 'Reasoned.' } }] }],
       check: (body: Record<string, unknown>) => {
-        expect(body).toMatchObject({ reasoning_effort: 'high', reasoning_format: 'hidden' });
+        expect(body).toMatchObject({ reasoning_effort: 'high', include_reasoning: false });
+        // `reasoning_format` is unsupported for GPT-OSS on Groq and cannot be
+        // combined with `include_reasoning`; neither may ever be forwarded.
+        expect(body).not.toHaveProperty('reasoning_format');
+        expect(body).not.toHaveProperty('reasoning');
       },
     },
     {
@@ -299,6 +303,34 @@ describe('documented Deep Reasoning configurations', () => {
       expect(upstream).not.toHaveBeenCalled();
     },
   );
+
+  it('sends exactly reasoning_effort + include_reasoning for Groq GPT-OSS 120B and no unsupported reasoning field', async () => {
+    const upstream = vi.fn<typeof fetch>(async () =>
+      sse([{ choices: [{ delta: { content: 'OK' } }] }]),
+    );
+    await collect(
+      streamProvider(
+        { provider: 'groq', apiKey: 'groq-test-key-0003', model: 'openai/gpt-oss-120b' },
+        [{ role: 'user', content: 'Prove sqrt(2) is irrational.' }],
+        undefined,
+        { extendedThinking: true, maxOutputTokens: 2048, fetchImpl: upstream },
+      ),
+    );
+    const [url, init] = upstream.mock.calls[0]!;
+    expect(String(url)).toBe('https://api.groq.com/openai/v1/chat/completions');
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    // Groq documents `reasoning_format` as unsupported for GPT-OSS; the
+    // reasoning channel is suppressed with `include_reasoning: false` instead.
+    expect(
+      Object.keys(body)
+        .filter((key) => /reason/i.test(key))
+        .sort(),
+    ).toEqual(['include_reasoning', 'reasoning_effort']);
+    expect(body.reasoning_effort).toBe('high');
+    expect(body.include_reasoning).toBe(false);
+    expect(body).not.toHaveProperty('reasoning_format');
+    expect(body).not.toHaveProperty('reasoning');
+  });
 });
 
 describe('OpenRouter reasoning model metadata', () => {
