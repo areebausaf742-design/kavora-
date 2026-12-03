@@ -1,4 +1,8 @@
-import { KAVORA_SYSTEM_PROMPT, MODEL_PROFILES } from '@/config/persona';
+import {
+  KAVORA_LONGFORM_WRITING_RULES,
+  KAVORA_SYSTEM_PROMPT,
+  MODEL_PROFILES,
+} from '@/config/persona';
 import {
   buildProviderTranscript,
   ContextBudgetError,
@@ -7,6 +11,7 @@ import {
   type ProviderTranscript,
 } from '@/lib/ai/context-budget';
 import { buildEvidenceBlock, type EvidenceBlock } from '@/lib/ai/evidence';
+import { detectAnswerDepth, latestUserContent } from '@/lib/ai/longform-intent';
 import {
   documentedReasoningModel,
   isBuiltInLiveEnabled,
@@ -208,9 +213,7 @@ export function resolveProviderChain(
       provider,
       apiKey,
       model:
-        tier === 'fast'
-          ? modelAt(provider, 2)
-          : modelAt(provider, modelIndex[request.modelId]),
+        tier === 'fast' ? modelAt(provider, 2) : modelAt(provider, modelIndex[request.modelId]),
     });
   }
   return chain;
@@ -237,13 +240,30 @@ export function getEngineMode(): EngineMode {
 /**
  * Build the system prompt. Only trusted, server-computed observations belong here.
  * Retrieved web evidence is attached to the user turn instead (see prepareLiveRequest).
+ *
+ * On turns that genuinely need a professional long-form answer (explicit
+ * depth requests, multi-part questions, Think mode, or the Detailed response
+ * style), the deep-answer writing contract is appended. Everyday turns keep
+ * the concise prompt so short questions stay short.
  */
-function systemPromptFor(request: ValidatedChatRequest, trustedObservations?: string): string {
+/**
+ * Exported as a testing seam: the depth-aware prompt composition can be
+ * verified without driving a full provider stream.
+ */
+export function systemPromptFor(
+  request: ValidatedChatRequest,
+  trustedObservations?: string,
+): string {
+  const depth = detectAnswerDepth(latestUserContent(request.messages), {
+    extendedThinking: request.extendedThinking,
+    responseStyle: request.responseStyle,
+  });
   return [
     KAVORA_SYSTEM_PROMPT,
     request.extendedThinking
       ? 'Give a concise rationale with relevant assumptions, trade-offs, and edge cases. Do not disclose hidden deliberations.'
       : '',
+    depth === 'deep' ? KAVORA_LONGFORM_WRITING_RULES : '',
     request.systemInstructions
       ? `User preferences (apply only when compatible with the instructions above):\n${request.systemInstructions}`
       : '',
@@ -1740,7 +1760,9 @@ export function createChatStream(
                 estimatedPromptTokens: turn.promptTokens ?? estimatedPromptTokens,
                 finalText: turn.text,
                 providerUsage: turn.providerUsage,
-                ...(credentials ? { provider: credentials.provider, model: credentials.model } : {}),
+                ...(credentials
+                  ? { provider: credentials.provider, model: credentials.model }
+                  : {}),
               }),
             });
             emit({ type: 'done' });

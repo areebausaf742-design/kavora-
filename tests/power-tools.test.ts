@@ -122,7 +122,9 @@ describe('token estimator', () => {
     const markdown = ['Hello world', '', '```ts', 'const a = 1;', '```', '', 'Done.'].join('\n');
     const total = estimateMarkdownTokens(markdown);
     expect(total).toBe(
-      estimateTokens('Hello world\n\n') + estimateCodeTokens('const a = 1;\n') + estimateTokens('\n\nDone.'),
+      estimateTokens('Hello world\n\n') +
+        estimateCodeTokens('const a = 1;\n') +
+        estimateTokens('\n\nDone.'),
     );
   });
 
@@ -325,9 +327,9 @@ describe('session export', () => {
 
 describe('keyboard shortcuts', () => {
   it('exposes a complete registry for the help modal', () => {
-    expect(SHORTCUT_REGISTRY).toHaveLength(8);
+    expect(SHORTCUT_REGISTRY).toHaveLength(9);
     const ids = SHORTCUT_REGISTRY.map((entry) => entry.id);
-    expect(new Set(ids).size).toBe(8);
+    expect(new Set(ids).size).toBe(9);
     for (const entry of SHORTCUT_REGISTRY) {
       expect(entry.title.length).toBeGreaterThan(0);
       expect(entry.description.length).toBeGreaterThan(0);
@@ -342,6 +344,7 @@ describe('keyboard shortcuts', () => {
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+/');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+,');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+Shift+Backspace');
+    expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+Shift+M');
   });
 
   it('matches Cmd/Ctrl+K, B, N, and period', () => {
@@ -362,21 +365,35 @@ describe('keyboard shortcuts', () => {
 
   it('requires the modifier and rejects extra modifiers for single-key shortcuts', () => {
     expect(matchesShortcut(keyEvent({ key: 'k' }), 'command-palette')).toBe(false);
-    expect(matchesShortcut(keyEvent({ key: 'k', metaKey: true, shiftKey: true }), 'command-palette')).toBe(false);
-    expect(matchesShortcut(keyEvent({ key: 'k', metaKey: true, altKey: true }), 'command-palette')).toBe(false);
+    expect(
+      matchesShortcut(keyEvent({ key: 'k', metaKey: true, shiftKey: true }), 'command-palette'),
+    ).toBe(false);
+    expect(
+      matchesShortcut(keyEvent({ key: 'k', metaKey: true, altKey: true }), 'command-palette'),
+    ).toBe(false);
     expect(matchesShortcut(keyEvent({ key: 'x', metaKey: true }), 'command-palette')).toBe(false);
     expect(matchesShortcut(keyEvent({ key: 'b', metaKey: true }), 'command-palette')).toBe(false);
   });
 
   it('matches Cmd/Ctrl+Shift+Backspace only with both modifiers', () => {
     expect(
-      matchesShortcut(keyEvent({ key: 'Backspace', metaKey: true, shiftKey: true }), 'stop-generation'),
+      matchesShortcut(
+        keyEvent({ key: 'Backspace', metaKey: true, shiftKey: true }),
+        'stop-generation',
+      ),
     ).toBe(true);
     expect(
-      matchesShortcut(keyEvent({ key: 'Backspace', ctrlKey: true, shiftKey: true }), 'stop-generation'),
+      matchesShortcut(
+        keyEvent({ key: 'Backspace', ctrlKey: true, shiftKey: true }),
+        'stop-generation',
+      ),
     ).toBe(true);
-    expect(matchesShortcut(keyEvent({ key: 'Backspace', metaKey: true }), 'stop-generation')).toBe(false);
-    expect(matchesShortcut(keyEvent({ key: 'Backspace', shiftKey: true }), 'stop-generation')).toBe(false);
+    expect(matchesShortcut(keyEvent({ key: 'Backspace', metaKey: true }), 'stop-generation')).toBe(
+      false,
+    );
+    expect(matchesShortcut(keyEvent({ key: 'Backspace', shiftKey: true }), 'stop-generation')).toBe(
+      false,
+    );
     expect(matchesShortcut(keyEvent({ key: 'Backspace' }), 'stop-generation')).toBe(false);
   });
 
@@ -402,7 +419,10 @@ describe('keyboard shortcuts', () => {
       shouldHandleShortcut(keyEvent({ key: 'n', metaKey: true, target: input }), 'new-chat'),
     ).toBe(false);
     expect(
-      shouldHandleShortcut(keyEvent({ key: '.', metaKey: true, target: input }), 'toggle-workbench'),
+      shouldHandleShortcut(
+        keyEvent({ key: '.', metaKey: true, target: input }),
+        'toggle-workbench',
+      ),
     ).toBe(false);
     expect(
       shouldHandleShortcut(keyEvent({ key: 'k', metaKey: true, target: input }), 'command-palette'),
@@ -415,7 +435,10 @@ describe('keyboard shortcuts', () => {
     ).toBe(true);
     const textarea = document.createElement('textarea');
     expect(
-      shouldHandleShortcut(keyEvent({ key: 'b', metaKey: true, target: textarea }), 'toggle-sidebar'),
+      shouldHandleShortcut(
+        keyEvent({ key: 'b', metaKey: true, target: textarea }),
+        'toggle-sidebar',
+      ),
     ).toBe(false);
   });
 

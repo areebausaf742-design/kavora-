@@ -15,7 +15,7 @@ Kavora is a Next.js App Router project with TypeScript (strict) and Tailwind CSS
 - `src/app` — App Router pages and layout (`page.tsx`, `layout.tsx`, `globals.css`)
 - `src/components/ui` — reusable UI primitives
 - `src/components/layout` — layout components (headers, footers, shells)
-- `src/features` — feature-specific modules
+- `src/features` — feature-specific modules (`voice/dictation` holds the precision-dictation subsystem: text pipeline, recognition engine, settings store, React hook, and settings card; see `docs/VOICE-DICTATION.md`)
 - `src/lib` — shared utilities and helpers
 - `src/hooks` — shared React hooks
 - `src/types` — shared TypeScript types

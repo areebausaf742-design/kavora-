@@ -1,4 +1,5 @@
-import { KAVORA_SYSTEM_PROMPT } from '@/config/persona';
+import { KAVORA_LONGFORM_WRITING_RULES, KAVORA_SYSTEM_PROMPT } from '@/config/persona';
+import { detectAnswerDepth } from '@/lib/ai/longform-intent';
 import {
   analyzePrompt,
   describeRoute,
@@ -744,11 +745,19 @@ function styleInstruction(style: ResponseStylePreference | undefined): string {
 }
 
 function buildMessages(entry: SpeculativeEntry): RouterMessage[] {
+  // Mirror the committed engine: the deep-answer contract applies to the same
+  // signals (Think, Detailed style, explicit depth requests) so speculative
+  // first chunks and committed answers stay stylistically consistent.
+  const depth = detectAnswerDepth(entry.core, {
+    extendedThinking: entry.context.extendedThinking,
+    responseStyle: entry.context.responseStyle,
+  });
   const system = [
     KAVORA_SYSTEM_PROMPT,
     entry.context.extendedThinking
       ? 'Give a concise rationale with relevant assumptions, trade-offs, and edge cases. Do not disclose hidden deliberations.'
       : '',
+    depth === 'deep' ? KAVORA_LONGFORM_WRITING_RULES : '',
     styleInstruction(entry.context.responseStyle),
   ]
     .filter(Boolean)

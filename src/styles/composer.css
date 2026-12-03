@@ -327,16 +327,18 @@
 @media (pointer: coarse) {
   .kv-composer-icon-btn,
   .kv-composer-pill,
-  .kv-composer-send {
+  .kv-composer-send,
+  .kv-composer-dictation-stop {
     position: relative;
   }
 
   .kv-composer-icon-btn::before,
   .kv-composer-pill::before,
-  .kv-composer-send::before {
+  .kv-composer-send::before,
+  .kv-composer-dictation-stop::before {
     content: '';
     position: absolute;
-    inset: -4px;
+    inset: -6px;
   }
 }
 
@@ -350,5 +352,148 @@
     animation: none;
     opacity: 1;
     transform: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Precision dictation: live bar, waveform, caption, stop control, ring.
+   Token-only; light/dark adapt automatically.
+--------------------------------------------------------------------------- */
+
+.kv-composer-dictation-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 auto 8px;
+  width: 100%;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--elevated);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+  animation: kv-composer-dictation-in var(--duration-fast) var(--ease-standard);
+}
+
+@keyframes kv-composer-dictation-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.kv-composer-dictation-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.kv-composer-dictation-wave-bar {
+  width: 3px;
+  border-radius: 2px;
+  background: var(--danger);
+  transition: height 90ms linear;
+}
+
+.kv-composer-dictation-caption {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kv-composer-dictation-caption-idle {
+  color: var(--text-faint);
+}
+
+.kv-composer-dictation-conf {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.kv-composer-dictation-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+
+.kv-composer-dictation-stop:hover {
+  background: var(--hover);
+}
+
+.kv-composer-dictation-stop:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.kv-composer-dictation-active {
+  position: relative;
+}
+
+.kv-composer-dictation-ring {
+  position: absolute;
+  inset: -2px;
+  border-radius: 999px;
+  border: 2px solid var(--danger);
+  animation: kv-composer-dictation-pulse 1.4s var(--ease-standard) infinite;
+  pointer-events: none;
+}
+
+@keyframes kv-composer-dictation-pulse {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.85);
+  }
+  70% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-composer-dictation-bar {
+    animation: none;
+  }
+
+  .kv-composer-dictation-ring {
+    animation: none;
+    opacity: 0.6;
+  }
+
+  .kv-composer-dictation-wave-bar {
+    transition: none;
   }
 }

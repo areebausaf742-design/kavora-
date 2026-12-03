@@ -170,7 +170,8 @@ describe('workspace integration', () => {
     const shortcutsHeading = await screen.findByRole('heading', { name: 'Keyboard shortcuts' });
     expect(shortcutsHeading).toBeInTheDocument();
     const shortcutsDialog = await screen.findByRole('dialog');
-    expect(within(shortcutsDialog).getAllByRole('listitem')).toHaveLength(8);
+    // 8 core shortcuts + voice dictation (Mod+Shift+M).
+    expect(within(shortcutsDialog).getAllByRole('listitem')).toHaveLength(9);
     fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
 
     // The prompt minimap is no longer part of the shell.
@@ -185,7 +186,5 @@ describe('workspace integration', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Keyboard shortcuts' }));
     expect(await screen.findByRole('heading', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
-
-
   });
 });
