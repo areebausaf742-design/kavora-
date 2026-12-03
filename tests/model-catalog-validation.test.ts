@@ -4,7 +4,7 @@ import { providers } from '@/lib/ai/provider-client';
 
 describe('AI model catalog validation (Fix 3)', () => {
   it('every provider models array has no duplicates', () => {
-    for (const [name, provider] of Object.entries(providers)) {
+    for (const provider of Object.values(providers)) {
       const models = provider.models as unknown as string[];
       const unique = new Set(models);
       expect(unique.size).toBe(models.length);
@@ -13,7 +13,7 @@ describe('AI model catalog validation (Fix 3)', () => {
 
   it('modelIndex resolves to a defined model for every provider', () => {
     const modelIndex: Record<string, number> = { kavora: 0, 'kavora-pro': 1, 'kavora-light': 2 };
-    for (const [name, provider] of Object.entries(providers)) {
+    for (const provider of Object.values(providers)) {
       const models = provider.models as unknown as string[];
       for (const [, idx] of Object.entries(modelIndex)) {
         // modelAt() falls back to models[0] when the tier index is out of bounds,

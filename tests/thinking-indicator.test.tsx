@@ -46,16 +46,16 @@ const countActiveIndicators = (container: HTMLElement) =>
 const thinkingIndicator = (container: HTMLElement) => container.querySelector('.kv-msg-thinking');
 
 describe('MessageTurn thinking indicator', () => {
-  it('renders the Thinking label as plain, readable content before the first token', () => {
+  it('renders the Working label as plain, readable content before the first token', () => {
     const { container } = renderTurn(streamingMessage());
 
     const indicator = thinkingIndicator(container);
     expect(indicator).not.toBeNull();
     expect(indicator).toHaveAttribute('data-streaming-indicator', 'true');
     expect(indicator).toHaveAttribute('data-active', 'true');
-    expect(indicator).toHaveTextContent('Thinking');
+    expect(indicator).toHaveTextContent('Working');
     expect(indicator!.children).toHaveLength(1);
-    expect(container.querySelector('.kv-msg-thinking-label')).toHaveTextContent('Thinking');
+    expect(container.querySelector('.kv-msg-thinking-label')).toHaveTextContent('Working');
 
     // Not a second live region (MessageList's sr-only status owns that), and
     // not hidden either, so the word stays reachable when navigating by content.
@@ -125,7 +125,7 @@ describe('thinking indicator across a generation', () => {
     // Phase 1: request sent, no assistant message yet (pending placeholder).
     const { container, rerender } = renderList([user]);
     expect(thinkingIndicator(container)).not.toBeNull();
-    expect(thinkingIndicator(container)).toHaveTextContent('Thinking');
+    expect(thinkingIndicator(container)).toHaveTextContent('Working');
     expect(countActiveIndicators(container)).toBe(1);
     expect(screen.getAllByRole('status')).toHaveLength(1);
     expect(screen.getByRole('status')).toHaveTextContent('Kavora is responding');
@@ -157,7 +157,7 @@ describe('thinking indicator across a generation', () => {
     );
     expect(thinkingIndicator(container)).toBeNull();
     expect(countActiveIndicators(container)).toBe(1);
-    expect(screen.queryByText('Thinking')).not.toBeInTheDocument();
+    expect(screen.queryByText('Working')).not.toBeInTheDocument();
   });
 });
 

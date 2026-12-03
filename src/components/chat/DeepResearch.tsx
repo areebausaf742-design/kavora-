@@ -1,6 +1,6 @@
 'use client';
 import '@/styles/deep-research.css';
-import { memo, useCallback, useMemo, useState, type FormEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Ban,
@@ -8,7 +8,6 @@ import {
   ChevronDown,
   ExternalLink,
   HelpCircle,
-  Loader2,
   Quote,
   ShieldCheck,
   Square,
@@ -20,10 +19,29 @@ import {
   RESEARCH_SYNTHESIS_UNAVAILABLE_MESSAGE,
   safeDeepResearchUrl,
   type ResearchState,
-  type SteeringAction,
   type VerifiedClaim,
 } from '@/types/deep-research';
 import { DEEP_RESEARCH_STATUS_LABELS } from '@/lib/deep-research-client';
+
+/**
+ * Live elapsed time for an in-flight run. Deep Research legitimately takes a
+ * minute or more; a ticking clock reassures the user that the run is alive even
+ * between two SSE heartbeats.
+ */
+function useElapsedResearchTime(research: ResearchState, active: boolean): string | null {
+  const startedAt = research.startedAt ? Date.parse(research.startedAt) : Number.NaN;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active || !Number.isFinite(startedAt)) return;
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [active, startedAt]);
+  if (!active || !Number.isFinite(startedAt)) return null;
+  const seconds = Math.max(0, Math.floor((now - startedAt) / 1_000));
+  if (seconds < 1) return null;
+  const minutes = Math.floor(seconds / 60);
+  return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+}
 
 /** Formats when a source page was fetched, locale-stable enough for SSR + hydration. */
 function formatRetrieved(iso: string): string {
@@ -54,6 +72,16 @@ const hopLabel = (research: ResearchState): string => {
   return research.hopLabel ?? DEEP_RESEARCH_STATUS_LABELS[research.status] ?? 'Deep research';
 };
 
+/**
+ * A retry re-runs the whole research run, which is only meaningful when the
+ * failure was transient (timeout, network, provider error). A malformed query
+ * or a missing provider needs the user to change something first.
+ */
+function isRetryableResearchError(code: string | undefined): boolean {
+  if (!code) return true;
+  return !['invalid_query', 'not_configured', 'rate_limited', 'quota_exhausted'].includes(code);
+}
+
 export const DeepResearchPanel = memo(function DeepResearchPanel({
   research,
   busy,
@@ -61,6 +89,7 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
   onAddHint,
   onSkipBranch,
   onStopEarly,
+  onRetry,
 }: {
   research: ResearchState;
   busy: boolean;
@@ -68,6 +97,8 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
   onAddHint: (hint: string) => void;
   onSkipBranch: (subQueryId: string) => void;
   onStopEarly: () => void;
+  /** Re-runs the same research prompt. Omitted when retry is impossible. */
+  onRetry?: () => void;
 }) {
   const [hintDraft, setHintDraft] = useState('');
   const inFlight =
@@ -75,6 +106,7 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
     research.status === 'running' ||
     research.status === 'verifying' ||
     research.status === 'synthesizing';
+  const elapsedLabel = useElapsedResearchTime(research, inFlight);
   const domains = research.domains ?? [];
   const subQueries = research.subQueries ?? [];
   const banned = research.bannedDomains ?? [];
@@ -100,8 +132,8 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
       const metadata = [
         `${research.sourcesRead ?? sources.length} sources read`,
         `${research.searchesUsed ?? 0} searches`,
+        'synthesis cut short',
       ];
-      if (research.searchesUsed !== undefined) metadata.push('synthesis cut short');
       return (
         <section
           className="kv-dr-partial"
@@ -144,6 +176,16 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
             result. The searches below did run; their sources are kept so the run is not lost.
           </p>
           <p className="kv-dr-error-metadata">{metadata.join(' · ')}</p>
+          {onRetry && isRetryableResearchError(research.error?.code) && (
+            <button
+              type="button"
+              className="kv-dr-retry"
+              onClick={onRetry}
+              disabled={busy}
+            >
+              Try again
+            </button>
+          )}
           {sources.length > 0 && (
             <ul className="kv-dr-error-sources" aria-label="Raw research sources">
               {sources.map((source) => {
@@ -204,6 +246,11 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
             {research.searchesUsed}/6 searches
           </span>
         )}
+        {elapsedLabel && (
+          <span className="kv-dr-elapsed" title="Elapsed time for this research run">
+            {elapsedLabel}
+          </span>
+        )}
       </div>
 
       {subQueries.length > 0 && (
@@ -238,6 +285,7 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
         <ul className="kv-dr-domains" aria-label="Domains being read">
           {domains.map((entry) => (
             <li key={`${entry.citationIndex ?? 0}-${entry.domain}`} className={`kv-dr-domain is-${entry.status}`}>
+              {/* eslint-disable-next-line @next/next/no-img-element -- Favicons are arbitrary bytes from the local /api/favicon proxy (SVG/ICO included); the image optimizer cannot process them and at this size they gain nothing from it. */}
               <img
                 src={faviconUrl(entry.domain)}
                 alt=""

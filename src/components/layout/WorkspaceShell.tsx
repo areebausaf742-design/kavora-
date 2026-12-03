@@ -152,6 +152,7 @@ export function WorkspaceShell() {
   }
   const openSettings = useCallback(() => {
     if (router) router.push('/settings');
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Hard navigation is the intentional fallback when the App Router is unavailable (unit tests render the shell without one).
     else window.location.assign('/settings');
   }, [router]);
 

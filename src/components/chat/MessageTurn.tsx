@@ -188,13 +188,14 @@ export const MessageTurn = memo(function MessageTurn({
     research?.status === 'synthesizing';
   const showResearchPanel = Boolean(
     research &&
-      (researchInFlight ||
-        research.status === 'complete' ||
-        research.status === 'partial' ||
-        research.status === 'error'),
+    (researchInFlight ||
+      research.status === 'complete' ||
+      research.status === 'partial' ||
+      research.status === 'error'),
   );
   const showSearchIndicator = Boolean(activeSearch) && !research;
-  const showThinkingIndicator = streaming && !hasContent && !showSearchIndicator && !researchInFlight;
+  const showThinkingIndicator =
+    streaming && !hasContent && !showSearchIndicator && !researchInFlight;
   const showProseStreaming = streaming && hasContent;
   const messageError = readMessageError(message);
   const showMessageError = Boolean(messageError && !search?.error && !research?.error);
@@ -224,6 +225,7 @@ export const MessageTurn = memo(function MessageTurn({
             onAddHint={(hint) => steer({ action: 'addHint', hint })}
             onSkipBranch={(subQueryId) => steer({ action: 'skipBranch', subQueryId })}
             onStopEarly={() => steer({ action: 'stopEarly' })}
+            onRetry={() => onRevise(message.id)}
           />
         </div>
       )}
@@ -233,13 +235,13 @@ export const MessageTurn = memo(function MessageTurn({
         // already announces the response in progress, so this stays plain
         // content rather than becoming a second live region.
         <div className="kv-msg-thinking" data-active="true" data-streaming-indicator="true">
-          <span className="kv-msg-thinking-label">Thinking</span>
+          <span className="kv-msg-thinking-label">Working</span>
         </div>
       )}
       {message.thoughts && message.thoughts.length > 0 && (
         <details className="thought-process kv-msg-reasoning">
           <summary className="kv-msg-reasoning-toggle">
-            Show reasoning <ChevronDown aria-hidden="true" />
+            Show progress <ChevronDown aria-hidden="true" />
           </summary>
           <div className="reasoning-trace kv-msg-reasoning-body">
             <ol>

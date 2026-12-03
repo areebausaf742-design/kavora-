@@ -53,6 +53,19 @@ Token counts are approximate (characters ÷ 4, from `token-estimator.ts`). No pr
 - Cancellation: a client disconnect aborts the upstream request. A test verifies this.
 - `stream_options` is not sent. Some OpenAI-compatible providers reject unknown options, and that would fail the whole turn. Usage is captured only when the provider includes it anyway.
 
+## Deep Reasoning capability rules
+
+Deep Reasoning is opt-in per turn and fails closed: when no lane can be verified, the stream ends with a typed `reasoning_unavailable` error instead of a silently weaker answer.
+
+- **BYOK / server-key providers.** Only model IDs listed in `DOCUMENTED_REASONING_MODELS` (`provider-client.ts`) may be used. Each maps to a provider-documented request shape: Anthropic `thinking: { type: "adaptive" }` + `output_config.effort: "high"`; Gemini `thinkingConfig.thinkingLevel: "high"`; Groq `reasoning_effort: "high"` + `include_reasoning: false`; OpenRouter `reasoning: { effort: "high", exclude: true }` plus a live `supported_efforts` check. OpenAI has no verified reasoning model here and always fails closed.
+- **Groq GPT-OSS.** `reasoning_format` is unsupported for GPT-OSS on Groq and is mutually exclusive with `include_reasoning`. Only `reasoning_effort` and `include_reasoning` are ever sent; a regression test pins the exact outbound body.
+- **Built-in Pollinations lane.** Three independent signals must all pass:
+  1. **Streaming** comes from the dedicated catalogue field `supports_streaming`, never from `supported_parameters`. `false` rejects the model at parse time (the answer would be buffered); `true` and an omitted field both mean it streams.
+  2. **Parameter support**: `supported_parameters` must include `reasoning_effort`, and the model must advertise `reasoning` (flag or `capabilities`).
+  3. **Effort level**: Pollinations documents accepted effort levels as model-specific, so a parameter is never treated as proof of `high`. `DOCUMENTED_HIGH_EFFORT_MODELS` lists the model IDs whose `high` level is documented. Anything else fails closed.
+  - Health must be **confirmed**: `health.status: "healthy"` is required for a reasoning lane. Missing health metadata is `unknown`, never healthy.
+- Choosing the ordinary built-in model is unchanged in spirit: no model ID is hardcoded as the default; the ID always comes from the live catalogue that was fetched.
+
 ## Web-evidence integration contract (for the Web Search workstream)
 
 This is the contract the orchestration consumes. It is implemented today by `fetch_live_intelligence`. Any replacement must keep these fields:

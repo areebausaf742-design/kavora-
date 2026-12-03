@@ -12,10 +12,7 @@
  */
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createChatStream } from '@/lib/ai/engine';
-import {
-  BUILT_IN_LIVE_ENDPOINT,
-  resetBuiltInLiveModelCache,
-} from '@/lib/ai/provider-client';
+import { BUILT_IN_LIVE_ENDPOINT, resetBuiltInLiveModelCache } from '@/lib/ai/provider-client';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 import { writeFileSync } from 'node:fs';
 
@@ -43,8 +40,11 @@ const modelCatalogue = () =>
         category: 'text',
         output_modalities: ['text'],
         supported_endpoints: ['/v1/chat/completions'],
-        supported_parameters: ['stream'],
+        supported_parameters: ['max_tokens', 'stream', 'tools', 'reasoning_effort'],
+        capabilities: ['tool_calling', 'reasoning'],
+        reasoning: true,
         paid_only: false,
+        health: { status: 'healthy', success_rate: 99, requests: 100 },
       },
     ],
   });
@@ -213,6 +213,13 @@ describe('AI response evaluation (mock upstream)', () => {
         { fetchImpl, headers: new Headers({ 'x-kavora-default-live': 'true' }) },
       ),
     );
+    // Guard the grounding path explicitly: when the built-in lane never attempts the
+    // Wikipedia retrieval, fail with a clear signal instead of a mysterious delimiter
+    // mismatch four assertions later.
+    expect(
+      fetchImpl.mock.calls.some(([url]) => String(url).includes('wikipedia.org')),
+      'built-in lane must attempt the live-intelligence retrieval for reference questions',
+    ).toBe(true);
     const liveCall = fetchImpl.mock.calls.find(([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT);
     const body = JSON.parse(String(liveCall?.[1]?.body ?? '{}')) as Json;
     const sent = messagesOf(body);
@@ -301,7 +308,9 @@ describe('AI response evaluation (mock upstream)', () => {
       .mockResolvedValueOnce(ok());
     // Fast turns skip retries; the deep tier still retries a 429 once.
     const recovered = textOf(
-      await runByok(flaky, [{ role: 'user', content: 'Hi there.' }], { extendedThinking: true }),
+      await runByok(flaky, [{ role: 'user', content: 'Explain the CAP theorem.' }], {
+        modelId: 'kavora-pro',
+      }),
     );
     const hard = vi.fn<typeof fetch>(async () => new Response('down', { status: 500 }));
     await runByok(hard, [{ role: 'user', content: 'Hi again.' }]);

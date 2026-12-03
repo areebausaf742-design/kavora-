@@ -242,7 +242,7 @@ export function verifyClaims(input: VerifyClaimsInput): VerifyClaimsResult {
   }
 
   // Pass 1: normalize + substring + overlap checks.
-  const pass1 = accepted.map((claim, offset) => {
+  const pass1 = accepted.map((claim) => {
     const source = sourcesByIndex.get(claim.sourceIndex)!;
     const normalizedQuote = normalizeForQuoteMatch(claim.exactQuote);
     if (normalizedQuote.length < DEEP_RESEARCH_MIN_QUOTE_CHARS) {

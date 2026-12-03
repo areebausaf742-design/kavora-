@@ -8,10 +8,13 @@ import {
 } from '@/lib/ai/context-budget';
 import { buildEvidenceBlock, type EvidenceBlock } from '@/lib/ai/evidence';
 import {
+  documentedReasoningModel,
   isBuiltInLiveEnabled,
   isProvider,
   ProviderHttpError,
   providers,
+  ReasoningUnavailableError,
+  supportsDocumentedReasoning,
   streamBuiltInFreeProvider,
   streamProvider,
   type Connection,
@@ -163,7 +166,13 @@ export function resolveProviderChain(
 ): Connection[] {
   const byok = request.providerConfig?.apiKey?.trim();
   if (byok) {
-    const connection = resolveProviderConnection(request.modelId, request.providerConfig, allowServerProviders);
+    const config = request.providerConfig!;
+    if (request.extendedThinking) {
+      const model = config.upstreamModel ?? documentedReasoningModel(config.provider);
+      if (!model || !supportsDocumentedReasoning(config.provider, model)) return [];
+      return [{ provider: config.provider, apiKey: byok, model }];
+    }
+    const connection = resolveProviderConnection(request.modelId, config, allowServerProviders);
     return connection ? [connection] : [];
   }
 
@@ -190,6 +199,11 @@ export function resolveProviderChain(
   for (const provider of order) {
     const apiKey = process.env[providers[provider].env]?.trim();
     if (!apiKey) continue;
+    if (request.extendedThinking) {
+      const model = documentedReasoningModel(provider);
+      if (model) chain.push({ provider, apiKey, model });
+      continue;
+    }
     chain.push({
       provider,
       apiKey,
@@ -1250,6 +1264,13 @@ function providerErrorEventFromFailure(connection?: Connection): ProviderErrorEv
 }
 
 function providerError(error: unknown, connection?: Connection, empty = false): ProviderErrorEvent {
+  if (error instanceof ReasoningUnavailableError) {
+    return {
+      type: 'error',
+      code: 'reasoning_unavailable',
+      message: error.message,
+    };
+  }
   const provider = connection?.provider;
   const name =
     provider === 'gemini' ? 'Gemini' : provider ? providers[provider].name : 'The live model';
@@ -1288,7 +1309,7 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
     return {
       type: 'error',
       code: 'timeout',
-      message: 'The model took too long to start answering. Try again, or turn off Think.',
+      message: 'The model took too long to start answering. Try again, or turn off Deep Reasoning.',
     };
   }
   return {
@@ -1455,6 +1476,12 @@ async function runWebSearchTurn(
   }
 
   const profile = MODEL_PROFILES[request.modelId];
+  const speedPlan = planSpeed({
+    messages: request.messages,
+    extendedThinking: request.extendedThinking,
+    modelId: request.modelId,
+    webSearch: true,
+  });
   const providerMessages = [
     { role: 'system' as const, content: prepared.systemPrompt },
     ...prepared.messages,
@@ -1472,11 +1499,13 @@ async function runWebSearchTurn(
         ? streamProvider(connection, providerMessages, signal, {
             maxOutputTokens:
               connection.provider === 'gemini'
-                ? Math.max(8192, profile.maxTokens)
-                : profile.maxTokens,
+                ? Math.max(8192, speedPlan.maxOutputTokens)
+                : speedPlan.maxOutputTokens,
             temperature: profile.temperature,
             modelId: request.modelId,
             extendedThinking: request.extendedThinking,
+            thinkingLevel: speedPlan.thinkingLevel,
+            firstChunkMs: speedPlan.firstTokenMs,
             fetchImpl: options.fetchImpl,
             onUsage: (usage) => {
               providerUsage = { ...providerUsage, ...definedUsage(usage) };
@@ -1487,6 +1516,9 @@ async function runWebSearchTurn(
           })
         : streamBuiltInFreeProvider(providerMessages, prepared.systemPrompt, signal, {
             fetchImpl: options.fetchImpl,
+            firstChunkMs: speedPlan.firstTokenMs,
+            requireReasoning: request.extendedThinking,
+            reasoningEffort: request.extendedThinking ? 'high' : undefined,
           });
       for await (const content of chunks) {
         laneEmitted = true;
@@ -1503,12 +1535,18 @@ async function runWebSearchTurn(
         providerFinish = undefined;
         continue;
       }
+      const mapped = providerError(error, connection);
       emit({
         type: 'search',
         status: 'error',
-        error: { code: 'synthesis_failed', message: WEB_SEARCH_ERROR_MESSAGES.synthesis_failed },
+        error: {
+          code: 'synthesis_failed',
+          message:
+            mapped.code === 'reasoning_unavailable'
+              ? mapped.message
+              : WEB_SEARCH_ERROR_MESSAGES.synthesis_failed,
+        },
       });
-      const mapped = providerError(error, connection);
       emit(mapped);
       return { text: finalText, mode: 'live', providerError: mapped };
     }
@@ -1662,6 +1700,15 @@ export function createChatStream(
             return;
           }
 
+          const builtInReasoningFallback =
+            isDefaultLiveEnabled(options.headers) &&
+            (!request.webSearch || !request.providerConfig?.apiKey?.trim());
+          if (request.extendedThinking && chain.length === 0 && !builtInReasoningFallback) {
+            emit(providerError(new ReasoningUnavailableError()));
+            emit({ type: 'done' });
+            return;
+          }
+
           if (request.webSearch) {
             // Search-grounded turns never fall back to ungrounded synthesis.
             const builtInSearchLive =
@@ -1757,8 +1804,10 @@ export function createChatStream(
                 noRetry: plan.tier === 'fast',
               };
               const builtInSpeedOptions = {
-                firstChunkMs: plan.tier === 'fast' ? 8_000 : 25_000,
+                firstChunkMs: plan.firstTokenMs,
                 noRetry: plan.tier === 'fast',
+                reasoningEffort: plan.thinkingLevel === 'high' ? ('high' as const) : undefined,
+                requireReasoning: request.extendedThinking,
               };
               const lanes = [...chain, ...(builtInLane ? ['builtin' as const] : [])];
               let emittedAny = false;
@@ -1802,10 +1851,7 @@ export function createChatStream(
                 } catch (error) {
                   if (abortController.signal.aborted) return;
                   const canFailOver =
-                    !laneEmitted &&
-                    !emittedAny &&
-                    !isLastLane &&
-                    now() - startedAt < 40_000;
+                    !laneEmitted && !emittedAny && !isLastLane && now() - startedAt < 40_000;
                   if (canFailOver) {
                     // Nothing reached the user yet: try the next lane promptly.
                     providerUsage = {};

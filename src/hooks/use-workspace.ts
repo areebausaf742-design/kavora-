@@ -42,7 +42,6 @@ import {
 } from '@/types/web-search';
 import {
   sanitizeDeepResearchEvent,
-  type DeepResearchEvent,
   type ResearchState,
   type SteeringAction,
 } from '@/types/deep-research';
@@ -202,6 +201,19 @@ async function searchRequestFailureCode(response: Response): Promise<WebSearchEr
 const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
 const CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS = 50_000;
 const CLIENT_STREAM_IDLE_TIMEOUT_MS = 30_000;
+/**
+ * Deep Research is a multi-stage server run. The route emits a heartbeat every
+ * 8 s, but a cold serverless start, a slow planning model, or a network blip can
+ * still delay a frame. Give it a much wider idle window than a chat turn so a
+ * working run is never killed by the client watchdog.
+ */
+const CLIENT_DEEP_RESEARCH_IDLE_TIMEOUT_MS = 90_000;
+/** Honest, research-specific message when the client watchdog ends a run. */
+const DEEP_RESEARCH_TIMEOUT_MESSAGE =
+  'Deep research took too long to respond and was stopped before a brief was written. Please try again.';
+/** Honest message when the stream closes before any terminal research event. */
+const DEEP_RESEARCH_INTERRUPTED_MESSAGE =
+  'The deep research run ended before a brief was written. Please try again.';
 
 const seededState = (): WorkspaceSnapshot => ({
   version: 1,
@@ -934,7 +946,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       });
       return true;
     },
-    [],
+    [setState],
   );
 
   /** Local streaming synthesis — the offline / test / no-fetch fallback. */
@@ -1124,9 +1136,14 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
       const resetIdleWatchdog = () => {
         clearIdleWatchdog();
-        idleTimer = setTimeout(() => {
-          abortForTimeout('Stream timed out waiting for data.');
-        }, CLIENT_STREAM_IDLE_TIMEOUT_MS);
+        idleTimer = setTimeout(
+          () => {
+            abortForTimeout('Stream timed out waiting for data.');
+          },
+          deepResearchActive
+            ? CLIENT_DEEP_RESEARCH_IDLE_TIMEOUT_MS
+            : CLIENT_STREAM_IDLE_TIMEOUT_MS,
+        );
       };
 
       const markFirstFrame = () => {
@@ -1243,6 +1260,43 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         flushPendingDelta();
         if (generationRef.current !== gen || errored) return;
         const visibleText = prefixFilter ? providerText : accumulatedText;
+        if (deepResearch) {
+          // A research stream must end in a terminal `complete`/`error` event
+          // from the server. If it closes without one (platform kill, dropped
+          // connection), the panel must not stay frozen on a planning/running
+          // state forever.
+          const current = (stateRef.current.conversations[threadId] ?? []).find(
+            (candidate) => candidate.id === replyId,
+          );
+          const research = current?.research;
+          if (
+            research &&
+            (research.status === 'planning' ||
+              research.status === 'running' ||
+              research.status === 'verifying' ||
+              research.status === 'synthesizing')
+          ) {
+            const interrupted = {
+              code: 'interrupted',
+              message: DEEP_RESEARCH_INTERRUPTED_MESSAGE,
+            };
+            patchMessage(threadId, replyId, (m) => ({
+              ...m,
+              status: 'error',
+              error: interrupted,
+              research: {
+                ...initialResearchState(),
+                ...(m.research ?? {}),
+                status: 'error' as const,
+                error: interrupted,
+                sources: researchSources(),
+                completedAt: new Date().toISOString(),
+              },
+            }));
+            clearJob();
+            return;
+          }
+        }
         if (!visibleText.trim() && !alreadyFailed()) {
           finishEmpty();
           return;
@@ -1659,7 +1713,30 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           return;
         }
         if (timedOut) {
-          if (receivedText) {
+          const researchTimeout = {
+            code: 'timeout',
+            message: DEEP_RESEARCH_TIMEOUT_MESSAGE,
+          };
+          if (deepResearch) {
+            // A research run that never reached a terminal event must not stay
+            // frozen on "Planning the research · 0/6 searches". Move it to an
+            // explicit, retryable error with whatever sources were collected;
+            // keep any partial brief text that did arrive.
+            patchMessage(threadId, replyId, (m) => ({
+              ...m,
+              status: 'error',
+              error: researchTimeout,
+              ...(prefixFilter ? { content: providerText } : {}),
+              research: {
+                ...initialResearchState(),
+                ...(m.research ?? {}),
+                status: 'error' as const,
+                error: researchTimeout,
+                sources: researchSources(),
+                completedAt: new Date().toISOString(),
+              },
+            }));
+          } else if (receivedText) {
             patchMessage(threadId, replyId, (m) => ({
               ...m,
               status: 'stopped',

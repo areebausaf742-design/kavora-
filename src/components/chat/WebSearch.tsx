@@ -100,6 +100,7 @@ export function SourceList({ messageId, sources }: { messageId: string; sources:
       >
         <span aria-hidden="true" className="kv-src-pill-favicons flex -space-x-1">
           {preview.map(({ source, number }) => (
+            // eslint-disable-next-line @next/next/no-img-element -- Favicons are arbitrary bytes from the local /api/favicon proxy (SVG/ICO included); the image optimizer cannot process them and at this size they gain nothing from it.
             <img
               key={`${number}-${source.domain}`}
               src={faviconUrl(source.domain)}
@@ -137,6 +138,7 @@ export function SourceList({ messageId, sources }: { messageId: string; sources:
                   title={`${source.title} — ${source.domain}`}
                   className="kv-src-row flex items-center gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 hover:bg-[var(--hover)]"
                 >
+                  {/* eslint-disable-next-line @next/next/no-img-element -- Favicons are arbitrary bytes from the local /api/favicon proxy (SVG/ICO included); the image optimizer cannot process them and at this size they gain nothing from it. */}
                   <img
                     src={faviconUrl(source.domain)}
                     alt=""
