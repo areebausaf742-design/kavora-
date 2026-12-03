@@ -337,6 +337,7 @@ export function MemoryVault() {
                 <Label htmlFor="new-memory-title">Title</Label>
                 <Input
                   id="new-memory-title"
+                  className="h-10"
                   placeholder="Optional — named after the first line"
                   value={newTitle}
                   onChange={(event) => setNewTitle(event.target.value)}

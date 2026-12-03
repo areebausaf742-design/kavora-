@@ -1111,11 +1111,13 @@ html.light {
   pointer-events: none;
 }
 
+/* Same gutters and the same cap as the dock, so the composer does not move by
+   a single pixel when the first message is sent. */
 .kv-welcome {
   width: 100%;
-  max-width: var(--welcome-width);
+  max-width: calc(var(--composer-width) + 48px);
   margin: auto;
-  padding: 40px 32px 48px;
+  padding: 40px 24px 48px;
   transform: translateY(-3vh);
   overflow: visible;
 }
@@ -1441,7 +1443,7 @@ html.light {
 
 /* Native select, styled to sit beside the feature-page inputs. */
 .kv-select {
-  height: 36px;
+  height: 40px;
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -1555,6 +1557,11 @@ html.light {
   flex-direction: column;
   gap: 16px;
   padding: 20px;
+}
+
+/* The narrow-screen control floor must not flatten the writing area. */
+.kv-memory-add [data-slot='textarea'] {
+  min-height: 7rem;
 }
 
 .kv-memory-list {
@@ -1954,6 +1961,13 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
     transform: none;
   }
 
+  /* The dock uses a 12px gutter here; the composer reaches it without moving
+     the greeting or the starter cards. */
+  .kv-welcome .kv-composer-root {
+    width: calc(100% + 16px);
+    margin-inline: -8px;
+  }
+
   .kv-dock {
     padding: 8px 12px max(14px, env(safe-area-inset-bottom));
   }
@@ -2040,6 +2054,12 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
 
   .kv-shell .row-button {
     min-width: 0;
+  }
+
+  /* Rows and the model picker pin their own height; touch still gets 40px. */
+  .kv-shell .kv-sidebar .action,
+  .kv-shell .kv-topbar .kv-model-picker {
+    min-height: var(--kv-touch-target);
   }
 
   .kv-sidebar .row-menu {
