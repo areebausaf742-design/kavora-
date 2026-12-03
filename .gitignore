@@ -39,3 +39,5 @@ artifacts
 
 # locally installed agent skills (restored from skills-lock.json)
 .agents/
+.claude/
+agent/

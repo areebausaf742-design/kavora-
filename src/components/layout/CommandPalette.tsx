@@ -41,9 +41,9 @@ export function CommandPalette({
   const [index, setIndex] = useState(0);
   const normalizedQuery = query.trim().toLowerCase();
   const allActions: PaletteAction[] = [
-    { id: 'new', title: 'New thread', section: 'Actions', shortcut: '⌘N', run: newThread },
+    { id: 'new', title: 'New thread', section: 'Actions', run: newThread },
     { id: 'toggle', title: 'Toggle sidebar', section: 'Actions', shortcut: '⌘B', run: toggle },
-    { id: 'settings', title: 'Settings', section: 'Actions', shortcut: '⌘,', run: openSettings },
+    { id: 'settings', title: 'Settings', section: 'Actions', run: openSettings },
     {
       id: 'shortcuts',
       title: 'Keyboard shortcuts',
