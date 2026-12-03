@@ -66,3 +66,40 @@ describe("design token contract", () => {
     }
   })
 })
+
+describe("motion token contract", () => {
+  const shellSource = readFileSync(join(projectRoot, "src/styles/shell.css"), "utf8")
+
+  it("defines one shared motion system", () => {
+    for (const token of [
+      "--ease-enter",
+      "--ease-exit",
+      "--duration-instant",
+      "--duration-base",
+      "--duration-slow",
+      "--duration-enter",
+      "--stagger",
+    ]) {
+      expect(tokenSource, token).toMatch(new RegExp(`${token}:\\s*[^;]+;`))
+    }
+    // Every duration in the token file is expressed in milliseconds; no seconds.
+    const durations = [...tokenSource.matchAll(/--duration-(?:instant|fast|base|slow|enter|focus|menu):\s*([^;]+);/g)].map((m) => m[1].trim())
+    expect(durations.length).toBeGreaterThan(0)
+    for (const value of durations) expect(value, value).toMatch(/^\d+ms$/)
+  })
+
+  it("animates the welcome once and rests under reduced motion", () => {
+    expect(shellSource).toMatch(/@keyframes kv-rise/)
+    expect(shellSource).toMatch(/\.kv-welcome-inner > \*[\s\S]*?animation:\s*kv-rise/)
+    expect(shellSource).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?animation: none !important/)
+  })
+
+  it("moves transform and opacity only in its keyframes", () => {
+    const frames = [...shellSource.matchAll(/@keyframes\s+([\w-]+)\s*\{([\s\S]*?\n\})/g)]
+    expect(frames.length).toBeGreaterThan(0)
+    const banned = /\b(?:width|height|top|left|right|bottom|margin|padding)\s*:/
+    for (const [, name, body] of frames) {
+      expect(banned.test(body), `${name} animates layout`).toBe(false)
+    }
+  })
+})
