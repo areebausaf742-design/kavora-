@@ -65,12 +65,20 @@ describe('POST /api/chat', () => {
     await reader.cancel();
   });
 
-  it('returns a streamed SSE response with reasoning, deltas, usage, and completion events', async () => {
+  it('returns a streamed SSE response with safe progress, deltas, usage, and completion events', async () => {
+    mockOpenAIStream(
+      '## Binary search\n\n```ts\nexport function search(items: number[], target: number): number {\n  let low = 0;\n  let high = items.length - 1;\n  while (low <= high) {\n    const mid = Math.floor((low + high) / 2);\n    if (items[mid] === target) return mid;\n    if (items[mid]! < target) low = mid + 1;\n    else high = mid - 1;\n  }\n  return -1;\n}\n```',
+    );
     const response = await POST(
       chatRequest({
         messages: [{ role: 'user', content: 'Write a TypeScript binary search function.' }],
         modelId: 'kavora',
         extendedThinking: true,
+        providerConfig: {
+          provider: 'groq',
+          apiKey: 'groq-test-key-0001',
+          upstreamModel: 'openai/gpt-oss-120b',
+        },
       }),
     );
 
@@ -80,15 +88,41 @@ describe('POST /api/chat', () => {
 
     const events = await readEvents(response);
     const eventTypes = events.map((event) => event.type);
-    expect(eventTypes).toContain('reasoning');
     expect(eventTypes).toContain('delta');
     expect(eventTypes).toContain('artifact');
     expect(eventTypes).toContain('meta');
     expect(eventTypes.at(-1)).toBe('done');
 
     const meta = events.find((event) => event.type === 'meta');
-    expect(meta?.usage).toMatchObject({ mode: 'synthesizer' });
+    expect(meta?.usage).toMatchObject({ mode: 'live' });
     expect((meta?.usage as Record<string, number>).totalTokens).toBeGreaterThan(0);
+  });
+
+  it('returns a recoverable reasoning_unavailable SSE error instead of hanging or synthesizing', async () => {
+    const upstream = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', upstream);
+    const events = await readEvents(
+      await POST(
+        chatRequest(
+          {
+            messages: [{ role: 'user', content: 'Carefully analyze this problem.' }],
+            extendedThinking: true,
+          },
+          'deep-unavailable',
+          { 'x-kavora-default-live': 'false' },
+        ),
+      ),
+    );
+    expect(events).toEqual([
+      {
+        type: 'error',
+        code: 'reasoning_unavailable',
+        message:
+          'Deep Reasoning is currently unavailable for this model/provider. Choose a supported model or turn off Deep Reasoning to continue.',
+      },
+      { type: 'done' },
+    ]);
+    expect(upstream).not.toHaveBeenCalled();
   });
 
   it('uses BYOK headers, forwards user preferences, and streams live artifacts', async () => {
@@ -192,7 +226,6 @@ describe('POST /api/chat', () => {
                 'Do that in Python instead, descending order, and return the last occurrence.',
             },
           ],
-          extendedThinking: true,
         }),
       ),
     );

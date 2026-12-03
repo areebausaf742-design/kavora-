@@ -12,10 +12,7 @@
  */
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createChatStream } from '@/lib/ai/engine';
-import {
-  BUILT_IN_LIVE_ENDPOINT,
-  resetBuiltInLiveModelCache,
-} from '@/lib/ai/provider-client';
+import { BUILT_IN_LIVE_ENDPOINT, resetBuiltInLiveModelCache } from '@/lib/ai/provider-client';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 import { writeFileSync } from 'node:fs';
 
@@ -43,8 +40,11 @@ const modelCatalogue = () =>
         category: 'text',
         output_modalities: ['text'],
         supported_endpoints: ['/v1/chat/completions'],
-        supported_parameters: ['stream'],
+        supported_parameters: ['max_tokens', 'stream', 'tools', 'reasoning_effort'],
+        capabilities: ['tool_calling', 'reasoning'],
+        reasoning: true,
         paid_only: false,
+        health: { status: 'healthy', success_rate: 99, requests: 100 },
       },
     ],
   });
@@ -308,7 +308,9 @@ describe('AI response evaluation (mock upstream)', () => {
       .mockResolvedValueOnce(ok());
     // Fast turns skip retries; the deep tier still retries a 429 once.
     const recovered = textOf(
-      await runByok(flaky, [{ role: 'user', content: 'Hi there.' }], { extendedThinking: true }),
+      await runByok(flaky, [{ role: 'user', content: 'Explain the CAP theorem.' }], {
+        modelId: 'kavora-pro',
+      }),
     );
     const hard = vi.fn<typeof fetch>(async () => new Response('down', { status: 500 }));
     await runByok(hard, [{ role: 'user', content: 'Hi again.' }]);

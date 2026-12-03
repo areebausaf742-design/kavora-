@@ -41,6 +41,9 @@ const metaOf = (events: Event[]) =>
 beforeEach(() => {
   vi.stubEnv('OPENAI_API_KEY', '');
   vi.stubEnv('GEMINI_API_KEY', '');
+  vi.stubEnv('ANTHROPIC_API_KEY', '');
+  vi.stubEnv('GROQ_API_KEY', '');
+  vi.stubEnv('OPENROUTER_API_KEY', '');
   vi.stubEnv('KAVORA_PRIMARY_PROVIDER', '');
   vi.stubEnv('KAVORA_INPUT_TOKEN_BUDGET', '');
 });
@@ -119,7 +122,12 @@ describe('retries and duplicate generation', () => {
     vi.stubGlobal('fetch', upstream);
     // Fast turns skip retries for speed, so the deep tier exercises the retry path.
     const events = await drain(
-      createChatStream(request([{ role: 'user', content: 'Hello there.' }], { extendedThinking: true })),
+      createChatStream(
+        request([{ role: 'user', content: 'Hello there.' }], {
+          extendedThinking: true,
+          providerConfig: { provider: 'groq', apiKey: 'groq-test-key-0001' },
+        }),
+      ),
     );
     expect(upstream).toHaveBeenCalledTimes(2);
     expect(textOf(events)).toBe('Once only.');
@@ -129,12 +137,17 @@ describe('retries and duplicate generation', () => {
     const upstream = vi.fn<typeof fetch>(async () => new Response('down', { status: 500 }));
     vi.stubGlobal('fetch', upstream);
     const events = await drain(
-      createChatStream(request([{ role: 'user', content: 'Hello again.' }], { extendedThinking: true })),
+      createChatStream(
+        request([{ role: 'user', content: 'Hello again.' }], {
+          extendedThinking: true,
+          providerConfig: { provider: 'groq', apiKey: 'groq-test-key-0002' },
+        }),
+      ),
     );
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(events.find((event) => event.type === 'error')).toMatchObject({
       code: 'provider_unavailable',
-      message: 'OpenAI is temporarily unavailable. Try again shortly.',
+      message: 'Groq is temporarily unavailable. Try again shortly.',
     });
     expect(events.at(-1)?.type).toBe('done');
     expect(textOf(events)).toBe('');
@@ -228,7 +241,9 @@ describe('concurrency, cancellation, and isolation', () => {
       return new Response(
         new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify(textFrame('partial\n'))}\n\n`));
+            controller.enqueue(
+              encoder.encode(`data: ${JSON.stringify(textFrame('partial\n'))}\n\n`),
+            );
           },
         }),
         { headers: { 'content-type': 'text/event-stream' } },
@@ -272,7 +287,14 @@ describe('context budget at the orchestration level', () => {
       messages.push({ role: 'assistant', content: `Reply ${i} ${'detail '.repeat(300)}` });
     }
     messages.push({ role: 'user', content: 'Latest request stays intact.' });
-    const events = await drain(createChatStream(request(messages, { extendedThinking: true })));
+    const events = await drain(
+      createChatStream(
+        request(messages, {
+          extendedThinking: true,
+          providerConfig: { provider: 'groq', apiKey: 'groq-trim-test-0001' },
+        }),
+      ),
+    );
     const body = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body)) as {
       messages: Array<{ role: string; content: string }>;
     };
@@ -284,7 +306,7 @@ describe('context budget at the orchestration level', () => {
     expect(textOf(events)).toBe('Trimmed answer.');
   });
 
-  it('answers locally with an explicit reason when even the latest turn exceeds the budget', async () => {
+  it('does not locally synthesize an explicitly requested Deep Reasoning turn', async () => {
     vi.stubEnv('KAVORA_INPUT_TOKEN_BUDGET', '1000');
     const upstream = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', upstream);
@@ -297,13 +319,11 @@ describe('context budget at the orchestration level', () => {
       ),
     );
     expect(upstream).not.toHaveBeenCalled();
-    expect(
-      events.some(
-        (e) =>
-          e.type === 'reasoning' && String(e.step).includes('Selecting a python implementation'),
-      ),
-    ).toBe(true);
-    expect(metaOf(events)).toMatchObject({ mode: 'synthesizer', usageSource: 'estimated' });
+    expect(textOf(events)).toBe('');
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'error', code: 'reasoning_unavailable' }),
+    );
+    expect(metaOf(events)).toBeUndefined();
   });
 
   it('does not forward a duplicated preference: it appears once, as a system message', async () => {
@@ -373,5 +393,46 @@ describe('context budget at the orchestration level', () => {
     expect(user).toContain('<search_results>');
     expect(user.indexOf(injection)).toBeGreaterThan(user.indexOf('<search_results>'));
     expect(events.some((e) => e.type === 'search' && e.status === 'complete')).toBe(true);
+  });
+});
+
+describe('Deep Reasoning failover eligibility', () => {
+  it('fails over only to another verified reasoning model and sends its native config', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'gemini-server-key-0001');
+    vi.stubEnv('ANTHROPIC_API_KEY', 'anthropic-server-key-0001');
+    const upstream = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return new Response('unavailable', { status: 503 });
+      }
+      if (url.includes('api.anthropic.com')) {
+        expect(JSON.parse(String(init?.body))).toMatchObject({
+          model: 'claude-sonnet-4-6',
+          thinking: { type: 'adaptive' },
+          output_config: { effort: 'high' },
+        });
+        return new Response(
+          'data: {"type":"content_block_delta","delta":{"text":"Reasoned fallback."}}\n\ndata: [DONE]\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        );
+      }
+      throw new Error(`Unexpected provider lane: ${url}`);
+    });
+    vi.stubGlobal('fetch', upstream);
+
+    const events = await drain(
+      createChatStream(
+        request([{ role: 'user', content: 'Compare the failure trade-offs carefully.' }], {
+          extendedThinking: true,
+          providerConfig: undefined,
+        }),
+      ),
+    );
+    expect(textOf(events)).toBe('Reasoned fallback.');
+    expect(
+      upstream.mock.calls.filter(([url]) => String(url).includes('generativelanguage')),
+    ).toHaveLength(2);
+    expect(upstream.mock.calls.some(([url]) => String(url).includes('api.openai.com'))).toBe(false);
+    expect(events.some((event) => event.type === 'error')).toBe(false);
   });
 });

@@ -65,6 +65,16 @@ export const BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE =
 /** Safe error thrown when the catalogue holds no usable chat model. */
 export const BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE =
   'Built-in live model catalogue returned no usable chat model.';
+export const REASONING_UNAVAILABLE_MESSAGE =
+  'Deep Reasoning is currently unavailable for this model/provider. Choose a supported model or turn off Deep Reasoning to continue.';
+
+/** A safe, typed failure used when no verified reasoning-capable lane exists. */
+export class ReasoningUnavailableError extends Error {
+  constructor() {
+    super(REASONING_UNAVAILABLE_MESSAGE);
+    this.name = 'ReasoningUnavailableError';
+  }
+}
 /** Retained for compatibility; live streams now use a per-chunk idle watchdog instead. */
 export const BUILT_IN_LIVE_TIMEOUT_MS = 15_000;
 /** Time allowed for the first upstream chunk, including model thinking time. */
@@ -80,6 +90,52 @@ export const DEFAULT_LIVE_HEADER = 'x-kavora-default-live';
 
 export type Provider = keyof typeof providers;
 export type Connection = { provider: Provider; model: string; apiKey: string };
+
+/**
+ * Explicitly verified reasoning configurations. These are model IDs and API
+ * shapes documented by each provider, not inferred from a model's marketing name.
+ * Providers/models absent here fail closed whenever Deep Reasoning is requested.
+ */
+const DOCUMENTED_REASONING_MODELS: Record<Provider, readonly string[]> = {
+  openai: [],
+  anthropic: ['claude-sonnet-4-6', 'claude-opus-4-6'],
+  gemini: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+  groq: ['openai/gpt-oss-120b'],
+  openrouter: ['anthropic/claude-sonnet-4.6'],
+};
+
+export function supportsDocumentedReasoning(provider: Provider, model: string): boolean {
+  return DOCUMENTED_REASONING_MODELS[provider].includes(model);
+}
+
+/** The model selected for a provider's verified reasoning lane, if configured. */
+export function documentedReasoningModel(provider: Provider): string | undefined {
+  return providers[provider].models.find((model) => supportsDocumentedReasoning(provider, model));
+}
+
+/** Native request fields for a verified provider/model pair; undefined means fail closed. */
+function reasoningRequestFields(
+  provider: Provider,
+  model: string,
+): Record<string, unknown> | undefined {
+  if (!supportsDocumentedReasoning(provider, model)) return undefined;
+  switch (provider) {
+    case 'anthropic':
+      return { thinking: { type: 'adaptive' }, output_config: { effort: 'high' } };
+    case 'gemini':
+      return { thinkingConfig: { thinkingLevel: 'high' } };
+    case 'groq':
+      // Groq's GPT-OSS reasoning models accept `reasoning_effort` and document
+      // `include_reasoning: false` for suppressing the reasoning channel;
+      // `reasoning_format` is rejected for these models and cannot be combined
+      // with `include_reasoning` (they are mutually exclusive).
+      return { reasoning_effort: 'high', include_reasoning: false };
+    case 'openrouter':
+      return { reasoning: { effort: 'high', exclude: true } };
+    case 'openai':
+      return undefined;
+  }
+}
 export type Verification = {
   valid: boolean;
   provider: string;
@@ -162,17 +218,70 @@ export function builtInLiveAuthHeaders(): Record<string, string> {
   return key ? { Authorization: `Bearer ${key}` } : {};
 }
 
+/**
+ * Models whose `high` reasoning-effort level is documented model by model by
+ * the upstream provider. The live catalogue only advertises that the
+ * `reasoning_effort` parameter is honored; it does not list the accepted effort
+ * levels ("Reasoning effort levels ... remain model-specific", Pollinations
+ * API docs, Models → Chat parameters), so parameter presence alone never
+ * verifies `high`. A model absent from this registry fails closed for Deep
+ * Reasoning even when the catalogue advertises the parameter.
+ *
+ * - `openai/gpt-5.4-nano` (Pollinations' default text model, free): the
+ *   Pollinations API docs use exactly this model with `"reasoning_effort":
+ *   "high"` in the Reasoning example, and its route forwards `reasoning_effort`
+ *   (`CHAT_PARAMETERS.azureGpt`). Azure OpenAI documents `high` for the GPT-5.x
+ *   reasoning family.
+ * - `openai/gpt-oss-20b` (free, routed through OVH GPT-OSS): OpenAI's GPT-OSS
+ *   model card documents `low`, `medium`, and `high` reasoning effort, and its
+ *   route forwards `reasoning_effort` (`CHAT_PARAMETERS.ovhGptOss`).
+ *
+ * Reviewed 2026-12-03 against `pollinations/pollinations@main` APIDOCS.md and
+ * shared/registry. Adding a model here requires a documented `high` level.
+ */
+const DOCUMENTED_HIGH_EFFORT_MODELS: ReadonlySet<string> = new Set([
+  'openai/gpt-5.4-nano',
+  'openai/gpt-oss-20b',
+]);
+
+/** True only when `high` reasoning effort is documented for this catalogue model. */
+export function supportsDocumentedHighReasoningEffort(model: string): boolean {
+  return DOCUMENTED_HIGH_EFFORT_MODELS.has(model);
+}
+
+/**
+ * Health as reported by the catalogue. `unknown` means the entry carried no
+ * usable health metadata and must never be treated as confirmed healthy.
+ */
+export type BuiltInLiveHealth = 'healthy' | 'unhealthy' | 'unknown';
+
 /** One usable entry from the live Pollinations model catalogue. */
 export interface BuiltInLiveModel {
   id: string;
   /** `paid_only: true` models bill the server key; the built-in lane prefers free ones. */
   paidOnly: boolean;
+  /** True unless the catalogue explicitly reports a non-healthy status. */
   healthy: boolean;
+  /** Catalogue health, including the unverified `unknown` state. */
+  healthStatus: BuiltInLiveHealth;
+  /** True only when the catalogue explicitly reports `status: "healthy"`. */
+  healthVerified: boolean;
   community: boolean;
+  /** True only when the catalogue explicitly advertises chat completions. */
+  supportsChatCompletions: boolean;
+  /**
+   * Pollinations documents `supports_streaming: false` as "the upstream does
+   * not stream" and omits the field when the model streams. Entries that
+   * explicitly opt out are rejected during parsing, so this is true for every
+   * parsed model.
+   */
+  supportsStreaming: boolean;
   /** True when catalogue metadata advertises reasoning support. */
   reasoning: boolean;
   /** True when `supported_parameters` includes `reasoning_effort`. */
   supportsReasoningEffort: boolean;
+  /** True only when `high` effort is documented for this exact model. */
+  supportsHighEffort: boolean;
 }
 
 function stringList(value: unknown): string[] | undefined {
@@ -182,8 +291,8 @@ function stringList(value: unknown): string[] | undefined {
 /**
  * Validate one catalogue entry for the built-in chat lane. Returns `null` when
  * the model cannot serve the required OpenAI-compatible streaming chat path
- * (not a text model, no `/v1/chat/completions` support, or no streaming), so an
- * unsupported model is never silently used.
+ * (not a text model, no `/v1/chat/completions` support, or `supports_streaming:
+ * false`), so an unsupported model is never silently used.
  */
 export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
   if (typeof entry !== 'object' || entry === null) return null;
@@ -200,57 +309,83 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
   if (category === undefined && outputs === undefined) return null;
 
   const endpoints = stringList(record.supported_endpoints);
-  // A catalogue that lists endpoints must list ours; an entry without endpoint
-  // metadata is assumed to speak the OpenAI-style chat contract (its text
-  // modelship was already proven above).
+  // Preserve ordinary discovery's existing compatibility behavior when a
+  // catalogue omits capability metadata, but reject explicit incompatibility.
   if (endpoints && !endpoints.includes('/v1/chat/completions')) return null;
 
-  const parameters = stringList(record.supported_parameters);
-  if (parameters && !parameters.includes('stream')) return null;
+  // Streaming is documented by a dedicated field, not by `supported_parameters`.
+  // `false` means the whole answer is buffered: unfit for token streaming.
+  // `true` and an omitted field both mean the model streams.
+  const supportsStreaming = record.supports_streaming;
+  if (supportsStreaming === false) return null;
+  if (supportsStreaming !== undefined && typeof supportsStreaming !== 'boolean') return null;
 
   const capabilities = stringList(record.capabilities);
-  const reasoning =
-    record.reasoning === true || (capabilities?.includes('reasoning') ?? false);
+  const parameters = stringList(record.supported_parameters);
+  const reasoning = record.reasoning === true || capabilities?.includes('reasoning') === true;
+  // Parameter presence proves the control is honored, never the accepted levels.
   const supportsReasoningEffort = parameters?.includes('reasoning_effort') ?? false;
 
   const health = record.health;
-  const healthStatus =
+  const rawHealth =
     typeof health === 'object' && health !== null
       ? (health as { status?: unknown }).status
       : undefined;
+  const healthStatus: BuiltInLiveHealth =
+    rawHealth === 'healthy' ? 'healthy' : rawHealth === undefined ? 'unknown' : 'unhealthy';
   return {
     id,
     paidOnly: record.paid_only === true,
-    healthy: healthStatus === undefined ? true : healthStatus === 'healthy',
+    healthy: healthStatus !== 'unhealthy',
+    healthStatus,
+    healthVerified: healthStatus === 'healthy',
     community: record.community === true,
+    supportsChatCompletions: endpoints?.includes('/v1/chat/completions') === true,
+    supportsStreaming: true,
     reasoning,
     supportsReasoningEffort,
+    supportsHighEffort: reasoning && supportsDocumentedHighReasoningEffort(id),
   };
 }
 
 /**
  * Pick the built-in chat model from a raw `GET /v1/models` payload. Free,
  * healthy, official models win and catalogue order breaks ties. When
- * `preferReasoning` is true, models verified to support `reasoning` and
- * `reasoning_effort` are prioritized. Per the Pollinations library rules no
- * model name is hardcoded — the choice is always validated against the live
+ * `preferReasoning` is true, models documented to support `high` effort are
+ * prioritized. When `requireReasoning` is true, only a model that is
+ * documented for `high` effort, advertises `reasoning` and `reasoning_effort`,
+ * serves `/v1/chat/completions`, streams, and has verified healthy catalogue
+ * status is eligible — anything less fails closed. Per the Pollinations library
+ * rules no model name is hardcoded: a model is only ever chosen from the live
  * catalogue that was actually fetched.
  */
 export function selectBuiltInLiveModel(
   payload: unknown,
-  options: { preferReasoning?: boolean } = {},
+  options: { requireReasoning?: boolean; preferReasoning?: boolean } = {},
 ): BuiltInLiveModel | null {
   if (typeof payload !== 'object' || payload === null) return null;
   const data = (payload as { data?: unknown }).data;
   if (!Array.isArray(data)) return null;
   const usable = data
     .map(parseBuiltInLiveModel)
-    .filter((model): model is BuiltInLiveModel => model !== null);
+    .filter((model): model is BuiltInLiveModel => model !== null)
+    .filter(
+      (model) =>
+        !options.requireReasoning ||
+        (model.reasoning &&
+          model.supportsReasoningEffort &&
+          model.supportsHighEffort &&
+          model.supportsChatCompletions &&
+          model.supportsStreaming &&
+          // A reasoning lane needs confirmed health: missing metadata is unknown,
+          // never healthy.
+          model.healthVerified),
+    );
   if (usable.length === 0) return null;
   return [...usable].sort((a, b) => {
     if (options.preferReasoning) {
-      const aVerified = Number(a.reasoning && a.supportsReasoningEffort);
-      const bVerified = Number(b.reasoning && b.supportsReasoningEffort);
+      const aVerified = Number(a.supportsHighEffort);
+      const bVerified = Number(b.supportsHighEffort);
       if (aVerified !== bVerified) return bVerified - aVerified;
       if (a.reasoning !== b.reasoning) return Number(b.reasoning) - Number(a.reasoning);
     }
@@ -268,24 +403,24 @@ type DiscoveryCache = {
   failure?: { reason: Error; expiresAt: number };
 };
 
-// Module-level on purpose: one discovery serves every chat message and Deep
-// Research synthesis on the process, instead of fetching the catalogue per call.
-let discoveryCache: DiscoveryCache = {};
+// Capability requirements are part of the cache key: normal discovery, strict
+// reasoning discovery, failures, and concurrent work never share results.
+let discoveryCache = new Map<'normal' | 'preferred' | 'reasoning', DiscoveryCache>();
 
 /** Drop the cached catalogue selection (test hook and redeploy hygiene). */
 export function resetBuiltInLiveModelCache(): void {
-  discoveryCache = {};
+  discoveryCache = new Map();
 }
 
-/** The cached, discovered model id without refetching, or `null` before discovery. */
+/** The ordinary cached model id without refetching, or `null` before discovery. */
 export function peekBuiltInLiveModelId(): string | null {
-  const cached = discoveryCache.model;
+  const cached = discoveryCache.get('normal')?.model;
   return cached && cached.expiresAt > Date.now() ? cached.value.id : null;
 }
 
 async function fetchBuiltInLiveModelCatalogue(
   fetchImpl: typeof fetch,
-  options: { preferReasoning?: boolean } = {},
+  options: { requireReasoning?: boolean; preferReasoning?: boolean } = {},
 ): Promise<BuiltInLiveModel> {
   if (typeof fetchImpl !== 'function') throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
   let response: Response;
@@ -306,14 +441,19 @@ async function fetchBuiltInLiveModelCatalogue(
       throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
     }
     const payload: unknown = await response.json();
-    const model = selectBuiltInLiveModel(payload, { preferReasoning: options.preferReasoning });
+    const model = selectBuiltInLiveModel(payload, {
+      requireReasoning: options.requireReasoning,
+      preferReasoning: options.preferReasoning,
+    });
+    if (!model && options.requireReasoning) throw new ReasoningUnavailableError();
     if (!model) throw new Error(BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE);
     return model;
   } catch (error) {
     if (
-      error instanceof Error &&
-      (error.message === BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE ||
-        error.message === BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE)
+      error instanceof ReasoningUnavailableError ||
+      (error instanceof Error &&
+        (error.message === BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE ||
+          error.message === BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE))
     ) {
       throw error;
     }
@@ -331,51 +471,59 @@ async function fetchBuiltInLiveModelCatalogue(
  * retried afterwards. Errors are safe and secret-free.
  */
 export async function resolveBuiltInLiveModelEntry(
-  options: { fetchImpl?: typeof fetch; now?: () => number; preferReasoning?: boolean } = {},
+  options: {
+    fetchImpl?: typeof fetch;
+    now?: () => number;
+    requireReasoning?: boolean;
+    /** @deprecated Prefer requireReasoning; retained for ordinary model ordering. */
+    preferReasoning?: boolean;
+  } = {},
 ): Promise<BuiltInLiveModel> {
   const now = options.now ?? Date.now;
-  const cached = discoveryCache.model;
-  if (
-    cached &&
-    cached.expiresAt > now() &&
-    (!options.preferReasoning || (cached.value.reasoning && cached.value.supportsReasoningEffort))
-  ) {
-    return cached.value;
-  }
-  const failure = discoveryCache.failure;
-  if (failure && failure.expiresAt > now()) throw failure.reason;
-  if (!discoveryCache.inflight) {
+  const requireReasoning = options.requireReasoning === true;
+  const key = requireReasoning ? 'reasoning' : options.preferReasoning ? 'preferred' : 'normal';
+  const cache = discoveryCache.get(key) ?? {};
+  discoveryCache.set(key, cache);
+  if (cache.model && cache.model.expiresAt > now()) return cache.model.value;
+  if (cache.failure && cache.failure.expiresAt > now()) throw cache.failure.reason;
+  if (!cache.inflight) {
     const fetchImpl = options.fetchImpl ?? globalThis.fetch;
     const startedAt = now();
-    discoveryCache.inflight = fetchBuiltInLiveModelCatalogue(fetchImpl, {
+    cache.inflight = fetchBuiltInLiveModelCatalogue(fetchImpl, {
+      requireReasoning,
       preferReasoning: options.preferReasoning,
     })
       .then((model) => {
-        discoveryCache.model = {
+        cache.model = {
           value: model,
           expiresAt: startedAt + BUILT_IN_LIVE_MODEL_CACHE_TTL_MS,
         };
-        discoveryCache.failure = undefined;
+        cache.failure = undefined;
         return model;
       })
       .catch((error: unknown) => {
         const reason =
           error instanceof Error ? error : new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
-        discoveryCache.failure = {
+        cache.failure = {
           reason,
           expiresAt: startedAt + BUILT_IN_LIVE_MODEL_ERROR_TTL_MS,
         };
         throw reason;
       })
       .finally(() => {
-        discoveryCache.inflight = undefined;
+        cache.inflight = undefined;
       });
   }
-  return discoveryCache.inflight;
+  return cache.inflight;
 }
 
 export async function resolveBuiltInLiveModelId(
-  options: { fetchImpl?: typeof fetch; now?: () => number; preferReasoning?: boolean } = {},
+  options: {
+    fetchImpl?: typeof fetch;
+    now?: () => number;
+    requireReasoning?: boolean;
+    preferReasoning?: boolean;
+  } = {},
 ): Promise<string> {
   const model = await resolveBuiltInLiveModelEntry(options);
   return model.id;
@@ -712,18 +860,29 @@ export async function* streamBuiltInFreeProvider(
     firstChunkMs?: number;
     noRetry?: boolean;
     reasoningEffort?: 'low' | 'medium' | 'high';
+    requireReasoning?: boolean;
   } = {},
 ): AsyncGenerator<string> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   if (typeof fetchImpl !== 'function') throw new Error('No fetch implementation is available.');
-  // Discover the model before opening the upstream stream. Discovery is cached;
-  // a missing catalogue or unusable catalogue throws a safe error so the caller
-  // can fall back — no generic placeholder model is ever sent upstream.
+  const requireReasoning = options.requireReasoning === true || options.reasoningEffort === 'high';
+  // Capability-aware discovery never returns an ordinary model for a required
+  // reasoning turn, including cached and in-flight catalogue results.
   const discovered = await resolveBuiltInLiveModelEntry({
     fetchImpl,
+    requireReasoning,
     preferReasoning: options.reasoningEffort === 'high',
   });
   const model = discovered.id;
+  const reasoningEffort = requireReasoning
+    ? (options.reasoningEffort ?? 'high')
+    : options.reasoningEffort;
+  if (reasoningEffort && !discovered.supportsReasoningEffort) throw new ReasoningUnavailableError();
+  // `high` additionally needs the documented, model-specific effort level; the
+  // parameter merely being honored does not prove a particular level.
+  if (reasoningEffort === 'high' && !discovered.supportsHighEffort) {
+    throw new ReasoningUnavailableError();
+  }
   if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
   const system = systemPrompt.trim();
   const turns = messages.filter(
@@ -749,9 +908,7 @@ export async function* streamBuiltInFreeProvider(
           model,
           messages: [...(system ? [{ role: 'system' as const, content: system }] : []), ...turns],
           stream: true,
-          ...(options.reasoningEffort && discovered.supportsReasoningEffort
-            ? { reasoning_effort: options.reasoningEffort }
-            : {}),
+          ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         }),
         signal: watchdog.signal,
         redirect: 'error',
@@ -773,6 +930,46 @@ export async function* streamBuiltInFreeProvider(
     if (emitted === 0) throw new Error('Built-in live provider returned no text.');
   } finally {
     watchdog.cancel();
+  }
+}
+
+async function openRouterModelVerifiesHighReasoning(
+  connection: Connection,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+  try {
+    const response = await fetchImpl(`${providers.openrouter.base}/models`, {
+      method: 'GET',
+      headers: { ...auth(connection), Accept: 'application/json' },
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(5_000)])
+        : AbortSignal.timeout(5_000),
+      redirect: 'error',
+      cache: 'no-store',
+      credentials: 'omit',
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return false;
+    }
+    const payload: unknown = await response.json();
+    if (typeof payload !== 'object' || payload === null) return false;
+    const data = (payload as { data?: unknown }).data;
+    if (!Array.isArray(data)) return false;
+    const model = data.find(
+      (item) =>
+        typeof item === 'object' &&
+        item !== null &&
+        (item as { id?: unknown }).id === connection.model,
+    ) as Record<string, unknown> | undefined;
+    if (!model || typeof model.reasoning !== 'object' || model.reasoning === null) return false;
+    const efforts = stringList((model.reasoning as Record<string, unknown>).supported_efforts);
+    return efforts?.includes('high') === true;
+  } catch {
+    if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+    return false;
   }
 }
 
@@ -976,7 +1173,18 @@ export async function* streamProvider(
   const turns = messages.filter((m) => m.role !== 'system');
   const maxOutputTokens = options.maxOutputTokens;
   const temperature = options.temperature;
-  const sampling = temperature === undefined ? {} : { temperature };
+  const sampling = temperature === undefined || options.extendedThinking ? {} : { temperature };
+  const reasoningFields = options.extendedThinking
+    ? reasoningRequestFields(provider, model)
+    : undefined;
+  if (options.extendedThinking && !reasoningFields) throw new ReasoningUnavailableError();
+  if (
+    options.extendedThinking &&
+    provider === 'openrouter' &&
+    !(await openRouterModelVerifiesHighReasoning(connection, fetchImpl, signal))
+  ) {
+    throw new ReasoningUnavailableError();
+  }
   let path = '/chat/completions';
   let body: object = {
     model,
@@ -984,6 +1192,7 @@ export async function* streamProvider(
     stream: true,
     ...(maxOutputTokens === undefined ? {} : { max_tokens: maxOutputTokens }),
     ...sampling,
+    ...reasoningFields,
   };
   if (provider === 'anthropic') {
     path = '/messages';
@@ -995,6 +1204,7 @@ export async function* streamProvider(
       // Anthropic requires an explicit output cap; 4096 is the historical default.
       max_tokens: maxOutputTokens ?? 4096,
       ...sampling,
+      ...reasoningFields,
     };
   } else if (provider === 'gemini') {
     path = `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
@@ -1012,7 +1222,7 @@ export async function* streamProvider(
           thinkingLevel === 'high'
             ? Math.max(8192, maxOutputTokens ?? 0)
             : Math.max(2048, maxOutputTokens ?? 0),
-        thinkingConfig: { thinkingLevel },
+        ...(reasoningFields ?? { thinkingConfig: { thinkingLevel } }),
       },
     };
   }
@@ -1040,6 +1250,7 @@ export async function* streamProvider(
     );
     if (
       provider === 'gemini' &&
+      !options.extendedThinking &&
       response.status === 400 &&
       'generationConfig' in body &&
       typeof body.generationConfig === 'object' &&

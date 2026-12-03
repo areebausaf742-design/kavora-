@@ -164,7 +164,8 @@ const COMPLEXITY_VERY_COMPLEX_AT = 0.75;
 const FIRST_TOKEN_BUDGET_MS = {
   fast: 6_000,
   deepStandardThinking: 12_000,
-  deepHighThinking: 20_000,
+  // Explicit Deep Reasoning may spend time deliberating before its first token.
+  deepHighThinking: 35_000,
   webSearch: 12_000,
 } as const;
 
@@ -398,17 +399,15 @@ export function planSpeed(input: PlanSpeedInput): SpeedPlan {
     const highThinking = input.extendedThinking;
 
     return {
-      tier: 'fast',
+      tier: highThinking ? 'deep' : 'fast',
       firstTokenMs: highThinking
         ? FIRST_TOKEN_BUDGET_MS.deepHighThinking
         : FIRST_TOKEN_BUDGET_MS.webSearch,
       firstTokenTargetMs: highThinking
         ? TARGETS.deepHighThinking.firstTokenMs
         : TARGETS.webSearch.firstTokenMs,
-      totalTargetMs: highThinking
-        ? TARGETS.deepHighThinking.totalMs
-        : TARGETS.webSearch.totalMs,
-      maxOutputTokens: OUTPUT_TOKENS.webSearch,
+      totalTargetMs: highThinking ? TARGETS.deepHighThinking.totalMs : TARGETS.webSearch.totalMs,
+      maxOutputTokens: highThinking ? OUTPUT_TOKENS.deep : OUTPUT_TOKENS.webSearch,
       thinkingLevel: highThinking ? 'high' : 'low',
       allowNetworkTools: false,
       slimPrompt: false,

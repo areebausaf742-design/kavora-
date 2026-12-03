@@ -77,6 +77,7 @@ export type ChatStreamEvent =
         | 'provider_model'
         | 'provider_quota'
         | 'provider_unavailable'
+        | 'reasoning_unavailable'
         | 'timeout'
         | 'empty';
       message: string;

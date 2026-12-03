@@ -82,12 +82,21 @@ describe('web search turns keep their plan', () => {
     });
   });
 
-  it('preserves high thinking on web search when extended thinking is on', () => {
+  it('keeps Web Search plus explicit Deep Reasoning on the deep tier with high thinking', () => {
     const result = plan('Compare the latest fusion results.', {
       webSearch: true,
       extendedThinking: true,
     });
-    expect(result).toMatchObject({ tier: 'fast', thinkingLevel: 'high', allowNetworkTools: false });
+    // An explicit Deep Reasoning request is a deep turn even with web search:
+    // the deep tier carries the high thinking level, the 35s first-token
+    // budget, and the deep output cap.
+    expect(result).toMatchObject({
+      tier: 'deep',
+      thinkingLevel: 'high',
+      firstTokenMs: 35_000,
+      maxOutputTokens: 8_192,
+      allowNetworkTools: false,
+    });
   });
 });
 
@@ -249,19 +258,30 @@ describe('tier, thinking depth, and first-token budgets', () => {
     `Review this code and list the risks:\n\`\`\`python\ndef f(x):\n    return eval(x)\n\`\`\``,
   ])('allows a long silent think for genuinely hard turns: %j', (text) => {
     const result = plan(text);
-    expect(result).toMatchObject({ tier: 'deep', thinkingLevel: 'high', firstTokenMs: 20_000 });
+    // Deep Reasoning gets 35s of silent deliberation before failover.
+    expect(result).toMatchObject({ tier: 'deep', thinkingLevel: 'high', firstTokenMs: 35_000 });
     expect(result.firstTokenTargetMs).toBeGreaterThan(2_500);
   });
 
-  it('never lets a stalled deep lane block failover for the old 25 seconds', () => {
+  it('bounds every deep-lane first-token budget so a stall cannot block failover', () => {
     const deepPlans = [
       plan('Design a rate limiter for a multi-tenant API'),
       plan('Explain how Raft consensus works', { modelId: 'kavora-pro' }),
       plan('Hello there.', { extendedThinking: true }),
+      plan('Compare the latest fusion results.', { webSearch: true, extendedThinking: true }),
     ];
     for (const result of deepPlans) {
       expect(result.tier).toBe('deep');
-      expect(result.firstTokenMs).toBeLessThan(25_000);
+      // Deep Reasoning is allowed a longer silent think (35s) than the old 25s
+      // failover ceiling, but the budget stays a hard bound under the 45s
+      // first-chunk watchdog, and untoggled deep turns keep 12s.
+      expect(result.firstTokenMs).toBeLessThanOrEqual(35_000);
+      expect(result.firstTokenMs).toBeLessThan(45_000);
+      if (result.thinkingLevel === 'high') {
+        expect(result.firstTokenMs).toBe(35_000);
+      } else {
+        expect(result.firstTokenMs).toBe(12_000);
+      }
     }
   });
 
@@ -373,9 +393,10 @@ describe('pre-answer network lookups', () => {
     });
     expect(plan("What's the capital of France?")).toMatchObject({ allowNetworkTools: false });
     expect(plan('Explain how Raft consensus works')).toMatchObject({ allowNetworkTools: false });
-    expect(
-      plan('What is the CAP theorem?', { extendedThinking: true }),
-    ).toMatchObject({ tier: 'deep', allowNetworkTools: true });
+    expect(plan('What is the CAP theorem?', { extendedThinking: true })).toMatchObject({
+      tier: 'deep',
+      allowNetworkTools: true,
+    });
   });
 
   it('allows a reference lookup on the deep lane but not for conceptual analysis', () => {
