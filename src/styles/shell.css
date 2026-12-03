@@ -1416,6 +1416,47 @@ html.light {
   padding-left: 36px;
 }
 
+/* A trailing toggle inside the field (Memory: passage-level search). */
+.kv-feature-search:has(.kv-search-toggle) input {
+  padding-right: 100px;
+}
+
+.kv-search-toggle {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  height: 28px;
+  padding: 0 10px;
+  transform: translateY(-50%);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.kv-search-toggle[aria-pressed='true'] {
+  background: var(--accent-subtle);
+  color: var(--accent);
+}
+
+/* Native select, styled to sit beside the feature-page inputs. */
+.kv-select {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  outline: none;
+  transition: border-color var(--duration-focus) var(--ease-standard);
+}
+
+.kv-select:focus-visible {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 40%, transparent);
+}
+
 /* Segmented control used for tier, view-mode and category selection. */
 .kv-segmented {
   display: inline-flex;
@@ -1507,6 +1548,13 @@ html.light {
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
   min-width: 0;
+}
+
+.kv-memory-add {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
 }
 
 .kv-memory-list {

@@ -2,19 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ChevronDown, CircleCheck, Loader2, Pin, Plus, RotateCcw, Search, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowLeft, ChevronDown, CircleCheck, Loader2, Pin, RotateCcw, Search, Trash2, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { chunkDocument, retrieveRelevantChunks, DEFAULT_TOKEN_BUDGET } from "@/lib/context-chunker";
 import { estimateMarkdownTokens } from "@/lib/token-estimator";
 import {
@@ -109,7 +102,6 @@ export function MemoryVault() {
   const [syncStatus, setSyncStatus] = useState<SyncUiStatus>({ state: "idle", message: "" });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [retrievalQuery, setRetrievalQuery] = useState("");
-  const [dialogOpen, setDialogOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newCategory, setNewCategory] = useState<MemoryCategory>("Architecture");
   const [newContent, setNewContent] = useState("");
@@ -240,17 +232,15 @@ export function MemoryVault() {
   };
 
   const handleCreate = () => {
-    const title = newTitle.trim();
     const content = newContent.trim();
-    if (!title || !content) return;
+    if (!content) return;
     markSyncing();
-    const next = addMemory(memories, { title, category: newCategory, content });
+    const next = addMemory(memories, { title: newTitle.trim(), category: newCategory, content });
     setMemories(next);
     setSelectedId(next[next.length - 1].id);
     setNewTitle("");
     setNewContent("");
     setNewCategory("Architecture");
-    setDialogOpen(false);
   };
 
   const newContentTokens = newContent.trim() ? estimateMarkdownTokens(newContent) : 0;
@@ -332,6 +322,71 @@ export function MemoryVault() {
 
         <div className="kv-memory-split">
           <section aria-label="Your memory" className="flex min-w-0 flex-col gap-5">
+            <form
+              aria-labelledby="add-memory-heading"
+              className="kv-feature-card kv-memory-add"
+              onSubmit={(event) => {
+                event.preventDefault();
+                handleCreate();
+              }}
+            >
+              <h2 id="add-memory-heading" className="kv-feature-section-title">
+                Add memory
+              </h2>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="new-memory-title">Title</Label>
+                <Input
+                  id="new-memory-title"
+                  placeholder="Optional — named after the first line"
+                  value={newTitle}
+                  onChange={(event) => setNewTitle(event.target.value)}
+                />
+              </div>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="new-memory-content">Content (Markdown)</Label>
+                <Textarea
+                  id="new-memory-content"
+                  className="min-h-28 resize-none"
+                  placeholder="What should Kavora remember?"
+                  value={newContent}
+                  onChange={(event) => setNewContent(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                      event.preventDefault();
+                      handleCreate();
+                    }
+                  }}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="new-memory-category" className="kv-feature-meta">
+                    Category
+                  </Label>
+                  <select
+                    id="new-memory-category"
+                    className="kv-select"
+                    value={newCategory}
+                    onChange={(event) => setNewCategory(event.target.value as MemoryCategory)}
+                  >
+                    {MEMORY_CATEGORIES.map((category) => (
+                      <option key={category} value={category}>
+                        {category}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="tabular-nums text-xs text-muted-foreground">
+                    {newContentTokens} tokens
+                  </span>
+                  <Button type="submit" disabled={!newContent.trim()}>
+                    Save memory
+                  </Button>
+                </div>
+              </div>
+            </form>
+
             <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--hairline)] pb-3">
               <h2 className="kv-feature-section-title">Your memory</h2>
               <span className="tabular-nums text-xs text-muted-foreground">
@@ -352,38 +407,35 @@ export function MemoryVault() {
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.target.value)}
                 />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  aria-pressed={hybridMode}
+                  onClick={() => setHybridMode((value) => !value)}
+                  className="kv-search-toggle"
+                >
+                  Passages
+                </Button>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div role="group" aria-label="Filter by category" className="kv-feature-toolbar-group">
-                {(["All", ...MEMORY_CATEGORIES] as const).map((category) => (
-                  <Button
-                    key={category}
-                    size="sm"
-                    variant="ghost"
-                    aria-pressed={categoryFilter === category}
-                    onClick={() => setCategoryFilter(category)}
-                    className={`kv-segment ${
-                      categoryFilter === category
-                        ? "bg-[var(--elevated)] text-foreground"
-                        : "text-muted-foreground"
-                    }`}
-                  >
-                    {category}
-                  </Button>
-                ))}
-              </div>
-              <Button
-                variant="ghost"
-                aria-pressed={hybridMode}
-                onClick={() => setHybridMode((value) => !value)}
-                className={`kv-segment ${
-                  hybridMode ? "bg-[var(--elevated)] text-foreground" : "text-muted-foreground"
-                }`}
-              >
-                Search
-              </Button>
+            <div role="group" aria-label="Filter by category" className="kv-feature-toolbar-group">
+              {(["All", ...MEMORY_CATEGORIES] as const).map((category) => (
+                <Button
+                  key={category}
+                  size="sm"
+                  variant="ghost"
+                  aria-pressed={categoryFilter === category}
+                  onClick={() => setCategoryFilter(category)}
+                  className={`kv-segment ${
+                    categoryFilter === category
+                      ? "bg-[var(--elevated)] text-foreground"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  {category}
+                </Button>
+              ))}
             </div>
 
             {hybridMode && searchQuery.trim() ? (
@@ -408,62 +460,6 @@ export function MemoryVault() {
                 ))}
               </div>
             ) : null}
-
-            <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>Add memory</DialogTitle>
-                  <DialogDescription>
-                    Add a knowledge entry Kavora can retrieve as context.
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="flex flex-col gap-4">
-                  <div className="flex flex-col gap-2">
-                    <Label htmlFor="new-memory-title">Title</Label>
-                    <Input
-                      id="new-memory-title"
-                      placeholder="e.g. Release checklist"
-                      value={newTitle}
-                      onChange={(event) => setNewTitle(event.target.value)}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <span id="new-memory-category-label" className="text-sm font-medium">Category</span>
-                    <div role="radiogroup" aria-labelledby="new-memory-category-label" className="flex flex-wrap gap-2">
-                      {MEMORY_CATEGORIES.map((category) => (
-                        <Button key={category} type="button" role="radio" aria-checked={newCategory === category}
-                          variant={newCategory === category ? "primary" : "outline"} size="sm" onClick={() => setNewCategory(category)}>
-                          {category}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <Label htmlFor="new-memory-content">Content (Markdown)</Label>
-                    <Textarea
-                      id="new-memory-content"
-                      placeholder="What should Kavora remember?"
-                      value={newContent}
-                      onChange={(event) => setNewContent(event.target.value)}
-                    />
-                    <p className="tabular-nums text-xs text-muted-foreground">
-                      {newContentTokens} tokens estimated
-                    </p>
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <Button variant="outline" onClick={() => setDialogOpen(false)}>
-                      Cancel
-                    </Button>
-                    <Button
-                      onClick={handleCreate}
-                      disabled={!newTitle.trim() || !newContent.trim()}
-                    >
-                      Save memory
-                    </Button>
-                  </div>
-                </div>
-              </DialogContent>
-            </Dialog>
 
             {filtered.length === 0 ? (
               <div className="kv-feature-empty">
@@ -526,13 +522,6 @@ export function MemoryVault() {
                 })}
               </ul>
             )}
-
-            <div>
-              <Button size="md" onClick={() => setDialogOpen(true)} className="gap-2">
-                <Plus aria-hidden="true" />
-                Add memory
-              </Button>
-            </div>
           </section>
 
           <section
