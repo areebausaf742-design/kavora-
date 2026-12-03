@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { Input } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
 import { VoiceButton } from './VoiceButton';
+import { DictationButton } from './DictationButton';
 import type { LiveTranscript } from '@/features/voice/live-protocol';
 import type { ComposerColorMode } from './ComposerColorToolbar';
 
@@ -393,6 +394,15 @@ export const ComposerDock = memo(function ComposerDock({
             </button>
           </div>
           <div className="kv-composer-rail-group">
+            <DictationButton
+              disabled={streaming}
+              onTranscript={(text) =>
+                setDraft((prev) => {
+                  const sep = prev.trim().length > 0 && !/\s$/.test(prev) ? ' ' : '';
+                  return `${prev}${sep}${text}`.slice(0, MAX_DRAFT_LENGTH);
+                })
+              }
+            />
             {VOICE_ENABLED && (
               <VoiceButton onFinalTranscript={handleVoiceTranscript} disabled={streaming} />
             )}
