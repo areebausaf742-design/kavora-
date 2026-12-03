@@ -34,6 +34,7 @@
   --color-faint: var(--text-faint);
   --color-hairline: var(--hairline);
   --color-accent: var(--accent);
+  --color-accent-subtle: var(--accent-subtle);
   --color-accent-foreground: var(--accent-contrast);
   --color-destructive: var(--danger);
   --color-border: var(--border);
@@ -114,7 +115,6 @@
   --safe-area-right: env(safe-area-inset-right, 0px);
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --safe-area-left: env(safe-area-inset-left, 0px);
-
 }
 
 /* 60FPS GPU-composited micro-animation utilities & keyframes */

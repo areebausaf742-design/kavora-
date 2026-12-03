@@ -9,6 +9,8 @@ import type { NextConfig } from 'next';
  */
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Keep the preview representative of the product; build/runtime errors still surface.
+  devIndicators: false,
   images: {
     remotePatterns: [
       { protocol: 'https', hostname: 'upload.wikimedia.org' },

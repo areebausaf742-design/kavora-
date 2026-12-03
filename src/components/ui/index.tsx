@@ -44,6 +44,20 @@ export function Dialog({
         <D.Content
           aria-describedby={undefined}
           className={`${drawer ? 'dialog drawer kv-dialog kv-drawer' : 'dialog kv-dialog'} ${contentClassName}`}
+          onOpenAutoFocus={
+            drawer
+              ? (event) => {
+                  // Autofocusing the tooltip-wrapped collapse button would open
+                  // its tooltip and consume the first Escape intended to close
+                  // the drawer. Start on the primary navigation action instead.
+                  event.preventDefault();
+                  const content = event.target;
+                  if (content instanceof HTMLElement) {
+                    content.querySelector<HTMLButtonElement>('.sidebar-new-thread')?.focus();
+                  }
+                }
+              : undefined
+          }
         >
           <D.Title className={drawer ? 'sr-only' : 'dialog-title kv-dialog-title'}>{title}</D.Title>
           <D.Close asChild>

@@ -2,8 +2,9 @@
 
 .kv-composer-root {
   width: 100%;
-  max-width: 720px;
+  max-width: var(--composer-width);
   margin-inline: auto;
+  padding-bottom: 26px;
 }
 
 .kv-composer-box {
@@ -11,12 +12,10 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-composer);
-  background: var(--surface);
-  padding: 16px 16px 12px;
+  background: var(--elevated);
+  padding: 18px 18px 12px;
   border: 1px solid var(--border);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.025),
-    0 10px 28px rgb(0 0 0 / 0.16);
+  box-shadow: var(--composer-shadow);
   transition:
     border-color 160ms cubic-bezier(0.2, 0, 0, 1),
     box-shadow 160ms cubic-bezier(0.2, 0, 0, 1);
@@ -27,11 +26,10 @@
 }
 
 .kv-composer-box:focus-within {
-  border-color: color-mix(in srgb, var(--text) 24%, var(--border));
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--border));
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.025),
-    0 10px 28px rgb(0 0 0 / 0.16),
-    0 0 0 3px color-mix(in srgb, var(--text) 7%, transparent);
+    var(--composer-shadow),
+    0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 :where([data-theme='light'], .light) .kv-composer-box {
@@ -40,10 +38,10 @@
 }
 
 :where([data-theme='light'], .light) .kv-composer-box:focus-within {
-  border-color: color-mix(in srgb, var(--text) 24%, var(--border));
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
   box-shadow:
-    0 6px 18px rgb(0 0 0 / 0.06),
-    0 0 0 3px color-mix(in srgb, var(--text) 6%, transparent);
+    0 10px 30px rgb(23 32 25 / 0.08),
+    0 0 0 3px color-mix(in srgb, var(--accent) 9%, transparent);
 }
 
 .kv-composer-input {
@@ -57,7 +55,7 @@
   font-size: 16px;
   line-height: 24px;
   color: var(--text);
-  min-height: 48px;
+  min-height: 56px;
   max-height: 192px;
   overflow-y: auto;
   field-sizing: content;
@@ -75,8 +73,8 @@
 }
 
 .kv-composer-rail {
-  margin-top: 8px;
-  height: 32px;
+  margin-top: 12px;
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -120,6 +118,7 @@
   align-items: center;
   gap: 6px;
   height: 32px;
+  flex-shrink: 0;
   padding: 0 12px 0 10px;
   border-radius: 999px;
   border: 1px solid transparent;
@@ -142,12 +141,12 @@
   cursor: default;
 }
 
-/* Active modes stay monochrome. */
+/* One restrained accent communicates the active reasoning mode. */
 .kv-composer-pill[aria-pressed='true'],
 .kv-composer-pill-web[aria-pressed='true'] {
-  color: var(--text);
-  background: var(--active);
-  border-color: var(--border);
+  color: var(--accent);
+  background: var(--accent-subtle);
+  border-color: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 
 /* Light mode: pill text at 13px needs more contrast than the muted token on the
@@ -164,7 +163,7 @@
 
 :where([data-theme='light'], .light) .kv-composer-pill[aria-pressed='true'],
 :where([data-theme='light'], .light) .kv-composer-pill-web[aria-pressed='true'] {
-  color: var(--accent-contrast);
+  color: var(--accent);
 }
 
 .kv-composer-send {
@@ -177,8 +176,8 @@
   border: 0;
   border-radius: 10px;
   padding: 0;
-  background: var(--text);
-  color: var(--bg);
+  background: var(--accent);
+  color: var(--accent-contrast);
   box-shadow: none;
   cursor: pointer;
   transition:
@@ -188,8 +187,8 @@
 }
 
 .kv-composer-send:hover:not(:disabled) {
-  background: var(--text-muted);
-  color: var(--bg);
+  background: var(--accent-hover);
+  color: var(--accent-contrast);
 }
 
 .kv-composer-send:active:not(:disabled) {
@@ -201,6 +200,25 @@
   color: var(--text-faint);
   box-shadow: none;
   cursor: default;
+}
+
+.kv-composer-caption {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 4px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  color: var(--text-faint);
+  font-size: 12px;
+  line-height: 16px;
+  pointer-events: none;
+}
+
+.kv-composer-deep-compact {
+  display: none;
 }
 
 .kv-composer-icon-btn:focus-visible,
@@ -295,32 +313,99 @@
 
 @media (max-width: 640px) {
   .kv-composer-root {
-    width: calc(100% - 24px);
-    margin-inline: 12px;
+    width: 100%;
+    margin-inline: 0;
+    padding-bottom: 0;
   }
 
   .kv-composer-box {
-    padding: 14px 10px 10px 14px;
+    padding: 14px 12px 10px;
   }
 
   .kv-composer-input {
+    min-height: 48px;
     font-size: 16px;
+  }
+
+  .kv-composer-rail {
+    height: 40px;
+    min-height: 40px;
+    gap: 6px;
+    margin-top: 10px;
+  }
+
+  .kv-composer-rail-group:first-child {
+    flex: 1 1 auto;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .kv-composer-rail-group:first-child::-webkit-scrollbar {
+    display: none;
+  }
+
+  .kv-composer-rail-group:last-child {
+    flex-shrink: 0;
+  }
+
+  .kv-composer-icon-btn,
+  .kv-composer-pill,
+  .kv-composer-send {
+    height: 40px;
+    min-height: 40px;
+  }
+
+  .kv-composer-icon-btn,
+  .kv-composer-send {
+    width: 40px;
+    min-width: 40px;
+  }
+
+  .kv-composer-pill-think {
+    display: none;
+  }
+
+  .kv-composer-deep-full {
+    display: none;
+  }
+
+  .kv-composer-deep-compact {
+    display: inline;
+  }
+
+  .kv-composer-caption {
+    display: none;
   }
 }
 
 @media (max-width: 400px) {
   .kv-composer-pill {
-    min-width: 32px;
-    height: 32px;
-    padding: 0 6px;
+    min-width: 40px;
+    height: 40px;
+    padding: 0 7px;
     justify-content: center;
   }
 
-  /* Keep pill labels visible on small screens; pills grow to fit their text
-     instead of being locked to a fixed square. Labels remain reachable via
-     aria-describedby on the pill buttons for assistive technologies. */
-  .kv-composer-pill-label {
-    display: inline;
+  /* Pill labels grow with their text; the compact research label is selected
+     by the 640px rules above rather than duplicated at this breakpoint. */
+}
+
+@media (max-width: 360px) {
+  .kv-composer-rail {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: 4px;
+  }
+
+  .kv-composer-rail-group:first-child {
+    flex: 1 1 100%;
+    overflow: visible;
+  }
+
+  .kv-composer-rail-group:last-child {
+    width: 100%;
+    justify-content: flex-end;
   }
 }
 

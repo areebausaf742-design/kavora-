@@ -74,7 +74,16 @@ describe('clean sidebar and command palette without studio navigation', () => {
     // The Explore studios disclosure and its 11 route links are gone.
     expect(screen.queryByText('Explore studios')).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Studios' })).not.toBeInTheDocument();
-    expect(within(nav).queryAllByRole('link')).toHaveLength(0);
+    expect(within(nav).getByRole('link', { name: 'Providers' })).toHaveAttribute(
+      'href',
+      '/providers',
+    );
+    expect(within(nav).getByRole('link', { name: 'Memory' })).toHaveAttribute('href', '/memory');
+    expect(within(nav).getByRole('link', { name: 'Artifacts' })).toHaveAttribute(
+      'href',
+      '/artifacts',
+    );
+    expect(within(nav).queryAllByRole('link')).toHaveLength(3);
     for (const label of STUDIO_LABELS) {
       expect(within(nav).queryByRole('link', { name: label })).not.toBeInTheDocument();
     }

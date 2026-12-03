@@ -1,9 +1,9 @@
 import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
+import '@fontsource-variable/instrument-sans';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
-import '@fontsource-variable/newsreader';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ThemeProvider } from '@/components/layout/theme-provider';
@@ -26,23 +26,20 @@ export const metadata: Metadata = {
     default: 'Kavora',
     template: '%s | Kavora',
   },
-  description:
-    'A focused workspace for live chat and web search with your choice of provider.',
+  description: 'A focused workspace for live chat and web search with your choice of provider.',
   applicationName: 'Kavora',
   manifest: '/manifest.webmanifest',
   openGraph: {
     type: 'website',
     siteName: 'Kavora',
     title: 'Kavora',
-    description:
-      'A focused workspace for live chat and web search with your choice of provider.',
+    description: 'A focused workspace for live chat and web search with your choice of provider.',
     url: '/',
   },
   twitter: {
     card: 'summary',
     title: 'Kavora',
-    description:
-      'A focused workspace for live chat and web search with your choice of provider.',
+    description: 'A focused workspace for live chat and web search with your choice of provider.',
   },
   alternates: { canonical: '/' },
   appleWebApp: {
@@ -72,8 +69,8 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
   interactiveWidget: 'resizes-content',
   themeColor: [
-    { media: '(prefers-color-scheme: dark)', color: '#0E0E0D' },
-    { media: '(prefers-color-scheme: light)', color: '#F6F6F3' },
+    { media: '(prefers-color-scheme: dark)', color: '#0C100E' },
+    { media: '(prefers-color-scheme: light)', color: '#F5F7F3' },
   ],
   colorScheme: 'light dark',
 };

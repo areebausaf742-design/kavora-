@@ -36,3 +36,6 @@ yarn-error.log*
 
 # audit artifacts (screenshots, reports)
 artifacts
+
+# locally installed agent skills (restored from skills-lock.json)
+.agents/

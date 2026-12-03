@@ -53,31 +53,31 @@ describe('shell palette tokens', () => {
   const lightBlock = tokens.slice(tokens.indexOf('.light {'));
 
   it.each([
-    ['bg', '#0e0e0d', '#f6f6f3'],
-    ['surface', '#141413', '#efefea'],
-    ['elevated', '#1b1b1a', '#ffffff'],
-    ['border', '#262625', '#deded8'],
-    ['hairline', '#1f1f1e', '#e7e7e2'],
-    ['text', '#f2f1ec', '#111110'],
-    ['text-muted', '#a3a199', '#5f5e58'],
-    ['text-faint', '#8a8982', '#6e6d66'],
-    ['accent', '#f2f1ec', '#111110'],
-    ['accent-contrast', '#0e0e0d', '#f6f6f3'],
-    ['kv-web', '#56b8a8', '#0b7a6c'],
-    ['kv-think', '#d9ae62', '#8f5f0a'],
+    ['bg', '#0c100e', '#f5f7f3'],
+    ['surface', '#111613', '#edf0ea'],
+    ['elevated', '#181e1a', '#ffffff'],
+    ['border', '#303831', '#d1d8cf'],
+    ['hairline', '#222a24', '#e0e5dc'],
+    ['text', '#f0f3ed', '#172019'],
+    ['text-muted', '#a7b0a7', '#536056'],
+    ['text-faint', '#849087', '#606d62'],
+    ['accent', '#bfd5c2', '#294f38'],
+    ['accent-contrast', '#122018', '#f6f9f4'],
+    ['kv-web', '#80bfa7', '#216e59'],
+    ['kv-think', '#d0b47a', '#795d22'],
   ])('defines --%s for dark and light themes', (name, dark, light) => {
     expect(darkBlock).toMatch(new RegExp(`--${name}:\\s*${dark};`, 'i'));
     expect(lightBlock).toMatch(new RegExp(`--${name}:\\s*${light};`, 'i'));
   });
 
   it('defines exact hover and active overlays per theme', () => {
-    expect(darkBlock).toContain('--hover: rgb(255 255 255 / 0.05);');
-    expect(darkBlock).toContain('--active: rgb(255 255 255 / 0.08);');
-    expect(lightBlock).toContain('--hover: rgb(17 17 16 / 0.05);');
-    expect(lightBlock).toContain('--active: rgb(17 17 16 / 0.08);');
-    // shell.css re-asserts exact rgb hover/active values from tokens.css.
-    expect(shell).toContain('--hover: rgb(255 255 255 / 0.05);');
-    expect(shell).toContain('--active: rgb(17 17 16 / 0.08);');
+    expect(darkBlock).toContain('--hover: rgb(240 243 237 / 0.055);');
+    expect(darkBlock).toContain('--active: rgb(240 243 237 / 0.09);');
+    expect(lightBlock).toContain('--hover: rgb(23 32 25 / 0.05);');
+    expect(lightBlock).toContain('--active: rgb(23 32 25 / 0.085);');
+    // shell.css re-asserts the same mineral overlay values from tokens.css.
+    expect(shell).toContain('--hover: rgb(240 243 237 / 0.055);');
+    expect(shell).toContain('--active: rgb(23 32 25 / 0.085);');
   });
 
   it('defines the menu shadow per theme', () => {
@@ -85,26 +85,26 @@ describe('shell palette tokens', () => {
     expect(lightBlock).toContain('--shadow-menu: 0 8px 24px -6px rgb(17 17 16 / 0.14);');
   });
 
-  it('keeps the radius scale: 8 rows/inputs, 12 cards/menus/code, 16 dialogs, 20 composer, 999 pills', () => {
+  it('keeps the radius scale: 8 rows/inputs, 12 cards/menus/code, 16 dialogs, 18 composer, 999 pills', () => {
     expect(darkBlock).toContain('--radius-sm: 8px;');
     expect(darkBlock).toContain('--radius-md: 12px;');
     expect(darkBlock).toContain('--radius-lg: 16px;');
     expect(darkBlock).toContain('--radius-card: 12px;');
-    expect(darkBlock).toContain('--radius-composer: 20px;');
+    expect(darkBlock).toContain('--radius-composer: 18px;');
     expect(darkBlock).toContain('--pill-radius: 999px;');
   });
 
   it('updates the browser theme colors to the new backgrounds', () => {
     expect(viewport.themeColor).toEqual([
-      { media: '(prefers-color-scheme: dark)', color: '#0E0E0D' },
-      { media: '(prefers-color-scheme: light)', color: '#F6F6F3' },
+      { media: '(prefers-color-scheme: dark)', color: '#0C100E' },
+      { media: '(prefers-color-scheme: light)', color: '#F5F7F3' },
     ]);
   });
 });
 
 describe('shell stylesheet contract', () => {
   it('imports shell.css after shadcn/tailwind.css, removes workspace.css, and only uses kv- class names', () => {
-    expect(globals).not.toContain("../styles/workspace.css");
+    expect(globals).not.toContain('../styles/workspace.css');
     expect(globals.indexOf("@import '../styles/shell.css';")).toBeGreaterThan(
       globals.indexOf("@import 'shadcn/tailwind.css';"),
     );
@@ -126,8 +126,11 @@ describe('shell stylesheet contract', () => {
       'row-button',
       'row-menu',
       'footer',
+      'footer-settings',
       'dialog',
       'dialog-close',
+      'topbar-side',
+      'topbar-actions',
     ]);
     for (const name of classNames) {
       expect(name.startsWith('kv-') || allowedLegacy.has(name), `.${name}`).toBe(true);
@@ -135,28 +138,30 @@ describe('shell stylesheet contract', () => {
   });
 
   it('pins sidebar, topbar, menu, dialog, drawer, and dock geometry', () => {
-    expect(tokens).toContain('--sidebar-width: 260px;');
-    expect(tokens).toContain('--sidebar-rail-width: 56px;');
-    expect(tokens).toContain('--kv-sidebar-header-height: 56px;');
-    expect(tokens).toContain('--kv-footer-height: 56px;');
-    expect(tokens).toContain('--kv-row-height: 36px;');
-    expect(tokens).toContain('--kv-icon-button: 32px;');
+    expect(tokens).toContain('--sidebar-width: 272px;');
+    expect(tokens).toContain('--sidebar-rail-width: 64px;');
+    expect(tokens).toContain('--kv-sidebar-header-height: 64px;');
+    expect(tokens).toContain('--kv-footer-height: 64px;');
+    expect(tokens).toContain('--kv-row-height: 38px;');
+    expect(tokens).toContain('--kv-icon-button: 36px;');
     expect(tokens).toContain('--kv-row-menu-button: 28px;');
     expect(tokens).toContain('--kv-menu-width: 280px;');
     expect(tokens).toContain('--kv-menu-row-height: 52px;');
     expect(tokens).toContain('--duration-menu: 140ms;');
     expect(shell).toContain('width: min(480px, calc(100vw - 32px));');
     expect(shell).toContain('width: min(300px, 86vw);');
-    expect(shell).toContain('padding: 8px 24px 16px;');
-    expect(shell).toContain('padding: 8px 12px max(12px, env(safe-area-inset-bottom));');
-    expect(shell).toContain('transform: translateY(-6vh);');
-    expect(shell).toContain('margin: 0 0 28px;');
-    expect(shell).toContain('margin: 20px 10px 6px;');
-    expect(shell).toMatch(/@media \(pointer: coarse\)[\s\S]*?min-height: var\(--kv-touch-target\);/);
+    expect(shell).toContain('padding: 12px 24px 20px;');
+    expect(shell).toContain('padding: 8px 12px max(14px, env(safe-area-inset-bottom));');
+    expect(shell).toContain('transform: translateY(-3vh);');
+    expect(shell).toContain('margin: 0 0 16px;');
+    expect(shell).toMatch(/\.kv-sidebar-links \.group-label\s*\{\s*margin: 20px 22px 6px;/);
+    expect(shell).toMatch(
+      /@media \(pointer: coarse\)[\s\S]*?min-height: var\(--kv-touch-target\);/,
+    );
     expect(tokens).toContain('--kv-touch-target: 40px;');
   });
 
-  it('defines the type scale and the Newsreader greeting', () => {
+  it('defines the type scale and the Instrument Sans editorial greeting', () => {
     for (const [cls, size, leading, weight] of [
       ['kv-caption', '12px', '16px', '500'],
       ['kv-control', '13px', '20px', '500'],
@@ -172,24 +177,29 @@ describe('shell stylesheet contract', () => {
       expect(rule).toContain(`line-height: ${leading};`);
       expect(rule).toContain(`font-weight: ${weight};`);
     }
-    expect(tokens).toContain("--font-newsreader: 'Newsreader Variable';");
-    expect(tokens).toContain('--kv-greeting-size: 40px;');
-    expect(tokens).toContain('--kv-greeting-leading: 48px;');
-    expect(tokens).toContain('--kv-greeting-size-mobile: 32px;');
+    expect(tokens).toContain("--font-instrument: 'Instrument Sans Variable';");
+    expect(tokens).toContain('--kv-greeting-size: 52px;');
+    expect(tokens).toContain('--kv-greeting-leading: 56px;');
+    expect(tokens).toContain('--kv-greeting-size-mobile: 36px;');
     expect(tokens).toContain('--kv-greeting-leading-mobile: 40px;');
     expect(shell).toMatch(/\.kv-greeting \{[\s\S]*?font-family: var\(--font-greeting\);/);
     expect(shell).toMatch(/@media \(max-width: 639px\)[\s\S]*?\.kv-greeting/);
-    expect(read('src/app/layout.tsx')).toContain("import '@fontsource-variable/newsreader';");
-    expect(read('package.json')).toContain('@fontsource-variable/newsreader');
+    expect(read('src/app/layout.tsx')).toContain("import '@fontsource-variable/instrument-sans';");
+    expect(read('package.json')).toContain('@fontsource-variable/instrument-sans');
+    expect(read('package.json')).not.toContain('@fontsource-variable/newsreader');
   });
 });
 
 describe('shell components', () => {
-  it('renders the Newsreader greeting and no legacy heading in the empty state', () => {
+  it('renders the authored greeting, composer, and actionable starters in the empty state', () => {
     render(createElement(WorkspaceShell));
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
-    const greeting = screen.getByRole('heading', { name: 'Where should we begin?' });
+    const greeting = screen.getByRole('heading', { name: 'Start with the hard part.' });
     expect(greeting.className).toContain('kv-greeting');
+    expect(screen.getByRole('region', { name: 'Starter prompts' })).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('button').filter((button) => button.className === 'kv-starter'),
+    ).toHaveLength(4);
     expect(screen.queryByText('What can I help with?')).not.toBeInTheDocument();
     const source = read('src/components/layout/WorkspaceShell.tsx');
     expect(source).not.toContain('PromptMinimap');
@@ -203,10 +213,11 @@ describe('shell components', () => {
     expect(within(nav).getByRole('button', { name: 'Search threads' })).toHaveTextContent(
       'Search chats',
     );
-    // Text wordmark without the boxed K monogram.
-    const wordmark = within(nav).getByLabelText('Kavora workspace');
-    expect(wordmark.textContent).toBe('Kavora');
-    expect(wordmark.className).toContain('kv-wordmark');
+    // The branded rail replaces the old unadorned text wordmark.
+    const brand = within(nav).getByLabelText('Kavora workspace');
+    expect(brand.textContent).toBe('Kavora');
+    expect(brand.className).toContain('kv-brand');
+    expect(brand.querySelector('.kv-brand-mark')).toBeTruthy();
     expect(nav.querySelector('.monogram')).toBeNull();
   });
 
