@@ -22,6 +22,9 @@ Browser-entered API keys are session-only by default. **Remember key on this dev
 opts in to unencrypted browser storage, and **Delete saved key** removes the browser copy.
 See [Architecture](docs/ARCHITECTURE.md) for what chat and search send to upstream services.
 
+The staged background worker design and its current deployment limitations are documented
+in [Kavora Autopilot](docs/AUTOPILOT.md).
+
 ## Web Search (optional)
 
 The composer's **Web Search** toggle answers from current web results using the Tavily
