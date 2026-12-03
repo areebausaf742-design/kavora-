@@ -496,7 +496,8 @@ export const ComposerDock = memo(function ComposerDock({
                 aria-hidden="true"
                 focusable="false"
               />
-              <span className="kv-composer-pill-label">Deep Research</span>
+              <span className="kv-composer-pill-label kv-composer-deep-full">Deep Research</span>
+              <span className="kv-composer-pill-label kv-composer-deep-compact">Research</span>
             </button>
             <span id={DEEP_RESEARCH_HINT_ID} className="sr-only">
               {deepResearch
@@ -564,6 +565,10 @@ export const ComposerDock = memo(function ComposerDock({
               </button>
             )}
           </div>
+        </div>
+        <div className="kv-composer-caption" aria-hidden="true">
+          <span>Enter to send</span>
+          <span>Shift + Enter for a new line</span>
         </div>
       </form>
     </div>

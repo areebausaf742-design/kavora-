@@ -1,9 +1,13 @@
 'use client';
+import Link from 'next/link';
 import { memo } from 'react';
 import {
+  BookOpen,
+  Layers,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
+  Plug,
   Plus,
   Search,
   Settings,
@@ -13,6 +17,13 @@ import { Button, DropdownMenu, MenuItem, ScrollArea, Tooltip } from '@/component
 import { isBrowserRuntime, isDemoThread } from '@/lib/workspace-storage';
 import { THEME_OPTIONS, type ThemePreference } from '@/features/settings/settings-schema';
 import type { Thread } from '@/types/workspace';
+import { Brand } from './Brand';
+
+const WORKSPACE_LINKS = [
+  { href: '/providers', label: 'Providers', icon: Plug },
+  { href: '/memory', label: 'Memory', icon: BookOpen },
+  { href: '/artifacts', label: 'Artifacts', icon: Layers },
+] as const;
 
 export function ThemeToggle({ setTheme }: { setTheme: (theme: ThemePreference) => void }) {
   return (
@@ -76,7 +87,9 @@ export const Sidebar = memo(function Sidebar({
   return (
     <nav
       className={`sidebar kv-sidebar flex h-full flex-col border-r border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] ${
-        collapsed ? 'is-collapsed w-14 items-center' : 'w-[var(--sidebar-width)]'
+        collapsed
+          ? 'is-collapsed w-[var(--sidebar-rail-width)] items-center'
+          : 'w-[var(--sidebar-width)]'
       }`}
       data-collapsed={collapsed ? 'true' : 'false'}
       aria-label="Threads"
@@ -86,12 +99,7 @@ export const Sidebar = memo(function Sidebar({
           collapsed ? 'w-full justify-center' : 'justify-between'
         }`}
       >
-        <span
-          className={`wordmark kv-wordmark ${collapsed ? 'sr-only' : ''}`}
-          aria-label="Kavora workspace"
-        >
-          Kavora
-        </span>
+        {collapsed ? null : <Brand />}
         <Tooltip label="Toggle sidebar · ⌘B">
           <Button
             className="icon kv-icon-button flex items-center justify-center"
@@ -106,24 +114,60 @@ export const Sidebar = memo(function Sidebar({
           </Button>
         </Tooltip>
       </div>
-      <Button
-        className="action sidebar-new-thread flex items-center"
-        aria-label="New thread"
-        onClick={newThread}
-      >
-        <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className={collapsed ? 'sr-only' : 'truncate'}>New chat</span>
-      </Button>
-      <Button
-        className="action quiet flex items-center"
-        aria-label="Search threads"
-        onClick={search}
-      >
-        <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className={collapsed ? 'sr-only' : 'truncate'}>Search chats</span>
-      </Button>
+
+      <div className="kv-sidebar-primary">
+        <Button
+          className="action sidebar-new-thread flex items-center"
+          aria-label="New thread"
+          onClick={newThread}
+        >
+          <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className={collapsed ? 'sr-only' : 'truncate'}>New chat</span>
+          {!collapsed && (
+            <kbd className="kv-key-hint" aria-hidden="true">
+              ⌘N
+            </kbd>
+          )}
+        </Button>
+        <Button
+          className="action quiet flex items-center"
+          aria-label="Search threads"
+          onClick={search}
+        >
+          <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className={collapsed ? 'sr-only' : 'truncate'}>Search chats</span>
+          {!collapsed && (
+            <kbd className="kv-key-hint" aria-hidden="true">
+              ⌘K
+            </kbd>
+          )}
+        </Button>
+      </div>
+
+      <div className="kv-sidebar-links" aria-label="Workspace tools">
+        {!collapsed && <h2 className="group-label kv-caption">Workspace</h2>}
+        {WORKSPACE_LINKS.map(({ href, label, icon: Icon }) => (
+          <Link
+            key={href}
+            href={href}
+            className="action kv-sidebar-link"
+            aria-label={label}
+            title={label}
+          >
+            <Icon aria-hidden="true" />
+            <span className={collapsed ? 'sr-only' : 'truncate'}>{label}</span>
+          </Link>
+        ))}
+      </div>
+
       <ScrollArea>
-        {!collapsed && visibleThreads.length === 0 && <p className="empty">No conversations yet</p>}
+        {!collapsed && <h2 className="group-label kv-caption kv-recents-label">Recent chats</h2>}
+        {!collapsed && visibleThreads.length === 0 && (
+          <div className="empty">
+            <p>No conversations yet</p>
+            <span>Your recent chats will appear here.</span>
+          </div>
+        )}
         {!collapsed &&
           (['Pinned', 'Today', 'Previous 7 Days'] as const).map((group) => {
             const items = visibleThreads.filter((t) => t.group === group);
@@ -168,21 +212,13 @@ export const Sidebar = memo(function Sidebar({
             ) : null;
           })}
       </ScrollArea>
+
       <div className="footer">
-        <div
-          className={`flex items-center gap-1 ${
-            collapsed ? 'flex-col justify-center' : 'justify-start'
-          }`}
-        >
-          <ThemeToggle setTheme={setTheme} />
-          <Button
-            className="icon kv-icon-button"
-            aria-label="Settings"
-            onClick={openSettings}
-          >
-            <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
-          </Button>
-        </div>
+        <Button className="footer-settings" aria-label="Settings" onClick={openSettings}>
+          <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className={collapsed ? 'sr-only' : ''}>Settings</span>
+        </Button>
+        <ThemeToggle setTheme={setTheme} />
       </div>
     </nav>
   );

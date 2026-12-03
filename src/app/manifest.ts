@@ -9,12 +9,11 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'Kavora',
     short_name: 'Kavora',
-    description:
-      'A focused workspace for live chat and web search with your choice of provider.',
+    description: 'A focused workspace for live chat and web search with your choice of provider.',
     start_url: '/',
     display: 'standalone',
-    background_color: '#0E0E0D',
-    theme_color: '#0E0E0D',
+    background_color: '#0C100E',
+    theme_color: '#0C100E',
     orientation: 'portrait-primary',
   };
 }

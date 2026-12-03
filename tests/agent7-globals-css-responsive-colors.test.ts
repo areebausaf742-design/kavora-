@@ -142,7 +142,16 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     expect(composerCss).not.toContain('rgb(129 140 248)');
     expect(composerCss).not.toContain('rgb(99 102 241)');
 
-    for (const zToken of ['--z-sticky', '--z-dock', '--z-drawer', '--z-scrim', '--z-dialog', '--z-menu', '--z-toast', '--z-lightbox']) {
+    for (const zToken of [
+      '--z-sticky',
+      '--z-dock',
+      '--z-drawer',
+      '--z-scrim',
+      '--z-dialog',
+      '--z-menu',
+      '--z-toast',
+      '--z-lightbox',
+    ]) {
       expect(tokensCss).toContain(zToken);
     }
   });
@@ -152,7 +161,9 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     const chatCss = readFileSync(join(projectRoot, 'src/styles/chat.css'), 'utf8');
 
     expect(composerCss).toContain('.kv-composer-box');
-    expect(chatCss).toMatch(/\.workbench\.kv-wb-panel\s*\{[\s\S]*?width:\s*clamp\(440px,\s*42vw,\s*720px\)/);
+    expect(chatCss).toMatch(
+      /\.workbench\.kv-wb-panel\s*\{[\s\S]*?width:\s*clamp\(440px,\s*42vw,\s*720px\)/,
+    );
     expect(chatCss).toMatch(/@keyframes workbench-in\s*\{[\s\S]*?transform:\s*translateX\(/);
     expect(globalsCss).toMatch(/translate3d\(/);
     expect(globalsCss).toMatch(/scale3d\(/);
@@ -214,21 +225,22 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     const rootMatch = tokensCss.match(/:root\s*\{([\s\S]*?)\}/);
     expect(rootMatch).not.toBeNull();
     const rootBlock = rootMatch?.[1] ?? '';
-    expect(rootBlock).toMatch(/--text-faint:\s*#8a8982;/i);
-    expect(rootBlock).toMatch(/--hairline:\s*#1f1f1e;/i);
+    expect(rootBlock).toMatch(/--text-faint:\s*#849087;/i);
+    expect(rootBlock).toMatch(/--hairline:\s*#222a24;/i);
 
     // Light theme block checks ([data-theme="light"], .light)
-    expect(tokensCss).toContain('[data-theme="light"]');
+    expect(tokensCss).toContain("[data-theme='light']");
     expect(tokensCss).toContain('.light {');
     const lightMatch = tokensCss.match(/\.light\s*\{([\s\S]*?)\}/);
     expect(lightMatch).not.toBeNull();
     const lightBlock = lightMatch?.[1] ?? '';
-    expect(lightBlock).toMatch(/--text-faint:\s*#6e6d66;/i);
-    expect(lightBlock).toMatch(/--hairline:\s*#e7e7e2;/i);
+    expect(lightBlock).toMatch(/--text-faint:\s*#606d62;/i);
+    expect(lightBlock).toMatch(/--hairline:\s*#e0e5dc;/i);
 
     // Contrast sanity checks against theme backgrounds
-    expect(contrastRatio('#8a8982', '#0e0e0d')).toBeGreaterThan(4.3);
-    expect(contrastRatio('#6e6d66', '#f6f6f3')).toBeGreaterThan(4.4);
+    expect(contrastRatio('#849087', '#0c100e')).toBeGreaterThan(4.5);
+    expect(contrastRatio('#606d62', '#f5f7f3')).toBeGreaterThan(4.5);
+    expect(contrastRatio('#606d62', '#edf0ea')).toBeGreaterThan(4.5);
 
     // 4px geometry spacing contract in :root
     const expectedSpacing: Record<string, string> = {
@@ -250,17 +262,17 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     }
 
     // Mathematical component geometry tokens
-    expect(rootBlock).toMatch(/--sidebar-width:\s*260px;/);
-    expect(rootBlock).toMatch(/--sidebar-rail-width:\s*56px;/);
-    expect(rootBlock).toMatch(/--header-height:\s*48px;/);
+    expect(rootBlock).toMatch(/--sidebar-width:\s*272px;/);
+    expect(rootBlock).toMatch(/--sidebar-rail-width:\s*64px;/);
+    expect(rootBlock).toMatch(/--header-height:\s*64px;/);
     expect(rootBlock).toMatch(/--control-target:\s*44px;/);
-    expect(rootBlock).toMatch(/--reading-width:\s*720px;/);
+    expect(rootBlock).toMatch(/--reading-width:\s*760px;/);
     expect(rootBlock).toMatch(/--modal-max-width:\s*480px;/);
     expect(rootBlock).toMatch(/--radius-media:\s*12px;/);
     expect(rootBlock).toMatch(/--radius-card:\s*12px;/);
 
     // Collapsed sidebar rail and hairline borders in shell.css
-    expect(shellCss).toContain('var(--sidebar-rail-width, 56px)');
+    expect(shellCss).toContain('var(--sidebar-rail-width, 64px)');
     expect(shellCss).toContain('var(--space-hairline) solid var(--hairline)');
   });
 });

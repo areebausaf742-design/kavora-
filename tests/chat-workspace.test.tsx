@@ -59,12 +59,15 @@ describe('editorial conversation workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close Artifact Panel' }));
     expect(screen.queryByRole('complementary', { name: 'Artifact Panel' })).not.toBeInTheDocument();
   });
-  it('shows only the centered heading and composer in an empty thread', () => {
+  it('shows the authored heading, composer, and useful starters in an empty thread', () => {
     render(<WorkspaceShell />);
     startThread();
-    expect(screen.getByRole('heading', { name: 'Where should we begin?' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Start with the hard part.' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toBeInTheDocument();
-    expect(screen.queryByLabelText('Starter prompts')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Starter prompts' })).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('button').filter((button) => button.className === 'kv-starter'),
+    ).toHaveLength(4);
     expect(screen.queryByText(/Responses stream from Kavora/)).not.toBeInTheDocument();
     expect(screen.queryByText(/tokens$/)).not.toBeInTheDocument();
   });
@@ -83,13 +86,17 @@ describe('editorial conversation workspace', () => {
     render(<WorkspaceShell />);
     // Fresh empty chat: no conversation auto-selected on remount
     await waitFor(() =>
-      expect(screen.getByRole('heading', { name: 'Where should we begin?' })).toBeInTheDocument(),
+      expect(
+        screen.getByRole('heading', { name: 'Start with the hard part.' }),
+      ).toBeInTheDocument(),
     );
     // But the conversation is preserved in storage and can be reopened
-    const stored = JSON.parse(
-      localStorage.getItem(STORAGE_KEY)!,
-    ) as { conversations: Record<string, { content: string }[]> };
-    const contents = Object.values(stored.conversations).flat().map((m) => m.content);
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY)!) as {
+      conversations: Record<string, { content: string }[]>;
+    };
+    const contents = Object.values(stored.conversations)
+      .flat()
+      .map((m) => m.content);
     expect(contents).toContain('Remember this local draft');
   });
   it('finishes streaming and exposes an artifact', () => {

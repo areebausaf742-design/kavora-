@@ -8,6 +8,7 @@ import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
 import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { ComposerDock } from '@/components/chat/ComposerDock';
+import { StarterPrompts, type StarterPrompt } from '@/components/chat/StarterPrompts';
 import { MessageList } from '@/components/chat/MessageList';
 import { WorkbenchPanel } from '@/components/chat/WorkbenchPanel';
 import type { Artifact, Message, Thread } from '@/types/workspace';
@@ -75,16 +76,25 @@ export function WorkspaceShell() {
   // Deep Research turns never consume speculation: the run streams from its own endpoint,
   // so a chat-oriented speculative prefix must not be applied to it.
   const sendWithSpeculation = useCallback(
-    (
-      content: string,
-      sendExtended: boolean,
-      sendWebSearch: boolean,
-      sendDeepResearch = false,
-    ) => {
+    (content: string, sendExtended: boolean, sendWebSearch: boolean, sendDeepResearch = false) => {
       const hit = sendDeepResearch ? null : speculationRef.current.consume(content);
       return send(content, sendExtended, sendWebSearch, hit ?? undefined, sendDeepResearch);
     },
     [send],
+  );
+
+  const runStarter = useCallback(
+    (starter: StarterPrompt) => {
+      if (streaming) return;
+      const useExtended = starter.extended ?? false;
+      const useWebSearch = starter.webSearch ?? false;
+      const useDeepResearch = starter.deepResearch ?? false;
+      setExtended(useExtended);
+      setWebSearch(useWebSearch);
+      setDeepResearch(useDeepResearch);
+      send(starter.prompt, useExtended, useWebSearch, undefined, useDeepResearch);
+    },
+    [send, streaming],
   );
 
   const extendedRef = useRef(extended);
@@ -290,7 +300,8 @@ export function WorkspaceShell() {
 
   const activeThread = threads.find((t) => t.id === activeId);
   const activeThreadTitle =
-    activeThread && (messages.length > 0 || activeThread.title.trim().toLowerCase() !== 'new thread')
+    activeThread &&
+    (messages.length > 0 || activeThread.title.trim().toLowerCase() !== 'new thread')
       ? activeThread.title
       : undefined;
 
@@ -305,7 +316,7 @@ export function WorkspaceShell() {
       <aside
         className={`desktop-sidebar hidden shrink-0 overflow-hidden transition-[width] md:flex ${
           collapsed
-            ? 'collapsed md:w-14! md:translate-x-0! md:opacity-100! md:visible! md:pointer-events-auto!'
+            ? 'collapsed md:w-[var(--sidebar-rail-width)]! md:translate-x-0! md:opacity-100! md:visible! md:pointer-events-auto!'
             : 'md:w-[var(--sidebar-width)]!'
         }`}
       >
@@ -337,13 +348,12 @@ export function WorkspaceShell() {
           selectModel={selectModel}
           threadTitle={activeThreadTitle}
           messages={messages}
+          openSearch={openSearchPalette}
         />
         <main
-          className={`chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden ${messages.length ? 'has-messages' : 'is-empty'}`}
+          className={`chat-main kv-chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden ${messages.length ? 'has-messages' : 'is-empty'}`}
         >
-          <h1 className="sr-only">
-            {activeThread?.title ?? 'Start a new thread'}
-          </h1>
+          <h1 className="sr-only">{activeThread?.title ?? 'Start a new thread'}</h1>
           {storageError && (
             <p className="storage-notice kv-storage-notice" role="status">
               Local storage is unavailable or unreadable. Keep this tab open to retain your changes.
@@ -360,16 +370,20 @@ export function WorkspaceShell() {
                 onBranch={handleBranch}
                 onSteerResearch={steerResearch}
               />
-              <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">{composer}</div>
+              <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">
+                {composer}
+              </div>
             </>
           ) : (
-            <div className="welcome kv-welcome my-auto flex min-h-0 w-full flex-1 flex-col items-center justify-center py-8">
-              <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-center">
-                <h2 className="kv-greeting">Where should we begin?</h2>
+            <div className="welcome kv-welcome my-auto flex min-h-0 w-full flex-1 flex-col items-stretch justify-center">
+              <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-stretch">
+                <h2 className="kv-greeting">Start with the hard part.</h2>
                 <p className="kv-welcome-subtitle">
-                  Ask, research, and create—without losing your place.
+                  Think through a question, investigate the evidence, or turn a rough idea into
+                  finished work.
                 </p>
                 <div className="w-full">{composer}</div>
+                <StarterPrompts onSelect={runStarter} disabled={streaming} />
               </div>
             </div>
           )}
@@ -420,7 +434,11 @@ export function WorkspaceShell() {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
-          <Button className="action primary kv-dialog-primary" type="submit" disabled={!title.trim()}>
+          <Button
+            className="action primary kv-dialog-primary"
+            type="submit"
+            disabled={!title.trim()}
+          >
             Save changes
           </Button>
         </form>
