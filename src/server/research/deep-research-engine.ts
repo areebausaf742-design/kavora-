@@ -59,7 +59,19 @@ export const DEEP_RESEARCH_EVIDENCE_TOKEN_BUDGET = 3_200;
  * verbatim-quote claims, which does not fit in the previous 1 600-token cap:
  * briefs were being cut off mid-structure and presented as complete.
  */
-export const DEEP_RESEARCH_SYNTHESIS_MAX_TOKENS = 3_200;
+export const DEEP_RESEARCH_SYNTHESIS_MAX_TOKENS = 4_096;
+const MAX_SYNTHESIS_CONTINUATIONS = 2;
+
+function trimBoundaryOverlap(existing: string, continuation: string): string {
+  if (!existing || !continuation) return continuation;
+  const maxOverlap = Math.min(existing.length, continuation.length, 200);
+  for (let len = maxOverlap; len >= 12; len--) {
+    if (existing.endsWith(continuation.slice(0, len))) {
+      return continuation.slice(len);
+    }
+  }
+  return continuation;
+}
 /** Below this many usable sources, an otherwise-covered run still gets a depth hop. */
 export const DEEP_RESEARCH_MIN_SOURCES_FOR_DEPTH = 4;
 /** Maximum wall-clock pause between SSE frames while pages are read. */
@@ -1453,9 +1465,10 @@ async function runDeepResearchPipeline(
     } else {
       beat('synthesis', 'Writing the research brief from the collected evidence');
       try {
-        const completion = await options.complete(
+        const systemPrompt = buildSynthesisSystemPrompt(currentDate);
+        let completion = await options.complete(
           [
-            { role: 'system', content: buildSynthesisSystemPrompt(currentDate) },
+            { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },
           ],
           {
@@ -1471,6 +1484,59 @@ async function runDeepResearchPipeline(
             },
           },
         );
+        for (
+          let attempt = 0;
+          truncated && attempt < MAX_SYNTHESIS_CONTINUATIONS && !mustStop();
+          attempt++
+        ) {
+          truncated = false;
+          let continuationBuffer = '';
+          let overlapChecked = false;
+          const continuation = await options.complete(
+            [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+              { role: 'assistant', content: completion },
+              {
+                role: 'user',
+                content:
+                  'Continue writing the research brief from the exact character where you stopped. Do not repeat any headings, sentences, or words already written. Preserve all citation numbers [N] and finish all remaining sections including the verified_claims JSON block.',
+              },
+            ],
+            {
+              maxTokens: DEEP_RESEARCH_SYNTHESIS_MAX_TOKENS,
+              temperature: 0.2,
+              signal: options.signal,
+              onDelta: (chunk) => {
+                if (!overlapChecked) {
+                  continuationBuffer += chunk;
+                  if (continuationBuffer.length < 120) return;
+                  overlapChecked = true;
+                  const deduped = trimBoundaryOverlap(completion, continuationBuffer);
+                  if (deduped) {
+                    const visible = filter.push(deduped);
+                    if (visible) emitDelta(visible);
+                  }
+                  return;
+                }
+                const visible = filter.push(chunk);
+                if (visible) emitDelta(visible);
+              },
+              onFinish: (reason) => {
+                if (reason === 'length') truncated = true;
+              },
+            },
+          );
+          if (!overlapChecked && continuationBuffer) {
+            const deduped = trimBoundaryOverlap(completion, continuationBuffer);
+            if (deduped) {
+              const visible = filter.push(deduped);
+              if (visible) emitDelta(visible);
+            }
+          }
+          if (!continuation.trim()) break;
+          completion += trimBoundaryOverlap(completion, continuation);
+        }
         const tail = filter.finish();
         if (tail) emitDelta(tail);
         const visibleBrief = markdown.slice(stopNote.length).trim();

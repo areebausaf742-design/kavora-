@@ -388,8 +388,15 @@ async function runLane(
     throw new DeepResearchSynthesisError('missing_api_key', 'Provider key is missing.');
   }
   let text = '';
+  let charLimitNotified = false;
   const append = (chunk: string) => {
-    if (text.length >= MAX_COMPLETION_CHARACTERS) return;
+    if (text.length >= MAX_COMPLETION_CHARACTERS) {
+      if (!charLimitNotified) {
+        charLimitNotified = true;
+        options.onFinish?.('length');
+      }
+      return;
+    }
     text += chunk;
     if (chunk.length > 0) markProduced();
     options.onDelta?.(chunk);
@@ -424,6 +431,7 @@ async function runLane(
   }
   for await (const chunk of streamBuiltInFreeProvider(turns, '', options.signal, {
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.onFinish ? { onFinish: options.onFinish } : {}),
   })) {
     append(chunk);
     if (options.signal?.aborted) break;
