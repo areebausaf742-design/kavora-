@@ -35,7 +35,7 @@ export async function GET(request: Request): Promise<Response> {
       if (!parsed.ok) {
         return validationResponse('Invalid artifact query parameters.', parsed.issues);
       }
-      const database = await getDatabaseForRequest(ownerId);
+      const database = await getDatabaseForRequest(ownerId, { signal: request.signal });
       const page = database.listArtifacts(ownerId, parsed.value);
       return Response.json({ ...page, query: parsed.value }, { headers: NO_STORE_HEADERS });
     },
@@ -64,7 +64,7 @@ export async function POST(request: Request): Promise<Response> {
       const parsed = parseCreateArtifactInput(body.value);
       if (!parsed.ok) return validationResponse('Invalid artifact payload.', parsed.issues);
 
-      const database = await getDatabaseForRequest(ownerId);
+      const database = await getDatabaseForRequest(ownerId, { signal: request.signal });
       const isRevision = parsed.value.artifactId !== null;
       const artifactQuota = checkOwnerArtifactQuota(database, ownerId, {
         newArtifacts: isRevision ? 0 : 1,
@@ -74,7 +74,7 @@ export async function POST(request: Request): Promise<Response> {
         return ownerQuotaExceededResponse(artifactQuota);
       }
       const result = database.createArtifact(ownerId, parsed.value);
-      await persistDatabase(database, ownerId);
+      await persistDatabase(database, ownerId, { signal: request.signal });
       const status = result.revisionOf === null ? 201 : 200;
       return Response.json(result, { status, headers: NO_STORE_HEADERS });
     },

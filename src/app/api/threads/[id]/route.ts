@@ -55,7 +55,7 @@ export async function GET(
     async (ownerId) => {
       const threadId = await resolveThreadId(context);
       if (!threadId) return missingIdResponse();
-      const database = await getDatabaseForRequest(ownerId);
+      const database = await getDatabaseForRequest(ownerId, { signal: request.signal });
       const detail = database.getThreadDetail(ownerId, threadId);
       return Response.json(detail, {
         headers: { ...NO_STORE_HEADERS, ETag: `"${detail.thread.version}"` },
@@ -103,7 +103,7 @@ export async function PATCH(
         ]);
       }
       const expectedVersion = parsed.value.expectedVersion ?? ifMatch.value;
-      const database = await getDatabaseForRequest(ownerId);
+      const database = await getDatabaseForRequest(ownerId, { signal: request.signal });
       const inlineArtifacts = parsed.value.messages.filter(
         (message) => message.artifact !== null,
       ).length;
@@ -119,7 +119,7 @@ export async function PATCH(
         ...parsed.value,
         expectedVersion,
       });
-      await persistDatabase(database, ownerId);
+      await persistDatabase(database, ownerId, { signal: request.signal });
       return Response.json(result, { headers: NO_STORE_HEADERS });
     },
     { operation: 'write' },
@@ -142,9 +142,9 @@ export async function DELETE(
     async (ownerId) => {
       const threadId = await resolveThreadId(context);
       if (!threadId) return missingIdResponse();
-      const database = await getDatabaseForRequest(ownerId);
+      const database = await getDatabaseForRequest(ownerId, { signal: request.signal });
       const result = database.deleteThread(ownerId, threadId);
-      await persistDatabase(database, ownerId);
+      await persistDatabase(database, ownerId, { signal: request.signal });
       return Response.json(result, { headers: NO_STORE_HEADERS });
     },
     { operation: 'write' },

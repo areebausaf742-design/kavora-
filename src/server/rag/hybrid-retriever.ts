@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { isSupabaseConfigured, supabaseUpsert, supabaseSelectResult, supabaseDelete } from '../supabase/client';
+import { isSupabaseConfigured, supabaseRpc, supabaseUpsert, supabaseSelectResult, supabaseDelete } from '../supabase/client';
 import { cosineSimilarity, embed, maximalMarginalRelevance, tokenize, VECTOR_DIMENSIONS } from './vector-math';
 
 export interface Document { id?: string; title: string; category?: string; content: string; ownerId?: string }
@@ -56,7 +56,7 @@ export function assertRagDocumentLimits(documents: readonly Document[]): void {
 }
 
 export class RagPersistenceError extends Error {
-  readonly code: 'PERSISTENCE_UNAVAILABLE' | 'PERSISTENCE_FAILED' | 'DATABASE_READ_FAILED';
+  readonly code: 'PERSISTENCE_UNAVAILABLE' | 'PERSISTENCE_FAILED' | 'DATABASE_READ_FAILED' | 'INVALID_RAG_DOCUMENT';
   constructor(code: RagPersistenceError['code'], message: string) {
     super(message);
     this.name = 'RagPersistenceError';
@@ -127,7 +127,7 @@ export class HybridRetriever {
         return;
       }
       const promise = (async () => {
-        if (!(await persistenceQueue)) throw new RagPersistenceError('PERSISTENCE_FAILED', 'A prior RAG persistence operation failed.');
+        await persistenceQueue;
         const rows: { id: string; title: string; content: string; tags: unknown; owner_id?: string | null }[] = [];
         for (let offset = 0; ; offset += 1000) {
           const page = await supabaseSelectResult<typeof rows[number]>(
@@ -173,7 +173,7 @@ export class HybridRetriever {
     }
     this.changedDuringHydration.clear();
     this.hydration = (async () => {
-      if (!(await persistenceQueue)) throw new RagPersistenceError('PERSISTENCE_FAILED', 'A prior RAG persistence operation failed.');
+      await persistenceQueue;
       const rows: { id: string; title: string; content: string; tags: unknown; owner_id?: string | null }[] = [];
       for (let offset = 0; ; offset += 1000) {
         const page = await supabaseSelectResult<typeof rows[number]>('kavora_rag_documents', `select=id,title,content,tags,owner_id&order=id.asc&limit=1000&offset=${offset}`);
@@ -312,7 +312,7 @@ export class HybridRetriever {
       if (owner !== undefined) row.owner_id = owner;
       return row;
     });
-    if (!(await persistenceQueue)) throw new RagPersistenceError('PERSISTENCE_FAILED', 'A prior RAG persistence operation failed.');
+    await persistenceQueue;
     const ok = await supabaseUpsert('kavora_rag_documents', rows);
     if (!ok) throw new RagPersistenceError('PERSISTENCE_FAILED', 'RAG document persistence failed.');
     persistenceQueue = persistenceQueue.then(() => true);
@@ -324,42 +324,74 @@ export class HybridRetriever {
     assertRagDocumentLimits(documents);
     await this.ensureHydrated(ownerId);
     const withIds = documents.map((doc) => ({ ...doc, id: doc.id ?? randomUUID(), ownerId }));
-    const incomingSet = new Set(withIds.map((doc) => namespaceId(ownerId, doc.id!)));
-    const existing = this.listDocumentIdsForOwner(ownerId);
-    const toDelete = existing.filter((id) => !incomingSet.has(id));
 
     if (!isSupabaseConfigured()) {
       if (process.env.NODE_ENV === 'production') throw new RagPersistenceError('PERSISTENCE_UNAVAILABLE', 'Durable RAG persistence is unavailable.');
-      for (const id of existing) {
-        for (const [key, entry] of this.entries) if (entry.chunk.documentId === id && entry.chunk.ownerId === ownerId) this.remove(key);
-      }
+      for (const [key, entry] of this.entries) if (entry.chunk.ownerId === ownerId) this.remove(key);
       const indexed = this.index(withIds, { ownerId, persist: false });
-      return { ...indexed, persisted: false, deleted: toDelete.length };
+      return { ...indexed, persisted: false, deleted: 0 };
     }
 
-    // All reads complete before reconciliation. Upsert first; never delete against a partial snapshot.
-    const rows = withIds.map((doc) => {
-      const id = namespaceId(ownerId, doc.id!);
-      return { id, owner_id: ownerId, title: doc.title, content: doc.content, tags: doc.category ? [doc.category] : [], updated_at: new Date().toISOString() };
-    });
-    if (!(await persistenceQueue)) throw new RagPersistenceError('PERSISTENCE_FAILED', 'A prior RAG persistence operation failed.');
-    if (rows.length && !(await supabaseUpsert('kavora_rag_documents', rows))) {
-      throw new RagPersistenceError('PERSISTENCE_FAILED', 'RAG document persistence failed.');
-    }
-    let deleted = 0;
-    for (const namespacedId of toDelete) {
-      if (!(await supabaseDelete('kavora_rag_documents', namespacedId, ownerId))) {
-        throw new RagPersistenceError('PERSISTENCE_FAILED', 'RAG document deletion failed.');
+    const rows = withIds.map((doc) => ({
+      id: namespaceId(ownerId, doc.id!), owner_id: ownerId, title: doc.title,
+      content: doc.content, tags: doc.category ? [doc.category] : [],
+      updated_at: new Date().toISOString(),
+    }));
+    const operation = persistenceQueue.then(async () => {
+      const result = await supabaseRpc<{ deleted: number; documentsIndexed: number }>(
+        'kavora_replace_rag_documents', { p_owner_id: ownerId, p_documents: rows },
+      );
+      if (!result.ok || !Number.isSafeInteger(result.data?.deleted) || result.data.deleted < 0) {
+        throw new RagPersistenceError('PERSISTENCE_FAILED', 'Atomic RAG replacement failed.');
       }
-      deleted++;
+      for (const [key, entry] of this.entries) if (entry.chunk.ownerId === ownerId) this.remove(key);
+      const indexed = this.index(withIds, { ownerId, persist: false });
+      this.hydratedOwners.add(ownerId);
+      return { ...indexed, persisted: true, deleted: result.data.deleted };
+    });
+    persistenceQueue = operation.then(() => true, () => false);
+    return operation;
+  }
+
+  /** Delete only fully-qualified documents belonging to this owner, atomically. */
+  async removeDocumentsAndPersist(ids: string[], ownerId: string): Promise<number> {
+    if (!ownerId.trim() || ids.length > RAG_DOCUMENT_LIMITS.documentsPerOwner) {
+      throw new RagPersistenceError('INVALID_RAG_DOCUMENT', 'Invalid owner or document deletion batch.');
     }
-    persistenceQueue = persistenceQueue.then(() => true);
-    for (const id of toDelete) {
-      for (const [key, entry] of this.entries) if (entry.chunk.documentId === id && entry.chunk.ownerId === ownerId) this.remove(key);
+    const namespacedIds = [...new Set(ids.map((id) => namespaceId(ownerId, id)))];
+    if (namespacedIds.some((id) => !id.startsWith(`${ownerId}:`) || id.length > 512)) {
+      throw new RagPersistenceError('INVALID_RAG_DOCUMENT', 'Invalid owner-scoped document id.');
     }
-    const indexed = this.index(withIds, { ownerId, persist: false });
-    this.hydratedOwners.add(ownerId);
-    return { ...indexed, persisted: true, deleted };
+    const operation = persistenceQueue.then(async () => {
+      if (isSupabaseConfigured()) {
+        const result = await supabaseRpc<number>('kavora_delete_rag_documents', {
+          p_owner_id: ownerId, p_document_ids: namespacedIds,
+        });
+        if (!result.ok || !Number.isSafeInteger(result.data) || result.data < 0) {
+          throw new RagPersistenceError('PERSISTENCE_FAILED', 'Atomic RAG deletion failed.');
+        }
+        for (const id of namespacedIds) {
+          for (const [key, entry] of this.entries) {
+            if (entry.chunk.documentId === id && entry.chunk.ownerId === ownerId) this.remove(key);
+          }
+        }
+        return result.data;
+      }
+      if (process.env.NODE_ENV === 'production') {
+        throw new RagPersistenceError('PERSISTENCE_UNAVAILABLE', 'Durable RAG persistence is unavailable.');
+      }
+      let deleted = 0;
+      for (const id of namespacedIds) {
+        for (const [key, entry] of this.entries) {
+          if (entry.chunk.documentId === id && entry.chunk.ownerId === ownerId) {
+            this.remove(key); deleted++;
+          }
+        }
+      }
+      return deleted;
+    });
+    persistenceQueue = operation.then(() => true, () => false);
+    return operation;
   }
 
   async awaitPersistence(): Promise<boolean> {

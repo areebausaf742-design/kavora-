@@ -268,6 +268,18 @@ function finalizeResponse(response: Response, result: RateLimitResult): Response
   });
 }
 
+function rateLimitBackendFailure(operation: DbRateLimitOperation): RateLimitResult {
+  const limit = operation === 'read' ? DB_READ_IP_RATE_LIMIT : DB_WRITE_IP_RATE_LIMIT;
+  return {
+    allowed: false,
+    limit,
+    remaining: 0,
+    resetAt: Date.now() + DB_RATE_LIMIT_WINDOW_MS,
+    retryAfterMs: DB_RATE_LIMIT_WINDOW_MS,
+    backendUnavailable: true,
+  };
+}
+
 function buildRateLimitResponse(result: RateLimitResult, message: string): Response {
   const response = rateLimitResponse(result, message);
   const headers = new Headers(response.headers);
@@ -313,7 +325,15 @@ export async function withRequestOwner(
 
   // 1. Primary IP-based distributed rate limit before owner resolution or DB access.
   const clientIp = getClientKey(request);
-  const ipLimit = await limiters.ip.checkAsync(clientIp);
+  let ipLimit: RateLimitResult;
+  try {
+    ipLimit = await limiters.ip.checkAsync(clientIp);
+  } catch {
+    return buildRateLimitResponse(
+      rateLimitBackendFailure(operation),
+      'Request rate limiting is temporarily unavailable. Please retry shortly.',
+    );
+  }
   if (!ipLimit.allowed) {
     return buildRateLimitResponse(
       ipLimit,
@@ -339,7 +359,18 @@ export async function withRequestOwner(
   }
 
   // 3. Secondary per-owner distributed rate limit before DB access.
-  const ownerLimit = await limiters.owner.checkAsync(owner.ownerId);
+  let ownerLimit: RateLimitResult;
+  try {
+    ownerLimit = await limiters.owner.checkAsync(owner.ownerId);
+  } catch {
+    return withOwnerCookie(
+      buildRateLimitResponse(
+        rateLimitBackendFailure(operation),
+        'Request rate limiting is temporarily unavailable. Please retry shortly.',
+      ),
+      owner,
+    );
+  }
   if (!ownerLimit.allowed) {
     return withOwnerCookie(
       buildRateLimitResponse(

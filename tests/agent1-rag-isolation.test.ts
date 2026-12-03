@@ -27,6 +27,25 @@ function makeFetchFake(memoryStoreJar?: { cookie?: string }) {
     const url = typeof input === 'string' ? input : input.toString();
     const method = (init?.method ?? 'GET').toUpperCase();
 
+    if (url === 'https://example.test/rest/v1/rpc/kavora_replace_rag_documents') {
+      if (failUpserts || failDeletes) return new Response('upstream down', { status: 500 });
+      const body = JSON.parse(String(init?.body)) as { p_owner_id: string; p_documents: Row[] };
+      const existing = [...table.values()].filter((row) => row.owner_id === body.p_owner_id);
+      for (const row of existing) table.delete(row.id);
+      for (const row of body.p_documents) table.set(row.id, row);
+      return Response.json({ deleted: existing.length, documentsIndexed: body.p_documents.length });
+    }
+    if (url === 'https://example.test/rest/v1/rpc/kavora_delete_rag_documents') {
+      if (failDeletes) return new Response('upstream down', { status: 500 });
+      const body = JSON.parse(String(init?.body)) as { p_owner_id: string; p_document_ids: string[] };
+      let deleted = 0;
+      for (const id of body.p_document_ids) {
+        const row = table.get(id);
+        if (row?.owner_id === body.p_owner_id) { table.delete(id); deleted++; }
+      }
+      return Response.json(deleted);
+    }
+
     if (url.startsWith(SUPABASE_HOST)) {
       if (method === 'POST') {
         if (failUpserts) return new Response('upstream down', { status: 500 });
