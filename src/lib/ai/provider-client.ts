@@ -3,7 +3,10 @@ export const providers = {
     name: 'OpenAI',
     env: 'OPENAI_API_KEY',
     base: 'https://api.openai.com/v1',
-    models: ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4.1-nano'],
+    // gpt-4.1-nano reached its shutdown date (2026-10-23) and is no longer
+    // accessible via the OpenAI API. It has been removed from the catalogue;
+    // modelAt() falls back to models[0] for any out-of-bounds tier index.
+    models: ['gpt-4.1-mini', 'gpt-4.1'],
   },
   anthropic: {
     name: 'Anthropic',
@@ -732,9 +735,6 @@ function auth({ provider, apiKey }: Connection): Record<string, string> {
     return {
       'x-api-key': apiKey,
       'anthropic-version': '2023-06-01',
-      ...(typeof window !== 'undefined'
-        ? { 'anthropic-dangerous-direct-browser-access': 'true' }
-        : {}),
     };
   if (provider === 'gemini') return { 'x-goog-api-key': apiKey };
   return { Authorization: `Bearer ${apiKey}` };

@@ -1,0 +1,77 @@
+
+# 2026-12-02 10:55:01.304911
++y
+
+# 2026-12-02 10:56:11.863514
++hii
+
+# 2026-12-02 10:57:20.657427
++/exit
+
+# 2026-12-02 10:57:40.826055
++Hello! Reply with exactly: Gemini connection successful.
+
+# 2026-12-02 10:58:36.556967
++You are a senior QA engineer and full-stack debugging auditor.
++
++Your task is to perform a careful bug audit of this entire Kavora repository.
++
++IMPORTANT RULES:
++1. DO NOT modify, create, delete, or rewrite any files.
++2. DO NOT automatically fix anything.
++3. DO NOT run destructive commands.
++4. Do not invent bugs or report assumptions as confirmed issues.
++5. Inspect the actual source code and trace relevant execution paths before reporting.
++6. Prioritize real, reproducible bugs over style suggestions.
++
++AUDIT AREAS:
++- Frontend UI and interactions
++- React component behavior and state management
++- API routes and server-side logic
++- Authentication and authorization
++- AI provider/model selection and response handling
++- Streaming responses and error handling
++- Chat creation, message sending, and conversation history
++- Database queries and data consistency
++- Settings, themes, and user preferences
++- Mobile responsiveness
++- Loading, empty, and error states
++- Environment variable handling
++- Security issues and input validation
++
++FOR EVERY FINDING, REPORT:
++- Bug title
++- Severity: Critical / High / Medium / Low
++- Exact file path and line number
++- What is wrong
++- Why it happens (with code evidence)
++- Steps to reproduce, if possible
++- Recommended fix (explanation only; do not implement it)
++
++OUTPUT:
++1. Executive summary
++2. Confirmed bugs, sorted by severity
++3. Potential issues requiring verification (clearly separated)
++4. Areas inspected
++5. Areas not inspected and why
++
++Be honest about coverage. Do not claim that every bug has been found. Do not change any repository files.
++
++Start by inspecting the repository structure and identifying the application architecture. Then audit the code systematically.
+
+# 2026-12-02 10:59:21.226119
++/exit
+
+# 2026-12-02 11:00:27.037475
++/add src docs scripts supabase tests
+
+# 2026-12-02 11:00:42.856298
++Perform a READ-ONLY audit of the files currently added to the chat.
++
++Do not edit, create, delete, or fix any files.
++
++Start by mapping the application architecture. Identify important dependencies and trace how frontend requests reach backend APIs and AI providers.
++
++Report only evidence-based findings with file paths and line numbers. Separate confirmed bugs from potential issues.
++
++Do not claim the entire repository has been audited yet. First tell me which important files and areas still need inspection.

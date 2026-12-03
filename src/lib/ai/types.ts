@@ -68,6 +68,10 @@ export type ChatStreamEvent =
          * `estimated` (approximate characters / 4, never a billed figure).
          */
         usageSource: 'provider' | 'estimated';
+        /** The provider selected for this turn (e.g. 'openai', 'gemini'). Only set for live mode. */
+        provider?: string;
+        /** The upstream model selected for this turn. Only set for live mode. */
+        model?: string;
       };
     }
   | {

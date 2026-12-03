@@ -329,8 +329,10 @@ describe('model profiles', () => {
       extendedThinking: false,
     };
     const fastLane = resolveProviderChain(request, plan('Write a haiku about rain'), true);
-    expect(fastLane.map((lane) => lane.model)).toContain('gpt-4.1-nano');
-    expect(fastLane.map((lane) => lane.model)).not.toContain('gpt-4.1-mini');
+    // gpt-4.1-nano reached its OpenAI shutdown date (2026-10-23); index 2 falls
+    // back to models[0] = gpt-4.1-mini via modelAt().
+    expect(fastLane.map((lane) => lane.model)).toContain('gpt-4.1-mini');
+    expect(fastLane.map((lane) => lane.model)).not.toContain('gpt-4.1-nano');
 
     const deepRequest = {
       ...request,

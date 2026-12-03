@@ -150,6 +150,23 @@
   border-color: var(--border);
 }
 
+/* Light mode: pill text at 13px needs more contrast than the muted token on the
+   light background (below WCAG AA 4.5:1 for 13px text). Use the foreground token
+   for inactive pills so they meet the contrast threshold. Active pills keep their
+   monochrome styling for visual distinction. */
+:where([data-theme='light'], .light) .kv-composer-pill {
+  color: var(--text);
+}
+
+:where([data-theme='light'], .light) .kv-composer-pill:hover:not(:disabled) {
+  color: var(--text);
+}
+
+:where([data-theme='light'], .light) .kv-composer-pill[aria-pressed='true'],
+:where([data-theme='light'], .light) .kv-composer-pill-web[aria-pressed='true'] {
+  color: var(--accent-contrast);
+}
+
 .kv-composer-send {
   display: inline-flex;
   align-items: center;
@@ -293,14 +310,17 @@
 
 @media (max-width: 400px) {
   .kv-composer-pill {
-    width: 32px;
+    min-width: 32px;
     height: 32px;
-    padding: 0;
+    padding: 0 6px;
     justify-content: center;
   }
 
+  /* Keep pill labels visible on small screens; pills grow to fit their text
+     instead of being locked to a fixed square. Labels remain reachable via
+     aria-describedby on the pill buttons for assistive technologies. */
   .kv-composer-pill-label {
-    display: none;
+    display: inline;
   }
 }
 
