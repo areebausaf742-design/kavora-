@@ -25,6 +25,33 @@ See [Architecture](docs/ARCHITECTURE.md) for what chat and search send to upstre
 The staged background worker design and its current deployment limitations are documented
 in [Kavora Autopilot](docs/AUTOPILOT.md).
 
+## Voice dictation (type by voice)
+
+The composer's microphone button (or `⌘⇧M` / `Ctrl+Shift+M` from anywhere) starts precise
+dictation: words stream live into a caption bar with a microphone-level waveform, and
+finalized segments commit straight into the draft. Dictation is **faithful by design** —
+Kavora never rewrites what you said. It only converts spoken commands ("new line", "full
+stop", "delete that", plus Hindi equivalents), minimally strips fillers (um, uh, hmm),
+corrects near-miss spellings of your custom vocabulary, and capitalizes sentences.
+Chrome ends recognition sessions on its own, so the engine auto-restarts them and guards
+against dead-mic loops; low-confidence segments are flagged for proofreading before you
+send. Language (Auto, en-US/GB/IN/AU, hi-IN, es, fr, de, pt, ja, ko, zh, ru), commands,
+filler removal, smart punctuation, confidence alerts, and the 50-term dictionary are
+configured in Settings → Voice. Audio is processed by the browser's own recognition
+service and never touches Kavora servers. Details: [Voice Dictation](docs/VOICE-DICTATION.md).
+
+## Professional long-form answers
+
+Kavora answers in two depth tiers. Everyday questions stay short and direct. When a turn
+genuinely needs depth — an explicit request ("detailed", "comprehensive", "report",
+"essay"), multi-part questions, Think mode, or the Detailed response style — the engine
+attaches a deep-answer writing contract distilled from published style guidance at the
+major labs: answer-first structure, plain-text section labels, precise figures, honest
+trade-offs with a recommendation, and a hard anti-slop blocklist (no "delve", no "it's
+worth noting", no "not just X but Y", no recap summaries). Contract and detection are
+documented in [AI response engineering](docs/AI-RESPONSE-ENGINEERING.md) and pinned by
+`tests/ai-longform-writing.test.ts`.
+
 ## Web Search (optional)
 
 The composer's **Web Search** toggle answers from current web results using the Tavily
@@ -179,6 +206,7 @@ Follow these steps to inspect, purge, and finalize constraint validation once yo
 - `npm run format` — format code with Prettier
 - `npm run format:check` — check formatting with Prettier
 - `npm run check` — run typecheck, lint, test, and build in order
+- `npm run ux:voice-audit` — Playwright voice-dictation UX audit (needs `npx playwright install chromium`; drives the live composer with a stubbed recognizer and writes screenshots + a JSON report to `artifacts/voice-ux-audit/`)
 
 ### UX friction diagnostics
 

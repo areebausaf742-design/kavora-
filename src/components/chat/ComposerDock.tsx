@@ -1,14 +1,42 @@
 'use client';
 import '@/styles/composer.css';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, Globe, Lightbulb, Microscope, Paperclip, Plus, Square, X } from 'lucide-react';
+import {
+  ArrowUp,
+  Check,
+  Globe,
+  Lightbulb,
+  Microscope,
+  Paperclip,
+  Plus,
+  Square,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Input } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
 import { VoiceButton } from './VoiceButton';
 import { DictationButton } from './DictationButton';
+import { DictationBar } from './DictationBar';
 import type { LiveTranscript } from '@/features/voice/live-protocol';
 import type { ComposerColorMode } from './ComposerColorToolbar';
+import { useDictation } from '@/features/voice/dictation/use-dictation';
+import {
+  DICTATION_LANGUAGE_OPTIONS,
+  LOW_CONFIDENCE_THRESHOLD,
+  resolveDictationLanguage,
+} from '@/features/voice/dictation/dictation-settings';
+import { useShortcuts } from '@/hooks/use-shortcuts';
+
+const DICTATION_ERROR_MESSAGES: Record<string, string> = {
+  permission:
+    'Microphone permission denied. Allow mic access in your browser settings, then try again.',
+  microphone: 'No microphone detected. Connect a mic and try again.',
+  network: 'Dictation service unreachable. Check your connection and try again.',
+  'silent-session': 'Dictation went quiet. Press the mic button to restart the session.',
+  'start-failed': 'Could not start dictation. Try again.',
+  unsupported: 'Voice dictation is not supported in this browser.',
+};
 
 const MAX_DRAFT_LENGTH = 10000;
 const MAX_CONTEXT_FILE_BYTES = 10000;
@@ -67,7 +95,11 @@ const CommandMenu = memo(function CommandMenu({
         onClick={onAttach}
         className="kv-composer-menu-item"
       >
-        <Paperclip className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" focusable="false" />
+        <Paperclip
+          className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+          aria-hidden="true"
+          focusable="false"
+        />
         <span>Attach file</span>
       </button>
       <button
@@ -79,7 +111,11 @@ const CommandMenu = memo(function CommandMenu({
         onClick={onToggleExtended}
         className="kv-composer-menu-item"
       >
-        <Lightbulb className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" focusable="false" />
+        <Lightbulb
+          className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+          aria-hidden="true"
+          focusable="false"
+        />
         <span>Think longer</span>
         {extended && (
           <Check className="kv-composer-menu-check h-4 w-4" aria-hidden="true" focusable="false" />
@@ -193,11 +229,81 @@ export const ComposerDock = memo(function ComposerDock({
     };
   }, [menuOpen]);
 
+  /* ---------------------------- dictation session --------------------------- */
+  // One session for the whole composer: the button, the live bar, and the
+  // draft all read from this single useDictation instance.
+  const draftBufferRef = useRef(draft);
+  useEffect(() => {
+    draftBufferRef.current = draft;
+  }, [draft]);
+
+  const mutateDictationDraft = useCallback((updater: (current: string) => string) => {
+    const next = updater(draftBufferRef.current).slice(0, MAX_DRAFT_LENGTH);
+    draftBufferRef.current = next;
+    setDraft(next);
+    onDraftChangeRef.current?.(next);
+  }, []);
+
+  const dictation = useDictation({
+    mutateDraft: mutateDictationDraft,
+    readDraft: () => draftBufferRef.current,
+    onCommit: () => {
+      // Commits already mutated the draft; nothing else to do per segment.
+    },
+  });
+
+  const dictationLanguageLabel = (() => {
+    if (typeof navigator === 'undefined') return 'English';
+    const languages =
+      Array.isArray(navigator.languages) && navigator.languages.length > 0
+        ? navigator.languages
+        : navigator.language
+          ? [navigator.language]
+          : [];
+    const resolved = resolveDictationLanguage(dictation.preferences, languages);
+    return (
+      DICTATION_LANGUAGE_OPTIONS.find((option) => option.value === resolved)?.label ?? resolved
+    );
+  })();
+
+  const dictationLowConfidence =
+    dictation.preferences.confidenceAlerts &&
+    dictation.minConfidence !== null &&
+    dictation.minConfidence < LOW_CONFIDENCE_THRESHOLD;
+
+  // Surface recognition failures once per occurrence.
+  const lastDictationErrorRef = useRef<string | null>(null);
+  useEffect(() => {
+    const code = dictation.errorCode;
+    if (code && code !== lastDictationErrorRef.current) {
+      lastDictationErrorRef.current = code;
+      toast.error(DICTATION_ERROR_MESSAGES[code] ?? 'Voice dictation failed.');
+    }
+    if (!code) lastDictationErrorRef.current = null;
+  }, [dictation.errorCode]);
+
+  // Mod+Shift+M toggles dictation from anywhere, including inside the field.
+  useShortcuts(
+    {
+      dictation: () => {
+        if (streamingRef.current) return;
+        dictation.toggle();
+      },
+    },
+    { enabled: dictation.supported },
+  );
+
   const canSend = draft.trim().length > 0 || context !== null;
 
   // Mode priority: deep research > web > think > chat. The shell enforces
   // mutual exclusivity between web and deep research.
-  const mode: ComposerColorMode = deepResearch ? 'research' : webSearch ? 'web' : extended ? 'deep' : 'chat';
+  const mode: ComposerColorMode = deepResearch
+    ? 'research'
+    : webSearch
+      ? 'web'
+      : extended
+        ? 'deep'
+        : 'chat';
 
   const updateDraft = useCallback((next: string) => {
     setDraft(next);
@@ -216,7 +322,10 @@ export const ComposerDock = memo(function ComposerDock({
       toast.error('Shorten the message or remove some context before sending.');
       return;
     }
-    if (text && onSendRef.current(text, extendedRef.current, webSearchRef.current, deepResearchRef.current)) {
+    if (
+      text &&
+      onSendRef.current(text, extendedRef.current, webSearchRef.current, deepResearchRef.current)
+    ) {
       updateDraft('');
       setContext(null);
       textarea.current?.focus();
@@ -257,6 +366,15 @@ export const ComposerDock = memo(function ComposerDock({
 
   return (
     <div ref={wrapRef} className="kv-composer-root">
+      {dictation.status === 'listening' && (
+        <DictationBar
+          interim={dictation.interim}
+          level={dictation.level}
+          lowConfidence={dictationLowConfidence}
+          languageLabel={dictationLanguageLabel}
+          onStop={dictation.stop}
+        />
+      )}
       <form
         className="kv-composer-box"
         data-composer-mode={mode}
@@ -372,7 +490,12 @@ export const ComposerDock = memo(function ComposerDock({
               onClick={handleToggleDeepResearch}
               className="kv-composer-pill kv-composer-pill-deep"
             >
-              <Microscope className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" focusable="false" />
+              <Microscope
+                className="h-4 w-4"
+                strokeWidth={1.75}
+                aria-hidden="true"
+                focusable="false"
+              />
               <span className="kv-composer-pill-label">Deep Research</span>
             </button>
             <span id={DEEP_RESEARCH_HINT_ID} className="sr-only">
@@ -389,19 +512,22 @@ export const ComposerDock = memo(function ComposerDock({
               onClick={handleToggleExtended}
               className="kv-composer-pill kv-composer-pill-think"
             >
-              <Lightbulb className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" focusable="false" />
+              <Lightbulb
+                className="h-4 w-4"
+                strokeWidth={1.75}
+                aria-hidden="true"
+                focusable="false"
+              />
               <span className="kv-composer-pill-label">Think</span>
             </button>
           </div>
           <div className="kv-composer-rail-group">
             <DictationButton
               disabled={streaming}
-              onTranscript={(text) =>
-                setDraft((prev) => {
-                  const sep = prev.trim().length > 0 && !/\s$/.test(prev) ? ' ' : '';
-                  return `${prev}${sep}${text}`.slice(0, MAX_DRAFT_LENGTH);
-                })
-              }
+              listening={dictation.status === 'listening'}
+              supported={dictation.supported}
+              errorCode={dictation.errorCode}
+              onToggle={dictation.toggle}
             />
             {VOICE_ENABLED && (
               <VoiceButton onFinalTranscript={handleVoiceTranscript} disabled={streaming} />
@@ -414,7 +540,12 @@ export const ComposerDock = memo(function ComposerDock({
                 onClick={onStop}
                 className="kv-composer-send"
               >
-                <Square className="h-3 w-3" fill="currentColor" aria-hidden="true" focusable="false" />
+                <Square
+                  className="h-3 w-3"
+                  fill="currentColor"
+                  aria-hidden="true"
+                  focusable="false"
+                />
               </button>
             ) : (
               <button
@@ -424,7 +555,12 @@ export const ComposerDock = memo(function ComposerDock({
                 disabled={!canSend}
                 className="kv-composer-send"
               >
-                <ArrowUp className="h-4 w-4" strokeWidth={2.25} aria-hidden="true" focusable="false" />
+                <ArrowUp
+                  className="h-4 w-4"
+                  strokeWidth={2.25}
+                  aria-hidden="true"
+                  focusable="false"
+                />
               </button>
             )}
           </div>

@@ -10,20 +10,13 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
-import {
-  AlertCircle,
-  Gauge,
-  Mic,
-  Play,
-  Radio,
-  Square,
-  Volume2,
-} from 'lucide-react';
+import { AlertCircle, Gauge, Mic, Play, Radio, Square, Volume2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { BottomSheet, SheetOption } from '../BottomSheet';
 import { SettingsCard } from '../SettingsCard';
 import { SettingsHeader } from '../SettingsHeader';
 import { SettingsRow } from '../SettingsRow';
+import { DictationSettingsCard } from '@/features/voice/dictation/DictationSettingsCard';
 
 export const VOICE_SETTINGS_STORAGE_KEY = 'kavora.voice.settings.v1';
 
@@ -55,8 +48,7 @@ interface VoiceOption {
 
 function isValidSpeed(value: unknown): value is number {
   return (
-    typeof value === 'number' &&
-    PLAYBACK_SPEED_OPTIONS.some((option) => option.value === value)
+    typeof value === 'number' && PLAYBACK_SPEED_OPTIONS.some((option) => option.value === value)
   );
 }
 
@@ -109,9 +101,7 @@ export class VoiceErrorBoundary extends Component<
   static getDerivedStateFromError(error: Error): VoiceErrorBoundaryState {
     return {
       hasError: true,
-      message:
-        error?.message ||
-        'Voice controls could not be initialized in this browser.',
+      message: error?.message || 'Voice controls could not be initialized in this browser.',
     };
   }
 
@@ -128,9 +118,7 @@ export class VoiceErrorBoundary extends Component<
               <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
               <span>Voice initialization error</span>
             </div>
-            <p className="m-0 text-sm text-[var(--kv-settings-muted)]">
-              {this.state.message}
-            </p>
+            <p className="m-0 text-sm text-[var(--kv-settings-muted)]">{this.state.message}</p>
             <button
               type="button"
               className="kv-settings-submit"
@@ -149,7 +137,11 @@ export class VoiceErrorBoundary extends Component<
 const emptySubscribe = () => () => {};
 
 function VoiceControls() {
-  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
   const [prefs, setPrefs] = useState<VoicePreferences>(DEFAULT_VOICE_PREFERENCES);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [speechSupported, setSpeechSupported] = useState(false);
@@ -278,9 +270,7 @@ function VoiceControls() {
   }, [prefs.voiceURI, voices]);
 
   const selectedSpeedLabel = useMemo(() => {
-    const match = PLAYBACK_SPEED_OPTIONS.find(
-      (option) => option.value === prefs.playbackSpeed,
-    );
+    const match = PLAYBACK_SPEED_OPTIONS.find((option) => option.value === prefs.playbackSpeed);
     return match ? match.label : `${prefs.playbackSpeed}x`;
   }, [prefs.playbackSpeed]);
 
@@ -301,14 +291,10 @@ function VoiceControls() {
         return;
       }
       synth.cancel();
-      const utterance = new SpeechSynthesisUtterance(
-        'Hello, this is your Kavora voice preview.',
-      );
+      const utterance = new SpeechSynthesisUtterance('Hello, this is your Kavora voice preview.');
       utterance.rate = prefs.playbackSpeed;
       if (prefs.voiceURI) {
-        const chosen = synth
-          .getVoices()
-          .find((voice) => voice.voiceURI === prefs.voiceURI);
+        const chosen = synth.getVoices().find((voice) => voice.voiceURI === prefs.voiceURI);
         if (chosen) utterance.voice = chosen;
       }
       utterance.onend = () => {
@@ -418,11 +404,7 @@ function VoiceControls() {
         <SettingsRow
           label={speaking ? 'Stop preview' : 'Preview voice'}
           value={
-            mounted && !speechSupported
-              ? 'Unavailable'
-              : speaking
-                ? 'Playing…'
-                : 'Test speech'
+            mounted && !speechSupported ? 'Unavailable' : speaking ? 'Playing…' : 'Test speech'
           }
           icon={speaking ? Square : Play}
           onClick={togglePreview}
@@ -460,9 +442,11 @@ function VoiceControls() {
         <SettingsRow label="Open chat" icon={Mic} href="/" />
       </SettingsCard>
 
+      <DictationSettingsCard />
+
       <p className="kv-settings-note">
-        Use the microphone in the chat composer to start a live voice conversation.
-        Voice output preferences are saved on this device.
+        Use the microphone in the chat composer to start a live voice conversation. Voice output
+        preferences are saved on this device.
       </p>
 
       <BottomSheet

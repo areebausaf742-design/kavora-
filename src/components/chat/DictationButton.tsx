@@ -1,159 +1,92 @@
 'use client';
 
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+/**
+ * The dictation toggle button. Controlled by the workspace's single
+ * dictation session (see useDictation in ComposerDock): the button reflects
+ * session status and the live bar handles captioning, so one session can
+ * never double-start.
+ *
+ * Precision features surfaced here:
+ *   - listening state with a pulsing ring (the waveform lives in DictationBar),
+ *   - hotkey hint (Mod+Shift+M) in the tooltip,
+ *   - distinct error styling for permission/microphone/network failures.
+ */
+
+import { memo, useMemo } from 'react';
 import { Mic, MicOff } from 'lucide-react';
-import { toast } from 'sonner';
-
-interface SpeechRecognitionAlternativeLike {
-  transcript: string;
-  confidence: number;
-}
-
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  length: number;
-  [index: number]: SpeechRecognitionAlternativeLike;
-}
-
-interface SpeechRecognitionEventLike extends Event {
-  resultIndex: number;
-  results: {
-    length: number;
-    [index: number]: SpeechRecognitionResultLike;
-  };
-}
-
-interface SpeechRecognitionErrorEventLike extends Event {
-  error: string;
-}
-
-interface SpeechRecognitionLike extends EventTarget {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
-  onend: (() => void) | null;
-}
-
-type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
-
-function getSpeechRecognition(): SpeechRecognitionConstructor | null {
-  if (typeof window === 'undefined') return null;
-  const w = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionConstructor;
-    webkitSpeechRecognition?: SpeechRecognitionConstructor;
-  };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
+import type { DictationErrorCode } from '@/features/voice/dictation/dictation-engine';
+import { formatShortcutDisplay, isMacPlatform, SHORTCUT_MAP } from '@/hooks/use-shortcuts';
 
 export interface DictationButtonProps {
+  /** Composer is streaming: dictation is paused. */
   disabled?: boolean;
-  onTranscript: (text: string) => void;
+  /** True while a dictation session is listening. */
+  listening: boolean;
+  /** Browser support for the Web Speech API. */
+  supported: boolean;
+  /** Latest session error, if any (cleared on the next start). */
+  errorCode?: DictationErrorCode | null;
+  onToggle: () => void;
 }
+
+const ERROR_TITLES: Partial<Record<DictationErrorCode, string>> = {
+  permission: 'Microphone permission denied — allow mic access and try again',
+  microphone: 'No microphone detected',
+  network: 'Dictation service unreachable — check your connection',
+  'silent-session': 'Dictation went quiet — press the mic to restart',
+  'start-failed': 'Could not start dictation — try again',
+  unsupported: 'Voice dictation is not supported in this browser',
+};
 
 export const DictationButton = memo(function DictationButton({
   disabled = false,
-  onTranscript,
+  listening,
+  supported,
+  errorCode = null,
+  onToggle,
 }: DictationButtonProps) {
-  const [listening, setListening] = useState(false);
-  const [supported, setSupported] = useState(false);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const onTranscriptRef = useRef(onTranscript);
-  onTranscriptRef.current = onTranscript;
-
-  useEffect(() => {
-    setSupported(getSpeechRecognition() !== null);
-    return () => {
-      recognitionRef.current?.abort();
-      recognitionRef.current = null;
-    };
-  }, []);
-
-  const stopListening = useCallback(() => {
-    recognitionRef.current?.stop();
-    recognitionRef.current = null;
-    setListening(false);
-  }, []);
-
-  const toggle = useCallback(() => {
-    if (listening) {
-      stopListening();
-      return;
-    }
-
-    const Ctor = getSpeechRecognition();
-    if (!Ctor) {
-      toast.error('Voice dictation is not supported in this browser.');
-      return;
-    }
-
-    const recognition = new Ctor();
-    recognition.continuous = true;
-    recognition.interimResults = false;
-    recognition.lang = typeof navigator !== 'undefined' ? navigator.language || 'en-US' : 'en-US';
-
-    recognition.onresult = (event: SpeechRecognitionEventLike) => {
-      let finalChunk = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        if (result?.isFinal && result[0]?.transcript) {
-          finalChunk += result[0].transcript;
-        }
-      }
-      const cleaned = finalChunk.trim();
-      if (cleaned) {
-        onTranscriptRef.current(cleaned);
-      }
-    };
-
-    recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
-      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        toast.error('Microphone permission denied.');
-      } else if (event.error !== 'aborted' && event.error !== 'no-speech') {
-        toast.error(`Voice dictation error: ${event.error}`);
-      }
-      setListening(false);
-      recognitionRef.current = null;
-    };
-
-    recognition.onend = () => {
-      setListening(false);
-      recognitionRef.current = null;
-    };
-
-    try {
-      recognitionRef.current = recognition;
-      recognition.start();
-      setListening(true);
-    } catch {
-      recognitionRef.current = null;
-      setListening(false);
-      toast.error('Could not start voice dictation.');
-    }
-  }, [listening, stopListening]);
+  // Hotkey display stays in sync with the shortcut registry (⌘⇧M / Ctrl+Shift+M).
+  const hotkey = useMemo(
+    () =>
+      typeof window === 'undefined'
+        ? SHORTCUT_MAP.dictation.display
+        : formatShortcutDisplay(SHORTCUT_MAP.dictation, isMacPlatform()),
+    [],
+  );
 
   if (!supported) return null;
+
+  const hasError = errorCode !== null && !listening;
+  const title = listening
+    ? `Stop dictation (${hotkey})`
+    : hasError && errorCode
+      ? (ERROR_TITLES[errorCode] ?? `Dictate by voice (${hotkey})`)
+      : `Dictate by voice (${hotkey})`;
 
   return (
     <button
       type="button"
-      className={`kv-composer-icon-btn ${listening ? 'text-[var(--danger)] animate-pulse' : ''}`}
+      className={[
+        'kv-composer-icon-btn',
+        listening ? 'kv-composer-dictation-active text-[var(--danger)]' : '',
+        hasError ? 'text-[var(--warning)]' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       aria-label={listening ? 'Stop voice dictation' : 'Start voice dictation'}
-      title={listening ? 'Stop voice dictation' : 'Dictate by voice'}
+      title={title}
       aria-pressed={listening}
       data-testid="dictation-button"
+      data-listening={listening ? 'true' : 'false'}
       disabled={disabled}
-      onClick={toggle}
+      onClick={onToggle}
     >
       {listening ? (
         <MicOff className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" focusable="false" />
       ) : (
         <Mic className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" focusable="false" />
       )}
+      {listening && <span className="kv-composer-dictation-ring" aria-hidden="true" />}
     </button>
   );
 });

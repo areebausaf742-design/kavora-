@@ -11,7 +11,8 @@ export type ShortcutId =
   | 'shortcuts-dialog'
   | 'settings-dialog'
   | 'toggle-extended'
-  | 'stop-generation';
+  | 'stop-generation'
+  | 'dictation';
 
 /** Structured registry entry for a help modal / settings page. */
 export interface ShortcutDefinition {
@@ -104,6 +105,15 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     allowInInputs: true,
     category: 'Chat',
   },
+  {
+    id: 'dictation',
+    title: 'Dictate by voice',
+    description: 'Start or stop precise voice dictation into the message field.',
+    keys: ['Mod', 'Shift', 'M'],
+    display: '⌘⇧M',
+    allowInInputs: true,
+    category: 'Chat',
+  },
 ];
 
 /** Alias for the registry (convenience for help-modal consumers). */
@@ -119,6 +129,7 @@ export const SHORTCUT_MAP: Record<ShortcutId, ShortcutDefinition> = {
   'settings-dialog': SHORTCUT_REGISTRY[5],
   'toggle-extended': SHORTCUT_REGISTRY[6],
   'stop-generation': SHORTCUT_REGISTRY[7],
+  dictation: SHORTCUT_REGISTRY[8],
 };
 
 /** Minimal event shape accepted by the pure matching helpers (testable without a DOM). */
@@ -157,7 +168,8 @@ export function isEditableTarget(target: EventTarget | null | undefined): boolea
   if (element.isContentEditable === true) return true;
   const contentEditableAttribute = element.getAttribute?.('contenteditable');
   const contentEditableValue =
-    contentEditableAttribute ?? (typeof element.contentEditable === 'string' ? element.contentEditable : undefined);
+    contentEditableAttribute ??
+    (typeof element.contentEditable === 'string' ? element.contentEditable : undefined);
   if (
     contentEditableValue !== undefined &&
     contentEditableValue.toLowerCase() !== 'false' &&
@@ -195,6 +207,8 @@ export function matchesShortcut(event: ShortcutEventLike, shortcutId: ShortcutId
       return hasMod && event.shiftKey && !event.altKey && key.toLowerCase() === 'e';
     case 'stop-generation':
       return hasMod && event.shiftKey && !event.altKey && key === 'Backspace';
+    case 'dictation':
+      return hasMod && event.shiftKey && !event.altKey && key.toLowerCase() === 'm';
     default:
       return false;
   }
