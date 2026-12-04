@@ -198,7 +198,7 @@ describe('shell components', () => {
     expect(greeting.className).toContain('kv-greeting');
     expect(screen.getByRole('region', { name: 'Starter prompts' })).toBeInTheDocument();
     expect(
-      screen.getAllByRole('button').filter((button) => button.className === 'kv-starter'),
+      screen.getAllByRole('button').filter((button) => button.className === 'kv-starter-chip'),
     ).toHaveLength(4);
     expect(screen.queryByText('What can I help with?')).not.toBeInTheDocument();
     const source = read('src/components/layout/WorkspaceShell.tsx');

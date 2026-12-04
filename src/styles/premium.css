@@ -1,0 +1,386 @@
+/* Kavora premium layer. Loaded last. Overrides only. */
+:root {
+  --sidebar-width: 260px;
+  --header-height: 52px;
+  --kv-sidebar-header-height: 52px;
+  --composer-width: 760px;
+  --radius-composer: 20px;
+  --font-display: 'Instrument Serif', 'Iowan Old Style', Georgia, serif;
+  --kv-greeting-size: 46px;
+  --kv-greeting-leading: 50px;
+  --kv-elev-composer:
+    0 0 0 1px rgb(255 255 255 / 0.07),
+    inset 0 1px 0 rgb(255 255 255 / 0.04),
+    0 2px 4px rgb(0 0 0 / 0.2),
+    0 18px 40px -18px rgb(0 0 0 / 0.65);
+  --kv-elev-composer-focus:
+    0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 2px 4px rgb(0 0 0 / 0.2),
+    0 22px 48px -18px rgb(0 0 0 / 0.7);
+}
+
+[data-theme='light'],
+.light {
+  --bg: #f6f7f4;
+  --hairline: #e3e7e0;
+  --kv-elev-composer:
+    0 0 0 1px rgb(23 32 25 / 0.07),
+    0 1px 2px rgb(23 32 25 / 0.04),
+    0 6px 16px -4px rgb(23 32 25 / 0.06),
+    0 24px 48px -24px rgb(23 32 25 / 0.12);
+  --kv-elev-composer-focus:
+    0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
+    0 1px 2px rgb(23 32 25 / 0.05),
+    0 8px 20px -6px rgb(23 32 25 / 0.08),
+    0 28px 56px -24px rgb(23 32 25 / 0.16);
+}
+
+/* ---------- Top bar ---------- */
+.kv-shell .kv-topbar {
+  height: var(--header-height);
+  min-height: calc(var(--header-height) + env(safe-area-inset-top, 0px));
+  padding-inline: 12px;
+  border-bottom-color: transparent;
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  backdrop-filter: saturate(1.4) blur(12px);
+  -webkit-backdrop-filter: saturate(1.4) blur(12px);
+  transition: border-color 200ms var(--ease-standard);
+}
+.kv-shell:has(.kv-chat-main.has-messages) .kv-topbar {
+  border-bottom-color: var(--hairline);
+}
+.kv-shell .kv-topbar .kv-model-picker {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px 0 10px;
+  gap: 6px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.kv-shell .kv-topbar .kv-model-picker:hover,
+.kv-shell .kv-topbar .kv-model-picker[data-state='open'] {
+  background: var(--hover);
+}
+
+/* ---------- Sidebar: New chat ---------- */
+.kv-shell .sidebar-new-thread {
+  height: 36px;
+  gap: 10px;
+  padding-inline: 7px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-weight: 600;
+}
+.kv-shell .sidebar-new-thread:hover {
+  background: var(--hover);
+}
+.kv-shell .sidebar-new-thread svg {
+  width: 22px;
+  height: 22px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+/* ---------- Empty state ---------- */
+.kv-chat-main:has(> .kv-welcome)::before {
+  height: 100%;
+  background: radial-gradient(
+    50% 38% at 50% 46%,
+    color-mix(in srgb, var(--accent) 6%, transparent) 0%,
+    transparent 100%
+  );
+}
+.kv-shell .kv-welcome {
+  max-width: calc(var(--composer-width) + 48px);
+  padding: 32px 24px 72px;
+  transform: translateY(-4vh);
+}
+.kv-shell .kv-greeting,
+.kv-shell .kv-welcome .kv-greeting {
+  max-width: none;
+  margin: 0 0 28px;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: var(--kv-greeting-size);
+  line-height: var(--kv-greeting-leading);
+  letter-spacing: -0.022em;
+  text-align: center;
+  color: var(--text);
+}
+.kv-shell .kv-welcome-subtitle {
+  display: none;
+}
+
+/* ---------- Composer ---------- */
+.kv-shell .kv-composer-root {
+  max-width: var(--composer-width);
+  padding-bottom: 0;
+}
+.kv-shell .kv-composer-box,
+.kv-shell .kv-composer-box:hover {
+  padding: 14px 10px 10px 16px;
+  border: 0;
+  border-radius: var(--radius-composer);
+  background: var(--elevated);
+  box-shadow: var(--kv-elev-composer);
+  transition: box-shadow 200ms var(--ease-standard);
+}
+.kv-shell .kv-composer-box:focus-within {
+  box-shadow: var(--kv-elev-composer-focus);
+}
+.kv-shell .kv-composer-input {
+  min-height: 48px;
+  padding-right: 6px;
+  font-size: 16px;
+  line-height: 24px;
+}
+.kv-shell .kv-composer-rail {
+  height: 32px;
+  margin-top: 8px;
+  margin-left: -6px;
+}
+.kv-shell .kv-composer-pill {
+  height: 30px;
+  gap: 5px;
+  padding: 0 10px 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.kv-shell .kv-composer-pill svg {
+  width: 15px;
+  height: 15px;
+}
+.kv-shell .kv-composer-pill[aria-pressed='true'] {
+  --kv-mode: var(--accent);
+  color: var(--kv-mode);
+  background: color-mix(in srgb, var(--kv-mode) 11%, transparent);
+  border-color: color-mix(in srgb, var(--kv-mode) 24%, transparent);
+}
+.kv-shell .kv-composer-pill-web[aria-pressed='true'] { --kv-mode: var(--kv-web); }
+.kv-shell .kv-composer-pill-deep[aria-pressed='true'] { --kv-mode: var(--kv-deep); }
+.kv-shell .kv-composer-pill-think[aria-pressed='true'] { --kv-mode: var(--kv-think); }
+
+/* composer.css is imported by ComposerDock (not by globals.css), so Next emits
+   it in a later chunk than this file; its `.kv-composer-pill:hover` rule would
+   otherwise tie with the pressed state above and hide the mode colour while the
+   pointer rests on an active pill. Re-assert the tint on hover only. */
+.kv-shell .kv-composer-pill[aria-pressed='true']:hover:not(:disabled) {
+  color: var(--kv-mode);
+  background: color-mix(in srgb, var(--kv-mode) 11%, transparent);
+  border-color: color-mix(in srgb, var(--kv-mode) 24%, transparent);
+}
+
+.kv-shell .kv-composer-send {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    0 1px 2px rgb(0 0 0 / 0.16);
+}
+.kv-shell .kv-composer-send:hover:not(:disabled) {
+  transform: none;
+  background: var(--accent-hover);
+}
+.kv-shell .kv-composer-send:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.kv-shell .kv-composer-send:disabled {
+  background: var(--surface);
+  color: var(--text-faint);
+  box-shadow: none;
+}
+
+/* ---------- Starter chips ---------- */
+.kv-shell .kv-starter-chips {
+  margin-top: 32px;
+}
+.kv-starter-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.kv-starter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 14px 0 11px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 150ms var(--ease-standard),
+    border-color 150ms var(--ease-standard),
+    color 150ms var(--ease-standard),
+    transform 120ms var(--ease-standard);
+}
+.kv-starter-chip svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.75;
+  color: var(--text-faint);
+  transition: color 150ms var(--ease-standard);
+}
+.kv-starter-chip:hover:not(:disabled) {
+  background: var(--elevated);
+  border-color: var(--border);
+  color: var(--text);
+}
+.kv-starter-chip:hover:not(:disabled) svg {
+  color: var(--accent);
+}
+.kv-starter-chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.kv-starter-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ---------- Conversation dock ---------- */
+.kv-shell .kv-dock {
+  border-top: 0;
+  padding: 8px 24px 20px;
+}
+
+/* ---------- Mobile ---------- */
+@media (max-width: 767px) {
+  :root {
+    --kv-greeting-size: 34px;
+    --kv-greeting-leading: 38px;
+  }
+
+  .kv-shell .kv-topbar {
+    padding-inline: 6px;
+  }
+
+  /* Pin composer to the bottom, greeting centered above it. */
+  .kv-shell main:has(> .kv-welcome) {
+    justify-content: stretch;
+    align-items: stretch;
+  }
+  .kv-shell main:has(> .kv-welcome) .kv-welcome {
+    display: flex;
+    flex: 1 0 auto;
+    max-width: none;
+    margin: 0;
+    padding: 0 10px max(10px, env(safe-area-inset-bottom));
+    transform: none;
+  }
+  .kv-shell .kv-welcome-inner {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+  }
+  .kv-shell .kv-welcome .kv-greeting {
+    order: 0;
+    margin: auto 0;
+    padding: 24px 16px;
+  }
+  .kv-shell .kv-welcome .kv-starter-chips {
+    order: 1;
+    margin: 0 -10px 10px;
+  }
+  .kv-shell .kv-welcome .kv-welcome-composer {
+    order: 2;
+  }
+  .kv-shell .kv-welcome .kv-composer-root {
+    width: 100%;
+    margin-inline: 0;
+  }
+
+  .kv-starter-chip-row {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    padding: 2px 10px;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 12px, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 12px, #000 calc(100% - 28px), transparent 100%);
+  }
+  .kv-starter-chip-row::-webkit-scrollbar {
+    display: none;
+  }
+  .kv-starter-chip {
+    flex-shrink: 0;
+    height: 36px;
+    background: var(--elevated);
+    scroll-snap-align: start;
+  }
+
+  .kv-shell .kv-composer-box,
+  .kv-shell .kv-composer-box:hover {
+    padding: 12px 8px 8px 14px;
+    border-radius: 22px;
+  }
+  .kv-shell .kv-composer-input {
+    min-height: 24px;
+  }
+  .kv-shell .kv-composer-rail {
+    height: 36px;
+    min-height: 36px;
+    margin-top: 6px;
+    flex-wrap: nowrap;
+  }
+  .kv-shell .kv-composer-rail-group:first-child {
+    flex: 1 1 auto;
+    overflow-x: auto;
+  }
+  .kv-shell .kv-composer-rail-group:last-child {
+    width: auto;
+    flex-shrink: 0;
+  }
+  .kv-shell .kv-composer-icon-btn,
+  .kv-shell .kv-composer-send {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+  .kv-shell .kv-composer-pill {
+    height: 34px;
+    min-height: 34px;
+  }
+
+  .kv-shell .kv-dock {
+    padding: 6px 10px max(10px, env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 400px) {
+  .kv-shell .kv-composer-pill:not([aria-pressed='true']) {
+    width: 34px;
+    min-width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .kv-shell .kv-composer-pill:not([aria-pressed='true']) .kv-composer-pill-label {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-starter-chip,
+  .kv-shell .kv-composer-send {
+    transition: none;
+    transform: none;
+  }
+}

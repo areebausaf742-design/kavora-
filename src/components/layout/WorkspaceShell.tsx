@@ -380,7 +380,7 @@ export function WorkspaceShell() {
                   Think through a question, investigate the evidence, or turn a rough idea into
                   finished work.
                 </p>
-                <div className="w-full">{composer}</div>
+                <div className="kv-welcome-composer w-full">{composer}</div>
                 <StarterPrompts onSelect={runStarter} disabled={streaming} />
               </div>
             </div>
