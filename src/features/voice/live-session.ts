@@ -14,6 +14,9 @@ import {
   type LiveTokenResponse,
   type LiveTranscript,
   type LiveVoiceState,
+  type LiveVoiceFailureCode,
+  liveVoiceFailureMessage,
+  LIVE_WEBSOCKET_FALLBACK_ENDPOINT,
 } from './live-protocol';
 import { createBrowserAudioTransport, type VoiceAudioTransport } from './audio-transport';
 
@@ -40,7 +43,26 @@ export interface LiveSocketLike {
   onclose: ((event: unknown) => void) | null;
 }
 
-export type LiveVoiceFailureCode = 'permission_denied' | 'unavailable' | 'tool_failed';
+export type { LiveVoiceFailureCode } from './live-protocol';
+
+export type LiveTokenErrorCode =
+  | 'LIVE_DISABLED'
+  | 'LIVE_NOT_CONFIGURED'
+  | 'RATE_LIMITED'
+  | 'LIVE_UPSTREAM_ERROR'
+  | 'OWNER_UNAUTHORIZED'
+  | 'OWNER_IDENTITY_UNAVAILABLE';
+
+/** Safe error with a public code and UI failure category, never upstream text. */
+export class LiveTokenError extends Error {
+  constructor(
+    readonly code: LiveTokenErrorCode,
+    readonly failure: LiveVoiceFailureCode,
+  ) {
+    super(liveVoiceFailureMessage(failure));
+    this.name = 'LiveTokenError';
+  }
+}
 
 export interface LiveSessionDependencies {
   /** Mints an ephemeral token; defaults to `POST /api/live-token`. */
@@ -64,6 +86,29 @@ export interface LiveVoiceSession {
 
 /** Frames kept while the socket is still handshaking (~1 s of audio). */
 const MAX_PENDING_AUDIO_FRAMES = 8;
+/** Connection plus setup handshake budget; prevents a permanently stuck mic. */
+export const LIVE_SETUP_TIMEOUT_MS = 15_000;
+
+const TOKEN_FAILURES: Readonly<Record<LiveTokenErrorCode, LiveVoiceFailureCode>> = {
+  LIVE_DISABLED: 'disabled',
+  LIVE_NOT_CONFIGURED: 'not_configured',
+  RATE_LIMITED: 'rate_limited',
+  LIVE_UPSTREAM_ERROR: 'upstream_error',
+  OWNER_UNAUTHORIZED: 'owner_unauthorized',
+  OWNER_IDENTITY_UNAVAILABLE: 'identity_unavailable',
+};
+
+function voiceFailureForError(error: unknown): LiveVoiceFailureCode {
+  if (isPermissionDeniedError(error)) return 'permission_denied';
+  if (error instanceof LiveTokenError) return error.failure;
+  if (typeof error === 'object' && error !== null && 'failure' in error) {
+    const failure = (error as { failure?: unknown }).failure;
+    if (typeof failure === 'string' && Object.values(TOKEN_FAILURES).includes(failure as LiveVoiceFailureCode)) {
+      return failure as LiveVoiceFailureCode;
+    }
+  }
+  return 'unavailable';
+}
 
 export function createLiveVoiceSession(deps: LiveSessionDependencies = {}): LiveVoiceSession {
   const audio = deps.audio ?? createBrowserAudioTransport();
@@ -79,6 +124,21 @@ export function createLiveVoiceSession(deps: LiveSessionDependencies = {}): Live
   let state: LiveVoiceState = 'idle';
   let assistantText = '';
   let pendingAudio: string[] = [];
+  let setupTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearSetupTimer(): void {
+    if (setupTimer !== null) clearTimeout(setupTimer);
+    setupTimer = null;
+  }
+
+  function armSetupTimer(): void {
+    clearSetupTimer();
+    setupTimer = setTimeout(() => {
+      if (!active || setupComplete) return;
+      deps.onFailure?.('unavailable');
+      stopSession();
+    }, LIVE_SETUP_TIMEOUT_MS);
+  }
 
   function setState(next: LiveVoiceState): void {
     if (state === next) return;
@@ -151,6 +211,7 @@ export function createLiveVoiceSession(deps: LiveSessionDependencies = {}): Live
 
     if (message.setupComplete) {
       setupComplete = true;
+      clearSetupTimer();
       const queued = pendingAudio;
       pendingAudio = [];
       for (const frame of queued) sendAudio(frame);
@@ -209,6 +270,7 @@ export function createLiveVoiceSession(deps: LiveSessionDependencies = {}): Live
   }
 
   function teardown(): void {
+    clearSetupTimer();
     setupComplete = false;
     pendingAudio = [];
     assistantText = '';
@@ -231,6 +293,7 @@ export function createLiveVoiceSession(deps: LiveSessionDependencies = {}): Live
         if (!active) return;
 
         socket = createSocket(buildLiveSocketUrl(token.token, token.websocketUrl));
+        armSetupTimer();
 
         socket.onopen = () => {
           if (!active || !socket) return;
@@ -265,7 +328,7 @@ export function createLiveVoiceSession(deps: LiveSessionDependencies = {}): Live
       } catch (error) {
         active = false;
         teardown();
-        deps.onFailure?.(isPermissionDeniedError(error) ? 'permission_denied' : 'unavailable');
+        deps.onFailure?.(voiceFailureForError(error));
       }
     },
 
@@ -273,6 +336,34 @@ export function createLiveVoiceSession(deps: LiveSessionDependencies = {}): Live
 
     isActive: () => active,
   };
+}
+
+function readTokenErrorCode(payload: unknown): LiveTokenErrorCode {
+  if (typeof payload === 'object' && payload !== null && 'error' in payload) {
+    const error = (payload as { error?: unknown }).error;
+    if (typeof error === 'object' && error !== null && 'code' in error) {
+      const code = (error as { code?: unknown }).code;
+      if (typeof code === 'string' && Object.hasOwn(TOKEN_FAILURES, code)) {
+        return code as LiveTokenErrorCode;
+      }
+    }
+  }
+  return 'LIVE_UPSTREAM_ERROR';
+}
+
+function validServerSocketUrl(raw: string, token: string): boolean {
+  try {
+    const url = new URL(raw);
+    const fallback = new URL(LIVE_WEBSOCKET_FALLBACK_ENDPOINT);
+    return (
+      url.protocol === 'wss:' &&
+      url.hostname === fallback.hostname &&
+      url.pathname === fallback.pathname &&
+      url.searchParams.get('access_token') === token
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Default token fetch: `POST /api/live-token`, never carrying a key. */
@@ -287,21 +378,30 @@ export async function defaultFetchToken(signal?: AbortSignal): Promise<LiveToken
 
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error('Live voice session could not be started.');
+    const code = readTokenErrorCode(payload);
+    throw new LiveTokenError(code, TOKEN_FAILURES[code]);
   }
-  if (typeof payload !== 'object' || payload === null) {
-    throw new Error('Live voice session could not be started.');
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+    throw new LiveTokenError('LIVE_UPSTREAM_ERROR', 'upstream_error');
   }
 
   const record = payload as Record<string, unknown>;
-  if (typeof record.token !== 'string' || typeof record.model !== 'string') {
-    throw new Error('Live voice session could not be started.');
+  const token = typeof record.token === 'string' ? record.token : '';
+  const model = typeof record.model === 'string' ? record.model : '';
+  const websocketUrl = typeof record.websocketUrl === 'string' ? record.websocketUrl : undefined;
+  if (
+    token.length < 1 ||
+    token.length > 8_192 ||
+    !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(model) ||
+    (websocketUrl !== undefined && !validServerSocketUrl(websocketUrl, token))
+  ) {
+    throw new LiveTokenError('LIVE_UPSTREAM_ERROR', 'upstream_error');
   }
 
   return {
-    token: record.token,
-    model: record.model,
-    websocketUrl: typeof record.websocketUrl === 'string' ? record.websocketUrl : undefined,
+    token,
+    model,
+    ...(websocketUrl !== undefined ? { websocketUrl } : {}),
     apiVersion: typeof record.apiVersion === 'string' ? record.apiVersion : undefined,
     expiresAt: typeof record.expiresAt === 'string' ? record.expiresAt : undefined,
     newSessionExpiresAt:

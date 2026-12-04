@@ -60,13 +60,14 @@ interface StoredRow {
 async function readStoredRow(
   userId: string,
   token: string,
+  signal: AbortSignal,
 ): Promise<{ data: unknown; version: number; updatedAt: string | null } | null> {
   const config = supabaseConfig();
   if (!config) return null;
   try {
     const response = await fetch(
       `${config.url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=data,version,updated_at`,
-      { headers: { apikey: config.key, Authorization: `Bearer ${token}` } },
+      { headers: { apikey: config.key, Authorization: `Bearer ${token}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), cache: 'no-store', redirect: 'error' },
     );
     if (!response.ok) throw new Error('Settings read failed');
     const rows = (await response.json()) as StoredRow[];
@@ -82,30 +83,60 @@ async function readStoredRow(
   }
 }
 
-/** Upsert the merged settings row (first write inserts, later writes merge). */
+type SettingsWriteResult =
+  | { status: 'saved'; updatedAt: string | null }
+  | { status: 'conflict' }
+  | { status: 'unavailable' };
+
+/** Compare-and-swap the settings row; never overwrite a newer version. */
 async function writeStoredRow(
   userId: string,
   token: string,
   data: unknown,
   version: number,
-): Promise<boolean> {
+  expectedVersion: number | null,
+  signal: AbortSignal,
+): Promise<SettingsWriteResult> {
   const config = supabaseConfig();
-  if (!config) return false;
+  if (!config) return { status: 'unavailable' };
   try {
-    const response = await fetch(`${config.url}/rest/v1/user_settings`, {
-      method: 'POST',
+    const existing = expectedVersion !== null;
+    const query = existing
+      ? `?user_id=eq.${encodeURIComponent(userId)}&version=eq.${expectedVersion}`
+      : '';
+    const response = await fetch(`${config.url}/rest/v1/user_settings${query}`, {
+      method: existing ? 'PATCH' : 'POST',
       headers: {
         apikey: config.key,
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates,return=minimal',
+        Prefer: existing ? 'return=representation' : 'resolution=ignore-duplicates,return=representation',
       },
-      body: JSON.stringify([{ user_id: userId, data, version }]),
+      body: JSON.stringify(existing ? { data, version } : [{ user_id: userId, data, version }]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      cache: 'no-store', redirect: 'error',
     });
-    return response.ok;
+    if (response.status === 409) return { status: 'conflict' };
+    if (!response.ok) return { status: 'unavailable' };
+    const rows = (await response.json()) as StoredRow[];
+    const row = Array.isArray(rows) ? rows[0] : undefined;
+    // Conditional updates and ignore-duplicates inserts both return zero rows
+    // when another writer won the race.
+    if (!row) return { status: 'conflict' };
+    return { status: 'saved', updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null };
   } catch {
-    return false;
+    return { status: 'unavailable' };
   }
+}
+
+function versionConflictResponse(headers: Headers, currentVersion?: number): Response {
+  return Response.json({
+    error: {
+      code: 'VERSION_CONFLICT',
+      message: 'Settings changed in another session. Reload them before saving again.',
+      ...(currentVersion === undefined ? {} : { currentVersion }),
+    },
+  }, { status: 409, headers });
 }
 
 function bearerToken(request: Request): string {
@@ -137,11 +168,13 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   let stored: Awaited<ReturnType<typeof readStoredRow>>;
-  try { stored = await readStoredRow(user.id, bearerToken(request)); }
+  try { stored = await readStoredRow(user.id, bearerToken(request), request.signal); }
   catch { return Response.json({ error: { code: 'STORAGE_UNAVAILABLE', message: 'Settings could not be loaded.' } }, { status: 503, headers }); }
   const data = stored ? parseStoredSettings(stored.data) : { ...DEFAULT_SETTINGS, appearance: { ...DEFAULT_SETTINGS.appearance }, chat: { ...DEFAULT_SETTINGS.chat } };
+  const version = stored?.version ?? 1;
+  headers.set('ETag', `"${version}"`);
   return Response.json(
-    { data, version: stored?.version ?? 1, updatedAt: stored?.updatedAt ?? null },
+    { data, version, updatedAt: stored?.updatedAt ?? null },
     { headers },
   );
 }
@@ -197,17 +230,30 @@ export async function PATCH(request: Request): Promise<Response> {
   }
 
   let stored: Awaited<ReturnType<typeof readStoredRow>>;
-  try { stored = await readStoredRow(user.id, bearerToken(request)); }
+  try { stored = await readStoredRow(user.id, bearerToken(request), request.signal); }
   catch { return Response.json({ error: { code: 'STORAGE_UNAVAILABLE', message: 'Settings could not be loaded.' } }, { status: 503, headers }); }
+
+  const rawIfMatch = request.headers.get('if-match');
+  if (rawIfMatch !== null && !/^(?:W\/)?"?\d+"?$/.test(rawIfMatch.trim())) {
+    return Response.json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid If-Match version.' } }, { status: 400, headers });
+  }
+  const clientVersion = rawIfMatch === null ? null : Number(rawIfMatch.trim().replace(/^(?:W\/)?|["]/g, ''));
+  const currentVersion = stored?.version ?? 1;
+  if (clientVersion !== null && clientVersion !== currentVersion) {
+    return versionConflictResponse(headers, currentVersion);
+  }
+
   const current = stored ? parseStoredSettings(stored.data) : DEFAULT_SETTINGS;
   const merged = mergeSettings(current, parsed.data);
-  const version = (stored?.version ?? 1) + 1;
-  const saved = await writeStoredRow(user.id, bearerToken(request), merged, version);
-  if (!saved) {
+  const version = currentVersion + 1;
+  const saved = await writeStoredRow(user.id, bearerToken(request), merged, version, stored?.version ?? null, request.signal);
+  if (saved.status === 'conflict') return versionConflictResponse(headers);
+  if (saved.status === 'unavailable') {
     return Response.json(
       { error: { code: 'STORAGE_UNAVAILABLE', message: 'Settings could not be saved right now.' } },
       { status: 503, headers },
     );
   }
-  return Response.json({ data: merged, version, updatedAt: new Date().toISOString() }, { headers });
+  headers.set('ETag', `"${version}"`);
+  return Response.json({ data: merged, version, updatedAt: saved.updatedAt ?? new Date().toISOString() }, { headers });
 }

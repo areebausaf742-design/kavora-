@@ -38,7 +38,7 @@ export async function GET(request: Request): Promise<Response> {
       if (!parsed.ok) {
         return validationResponse('Invalid thread query parameters.', parsed.issues);
       }
-      const database = await getDatabaseForRequest(ownerId);
+      const database = await getDatabaseForRequest(ownerId, { signal: request.signal });
       const page = database.listThreads(ownerId, parsed.value);
       return Response.json({ ...page, query: parsed.value }, { headers: NO_STORE_HEADERS });
     },
@@ -69,7 +69,7 @@ export async function POST(request: Request): Promise<Response> {
         return validationResponse('Invalid thread payload.', parsed.issues);
       }
 
-      const database = await getDatabaseForRequest(ownerId);
+      const database = await getDatabaseForRequest(ownerId, { signal: request.signal });
       const threadQuota = checkOwnerThreadQuota(database, ownerId, 1);
       if (!threadQuota.allowed) {
         return ownerQuotaExceededResponse(threadQuota);
@@ -87,7 +87,7 @@ export async function POST(request: Request): Promise<Response> {
         }
       }
       const result = database.createThread(ownerId, parsed.value);
-      await persistDatabase(database, ownerId);
+      await persistDatabase(database, ownerId, { signal: request.signal });
       return Response.json(
         {
           thread: result.thread,
@@ -104,7 +104,7 @@ export async function POST(request: Request): Promise<Response> {
 /** Delete all threads owned by this workspace in one persisted operation. */
 export async function DELETE(request: Request): Promise<Response> {
   return withRequestOwner(request, async (ownerId) => {
-    const database = await getDatabaseForRequest(ownerId);
+    const database = await getDatabaseForRequest(ownerId, { signal: request.signal });
     const query = parseThreadQuery(new URLSearchParams('limit=100'));
     if (!query.ok) return validationResponse('Invalid thread query.', query.issues);
     let deleted = 0;
@@ -116,7 +116,7 @@ export async function DELETE(request: Request): Promise<Response> {
         deleted++;
       }
     }
-    await persistDatabase(database, ownerId);
+    await persistDatabase(database, ownerId, { signal: request.signal });
     return Response.json({ deleted }, { headers: NO_STORE_HEADERS });
   }, { operation: 'write' });
 }

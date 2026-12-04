@@ -197,12 +197,36 @@ export function createRedisSteeringStore(
     await command(['SET', keyFor(record.runId), JSON.stringify(record), 'PX', String(ttl)]);
   };
 
-  // NOTE: Read-modify-write is not atomic across concurrent Redis clients.
-  // Two concurrent take() calls can both read the same signals, and one
-  // signal set can be lost. A rare lost signal is preferable to a blocked hop,
-  // and the engine polls at every hop boundary so a missed signal is retried
-  // on the next hop. TODO: replace with an atomic Lua script (EVAL) or
-  // GETDEL+SET pattern when Upstash REST supports server-side scripting.
+  // Both mutations run entirely inside Redis. The expiry check, queue update,
+  // bounded cap, and TTL-preserving write therefore share one atomic script.
+  const pushScript = `
+    -- KAVORA_ATOMIC_PUSH
+    local raw = redis.call('GET', KEYS[1])
+    if not raw then return nil end
+    local record = cjson.decode(raw)
+    local now = tonumber(ARGV[3])
+    if record.expiresAt <= now then redis.call('DEL', KEYS[1]); return nil end
+    table.insert(record.signals, cjson.decode(ARGV[1]))
+    local cap = tonumber(ARGV[2])
+    while #record.signals > cap do table.remove(record.signals, 1) end
+    local encoded = cjson.encode(record)
+    redis.call('SET', KEYS[1], encoded, 'PX', math.max(1000, record.expiresAt - now))
+    return encoded
+  `;
+  const takeScript = `
+    -- KAVORA_ATOMIC_TAKE
+    local raw = redis.call('GET', KEYS[1])
+    if not raw then return nil end
+    local record = cjson.decode(raw)
+    local now = tonumber(ARGV[1])
+    if record.expiresAt <= now then redis.call('DEL', KEYS[1]); return nil end
+    local signals = record.signals
+    record.signals = {}
+    local encoded = cjson.encode(record)
+    redis.call('SET', KEYS[1], encoded, 'PX', math.max(1000, record.expiresAt - now))
+    return cjson.encode(signals)
+  `;
+
   return {
     async create(input) {
       const record: SteeringRunRecord = {
@@ -216,20 +240,28 @@ export function createRedisSteeringStore(
     },
     get: read,
     async push(runId, signal) {
-      const record = await read(runId);
-      if (!record) return null;
-      const queued = newSignal(signal, now);
-      record.signals = [...record.signals, queued].slice(-STEERING_SIGNAL_CAP);
-      await write(record);
-      return { ...record, signals: [...record.signals] };
+      const result = await command([
+        'EVAL', pushScript, '1', keyFor(runId), JSON.stringify(newSignal(signal, now)),
+        String(STEERING_SIGNAL_CAP), String(now()),
+      ]);
+      if (result === null || result === undefined) return null;
+      if (typeof result !== 'string') throw new Error('Malformed atomic steering response.');
+      let parsed: unknown;
+      try { parsed = JSON.parse(result); } catch { throw new Error('Malformed atomic steering response.'); }
+      const record = parseRunRecord(parsed);
+      if (!record || record.runId !== runId) throw new Error('Malformed atomic steering record.');
+      return record;
     },
     async take(runId) {
-      const record = await read(runId);
-      if (!record) return null;
-      if (record.signals.length === 0) return [];
-      const signals = record.signals;
-      await write({ ...record, signals: [] });
-      return signals;
+      const result = await command(['EVAL', takeScript, '1', keyFor(runId), String(now())]);
+      if (result === null || result === undefined) return null;
+      if (typeof result !== 'string') throw new Error('Malformed atomic steering response.');
+      let parsed: unknown;
+      try { parsed = JSON.parse(result); } catch { throw new Error('Malformed atomic steering response.'); }
+      if (!Array.isArray(parsed) || parsed.length > STEERING_SIGNAL_CAP || !parsed.every(isSteeringSignal)) {
+        throw new Error('Malformed atomic steering signals.');
+      }
+      return parsed;
     },
     async delete(runId) {
       await command(['DEL', keyFor(runId)]).catch(() => undefined);

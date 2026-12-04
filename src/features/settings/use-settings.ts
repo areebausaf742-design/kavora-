@@ -272,6 +272,7 @@ export function useSettings(): UseSettingsResult {
   const modifiedRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mutationVersionRef = useRef(0);
+  const serverVersionRef = useRef<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   // Hydrate browser-only state after the deterministic server render. This
@@ -302,19 +303,21 @@ export function useSettings(): UseSettingsResult {
       headers: { Authorization: `Bearer ${current.accessToken}` },
     }) : null)
       .then((response) => (response?.ok ? response.json() : null))
-      .then(async (body: { data?: unknown; updatedAt?: string | null } | null) => {
+      .then(async (body: { data?: unknown; version?: number; updatedAt?: string | null } | null) => {
         if (cancelled || !body?.data || modifiedRef.current) return;
+        serverVersionRef.current = typeof body.version === 'number' ? body.version : 1;
         if (!body.updatedAt) {
           const guest = readCache() ?? dataRef.current;
           const response = await fetch('/api/settings', {
             method: 'PATCH',
-            headers: { Authorization: `Bearer ${(await validSession())?.accessToken ?? session.accessToken}`, 'Content-Type': 'application/json', 'X-Client-Mutation-Id': `migration-${Date.now()}` },
+            headers: { Authorization: `Bearer ${(await validSession())?.accessToken ?? session.accessToken}`, 'Content-Type': 'application/json', 'If-Match': `"${serverVersionRef.current ?? 1}"`, 'X-Client-Mutation-Id': `migration-${Date.now()}` },
             body: JSON.stringify(guest),
           });
           if (!response.ok) return;
           try { localStorage.removeItem('guest_settings_migrated'); } catch { /* storage unavailable */ }
           const saved = await response.json();
-          body = { data: saved.data ?? guest, updatedAt: saved.updatedAt ?? new Date().toISOString() };
+          serverVersionRef.current = typeof saved.version === 'number' ? saved.version : 2;
+          body = { data: saved.data ?? guest, version: saved.version, updatedAt: saved.updatedAt ?? new Date().toISOString() };
         }
         const merged = parseStoredSettings(body.data);
         const cacheEntry = readCacheEntry();
@@ -374,12 +377,14 @@ export function useSettings(): UseSettingsResult {
         headers: {
           Authorization: `Bearer ${session.accessToken}`,
           'Content-Type': 'application/json',
+          ...(serverVersionRef.current === null ? {} : { 'If-Match': `"${serverVersionRef.current}"` }),
           'X-Client-Mutation-Id': String(version),
         },
         body: JSON.stringify(snapshot),
       });
       if (!response.ok) throw new Error(`Settings save failed (${response.status}).`);
-      const body = (await response.json()) as { data?: unknown };
+      const body = (await response.json()) as { data?: unknown; version?: number };
+      if (typeof body.version === 'number') serverVersionRef.current = body.version;
       if (version === mutationVersionRef.current) lastSyncedRef.current = body?.data ? parseStoredSettings(body.data) : snapshot;
     } catch {
       if (version !== mutationVersionRef.current) return;

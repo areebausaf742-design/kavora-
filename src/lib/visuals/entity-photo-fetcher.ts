@@ -23,6 +23,7 @@ export interface VisualCardData {
 export interface FetchEntityVisualsOptions {
   timeoutMs?: number;
   limit?: number;
+  signal?: AbortSignal;
 }
 
 /** Maximum number of cached subjects (LRU eviction). */
@@ -438,7 +439,8 @@ export async function fetchEntityVisuals(
     const cached = getCached(key);
     if (cached) return cached.slice(0, limit);
 
-    const signal = AbortSignal.timeout(timeoutMs);
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const signal = options?.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
     const [wikiResult, commonsResult] = await Promise.allSettled([
       fetchWikipediaCard(subject, signal),
       fetchCommonsCards(subject, signal),

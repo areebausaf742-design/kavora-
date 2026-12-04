@@ -48,7 +48,7 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const subject = extractVisualSubject(query);
     const cached = subject ? isVisualCached(subject) : false;
-    const visuals = await fetchEntityVisuals(query);
+    const visuals = await fetchEntityVisuals(query, { signal: request.signal });
 
     const headers = new Headers({
       'Cache-Control': 'public, max-age=300',
