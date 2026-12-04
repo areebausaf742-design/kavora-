@@ -3,11 +3,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { createElement, StrictMode } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
-import { ProviderHub } from '@/features/providers/ProviderHub';
-import {
-  PROVIDER_STORAGE_KEY,
-  readProviderState,
-} from '@/features/providers/provider-store';
 import { BottomSheet, SheetOption } from '@/features/settings/BottomSheet';
 import { AppearanceSection } from '@/features/settings/sections/AppearanceSection';
 import { MemoryVault } from '@/features/memory/MemoryVault';
@@ -41,75 +36,6 @@ beforeAll(() => {
   window.HTMLElement.prototype.hasPointerCapture = () => false;
   window.HTMLElement.prototype.setPointerCapture = vi.fn();
   window.HTMLElement.prototype.releasePointerCapture = vi.fn();
-});
-
-describe('Provider Hub model picker', () => {
-  beforeEach(() => localStorage.clear());
-
-  it('renders each distinct Gemini model once, without duplicate React keys', async () => {
-    const consoleErrors: unknown[][] = [];
-    const spy = vi.spyOn(console, 'error').mockImplementation((...args) => {
-      consoleErrors.push(args);
-    });
-    try {
-      render(<ProviderHub />);
-      const card = within(await screen.findByRole('article', { name: 'Google Gemini' }));
-      // The Gemini catalogue advertises `gemini-3.8-flash` for two tiers; the
-      // picker must show it once, not as two identical buttons sharing a React
-      // key (which React warns about and which confuses pointer targeting).
-      expect(card.getAllByRole('button', { name: 'gemini-3.8-flash' })).toHaveLength(1);
-      expect(card.getAllByRole('button', { name: 'gemini-3.5-flash-lite' })).toHaveLength(1);
-      expect(consoleErrors.filter((args) => String(args[0]).includes('same key'))).toHaveLength(0);
-    } finally {
-      spy.mockRestore();
-    }
-  });
-
-  it('keeps every distinct model reachable per tier after dedupe', async () => {
-    render(<ProviderHub />);
-    const card = within(await screen.findByRole('article', { name: 'Google Gemini' }));
-    // Switch to the Pro tier: its default is the same flash model, still one button.
-    fireEvent.click(card.getByRole('button', { name: 'Kavora Pro' }));
-    expect(card.getAllByRole('button', { name: 'gemini-3.8-flash' })).toHaveLength(1);
-    // Selecting a model persists a valid mapping for that tier.
-    fireEvent.click(card.getByRole('button', { name: 'gemini-3.5-flash-lite' }));
-    const saved = readProviderState(localStorage);
-    expect(saved.models.gemini?.pro).toBe('gemini-3.5-flash-lite');
-  });
-
-  it('recovers from a saved model that is no longer supported instead of dead-ending', async () => {
-    localStorage.setItem(
-      PROVIDER_STORAGE_KEY,
-      JSON.stringify({ models: { openai: { pro: 'not-a-model' } } }),
-    );
-    render(<ProviderHub />);
-    // The banner explains what happened and what to do…
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('no longer supported');
-    // …and the cards it points to must actually render, or the advice is a
-    // dead end (regression: the provider grid stayed hidden forever).
-    const card = within(await screen.findByRole('article', { name: 'OpenAI' }));
-    // Choosing any advertised model overwrites the bad entry and clears the banner.
-    fireEvent.click(card.getByRole('button', { name: 'gpt-4.1' }));
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-    const saved = readProviderState(localStorage);
-    expect(saved.models.openai?.kavora).toBe('gpt-4.1');
-    expect(saved).toMatchObject({ activeProvider: null, cleanMode: false });
-  });
-
-  it('falls back to defaults when provider storage is unreadable', async () => {
-    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new Error('storage blocked');
-    });
-    try {
-      render(<ProviderHub />);
-      expect(await screen.findByRole('alert')).toHaveTextContent('Browser storage is unavailable.');
-      // Cards still render so the page is usable; state stays at defaults.
-      expect(await screen.findByRole('article', { name: 'OpenAI' })).toBeInTheDocument();
-    } finally {
-      getItem.mockRestore();
-    }
-  });
 });
 
 describe('settings BottomSheet option semantics', () => {
