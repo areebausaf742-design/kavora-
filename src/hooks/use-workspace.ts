@@ -4,18 +4,6 @@ import { SETTINGS_CACHE_KEY, parseStoredSettings } from '@/features/settings/set
 import type { SetStateAction } from 'react';
 import { createWorkspaceApiSync } from './workspace-api-sync';
 import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
-import {
-  activeProviderConfig,
-  activeProviderHeaders,
-  defaultState as defaultProviderState,
-  PROVIDER_STORAGE_KEY,
-  readProviderState,
-  saveProviderState,
-  setCleanMode,
-  toProviderTier,
-  WORKSPACE_SYNC_EVENT,
-  type ProviderState,
-} from '@/features/providers/provider-store';
 import { createDemoReply, initialConversations, initialThreads } from '@/lib/mock-threads';
 import { sanitizeSearchState } from '@/lib/web-search-client';
 import { estimateMessagesTokens, estimateTokens } from '@/lib/token-estimator';
@@ -250,15 +238,6 @@ function stripDemoThreads(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
   return { ...snapshot, threads, conversations, activeId };
 }
 
-function safeReadProviderState(): ProviderState {
-  try {
-    if (typeof localStorage === 'undefined') return defaultProviderState;
-    return readProviderState(localStorage);
-  } catch {
-    return defaultProviderState;
-  }
-}
-
 function readPinnedMemories(): MemoryItem[] {
   try {
     return loadMemories().filter((item) => item.pinned && item.content.trim().length > 0);
@@ -483,7 +462,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     setStateRaw(next);
   }, []);
 
-  const [providerState, setProviderState] = useState<ProviderState>(defaultProviderState);
+  const [cleanMode, setCleanModeState] = useState(false);
   const [ready, setReady] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [streaming, setStreaming] = useState(false);
@@ -542,9 +521,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     onErrorRef.current = options.onError;
   });
 
-  const activeProvider = providerState.activeProvider;
-  const cleanMode = providerState.cleanMode;
-  const isLiveMode = Boolean(activeProvider) || telemetry?.mode === 'live';
+  const activeProvider = null;
+  const isLiveMode = telemetry?.mode === 'live';
   const modeLabel: 'LIVE AI' | 'Kavora AI' = isLiveMode ? 'LIVE AI' : 'Kavora AI';
 
   useEffect(() => {
@@ -553,15 +531,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
     const hydrateFromStorage = (initial = false) => {
       if (disposed) return;
-      const latestProvider = safeReadProviderState();
-      setProviderState(latestProvider);
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
         let next: WorkspaceSnapshot | null = null;
         if (saved) {
           const parsed = parseWorkspace(saved);
           if (parsed) {
-            const base = latestProvider.cleanMode ? stripDemoThreads(parsed) : parsed;
+            const base = parsed;
             if (isBrowserRuntime()) {
               // Rewrites localStorage whenever a stale demo seed is found, so
               // pre-made chats cannot survive a reload in a real browser.
@@ -573,8 +549,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           } else {
             setStorageError(true);
           }
-        } else if (latestProvider.cleanMode) {
-          next = emptyState();
         } else if (isBrowserRuntime()) {
           next = stripDemoThreadsForBrowser(emptyState());
         }
@@ -696,14 +670,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     });
 
     const onStorage = (event: StorageEvent) => {
-      if (event.key === PROVIDER_STORAGE_KEY || event.key === STORAGE_KEY || event.key === null) {
+      if (event.key === STORAGE_KEY || event.key === null) {
         hydrateFromStorage();
       }
-    };
-
-    const onWorkspaceSync = (event: Event) => {
-      event.preventDefault();
-      hydrateFromStorage();
     };
 
     const onOnline = () => {
@@ -713,12 +682,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     };
     window.addEventListener('online', onOnline);
     window.addEventListener('storage', onStorage);
-    window.addEventListener(WORKSPACE_SYNC_EVENT, onWorkspaceSync);
     return () => {
       disposed = true;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('storage', onStorage);
-      window.removeEventListener(WORKSPACE_SYNC_EVENT, onWorkspaceSync);
       generationRef.current += 1;
       if (timer.current) clearInterval(timer.current);
       abortRef.current?.abort();
@@ -1325,18 +1292,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         });
       };
 
-      const latestProvider = safeReadProviderState();
-      setProviderState(latestProvider);
-      const tier = toProviderTier(modelId);
-      const providerHeaders = activeProviderHeaders(latestProvider, tier);
-      const providerConfig = activeProviderConfig(latestProvider, tier);
       const requestHeaders: Record<string, string> = {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
       };
-      providerHeaders.forEach((value, key) => {
-        requestHeaders[key] = value;
-      });
       if (speculativeHit) {
         Object.assign(requestHeaders, speculationHeaders(speculativeHit));
       }
@@ -1362,7 +1321,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               query: prompt,
               modelId,
               extendedThinking: extended,
-              ...(providerConfig ? { providerConfig } : {}),
             }
           : {
               messages: history,
@@ -1373,7 +1331,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               ...(combinedSystemInstructions
                 ? { systemInstructions: combinedSystemInstructions }
                 : {}),
-              ...(providerConfig ? { providerConfig } : {}),
             };
         const chatInit: RequestInit = {
           method: 'POST',
@@ -2012,29 +1969,14 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
   const clearDemoThreads = useCallback(() => {
     stop();
-    const currentProvider = safeReadProviderState();
-    try {
-      const updated = setCleanMode(localStorage, currentProvider, true);
-      setProviderState(updated);
-    } catch {
-      setProviderState({ ...currentProvider, cleanMode: true });
-    }
+    setCleanModeState(true);
     setState((s) => stripDemoThreads(s));
     setTelemetry(null);
   }, [setState, stop]);
 
   const reset = useCallback(() => {
     stop();
-    const currentProvider = safeReadProviderState();
-    if (currentProvider.cleanMode) {
-      const nextProvider = { ...currentProvider, cleanMode: false };
-      try {
-        saveProviderState(localStorage, nextProvider);
-      } catch {
-        // Ignore storage write failure when resetting in-memory demo threads.
-      }
-      setProviderState(nextProvider);
-    }
+    setCleanModeState(false);
     setState(initialState());
     setStorageError(false);
     setTelemetry(null);

@@ -49,7 +49,6 @@ describe('sitemap.xml', () => {
       expect.arrayContaining([
         `${base}/`,
         `${base}/artifacts`,
-        `${base}/providers`,
         `${base}/privacy`,
         `${base}/terms`,
       ]),

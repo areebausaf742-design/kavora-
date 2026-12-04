@@ -35,7 +35,6 @@ type CategoryFilter = MemoryCategory | "All";
 
 const STUDIO_NAV_LINKS = [
   { href: "/", label: "Workspace" },
-  { href: "/providers", label: "Providers" },
   { href: "/memory", label: "Memory" },
   { href: "/artifacts", label: "Artifacts" },
   { href: "/settings", label: "Settings" },

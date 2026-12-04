@@ -28,7 +28,6 @@ export function sitemapEntries(now: Date = new Date()): MetadataRoute.Sitemap {
   return [
     { url: `${base}/`, lastModified: now, changeFrequency: 'weekly', priority: 1 },
     { url: `${base}/artifacts`, lastModified: now, changeFrequency: 'weekly', priority: 0.6 },
-    { url: `${base}/providers`, lastModified: now, changeFrequency: 'monthly', priority: 0.5 },
     { url: `${base}/privacy`, lastModified: now, changeFrequency: 'yearly', priority: 0.3 },
     { url: `${base}/terms`, lastModified: now, changeFrequency: 'yearly', priority: 0.3 },
   ];

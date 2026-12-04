@@ -55,7 +55,6 @@ const STATIC_ROUTES = new Set([
   '/',
   '/memory',
   '/artifacts',
-  '/providers',
   '/settings',
   '/other',
 ]);

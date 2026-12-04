@@ -45,13 +45,10 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       // The Studios section and every studio route link are gone.
       expect(within(nav).queryByRole('region', { name: 'Studios' })).toBeNull();
       expect(within(nav).queryByText('Studios')).toBeNull();
-      expect(within(nav).getByRole('link', { name: 'Providers' })).toHaveAttribute(
-        'href',
-        '/providers',
-      );
+      expect(within(nav).queryByRole('link', { name: 'Providers' })).not.toBeInTheDocument();
       expect(within(nav).queryByRole('link', { name: 'Memory' })).not.toBeInTheDocument();
       expect(within(nav).queryByRole('link', { name: 'Artifacts' })).not.toBeInTheDocument();
-      expect(within(nav).queryAllByRole('link')).toHaveLength(1);
+      expect(within(nav).queryAllByRole('link')).toHaveLength(0);
 
       // Core chrome stays: header, 2 action rows, scroll area, footer.
       expect(container.querySelector('nav.sidebar > .sidebar-header')).toBeTruthy();

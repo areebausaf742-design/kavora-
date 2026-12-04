@@ -1,11 +1,9 @@
 'use client';
-import Link from 'next/link';
 import { memo } from 'react';
 import {
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
-  Plug,
   Plus,
   Search,
   Settings,
@@ -16,8 +14,6 @@ import { isBrowserRuntime, isDemoThread } from '@/lib/workspace-storage';
 import { THEME_OPTIONS, type ThemePreference } from '@/features/settings/settings-schema';
 import type { Thread } from '@/types/workspace';
 import { Brand } from './Brand';
-
-const WORKSPACE_LINKS = [{ href: '/providers', label: 'Providers', icon: Plug }] as const;
 
 export function ThemeToggle({ setTheme }: { setTheme: (theme: ThemePreference) => void }) {
   return (
@@ -131,22 +127,6 @@ export const Sidebar = memo(function Sidebar({
             </kbd>
           )}
         </Button>
-      </div>
-
-      <div className="kv-sidebar-links" aria-label="Workspace tools">
-        {!collapsed && <h2 className="group-label kv-caption">Workspace</h2>}
-        {WORKSPACE_LINKS.map(({ href, label, icon: Icon }) => (
-          <Link
-            key={href}
-            href={href}
-            className="action kv-sidebar-link"
-            aria-label={label}
-            title={label}
-          >
-            <Icon aria-hidden="true" />
-            <span className={collapsed ? 'sr-only' : 'truncate'}>{label}</span>
-          </Link>
-        ))}
       </div>
 
       <ScrollArea>

@@ -9,7 +9,7 @@ import { MemoryVault } from '@/features/memory/MemoryVault';
 
 // Real application routes only. `/compare` and `/workflows` were retired along
 // with their pages, so linking to them produced dead navigation.
-const STUDIO_ROUTES = ['/', '/providers', '/memory', '/artifacts', '/settings'] as const;
+const STUDIO_ROUTES = ['/', '/memory', '/artifacts', '/settings'] as const;
 const RETIRED_ROUTES = ['/compare', '/workflows', '/prompts', '/analytics'] as const;
 
 const STUDIO_FILES = [

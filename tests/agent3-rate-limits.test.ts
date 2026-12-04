@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST as postChat } from '@/app/api/chat/route';
 import { POST as postTools, resetToolsGuards } from '@/app/api/tools/route';
 import { POST as postResearch, resetResearchGuards } from '@/app/api/research/route';
-import { POST as postVerify, resetVerifyGuards } from '@/app/api/providers/verify/route';
 import {
   ConcurrencyGuard,
   createRateLimiter,
@@ -28,7 +27,6 @@ beforeEach(() => {
   resetRateLimitStore();
   resetToolsGuards();
   resetResearchGuards();
-  resetVerifyGuards();
   vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
   vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
   vi.stubEnv('KAVORA_SERVER_PROVIDERS', '');
@@ -63,16 +61,6 @@ describe('429 rate limits', () => {
     expect(Number(limited.headers.get('Retry-After'))).toBeGreaterThan(0);
   });
 
-  it('providers/verify: 21st request is 429', async () => {
-    for (let i = 0; i < 20; i++) {
-      const res = await postVerify(req('http://t/api/providers/verify', { provider: 'nope' }));
-      expect(res.status).toBe(400);
-    }
-    const limited = await postVerify(req('http://t/api/providers/verify', { provider: 'nope' }));
-    expect(limited.status).toBe(429);
-    expect(Number(limited.headers.get('Retry-After'))).toBeGreaterThan(0);
-  });
-
   it('chat keeps its 30/min limit', async () => {
     const body = { messages: [{ role: 'user', content: 'Hello Kavora.' }] };
     for (let i = 0; i < 30; i++) {
@@ -90,7 +78,6 @@ describe('413 oversized bodies (before parsing)', () => {
   it.each([
     ['tools', postTools, 'http://t/api/tools', 128_000],
     ['research', postResearch, 'http://t/api/research', 256_000],
-    ['verify', postVerify, 'http://t/api/providers/verify', 16_000],
     ['chat', postChat, 'http://t/api/chat', 512_000],
   ])('%s: oversized non-JSON body is 413, not 400', async (_name, handler, url, max) => {
     const oversized = 'x'.repeat(max + 1);
@@ -192,27 +179,6 @@ describe('kill switch KAVORA_SERVER_PROVIDERS=off', () => {
     expect(isServerProvidersEnabled({ KAVORA_SERVER_PROVIDERS: 'off' })).toBe(false);
     expect(isServerProvidersEnabled({ KAVORA_SERVER_PROVIDERS: 'OFF' })).toBe(false);
     expect(isServerProvidersEnabled({ KAVORA_SERVER_PROVIDERS: 'on' })).toBe(true);
-  });
-
-  it('verify: server-env is not reported when off, BYOK verification still works', async () => {
-    vi.stubEnv('KAVORA_SERVER_PROVIDERS', 'off');
-    vi.stubEnv('OPENAI_API_KEY', 'server-secret-key-123');
-    const noKey = await postVerify(req('http://t/api/providers/verify', { provider: 'openai' }));
-    expect(noKey.status).toBe(200);
-    const noKeyBody = (await noKey.json()) as { valid: boolean; mode: string; message: string };
-    expect(noKeyBody.mode).toBe('local-fallback');
-    expect(noKeyBody.valid).toBe(false);
-    expect(noKeyBody.message).toContain('disabled');
-
-    const upstream = vi.fn<typeof fetch>(async () => new Response('{}', { status: 200 }));
-    vi.stubGlobal('fetch', upstream);
-    resetVerifyGuards();
-    const byok = await postVerify(req('http://t/api/providers/verify', { provider: 'openai', apiKey: 'byok-secret-key-123' }));
-    expect(byok.status).toBe(200);
-    const byokBody = (await byok.json()) as { valid: boolean; mode: string };
-    expect(byokBody.valid).toBe(true);
-    expect(byokBody.mode).toBe('live-cloud');
-    expect(upstream).toHaveBeenCalled();
   });
 
   it('chat: server key is not used when off, BYOK still streams live', async () => {
