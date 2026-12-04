@@ -1,4 +1,4 @@
-import { ArrowUpRight, CalendarRange, Microscope, Network, PenLine } from 'lucide-react';
+import { CalendarRange, Microscope, Network, PenLine } from 'lucide-react';
 
 export interface StarterPrompt {
   title: string;
@@ -52,27 +52,22 @@ export function StarterPrompts({
   disabled?: boolean;
 }) {
   return (
-    <section className="kv-starters" aria-label="Starter prompts">
-      <div className="kv-starter-grid">
+    <section className="kv-starters kv-starter-chips" aria-label="Starter prompts">
+      <div className="kv-starter-chip-row">
         {STARTER_PROMPTS.map((starter) => {
           const Icon = starter.icon;
           return (
             <button
               key={starter.title}
               type="button"
-              className="kv-starter"
+              className="kv-starter-chip"
               aria-label={starter.prompt}
+              title={starter.description}
               disabled={disabled}
               onClick={() => onSelect(starter)}
             >
-              <span className="kv-starter-icon" aria-hidden="true">
-                <Icon />
-              </span>
-              <span className="kv-starter-copy">
-                <span className="kv-starter-title">{starter.title}</span>
-                <span className="kv-starter-description">{starter.description}</span>
-              </span>
-              <ArrowUpRight className="kv-starter-arrow" aria-hidden="true" />
+              <Icon aria-hidden="true" />
+              <span>{starter.title}</span>
             </button>
           );
         })}

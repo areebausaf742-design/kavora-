@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import '@fontsource-variable/instrument-sans';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
+import '@fontsource/instrument-serif/400.css';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ThemeProvider } from '@/components/layout/theme-provider';

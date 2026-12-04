@@ -66,7 +66,7 @@ describe('editorial conversation workspace', () => {
     expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Starter prompts' })).toBeInTheDocument();
     expect(
-      screen.getAllByRole('button').filter((button) => button.className === 'kv-starter'),
+      screen.getAllByRole('button').filter((button) => button.className === 'kv-starter-chip'),
     ).toHaveLength(4);
     expect(screen.queryByText(/Responses stream from Kavora/)).not.toBeInTheDocument();
     expect(screen.queryByText(/tokens$/)).not.toBeInTheDocument();
