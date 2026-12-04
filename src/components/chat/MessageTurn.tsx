@@ -10,7 +10,6 @@ import {
   Microscope,
   Pencil,
   RotateCcw,
-  PanelRightOpen,
 } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
@@ -22,24 +21,12 @@ import {
 import type { WebSearchErrorCode } from '@/types/web-search';
 import type { Artifact, Message } from '@/types/workspace';
 import type { SteeringAction } from '@/types/deep-research';
-import { CodeBlock, copyText } from './CodeBlock';
+import { copyText } from './CodeBlock';
 import { MemoizedMarkdown } from './MemoizedMarkdown';
 import { linkCitations, SearchErrorNotice, SearchStatusLine, SourceList } from './WebSearch';
 import { DeepResearchPanel, VerifiedClaims } from './DeepResearch';
 
 const COPY_FEEDBACK_MS = 1600;
-
-/**
- * Remove the fenced code block that duplicates the message artifact so the
- * code is rendered exactly once — inside the CodeBlock card, not in the prose.
- */
-function stripArtifactFence(content: string, artifact: Artifact): string {
-  const target = artifact.code.trim();
-  if (!target) return content;
-  return content.replace(/```[^\n]*\r?\n([\s\S]*?)```/g, (match, inner: string) =>
-    inner.trim() === target ? '' : match,
-  );
-}
 
 type MessageError = { code?: string; message?: string };
 
@@ -66,7 +53,6 @@ export const MessageTurn = memo(function MessageTurn({
   busy,
   isActiveStream = true,
   isLatest = false,
-  onOpen,
   onRevise,
   onBranch,
   onSteerResearch,
@@ -75,7 +61,7 @@ export const MessageTurn = memo(function MessageTurn({
   busy: boolean;
   isActiveStream?: boolean;
   isLatest?: boolean;
-  onOpen: (artifact: Artifact) => void;
+  onOpen?: (artifact: Artifact) => void;
   onRevise: (id: string, text?: string) => void;
   onBranch: (id: string) => void;
   /** Queues a mid-flight steering action for a deep-research run owned by the requester. */
@@ -110,10 +96,11 @@ export const MessageTurn = memo(function MessageTurn({
 
   const markdown = useMemo(() => {
     if (message.role !== 'assistant') return message.content;
-    const stripped = message.artifact
-      ? stripArtifactFence(message.content, message.artifact)
-      : message.content;
-    return linkCitations(stripped, message.id, sources.length);
+    const content =
+      message.artifact && !message.content.includes(message.artifact.code)
+        ? `${message.content}\n\n\`\`\`${message.artifact.language}\n${message.artifact.code}\n\`\`\``
+        : message.content;
+    return linkCitations(content, message.id, sources.length);
   }, [message.role, message.content, message.artifact, message.id, sources.length]);
 
   if (message.role === 'user')
@@ -287,7 +274,6 @@ export const MessageTurn = memo(function MessageTurn({
       {message.verifiedClaims && message.verifiedClaims.length > 0 && (
         <VerifiedClaims claims={message.verifiedClaims} />
       )}
-      {message.artifact && <CodeBlock artifact={message.artifact} onOpen={onOpen} />}
       {message.status === 'stopped' && (
         <p className="response-status">Response stopped. Regenerate to try again.</p>
       )}
@@ -336,16 +322,6 @@ export const MessageTurn = memo(function MessageTurn({
         >
           <GitBranch aria-hidden="true" />
         </Button>
-        {message.artifact && (
-          <Button
-            className="icon kv-msg-action-btn"
-            aria-label="Open Artifact"
-            title="Open artifact"
-            onClick={() => onOpen(message.artifact!)}
-          >
-            <PanelRightOpen aria-hidden="true" />
-          </Button>
-        )}
       </div>
     </article>
   );

@@ -1,13 +1,5 @@
-import type { Metadata } from "next";
-
-import { MemoryVault } from "@/features/memory/MemoryVault";
-
-export const metadata: Metadata = {
-  title: "Memory · Context & Knowledge Vault",
-  description: "Kavora knowledge vault and context memory studio.",
-  robots: { index: false, follow: false },
-};
+import { redirect } from 'next/navigation';
 
 export default function MemoryPage() {
-  return <MemoryVault />;
+  redirect('/');
 }

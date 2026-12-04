@@ -8,10 +8,8 @@ import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
 import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { ComposerDock } from '@/components/chat/ComposerDock';
-import { StarterPrompts, type StarterPrompt } from '@/components/chat/StarterPrompts';
 import { MessageList } from '@/components/chat/MessageList';
-import { WorkbenchPanel } from '@/components/chat/WorkbenchPanel';
-import type { Artifact, Message, Thread } from '@/types/workspace';
+import type { Message, Thread } from '@/types/workspace';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { CommandPalette } from './CommandPalette';
@@ -22,11 +20,10 @@ const EMPTY_MESSAGES: Message[] = [];
 
 export function WorkspaceShell() {
   const { data: preferences, setThemePreference } = useThemePreference();
-  const [artifact, setArtifact] = useState<Artifact | null>(null);
   const handleWorkspaceError = useCallback((error: WorkspaceError) => {
     toast.error(error.message);
   }, []);
-  const engine = useWorkspace({ onArtifact: setArtifact, onError: handleWorkspaceError });
+  const engine = useWorkspace({ onError: handleWorkspaceError });
   const {
     state,
     setState,
@@ -83,30 +80,12 @@ export function WorkspaceShell() {
     [send],
   );
 
-  const runStarter = useCallback(
-    (starter: StarterPrompt) => {
-      if (streaming) return;
-      const useExtended = starter.extended ?? false;
-      const useWebSearch = starter.webSearch ?? false;
-      const useDeepResearch = starter.deepResearch ?? false;
-      setExtended(useExtended);
-      setWebSearch(useWebSearch);
-      setDeepResearch(useDeepResearch);
-      send(starter.prompt, useExtended, useWebSearch, undefined, useDeepResearch);
-    },
-    [send, streaming],
-  );
-
   const extendedRef = useRef(extended);
   const stateRef = useRef(state);
-  const artifactRef = useRef(artifact);
-  const messagesRef = useRef(messages);
 
   useEffect(() => {
     extendedRef.current = extended;
     stateRef.current = state;
-    artifactRef.current = artifact;
-    messagesRef.current = messages;
   });
 
   // Re-align the composer's extended-thinking default when the setting changes.
@@ -137,18 +116,7 @@ export function WorkspaceShell() {
   const newThread = useCallback(() => {
     createThread();
     setDrawer(false);
-    setArtifact(null);
   }, [createThread]);
-
-  const toggleWorkbench = useCallback(() => {
-    if (artifactRef.current) {
-      setArtifact(null);
-      return;
-    }
-    const latest = [...messagesRef.current].reverse().find((message) => message.artifact);
-    if (latest?.artifact) setArtifact(latest.artifact);
-    else toast('No artifact in this thread yet.');
-  }, []);
 
   // Settings lives at /settings. useRouter throws outside the App Router
   // (unit tests render the shell without one), so fall back to a hard
@@ -169,7 +137,6 @@ export function WorkspaceShell() {
   useShortcuts({
     'command-palette': () => setPalette((v) => !v),
     'toggle-sidebar': toggle,
-    'toggle-workbench': toggleWorkbench,
     'shortcuts-dialog': () => setShortcutsOpen(true),
     'toggle-extended': () => setExtended((v) => !v),
     'stop-generation': stop,
@@ -177,7 +144,6 @@ export function WorkspaceShell() {
 
   const select = useCallback(
     (id: string) => {
-      setArtifact(null);
       setState((s) => ({
         ...s,
         activeId: id,
@@ -210,7 +176,6 @@ export function WorkspaceShell() {
   const removeThread = useCallback(
     (id: string) => {
       stop();
-      setArtifact(null);
       setState((s) => {
         const conversations = { ...s.conversations };
         delete conversations[id];
@@ -227,7 +192,6 @@ export function WorkspaceShell() {
   );
   const resetThreads = useCallback(() => {
     resetWorkspace();
-    setArtifact(null);
     toast.success('Conversation history cleared');
   }, [resetWorkspace]);
 
@@ -250,7 +214,6 @@ export function WorkspaceShell() {
   const handleBranch = useCallback(
     (id: string) => {
       branch(id);
-      setArtifact(null);
     },
     [branch],
   );
@@ -363,7 +326,6 @@ export function WorkspaceShell() {
                 key={activeId}
                 messages={messages}
                 busy={streaming}
-                onOpen={setArtifact}
                 onRevise={handleRevise}
                 onBranch={handleBranch}
                 onSteerResearch={steerResearch}
@@ -375,19 +337,12 @@ export function WorkspaceShell() {
           ) : (
             <div className="welcome kv-welcome my-auto flex min-h-0 w-full flex-1 flex-col items-stretch justify-center">
               <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-stretch">
-                <h2 className="kv-greeting">Start with the hard part.</h2>
-                <p className="kv-welcome-subtitle">
-                  Think through a question, investigate the evidence, or turn a rough idea into
-                  finished work.
-                </p>
                 <div className="kv-welcome-composer w-full">{composer}</div>
-                <StarterPrompts onSelect={runStarter} disabled={streaming} />
               </div>
             </div>
           )}
         </main>
       </div>
-      {artifact && <WorkbenchPanel artifact={artifact} onClose={() => setArtifact(null)} />}
       {palette && (
         <CommandPalette
           open

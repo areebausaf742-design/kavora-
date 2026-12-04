@@ -2,8 +2,6 @@
 import Link from 'next/link';
 import { memo } from 'react';
 import {
-  BookOpen,
-  Layers,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -19,11 +17,7 @@ import { THEME_OPTIONS, type ThemePreference } from '@/features/settings/setting
 import type { Thread } from '@/types/workspace';
 import { Brand } from './Brand';
 
-const WORKSPACE_LINKS = [
-  { href: '/providers', label: 'Providers', icon: Plug },
-  { href: '/memory', label: 'Memory', icon: BookOpen },
-  { href: '/artifacts', label: 'Artifacts', icon: Layers },
-] as const;
+const WORKSPACE_LINKS = [{ href: '/providers', label: 'Providers', icon: Plug }] as const;
 
 export function ThemeToggle({ setTheme }: { setTheme: (theme: ThemePreference) => void }) {
   return (

@@ -2160,3 +2160,49 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+/* The composer is the focal point; the rest of the canvas stays quiet. */
+.kv-chat-main:has(> .kv-welcome)::before {
+  inset: 0;
+  height: auto;
+  background:
+    radial-gradient(1px 1px at 21% 29%, #777 98%, transparent),
+    radial-gradient(1px 1px at 78% 22%, #777 98%, transparent),
+    radial-gradient(1px 1px at 69% 74%, #777 98%, transparent),
+    radial-gradient(1px 1px at 30% 81%, #777 98%, transparent);
+  opacity: 0.45;
+}
+.light .kv-chat-main:has(> .kv-welcome)::before,
+[data-theme='light'] .kv-chat-main:has(> .kv-welcome)::before {
+  display: none;
+}
+.kv-shell main:has(> .kv-welcome) .kv-welcome {
+  width: 100%;
+  max-width: 608px;
+  min-height: 100%;
+  padding: 24px;
+  margin: 0;
+  transform: none;
+}
+.kv-welcome-inner {
+  width: 100%;
+}
+.kv-welcome-inner > * {
+  animation: none;
+}
+.kv-shell .kv-welcome .kv-composer-root {
+  width: 100%;
+  margin: 0;
+}
+.kv-dock {
+  border: 0;
+  padding: 12px 24px max(20px, env(safe-area-inset-bottom));
+}
+@media (max-width: 767px) {
+  .kv-shell main:has(> .kv-welcome) .kv-welcome {
+    padding: 24px;
+  }
+  .kv-dock {
+    padding: 12px 16px max(16px, env(safe-area-inset-bottom));
+  }
+}

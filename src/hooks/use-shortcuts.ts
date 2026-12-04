@@ -54,15 +54,6 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     category: 'Navigation',
   },
   {
-    id: 'toggle-workbench',
-    title: 'Toggle workbench',
-    description: 'Open or close the artifact workbench for this thread.',
-    keys: ['Mod', '.'],
-    display: '⌘.',
-    allowInInputs: false,
-    category: 'Workspace',
-  },
-  {
     id: 'shortcuts-dialog',
     title: 'Keyboard shortcuts',
     description: 'Open the keyboard shortcut reference dialog.',

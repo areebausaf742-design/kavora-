@@ -3,14 +3,12 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
-  Brain,
   BrainCircuit,
   CircleHelp,
   CreditCard,
   Database,
   Download,
   Keyboard,
-  Layers,
   LogIn,
   LogOut,
   MessageSquareText,
@@ -46,27 +44,139 @@ interface SearchEntry {
 
 /** Every row across every section, for live search. */
 const SEARCH_INDEX: SearchEntry[] = [
-  { id: 'profile', label: 'Profile', keywords: 'profile name display name account', href: '/settings/profile', icon: User },
-  { id: 'display-name', label: 'Display name', keywords: 'display name profile rename', href: '/settings/profile', icon: User },
-  { id: 'plan', label: 'Plan and usage', keywords: 'plan usage billing subscription free', href: '/settings/plan', icon: CreditCard },
-  { id: 'auth', label: 'Sign in', keywords: 'sign in sign out login logout account', href: '/settings/profile', icon: LogIn },
-  { id: 'personalize', label: 'Personalize Kavora', keywords: 'personalize tone instructions memory custom instructions', href: '/settings/personalize', icon: MessageSquareText },
-  { id: 'appearance', label: 'Appearance', keywords: 'appearance theme dark light system', href: '/settings/appearance', icon: Palette },
-  { id: 'theme', label: 'Theme', keywords: 'theme dark light system mode', href: '/settings/appearance', icon: Palette },
-  { id: 'text-size', label: 'Text size', keywords: 'text size font size small large', href: '/settings/appearance', icon: Type },
-  { id: 'response-style', label: 'Response style', keywords: 'response style concise balanced detailed tone', href: '/settings/personalize', icon: MessageSquareText },
-  { id: 'thinking-search', label: 'Thinking and search', keywords: 'thinking search extended thinking web search', href: '/settings/chat', icon: BrainCircuit },
-  { id: 'extended-thinking', label: 'Default extended thinking', keywords: 'extended thinking reasoning deep', href: '/settings/chat', icon: BrainCircuit },
-  { id: 'web-search', label: 'Default web search', keywords: 'web search default search internet', href: '/settings/chat', icon: BrainCircuit },
-  { id: 'memory', label: 'Memory', keywords: 'memory vault knowledge pinned', href: '/memory', icon: Brain },
-  { id: 'artifacts', label: 'Artifacts', keywords: 'artifacts library code workbench', href: '/artifacts', icon: Layers },
-  { id: 'voice', label: 'Voice', keywords: 'voice microphone speak listening', href: '/settings/voice', icon: Mic },
-  { id: 'data', label: 'Data controls', keywords: 'data export delete chats markdown', href: '/settings/data', icon: Database },
-  { id: 'export', label: 'Export chat as Markdown', keywords: 'export markdown download chat save', href: '/settings/data', icon: Download },
-  { id: 'delete', label: 'Delete all chats', keywords: 'delete all chats remove history clear reset', href: '/settings/data', icon: Trash2 },
-  { id: 'privacy', label: 'Privacy', keywords: 'privacy data storage where stored', href: '/settings/privacy', icon: ShieldCheck },
-  { id: 'about', label: 'About and help', keywords: 'about help version shortcuts keyboard', href: '/settings/about', icon: CircleHelp },
-  { id: 'shortcuts', label: 'Keyboard shortcuts', keywords: 'keyboard shortcuts help keys', href: '/settings/about', icon: Keyboard },
+  {
+    id: 'profile',
+    label: 'Profile',
+    keywords: 'profile name display name account',
+    href: '/settings/profile',
+    icon: User,
+  },
+  {
+    id: 'display-name',
+    label: 'Display name',
+    keywords: 'display name profile rename',
+    href: '/settings/profile',
+    icon: User,
+  },
+  {
+    id: 'plan',
+    label: 'Plan and usage',
+    keywords: 'plan usage billing subscription free',
+    href: '/settings/plan',
+    icon: CreditCard,
+  },
+  {
+    id: 'auth',
+    label: 'Sign in',
+    keywords: 'sign in sign out login logout account',
+    href: '/settings/profile',
+    icon: LogIn,
+  },
+  {
+    id: 'personalize',
+    label: 'Personalize Kavora',
+    keywords: 'personalize tone instructions memory custom instructions',
+    href: '/settings/personalize',
+    icon: MessageSquareText,
+  },
+  {
+    id: 'appearance',
+    label: 'Appearance',
+    keywords: 'appearance theme dark light system',
+    href: '/settings/appearance',
+    icon: Palette,
+  },
+  {
+    id: 'theme',
+    label: 'Theme',
+    keywords: 'theme dark light system mode',
+    href: '/settings/appearance',
+    icon: Palette,
+  },
+  {
+    id: 'text-size',
+    label: 'Text size',
+    keywords: 'text size font size small large',
+    href: '/settings/appearance',
+    icon: Type,
+  },
+  {
+    id: 'response-style',
+    label: 'Response style',
+    keywords: 'response style concise balanced detailed tone',
+    href: '/settings/personalize',
+    icon: MessageSquareText,
+  },
+  {
+    id: 'thinking-search',
+    label: 'Thinking and search',
+    keywords: 'thinking search extended thinking web search',
+    href: '/settings/chat',
+    icon: BrainCircuit,
+  },
+  {
+    id: 'extended-thinking',
+    label: 'Default extended thinking',
+    keywords: 'extended thinking reasoning deep',
+    href: '/settings/chat',
+    icon: BrainCircuit,
+  },
+  {
+    id: 'web-search',
+    label: 'Default web search',
+    keywords: 'web search default search internet',
+    href: '/settings/chat',
+    icon: BrainCircuit,
+  },
+  {
+    id: 'voice',
+    label: 'Voice',
+    keywords: 'voice microphone speak listening',
+    href: '/settings/voice',
+    icon: Mic,
+  },
+  {
+    id: 'data',
+    label: 'Data controls',
+    keywords: 'data export delete chats markdown',
+    href: '/settings/data',
+    icon: Database,
+  },
+  {
+    id: 'export',
+    label: 'Export chat as Markdown',
+    keywords: 'export markdown download chat save',
+    href: '/settings/data',
+    icon: Download,
+  },
+  {
+    id: 'delete',
+    label: 'Delete all chats',
+    keywords: 'delete all chats remove history clear reset',
+    href: '/settings/data',
+    icon: Trash2,
+  },
+  {
+    id: 'privacy',
+    label: 'Privacy',
+    keywords: 'privacy data storage where stored',
+    href: '/settings/privacy',
+    icon: ShieldCheck,
+  },
+  {
+    id: 'about',
+    label: 'About and help',
+    keywords: 'about help version shortcuts keyboard',
+    href: '/settings/about',
+    icon: CircleHelp,
+  },
+  {
+    id: 'shortcuts',
+    label: 'Keyboard shortcuts',
+    keywords: 'keyboard shortcuts help keys',
+    href: '/settings/about',
+    icon: Keyboard,
+  },
 ];
 
 function initialsFor(displayName: string): string {
@@ -111,7 +221,12 @@ export function SettingsList() {
           <div className="kv-settings-cards">
             <SettingsCard label="Search results">
               {results.map((entry) => (
-                <SettingsRow key={entry.id} label={entry.label} icon={entry.icon} href={entry.href} />
+                <SettingsRow
+                  key={entry.id}
+                  label={entry.label}
+                  icon={entry.icon}
+                  href={entry.href}
+                />
               ))}
             </SettingsCard>
           </div>
@@ -143,9 +258,13 @@ export function SettingsList() {
           </SettingsCard>
 
           <SettingsCard label="Personalize">
-            <Link href="/settings/personalize" className="kv-settings-feature" aria-label="Personalize Kavora">
+            <Link
+              href="/settings/personalize"
+              className="kv-settings-feature"
+              aria-label="Personalize Kavora"
+            >
               <span className="kv-settings-feature-title">Personalize Kavora</span>
-              <span className="kv-settings-feature-subtitle">Tone, instructions and memory</span>
+              <span className="kv-settings-feature-subtitle">Tone and instructions</span>
             </Link>
           </SettingsCard>
 
@@ -162,13 +281,7 @@ export function SettingsList() {
               icon={MessageSquareText}
               onClick={() => setStyleSheetOpen(true)}
             />
-            <SettingsRow
-              label="Thinking and search"
-              icon={BrainCircuit}
-              href="/settings/chat"
-            />
-            <SettingsRow label="Memory" icon={Brain} href="/memory" />
-            <SettingsRow label="Artifacts" icon={Layers} href="/artifacts" />
+            <SettingsRow label="Thinking and search" icon={BrainCircuit} href="/settings/chat" />
             <SettingsRow label="Voice" icon={Mic} href="/settings/voice" />
             <SettingsRow label="Data controls" icon={Database} href="/settings/data" />
             <SettingsRow label="Privacy" icon={ShieldCheck} href="/settings/privacy" />
