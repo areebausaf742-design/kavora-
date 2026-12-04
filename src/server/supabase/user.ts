@@ -34,6 +34,9 @@ export async function getAuthedUser(request: Request): Promise<AuthedUser | null
   try {
     const response = await fetch(`${config.url}/auth/v1/user`, {
       headers: { apikey: config.key, Authorization: `Bearer ${token}` },
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]),
+      cache: 'no-store',
+      redirect: 'error',
     });
     if (!response.ok) return null;
     const user = (await response.json()) as {

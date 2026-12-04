@@ -136,8 +136,19 @@ export async function POST(request: Request): Promise<Response> {
       setCookie: resolved.setCookie,
     };
   } catch {
-    // Missing KAVORA_OWNER_SECRET in production: keep going with the client-IP
-    // scope (memory prefetch is skipped because there is no owner id).
+    // A client-IP fallback would let unrelated users behind the same NAT share
+    // speculative output. Owner signing is mandatory for this private cache.
+    return json(
+      {
+        error: {
+          code: 'OWNER_IDENTITY_UNAVAILABLE',
+          message: 'Private speculative execution is not configured on this server.',
+        },
+      },
+      503,
+      headers,
+      { scope: 'unavailable', setCookie: null },
+    );
   }
 
   const parsed = await readJsonBody(request, SPECULATE_MAX_BODY_BYTES);

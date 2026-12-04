@@ -16,6 +16,11 @@ function config() {
 
 export function isSupabaseConfigured(): boolean { return !!config(); }
 
+function requestSignal(parent?: AbortSignal): AbortSignal {
+  const deadline = AbortSignal.timeout(10_000);
+  return parent ? AbortSignal.any([parent, deadline]) : deadline;
+}
+
 export async function supabaseUpsert(table: string, rows: Record<string, unknown>[]): Promise<boolean> {
   const settings = config();
   if (!settings || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) return false;
@@ -25,6 +30,7 @@ export async function supabaseUpsert(table: string, rows: Record<string, unknown
       method: 'POST',
       headers: { apikey: settings.key, Authorization: `Bearer ${settings.key}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify(rows),
+      cache: 'no-store', redirect: 'error', signal: requestSignal(),
     });
     return response.ok;
   } catch { return false; }
@@ -42,6 +48,7 @@ export async function supabaseSelectResult<T>(table: string, query = ''): Promis
   try {
     const response = await fetch(`${settings.url}/rest/v1/${table}${query ? `?${query.replace(/^\?/, '')}` : ''}`, {
       headers: { apikey: settings.key, Authorization: `Bearer ${settings.key}` },
+      cache: 'no-store', redirect: 'error', signal: requestSignal(),
     });
     if (!response.ok) return { ok: false, error: new Error(`Supabase read failed (HTTP ${response.status}).`) };
     const data: unknown = await response.json();
@@ -62,6 +69,36 @@ export async function supabaseSelect<T>(table: string, query = ''): Promise<T[]>
   return result.ok ? result.data : [];
 }
 
+export type SupabaseRpcResult<T> = { ok: true; data: T } | { ok: false; error: Error };
+
+/** Call an allowlisted Postgres function without exposing backend details. */
+export async function supabaseRpc<T>(
+  fn: 'kavora_replace_rag_documents' | 'kavora_delete_rag_documents' | 'kavora_delete_owner_data',
+  args: Record<string, unknown>,
+  options: { signal?: AbortSignal } = {},
+): Promise<SupabaseRpcResult<T>> {
+  const settings = config();
+  if (!settings) return { ok: false, error: new Error('Supabase is not configured.') };
+  try {
+    const response = await fetch(`${settings.url}/rest/v1/rpc/${fn}`, {
+      method: 'POST',
+      headers: {
+        apikey: settings.key,
+        Authorization: `Bearer ${settings.key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(args),
+      cache: 'no-store', redirect: 'error', signal: requestSignal(options.signal),
+    });
+    if (!response.ok) {
+      return { ok: false, error: new Error(`Supabase RPC failed (HTTP ${response.status}).`) };
+    }
+    return { ok: true, data: (await response.json()) as T };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error : new Error('Supabase RPC failed.') };
+  }
+}
+
 export async function supabaseDelete(table: string, id: string, ownerId?: string): Promise<boolean> {
   const settings = config();
   if (!settings || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) return false;
@@ -71,6 +108,7 @@ export async function supabaseDelete(table: string, id: string, ownerId?: string
       : `id=eq.${encodeURIComponent(id)}`;
     const response = await fetch(`${settings.url}/rest/v1/${table}?${query}`, {
       method: 'DELETE', headers: { apikey: settings.key, Authorization: `Bearer ${settings.key}` },
+      cache: 'no-store', redirect: 'error', signal: requestSignal(),
     });
     return response.ok;
   } catch { return false; }

@@ -78,6 +78,7 @@ interface StoredSettingsRow {
 async function readAccountSettings(
   userId: string,
   token: string,
+  signal: AbortSignal,
 ): Promise<{ settings: unknown; source: 'server' | 'defaults'; warning: string | null }> {
   const defaults = {
     appearance: { ...DEFAULT_SETTINGS.appearance },
@@ -90,7 +91,7 @@ async function readAccountSettings(
   try {
     const response = await fetch(
       `${config.url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=data,version,updated_at`,
-      { headers: { apikey: config.key, Authorization: `Bearer ${token}` } },
+      { headers: { apikey: config.key, Authorization: `Bearer ${token}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), cache: 'no-store', redirect: 'error' },
     );
     if (!response.ok) throw new Error('Settings read failed');
     const rows = (await response.json()) as StoredSettingsRow[];
@@ -125,16 +126,17 @@ function unnamespaceId(ownerId: string, namespaced: string): string {
  */
 async function readMemoryDocuments(
   ownerId: string,
+  signal: AbortSignal,
 ): Promise<{ documents: unknown[]; warning: string | null }> {
   const config = supabaseConfig();
   if (!config) return { documents: [], warning: null };
   const documents: Array<{ id: string; title: string; category: string | null; content: string }> =
     [];
   try {
-    for (let offset = 0; ; offset += 1000) {
+    for (let offset = 0; offset < 200; offset += 1000) {
       const response = await fetch(
         `${config.url}/rest/v1/kavora_rag_documents?select=id,title,content,tags,owner_id&owner_id=eq.${encodeURIComponent(ownerId)}&order=id.asc&limit=1000&offset=${offset}`,
-        { headers: { apikey: config.key, Authorization: `Bearer ${config.key}` } },
+        { headers: { apikey: config.key, Authorization: `Bearer ${config.key}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), cache: 'no-store', redirect: 'error' },
       );
       if (!response.ok) throw new Error('Memory read failed');
       const page = (await response.json()) as RagRow[];
@@ -152,6 +154,7 @@ async function readMemoryDocuments(
           content: row.content,
         });
       }
+      if (documents.length > 200) throw new Error('Memory export quota exceeded');
       if (page.length < 1000) break;
     }
     documents.sort((a, b) => a.id.localeCompare(b.id));
@@ -170,7 +173,7 @@ export async function GET(request: Request): Promise<Response> {
     request,
     async (ownerId) => {
       const warnings: string[] = [];
-      const database = await getDatabaseForRequest(ownerId);
+      const database = await getDatabaseForRequest(ownerId, { signal: request.signal });
 
       // Chats: every thread with its ordered messages, paginated deterministically.
       const chats: Array<{ thread: unknown; messages: unknown[] }> = [];
@@ -239,12 +242,12 @@ export async function GET(request: Request): Promise<Response> {
       });
 
       // Memory documents for this owner (best effort, audited via warnings).
-      const memory = await readMemoryDocuments(ownerId);
+      const memory = await readMemoryDocuments(ownerId, request.signal);
       if (memory.warning) warnings.push(memory.warning);
 
       // Account settings for signed-in users; defaults for guests.
       const user = await getAuthedUser(request);
-      const account = await readAccountSettings(user?.id ?? '', bearerToken(request));
+      const account = await readAccountSettings(user?.id ?? '', bearerToken(request), request.signal);
       if (account.warning) warnings.push(account.warning);
 
       const exportedAt = new Date().toISOString();

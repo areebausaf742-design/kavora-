@@ -17,7 +17,15 @@ export async function POST(request: Request): Promise<Response> {
   try {
     owner = await getOwner(request);
   } catch {
-    return Response.json({ error: 'Owner secret not configured.' }, { status: 503 });
+    return Response.json(
+      {
+        error: {
+          code: 'OWNER_IDENTITY_UNAVAILABLE',
+          message: 'Owner identity is not configured on this server.',
+        },
+      },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    );
   }
   const ownerLimit = await checkRateLimitAsync(`rag:owner:${owner.ownerId}`);
   if (!ownerLimit.allowed) return withOwnerCookie(rateLimitResponse(ownerLimit), owner);

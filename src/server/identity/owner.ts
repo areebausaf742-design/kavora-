@@ -77,9 +77,11 @@ export async function getOwner(request: Request): Promise<{ ownerId: string; set
 }
 
 export function withOwnerCookie(response: Response, owner: { setCookie: string | null }): Response {
-  if (!owner.setCookie) return response;
   const headers = new Headers(response.headers);
-  headers.append('Set-Cookie', owner.setCookie);
+  // Every owner-associated response is private, including validation errors and
+  // responses where no new cookie was minted.
+  headers.set('Cache-Control', 'no-store');
+  if (owner.setCookie) headers.append('Set-Cookie', owner.setCookie);
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

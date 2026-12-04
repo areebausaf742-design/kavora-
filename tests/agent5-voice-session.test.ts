@@ -2,7 +2,11 @@ import { createElement } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { VoiceButton } from '@/features/voice/VoiceButton';
-import { createLiveVoiceSession, type LiveSocketLike } from '@/features/voice/live-session';
+import {
+  createLiveVoiceSession,
+  defaultFetchToken,
+  type LiveSocketLike,
+} from '@/features/voice/live-session';
 import {
   LIVE_VOICE_FAILURE_MESSAGE,
   LIVE_VOICE_PERMISSION_MESSAGE,
@@ -64,6 +68,87 @@ function tokenResponse() {
 }
 
 describe('Gemini Live session controller', () => {
+  it('explicitly requests AUDIO in the client setup sent to the constrained socket', async () => {
+    const socket = new FakeSocket('wss://example.test/live');
+    const session = createLiveVoiceSession({
+      fetchToken: async () => tokenResponse(),
+      createSocket: () => socket,
+      audio: fakeAudio(),
+    });
+
+    await session.start();
+    socket.open();
+    await settle();
+
+    const setup = socket.frames().find((frame) => 'setup' in frame)?.setup as {
+      generationConfig?: { responseModalities?: string[] };
+    };
+    expect(setup.generationConfig?.responseModalities).toEqual(['AUDIO']);
+    session.stop();
+  });
+
+  it('does not mint duplicate tokens or sockets for overlapping start attempts', async () => {
+    const socket = new FakeSocket('wss://example.test/live');
+    const fetchToken = vi.fn(async () => tokenResponse());
+    const createSocket = vi.fn(() => socket);
+    const session = createLiveVoiceSession({
+      fetchToken,
+      createSocket,
+      audio: fakeAudio(),
+    });
+
+    await Promise.all([session.start(), session.start()]);
+    expect(fetchToken).toHaveBeenCalledTimes(1);
+    expect(createSocket).toHaveBeenCalledTimes(1);
+    session.stop();
+  });
+
+  it('times out a stalled setup and releases the socket and microphone', async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = new FakeSocket('wss://example.test/live');
+      const audio = fakeAudio();
+      const onFailure = vi.fn();
+      const session = createLiveVoiceSession({
+        fetchToken: async () => tokenResponse(),
+        createSocket: () => socket,
+        audio,
+        onFailure,
+      });
+
+      await session.start();
+      socket.open();
+      await vi.advanceTimersByTimeAsync(15_001);
+
+      expect(onFailure).toHaveBeenCalledWith('unavailable');
+      expect(socket.closed).toBe(true);
+      expect(audio.stop).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves actionable token error codes and rejects an insecure upstream URL', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(
+      { error: { code: 'LIVE_DISABLED', message: 'disabled' } },
+      { status: 503 },
+    )));
+    await expect(defaultFetchToken()).rejects.toMatchObject({
+      code: 'LIVE_DISABLED',
+      failure: 'disabled',
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      token: TOKEN,
+      model: 'gemini-3.8-live',
+      websocketUrl: 'https://attacker.example/live',
+    })));
+    await expect(defaultFetchToken()).rejects.toMatchObject({
+      code: 'LIVE_UPSTREAM_ERROR',
+      failure: 'upstream_error',
+    });
+    vi.unstubAllGlobals();
+  });
   it('keeps only the official transcript and drops every thought part', async () => {
     const socket = new FakeSocket('wss://example.test/live');
     const audio = fakeAudio();
@@ -190,6 +275,30 @@ describe('Gemini Live session controller', () => {
 });
 
 describe('voice mic control', () => {
+  it('shows an actionable configuration error from the token endpoint', async () => {
+    const socket = new FakeSocket('wss://example.test/live');
+    const rendered = render(
+      createElement(VoiceButton, {
+        sessionDeps: {
+          fetchToken: async () => {
+            throw Object.assign(new Error('Voice is not configured on this server.'), {
+              code: 'LIVE_NOT_CONFIGURED',
+              failure: 'not_configured',
+            });
+          },
+          createSocket: () => socket,
+          audio: fakeAudio(),
+        },
+      }),
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Voice input' }));
+      await settle();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('Voice is not configured on this server. Ask the site owner to configure Gemini Live.');
+    rendered.unmount();
+  });
   it('shows only the mic state and the final transcript, never thought content', async () => {
     const socket = new FakeSocket('wss://example.test/live');
     const audio = fakeAudio();
