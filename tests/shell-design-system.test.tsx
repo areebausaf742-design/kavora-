@@ -53,14 +53,14 @@ describe('shell palette tokens', () => {
   const lightBlock = tokens.slice(tokens.indexOf('.light {'));
 
   it.each([
-    ['bg', '#0c100e', '#f5f7f3'],
-    ['surface', '#111613', '#edf0ea'],
-    ['elevated', '#181e1a', '#ffffff'],
-    ['border', '#303831', '#d1d8cf'],
-    ['hairline', '#222a24', '#e0e5dc'],
-    ['text', '#f0f3ed', '#172019'],
-    ['text-muted', '#a7b0a7', '#536056'],
-    ['text-faint', '#849087', '#606d62'],
+    ['bg', '#111111', '#f7f7f7'],
+    ['surface', '#151515', '#eeeeee'],
+    ['elevated', '#202020', '#e5e5e5'],
+    ['border', '#303030', '#d2d2d2'],
+    ['hairline', '#232323', '#dddddd'],
+    ['text', '#ededed', '#171717'],
+    ['text-muted', '#b8b8b8', '#565656'],
+    ['text-faint', '#888888', '#666666'],
     ['accent', '#bfd5c2', '#294f38'],
     ['accent-contrast', '#122018', '#f6f9f4'],
     ['kv-web', '#80bfa7', '#216e59'],
@@ -96,8 +96,8 @@ describe('shell palette tokens', () => {
 
   it('updates the browser theme colors to the new backgrounds', () => {
     expect(viewport.themeColor).toEqual([
-      { media: '(prefers-color-scheme: dark)', color: '#0C100E' },
-      { media: '(prefers-color-scheme: light)', color: '#F5F7F3' },
+      { media: '(prefers-color-scheme: dark)', color: '#111111' },
+      { media: '(prefers-color-scheme: light)', color: '#f7f7f7' },
     ]);
   });
 });
@@ -191,16 +191,14 @@ describe('shell stylesheet contract', () => {
 });
 
 describe('shell components', () => {
-  it('renders the authored greeting, composer, and actionable starters in the empty state', () => {
+  it('renders the centered composer without retired starter prompts in the empty state', () => {
     render(createElement(WorkspaceShell));
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
-    const greeting = screen.getByRole('heading', { name: 'Start with the hard part.' });
-    expect(greeting.className).toContain('kv-greeting');
-    expect(screen.getByRole('region', { name: 'Starter prompts' })).toBeInTheDocument();
-    expect(
-      screen.getAllByRole('button').filter((button) => button.className === 'kv-starter-chip'),
-    ).toHaveLength(4);
-    expect(screen.queryByText('What can I help with?')).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toHaveAttribute(
+      'placeholder',
+      'Ask anything',
+    );
+    expect(screen.queryByRole('region', { name: 'Starter prompts' })).not.toBeInTheDocument();
     const source = read('src/components/layout/WorkspaceShell.tsx');
     expect(source).not.toContain('PromptMinimap');
     expect(source).toContain('kv-shell');

@@ -78,12 +78,9 @@ describe('clean sidebar and command palette without studio navigation', () => {
       'href',
       '/providers',
     );
-    expect(within(nav).getByRole('link', { name: 'Memory' })).toHaveAttribute('href', '/memory');
-    expect(within(nav).getByRole('link', { name: 'Artifacts' })).toHaveAttribute(
-      'href',
-      '/artifacts',
-    );
-    expect(within(nav).queryAllByRole('link')).toHaveLength(3);
+    expect(within(nav).queryByRole('link', { name: 'Memory' })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: 'Artifacts' })).not.toBeInTheDocument();
+    expect(within(nav).queryAllByRole('link')).toHaveLength(1);
     for (const label of STUDIO_LABELS) {
       expect(within(nav).queryByRole('link', { name: label })).not.toBeInTheDocument();
     }

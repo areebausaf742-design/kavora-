@@ -309,7 +309,7 @@ describe('persistence and revisiting', () => {
     ]);
     render(<WorkspaceShell />);
     // Fresh empty chat on initial load; saved thread is in the sidebar, not auto-opened
-    await screen.findByRole('heading', { name: 'Start with the hard part.' });
+    await screen.findByRole('textbox', { name: 'Message Kavora' });
     fireEvent.click(screen.getByRole('button', { name: 'Solar cycle' }));
 
     const sources = await screen.findByRole('region', { name: 'Sources' });
@@ -332,7 +332,7 @@ describe('persistence and revisiting', () => {
     ]);
     render(<WorkspaceShell />);
     // Fresh empty chat on initial load; open the saved thread
-    await screen.findByRole('heading', { name: 'Start with the hard part.' });
+    await screen.findByRole('textbox', { name: 'Message Kavora' });
     fireEvent.click(screen.getByRole('button', { name: 'Solar cycle' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The search was interrupted');
@@ -355,7 +355,7 @@ describe('persistence and revisiting', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<WorkspaceShell />);
     // Fresh empty chat on initial load; open the saved thread
-    await screen.findByRole('heading', { name: 'Start with the hard part.' });
+    await screen.findByRole('textbox', { name: 'Message Kavora' });
     fireEvent.click(screen.getByRole('button', { name: 'Solar cycle' }));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Edit and resubmit message' }));
@@ -380,7 +380,7 @@ describe('persistence and revisiting', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<WorkspaceShell />);
     // Fresh empty chat on initial load; open the saved thread
-    await screen.findByRole('heading', { name: 'Start with the hard part.' });
+    await screen.findByRole('textbox', { name: 'Message Kavora' });
     fireEvent.click(screen.getByRole('button', { name: 'Solar cycle' }));
 
     await screen.findByLabelText('Your message');

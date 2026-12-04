@@ -70,8 +70,8 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
   interactiveWidget: 'resizes-content',
   themeColor: [
-    { media: '(prefers-color-scheme: dark)', color: '#0C100E' },
-    { media: '(prefers-color-scheme: light)', color: '#F5F7F3' },
+    { media: '(prefers-color-scheme: dark)', color: '#111111' },
+    { media: '(prefers-color-scheme: light)', color: '#f7f7f7' },
   ],
   colorScheme: 'light dark',
 };
@@ -82,7 +82,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   // theme script simply renders without a nonce.
   const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className="bg-background" suppressHydrationWarning>
       <body>
         <MobileViewportController />
         <UXFrictionTelemetry />

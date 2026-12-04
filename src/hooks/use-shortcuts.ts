@@ -4,12 +4,7 @@ import { useEffect, useRef } from 'react';
 
 /** Semantic shortcut identifiers used across Kavora. */
 export type ShortcutId =
-  | 'command-palette'
-  | 'toggle-sidebar'
-  | 'toggle-workbench'
-  | 'shortcuts-dialog'
-  | 'toggle-extended'
-  | 'stop-generation';
+  'command-palette' | 'toggle-sidebar' | 'shortcuts-dialog' | 'toggle-extended' | 'stop-generation';
 
 /** Structured registry entry for a help modal / settings page. */
 export interface ShortcutDefinition {
@@ -52,15 +47,6 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     display: '⌘B',
     allowInInputs: false,
     category: 'Navigation',
-  },
-  {
-    id: 'toggle-workbench',
-    title: 'Toggle workbench',
-    description: 'Open or close the artifact workbench for this thread.',
-    keys: ['Mod', '.'],
-    display: '⌘.',
-    allowInInputs: false,
-    category: 'Workspace',
   },
   {
     id: 'shortcuts-dialog',
@@ -162,8 +148,6 @@ export function matchesShortcut(event: ShortcutEventLike, shortcutId: ShortcutId
       return hasMod && !event.shiftKey && !event.altKey && key.toLowerCase() === 'k';
     case 'toggle-sidebar':
       return hasMod && !event.shiftKey && !event.altKey && key.toLowerCase() === 'b';
-    case 'toggle-workbench':
-      return hasMod && !event.shiftKey && !event.altKey && key === '.';
     case 'shortcuts-dialog':
       return hasMod && !event.shiftKey && !event.altKey && key === '/';
     case 'toggle-extended':

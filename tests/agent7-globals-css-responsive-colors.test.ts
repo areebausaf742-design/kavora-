@@ -60,7 +60,6 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
       "@import './../styles/tokens.css';",
       "@import 'tailwindcss';",
       "@import 'tw-animate-css';",
-      "@import 'shadcn/tailwind.css';",
       "@import '../styles/shell.css';",
     ];
     for (const imp of requiredImports) {
@@ -225,8 +224,8 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     const rootMatch = tokensCss.match(/:root\s*\{([\s\S]*?)\}/);
     expect(rootMatch).not.toBeNull();
     const rootBlock = rootMatch?.[1] ?? '';
-    expect(rootBlock).toMatch(/--text-faint:\s*#849087;/i);
-    expect(rootBlock).toMatch(/--hairline:\s*#222a24;/i);
+    expect(rootBlock).toMatch(/--text-faint:\s*#888888;/i);
+    expect(rootBlock).toMatch(/--hairline:\s*#232323;/i);
 
     // Light theme block checks ([data-theme="light"], .light)
     expect(tokensCss).toContain("[data-theme='light']");
@@ -234,12 +233,12 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     const lightMatch = tokensCss.match(/\.light\s*\{([\s\S]*?)\}/);
     expect(lightMatch).not.toBeNull();
     const lightBlock = lightMatch?.[1] ?? '';
-    expect(lightBlock).toMatch(/--text-faint:\s*#606d62;/i);
-    expect(lightBlock).toMatch(/--hairline:\s*#e0e5dc;/i);
+    expect(lightBlock).toMatch(/--text-faint:\s*#666666;/i);
+    expect(lightBlock).toMatch(/--hairline:\s*#dddddd;/i);
 
     // Contrast sanity checks against theme backgrounds
-    expect(contrastRatio('#849087', '#0c100e')).toBeGreaterThan(4.5);
-    expect(contrastRatio('#606d62', '#f5f7f3')).toBeGreaterThan(4.5);
+    expect(contrastRatio('#888888', '#111111')).toBeGreaterThan(4.5);
+    expect(contrastRatio('#666666', '#f7f7f7')).toBeGreaterThan(4.5);
     expect(contrastRatio('#606d62', '#edf0ea')).toBeGreaterThan(4.5);
 
     // 4px geometry spacing contract in :root
