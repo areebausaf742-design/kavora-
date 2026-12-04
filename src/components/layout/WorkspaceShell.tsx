@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useThemePreference } from '@/features/settings/use-theme-preference';
 import { toast } from 'sonner';
@@ -12,9 +12,16 @@ import { MessageList } from '@/components/chat/MessageList';
 import type { Message, Thread } from '@/types/workspace';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
-import { CommandPalette } from './CommandPalette';
 import { OfflineBanner } from './OfflineBanner';
-import { ShortcutsDialog } from './ShortcutsDialog';
+
+// The palette and shortcuts dialog only ever appear on explicit user action,
+// so their code (and the fuzzy-search index) stays out of the initial bundle.
+const CommandPalette = lazy(() =>
+  import('./CommandPalette').then((m) => ({ default: m.CommandPalette })),
+);
+const ShortcutsDialog = lazy(() =>
+  import('./ShortcutsDialog').then((m) => ({ default: m.ShortcutsDialog })),
+);
 
 const EMPTY_MESSAGES: Message[] = [];
 
@@ -111,6 +118,17 @@ export function WorkspaceShell() {
   const toggle = useCallback(() => {
     if (window.innerWidth < 768) setDrawer((v) => !v);
     else setCollapsed((v) => !v);
+  }, []);
+
+  // Stable identities: the composer is memoized, and inline arrows here would
+  // re-render it (textarea, dictation hook, buttons) on every streamed token.
+  const handleWebSearchChange = useCallback((value: boolean) => {
+    setWebSearch(value);
+    if (value) setDeepResearch(false);
+  }, []);
+  const handleDeepResearchChange = useCallback((value: boolean) => {
+    setDeepResearch(value);
+    if (value) setWebSearch(false);
   }, []);
 
   const newThread = useCallback(() => {
@@ -247,15 +265,9 @@ export function WorkspaceShell() {
       extended={extended}
       onExtendedChange={setExtended}
       webSearch={webSearch}
-      onWebSearchChange={(value: boolean) => {
-        setWebSearch(value);
-        if (value) setDeepResearch(false);
-      }}
+      onWebSearchChange={handleWebSearchChange}
       deepResearch={deepResearch}
-      onDeepResearchChange={(value: boolean) => {
-        setDeepResearch(value);
-        if (value) setWebSearch(false);
-      }}
+      onDeepResearchChange={handleDeepResearchChange}
     />
   );
 
@@ -344,19 +356,25 @@ export function WorkspaceShell() {
         </main>
       </div>
       {palette && (
-        <CommandPalette
-          open
-          close={() => setPalette(false)}
-          threads={threads}
-          select={select}
-          newThread={newThread}
-          toggle={toggle}
-          setTheme={setThemePreference}
-          openSettings={openSettings}
-          openShortcuts={openShortcuts}
-        />
+        <Suspense fallback={null}>
+          <CommandPalette
+            open
+            close={() => setPalette(false)}
+            threads={threads}
+            select={select}
+            newThread={newThread}
+            toggle={toggle}
+            setTheme={setThemePreference}
+            openSettings={openSettings}
+            openShortcuts={openShortcuts}
+          />
+        </Suspense>
       )}
-      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      {shortcutsOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsDialog open onOpenChange={setShortcutsOpen} />
+        </Suspense>
+      )}
       <Dialog
         open={!!editing}
         onOpenChange={(open) => {

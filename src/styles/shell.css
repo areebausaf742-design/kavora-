@@ -167,7 +167,8 @@ html.light {
   color: var(--text-muted);
   transition:
     background-color var(--duration-focus) var(--ease-standard),
-    color var(--duration-focus) var(--ease-standard);
+    color var(--duration-focus) var(--ease-standard),
+    transform var(--duration-focus) var(--ease-standard);
 }
 
 .kv-icon-button:hover {
@@ -175,8 +176,11 @@ html.light {
   color: var(--text);
 }
 
-.kv-icon-button:active {
+/* A press answers the finger: compositor-only scale, same depth as the
+   composer send button. */
+.kv-icon-button:active:not(:disabled) {
   background: var(--active);
+  transform: scale(0.94);
 }
 
 .kv-icon-button svg {
@@ -235,6 +239,10 @@ html.light {
   border-right: 0;
   background: var(--surface);
   transition: width 220ms var(--ease-standard);
+  /* Isolate the rail's interior from the stage: the width animation relayouts
+     the flex row, but sidebar content (fixed at --sidebar-width) never
+     re-wraps, and its paint is clipped and contained here. */
+  contain: layout paint style;
 }
 
 .kv-shell .desktop-sidebar[aria-hidden='true'],
@@ -2083,6 +2091,10 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
 
   .kv-menu[data-state='open'] {
     animation: none;
+  }
+
+  .kv-icon-button:active:not(:disabled) {
+    transform: none;
   }
 }
 

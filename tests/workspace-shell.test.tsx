@@ -1,6 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
+
+// Each test starts from the seeded fixtures, not whatever a previous test's
+// debounced persistence happened to write: a hydrated snapshot intentionally
+// resets the active thread, which would leak selections between tests.
+beforeEach(() => {
+  localStorage.clear();
+});
 
 beforeAll(() => {
   window.matchMedia = vi

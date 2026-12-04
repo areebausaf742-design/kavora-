@@ -9,11 +9,15 @@
   --kv-greeting-size: 46px;
   --kv-greeting-leading: 50px;
   --kv-elev-composer:
-    0 0 0 1px rgb(255 255 255 / 0.07), inset 0 1px 0 rgb(255 255 255 / 0.04),
+    0 0 0 1px rgb(255 255 255 / 0.07),
     0 2px 4px rgb(0 0 0 / 0.2), 0 18px 40px -18px rgb(0 0 0 / 0.65);
   --kv-elev-composer-focus:
     0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), 0 2px 4px rgb(0 0 0 / 0.2),
     0 22px 48px -18px rgb(0 0 0 / 0.7);
+  /* The inset top sheen stays on the box itself; the outer elevation lives on
+     pre-rendered pseudo-element layers so focusing crossfades opacity instead
+     of repainting a large blurred shadow every frame. */
+  --kv-composer-inset: inset 0 1px 0 rgb(255 255 255 / 0.04);
 }
 
 [data-theme='light'],
@@ -26,6 +30,7 @@
   --kv-elev-composer-focus:
     0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent), 0 1px 2px rgb(23 32 25 / 0.05),
     0 8px 20px -6px rgb(23 32 25 / 0.08), 0 28px 56px -24px rgb(23 32 25 / 0.16);
+  --kv-composer-inset: inset 0 0 0 0 transparent;
 }
 
 /* ---------- Top bar ---------- */
@@ -125,11 +130,36 @@
   border: 0;
   border-radius: var(--radius-composer);
   background: var(--elevated);
-  box-shadow: var(--kv-elev-composer);
-  transition: box-shadow 200ms var(--ease-standard);
+  box-shadow: var(--kv-composer-inset);
+  /* Own stacking context so the negative-z shadow layers sit above the dock
+     background but below the box itself. */
+  isolation: isolate;
 }
-.kv-shell .kv-composer-box:focus-within {
+/* Resting and focused elevation are pre-rendered once; focus crossfades their
+   opacity on the compositor — no per-frame box-shadow repaint. */
+.kv-shell .kv-composer-box::before,
+.kv-shell .kv-composer-box::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  transition: opacity 200ms var(--ease-standard);
+}
+.kv-shell .kv-composer-box::before {
+  box-shadow: var(--kv-elev-composer);
+  opacity: 1;
+}
+.kv-shell .kv-composer-box::after {
   box-shadow: var(--kv-elev-composer-focus);
+  opacity: 0;
+}
+.kv-shell .kv-composer-box:focus-within::before {
+  opacity: 0;
+}
+.kv-shell .kv-composer-box:focus-within::after {
+  opacity: 1;
 }
 .kv-shell .kv-composer-input {
   min-height: 48px;
@@ -186,6 +216,20 @@
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.14),
     0 1px 2px rgb(0 0 0 / 0.16);
+  transition:
+    transform var(--duration-focus) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard);
+}
+.kv-shell .kv-composer-icon-btn {
+  transition:
+    transform var(--duration-focus) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.kv-shell .kv-composer-icon-btn:active:not(:disabled) {
+  transform: scale(0.94);
 }
 .kv-shell .kv-composer-send:hover:not(:disabled) {
   transform: none;
@@ -390,7 +434,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .kv-starter-chip,
-  .kv-shell .kv-composer-send {
+  .kv-shell .kv-composer-send,
+  .kv-shell .kv-composer-icon-btn {
     transition: none;
     transform: none;
   }
