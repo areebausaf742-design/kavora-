@@ -39,29 +39,19 @@ describe('Composer & streaming UI responsiveness contracts', () => {
     expect((textarea as HTMLTextAreaElement).value).toBe('');
   });
 
-  it('supports context attachments without affecting unrelated controls and handles remove button cleanly', async () => {
-    const onSend = vi.fn(() => true);
+  it('keeps the retired attachment controls out of the focused composer', () => {
     render(
       <ComposerDock
         streaming={false}
-        onSend={onSend}
+        onSend={vi.fn(() => true)}
         onStop={vi.fn()}
-        extended={true}
+        extended={false}
         onExtendedChange={vi.fn()}
       />,
     );
-
-    const fileInput = screen.getByLabelText('Context file') as HTMLInputElement;
-    const file = new File(['hello world'], 'notes.md', { type: 'text/markdown' });
-    Object.defineProperty(file, 'text', { value: async () => 'hello world' });
-    fireEvent.change(fileInput, { target: { files: [file] } });
-
-    const removeBtn = await screen.findByRole('button', { name: 'Remove context' });
-    expect(removeBtn).toBeInTheDocument();
-    expect(screen.getByText('notes.md')).toBeInTheDocument();
-
-    fireEvent.click(removeBtn);
-    expect(screen.queryByText('notes.md')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Context file')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove context' })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toBeInTheDocument();
   });
 
   it('splits Markdown safely across fenced code blocks and tables without dropping content', () => {
@@ -103,7 +93,12 @@ describe('Composer & streaming UI responsiveness contracts', () => {
   it('updates active streaming message inside MessageList while keeping historical DOM turns intact', () => {
     const baseMessages: Message[] = [
       { id: 'u1', role: 'user', content: 'First question' },
-      { id: 'a1', role: 'assistant', content: 'Settled prior answer with enough detail.', status: 'complete' },
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: 'Settled prior answer with enough detail.',
+        status: 'complete',
+      },
       { id: 'u2', role: 'user', content: 'Second streaming question' },
       { id: 'a2', role: 'assistant', content: 'Initial chunk', status: 'streaming' },
     ];

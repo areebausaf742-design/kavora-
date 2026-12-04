@@ -327,9 +327,9 @@ describe('session export', () => {
 
 describe('keyboard shortcuts', () => {
   it('exposes a complete registry for the help modal', () => {
-    expect(SHORTCUT_REGISTRY).toHaveLength(6);
+    expect(SHORTCUT_REGISTRY).toHaveLength(5);
     const ids = SHORTCUT_REGISTRY.map((entry) => entry.id);
-    expect(new Set(ids).size).toBe(6);
+    expect(new Set(ids).size).toBe(5);
     for (const entry of SHORTCUT_REGISTRY) {
       expect(entry.title.length).toBeGreaterThan(0);
       expect(entry.description.length).toBeGreaterThan(0);
@@ -339,7 +339,7 @@ describe('keyboard shortcuts', () => {
     }
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+K');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+B');
-    expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+.');
+    expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).not.toContain('Mod+.');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+/');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+Shift+E');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+Shift+Backspace');
@@ -351,14 +351,12 @@ describe('keyboard shortcuts', () => {
     expect(combos).not.toContain('Mod+Shift+M');
   });
 
-  it('matches Cmd/Ctrl+K, B, and period', () => {
+  it('matches Cmd/Ctrl+K, B, and slash', () => {
     expect(matchesShortcut(keyEvent({ key: 'k', metaKey: true }), 'command-palette')).toBe(true);
     expect(matchesShortcut(keyEvent({ key: 'k', ctrlKey: true }), 'command-palette')).toBe(true);
     expect(matchesShortcut(keyEvent({ key: 'K', metaKey: true }), 'command-palette')).toBe(true);
     expect(matchesShortcut(keyEvent({ key: 'b', metaKey: true }), 'toggle-sidebar')).toBe(true);
     expect(matchesShortcut(keyEvent({ key: 'b', ctrlKey: true }), 'toggle-sidebar')).toBe(true);
-    expect(matchesShortcut(keyEvent({ key: '.', metaKey: true }), 'toggle-workbench')).toBe(true);
-    expect(matchesShortcut(keyEvent({ key: '.', ctrlKey: true }), 'toggle-workbench')).toBe(true);
     expect(matchesShortcut(keyEvent({ key: '/', metaKey: true }), 'shortcuts-dialog')).toBe(true);
     expect(
       matchesShortcut(keyEvent({ key: 'E', metaKey: true, shiftKey: true }), 'toggle-extended'),
@@ -418,12 +416,9 @@ describe('keyboard shortcuts', () => {
       shouldHandleShortcut(keyEvent({ key: 'b', metaKey: true, target: input }), 'toggle-sidebar'),
     ).toBe(false);
     expect(
-      shouldHandleShortcut(keyEvent({ key: 'e', metaKey: true, shiftKey: true, target: input }), 'toggle-extended'),
-    ).toBe(false);
-    expect(
       shouldHandleShortcut(
-        keyEvent({ key: '.', metaKey: true, target: input }),
-        'toggle-workbench',
+        keyEvent({ key: 'e', metaKey: true, shiftKey: true, target: input }),
+        'toggle-extended',
       ),
     ).toBe(false);
     expect(
@@ -459,7 +454,7 @@ describe('keyboard shortcuts', () => {
   it('finds the matching shortcut for an event', () => {
     expect(findMatchingShortcut(keyEvent({ key: 'k', metaKey: true }))).toBe('command-palette');
     expect(findMatchingShortcut(keyEvent({ key: 'b', ctrlKey: true }))).toBe('toggle-sidebar');
-    expect(findMatchingShortcut(keyEvent({ key: '.', metaKey: true }))).toBe('toggle-workbench');
+    expect(findMatchingShortcut(keyEvent({ key: '.', metaKey: true }))).toBeNull();
     expect(findMatchingShortcut(keyEvent({ key: '/', metaKey: true }))).toBe('shortcuts-dialog');
     expect(
       findMatchingShortcut(keyEvent({ key: 'Backspace', metaKey: true, shiftKey: true })),
@@ -518,7 +513,9 @@ describe('keyboard shortcuts', () => {
 
   it('respects the enabled flag', () => {
     const handler = vi.fn();
-    const { unmount } = renderHook(() => useShortcuts({ 'toggle-sidebar': handler }, { enabled: false }));
+    const { unmount } = renderHook(() =>
+      useShortcuts({ 'toggle-sidebar': handler }, { enabled: false }),
+    );
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', metaKey: true, bubbles: true }));
     expect(handler).not.toHaveBeenCalled();
     unmount();

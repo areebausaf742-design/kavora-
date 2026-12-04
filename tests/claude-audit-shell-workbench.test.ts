@@ -49,12 +49,9 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         'href',
         '/providers',
       );
-      expect(within(nav).getByRole('link', { name: 'Memory' })).toHaveAttribute('href', '/memory');
-      expect(within(nav).getByRole('link', { name: 'Artifacts' })).toHaveAttribute(
-        'href',
-        '/artifacts',
-      );
-      expect(within(nav).queryAllByRole('link')).toHaveLength(3);
+      expect(within(nav).queryByRole('link', { name: 'Memory' })).not.toBeInTheDocument();
+      expect(within(nav).queryByRole('link', { name: 'Artifacts' })).not.toBeInTheDocument();
+      expect(within(nav).queryAllByRole('link')).toHaveLength(1);
 
       // Core chrome stays: header, 2 action rows, scroll area, footer.
       expect(container.querySelector('nav.sidebar > .sidebar-header')).toBeTruthy();
@@ -364,16 +361,15 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
   });
 
   describe('WorkspaceShell layout', () => {
-    it('uses clean flex layout with WorkbenchPanel, ComposerDock, and the authored greeting', () => {
+    it('uses a clean flex layout with the focused composer', () => {
       const source = readFileSync(
         resolve(process.cwd(), 'src/components/layout/WorkspaceShell.tsx'),
         'utf8',
       );
       expect(source).toContain('className="workspace kv-shell flex');
       expect(source).toContain('className="stage flex flex-1 flex-col min-w-0 min-h-0"');
-      expect(source).toContain('Start with the hard part.');
-      expect(source).toContain('StarterPrompts');
-      expect(source).toContain('WorkbenchPanel');
+      expect(source).not.toContain('StarterPrompts');
+      expect(source).not.toContain('WorkbenchPanel');
       expect(source).toContain('ComposerDock');
     });
 
@@ -417,12 +413,8 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       const welcome = container.querySelector('.welcome');
       expect(welcome).toBeTruthy();
       expect(
-        within(welcome as HTMLElement).getByRole('heading', { name: 'Start with the hard part.' }),
-      ).toBeTruthy();
-      expect(
-        within(welcome as HTMLElement).getByRole('heading', { name: 'Start with the hard part.' })
-          .className,
-      ).toContain('kv-greeting');
+        within(welcome as HTMLElement).getByRole('textbox', { name: 'Message Kavora' }),
+      ).toHaveAttribute('placeholder', 'Ask anything');
 
       fireEvent.click(screen.getByRole('button', { name: 'Close sidebar' }));
       expect(aside.className).toContain('md:w-[var(--sidebar-rail-width)]!');
@@ -538,7 +530,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         'title',
         'Providers',
       );
-      expect(within(nav).queryAllByRole('link', { hidden: true })).toHaveLength(3);
+      expect(within(nav).queryAllByRole('link', { hidden: true })).toHaveLength(1);
     });
   });
 

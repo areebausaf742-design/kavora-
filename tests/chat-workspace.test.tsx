@@ -50,24 +50,21 @@ describe('editorial conversation workspace', () => {
     fireEvent.click(summary);
     expect(details.open).toBe(false);
   });
-  it('opens and closes the Artifact Panel from a code block', () => {
+  it('does not expose the retired Artifact Panel', () => {
     render(<WorkspaceShell />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open in Artifact Panel' }));
-    expect(screen.getByRole('complementary', { name: 'Artifact Panel' })).toHaveTextContent(
-      'launch-plan.ts',
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Close Artifact Panel' }));
+    expect(
+      screen.queryByRole('button', { name: 'Open in Artifact Panel' }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByRole('complementary', { name: 'Artifact Panel' })).not.toBeInTheDocument();
   });
-  it('shows the authored heading, composer, and useful starters in an empty thread', () => {
+  it('shows the focused composer without starter prompts in an empty thread', () => {
     render(<WorkspaceShell />);
     startThread();
-    expect(screen.getByRole('heading', { name: 'Start with the hard part.' })).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Starter prompts' })).toBeInTheDocument();
-    expect(
-      screen.getAllByRole('button').filter((button) => button.className === 'kv-starter-chip'),
-    ).toHaveLength(4);
+    expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toHaveAttribute(
+      'placeholder',
+      'Ask anything',
+    );
+    expect(screen.queryByRole('region', { name: 'Starter prompts' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Responses stream from Kavora/)).not.toBeInTheDocument();
     expect(screen.queryByText(/tokens$/)).not.toBeInTheDocument();
   });
@@ -86,9 +83,7 @@ describe('editorial conversation workspace', () => {
     render(<WorkspaceShell />);
     // Fresh empty chat: no conversation auto-selected on remount
     await waitFor(() =>
-      expect(
-        screen.getByRole('heading', { name: 'Start with the hard part.' }),
-      ).toBeInTheDocument(),
+      expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toBeInTheDocument(),
     );
     // But the conversation is preserved in storage and can be reopened
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY)!) as {
@@ -99,7 +94,7 @@ describe('editorial conversation workspace', () => {
       .map((m) => m.content);
     expect(contents).toContain('Remember this local draft');
   });
-  it('finishes streaming and exposes an artifact', () => {
+  it('finishes streaming without exposing the retired artifact panel', () => {
     render(<WorkspaceShell />);
     startThread();
     vi.useFakeTimers();
@@ -109,7 +104,9 @@ describe('editorial conversation workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     act(() => vi.advanceTimersByTime(15000));
     expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open in Artifact Panel' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Open in Artifact Panel' }),
+    ).not.toBeInTheDocument();
   });
   it('rejects invalid persisted workspace data', () => {
     expect(parseWorkspace('{broken')).toBeNull();

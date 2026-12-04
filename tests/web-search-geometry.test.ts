@@ -32,21 +32,20 @@ describe('composer and web-search geometry contract (16px root)', () => {
     expect(declared(name)).toBe(value);
   });
 
-  it('uses the shared composer column with the shared 18px box radius', () => {
-    expect(declared('composer-width')).toBe('820px');
-    expect(composerCss).toMatch(/\.kv-composer-root\s*\{[^}]*max-width:\s*var\(--composer-width\)/);
-    expect(declared('radius-composer')).toBe('18px');
+  it('uses a centered, responsive composer column and pill radius', () => {
     expect(composerCss).toMatch(
-      /\.kv-composer-box\s*\{[^}]*border-radius:\s*var\(--radius-composer\);/,
+      /\.kv-composer-root\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*560px;/,
     );
+    expect(composerCss).toMatch(/\.kv-composer-box\s*\{[^}]*border-radius:\s*32px;/);
   });
 
-  it('keeps the search control on one aligned row inside the composer rail', () => {
-    expect(composerCss).toMatch(/\.kv-composer-rail\s*\{[^}]*height:\s*36px/);
+  it('keeps composer actions aligned in the input row', () => {
     expect(composerCss).toMatch(
-      /\.kv-composer-pill\s*\{[\s\S]*?height:\s*32px[\s\S]*?white-space:\s*nowrap/,
+      /\.kv-composer-box\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;/,
     );
-    expect(composerCss).toMatch(/\.kv-composer-pill-web\[aria-pressed='true'\]/);
+    expect(composerCss).toMatch(
+      /\.kv-composer-actions\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;/,
+    );
   });
 
   it('uses the shared 12px source row radius and hairline border', () => {
@@ -56,13 +55,10 @@ describe('composer and web-search geometry contract (16px root)', () => {
     );
   });
 
-  it('keeps the search label readable on wide screens and compact on phones', () => {
-    expect(composerCss).toMatch(
-      /@media \(max-width: 640px\)[\s\S]*?\.kv-composer-deep-compact\s*\{\s*display:\s*inline;/,
-    );
-    expect(composer).toContain('<span className="kv-composer-pill-label">Search</span>');
-    expect(composer).toContain('aria-label="Web Search"');
-    expect(composer).toContain('aria-pressed={webSearch}');
+  it('keeps the message input labelled without the retired search control', () => {
+    expect(composer).toContain('htmlFor="composer-message"');
+    expect(composer).toContain('placeholder="Ask anything"');
+    expect(composer).not.toContain('aria-label="Web Search"');
   });
 
   it('honors reduced motion across shell, composer, and chat animations', () => {
