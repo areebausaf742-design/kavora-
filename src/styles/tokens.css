@@ -27,10 +27,19 @@
     --radius-media: 12px;
     --radius-card: 12px;
     --radius-composer: 18px;
+    --duration-instant: 90ms;
     --duration-fast: 150ms;
+    --duration-base: 220ms;
+    --duration-slow: 320ms;
+    --duration-enter: 520ms;
+    /* Stagger between the parts of one entrance. */
+    --stagger: 60ms;
     --duration-skeleton: 1.6s;
     --duration-spin: 0.9s;
     --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    /* One curve for things arriving, one for things leaving. No overshoot. */
+    --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-exit: cubic-bezier(0.4, 0, 1, 1);
     --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
     --focus-ring-danger: 0 0 0 2px var(--bg), 0 0 0 4px var(--danger);
     --sidebar-width: 272px;
@@ -74,7 +83,6 @@
     --z-lightbox: 90;
     --reading-width: 760px;
     --composer-width: 820px;
-    --welcome-width: 880px;
     --modal-max-width: 480px;
     --page-max-width: 1152px;
     --tooltip-max-width: 320px;

@@ -249,7 +249,8 @@ html.light {
   flex-direction: column;
   padding: 0 0 8px;
   gap: 2px;
-  background: var(--surface);
+  /* A notch dimmer than the stage, so the work in the middle stands out. */
+  background: color-mix(in srgb, var(--surface) 62%, var(--bg));
   border-right: var(--space-hairline) solid var(--hairline);
   font-family: var(--font-ui);
   font-size: 14px;
@@ -341,6 +342,9 @@ html.light {
   line-height: 20px;
   font-weight: 450;
   text-decoration: none;
+  transition:
+    background-color var(--duration-focus) var(--ease-standard),
+    color var(--duration-focus) var(--ease-standard);
 }
 
 .kv-sidebar .action:hover {
@@ -365,21 +369,32 @@ html.light {
   padding: 14px 0 4px;
 }
 
-.kv-sidebar .sidebar-new-thread,
-.kv-sidebar .sidebar-new-thread:hover {
-  border: 1px solid color-mix(in srgb, var(--accent) 88%, var(--border));
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+/* The primary action is quiet: a raised surface with an accent plus, so the
+   only bright thing on screen is the composer. */
+.kv-sidebar .sidebar-new-thread {
+  border: 1px solid var(--hairline);
+  background: var(--elevated);
+  color: var(--text);
+  font-weight: 550;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.1);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
 }
 
 .kv-sidebar .sidebar-new-thread:hover {
-  background: var(--accent-hover);
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--elevated) 86%, var(--text));
+  transform: translateY(-1px);
+}
+
+.kv-sidebar .sidebar-new-thread:active {
+  transform: translateY(0) scale(0.99);
 }
 
 .kv-sidebar .sidebar-new-thread svg {
-  color: currentColor;
+  color: var(--accent);
 }
 
 .kv-key-hint {
@@ -523,6 +538,9 @@ html.light {
   height: var(--kv-row-height);
   border-radius: var(--radius-sm);
   color: var(--text-muted);
+  transition:
+    background-color var(--duration-focus) var(--ease-standard),
+    color var(--duration-focus) var(--ease-standard);
 }
 
 .kv-sidebar .row:hover {
@@ -1078,24 +1096,58 @@ html.light {
   overscroll-behavior: contain;
 }
 
+/* One quiet light behind the opening, so the first screen has depth without
+   a picture or an effect. It never moves. */
+.kv-chat-main:has(> .kv-welcome)::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 70%;
+  background: radial-gradient(
+    90% 100% at 50% 0%,
+    color-mix(in srgb, var(--accent) 7%, transparent) 0%,
+    transparent 62%
+  );
+  pointer-events: none;
+}
+
+/* Same gutters and the same cap as the dock, so the composer does not move by
+   a single pixel when the first message is sent. */
 .kv-welcome {
   width: 100%;
-  max-width: var(--welcome-width);
+  max-width: calc(var(--composer-width) + 48px);
   margin: auto;
-  padding: 40px 32px 48px;
+  padding: 40px 24px 48px;
   transform: translateY(-3vh);
   overflow: visible;
 }
 
 .kv-welcome-inner {
   width: 100%;
-  animation: kv-welcome-in 360ms var(--ease-standard) both;
 }
 
-@keyframes kv-welcome-in {
+/* One entrance, once per visit: the greeting, its lead, the composer, then the
+   starters, each one stagger after the last. Nothing fades in on scroll. */
+.kv-welcome-inner > * {
+  animation: kv-rise var(--duration-enter) var(--ease-enter) both;
+}
+
+.kv-welcome-inner > :nth-child(2) {
+  animation-delay: var(--stagger);
+}
+
+.kv-welcome-inner > :nth-child(3) {
+  animation-delay: calc(var(--stagger) * 2);
+}
+
+.kv-welcome-inner > :nth-child(4) {
+  animation-delay: calc(var(--stagger) * 3);
+}
+
+@keyframes kv-rise {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(12px);
   }
   to {
     opacity: 1;
@@ -1111,10 +1163,7 @@ html.light {
 .kv-starter-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  overflow: hidden;
-  border: 1px solid var(--hairline);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--surface) 38%, transparent);
+  gap: 12px;
 }
 
 .kv-starter {
@@ -1125,35 +1174,36 @@ html.light {
   min-width: 0;
   min-height: 112px;
   padding: 18px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 38%, transparent);
   color: var(--text);
   text-align: left;
   transition:
+    transform 180ms var(--ease-standard),
+    border-color 180ms var(--ease-standard),
     background-color var(--duration-fast) var(--ease-standard),
-    color var(--duration-fast) var(--ease-standard);
+    box-shadow 180ms var(--ease-standard);
 }
 
-.kv-starter:nth-child(-n + 2) {
-  border-bottom: 1px solid var(--hairline);
-}
-
-.kv-starter:nth-child(odd) {
-  border-right: 1px solid var(--hairline);
-}
-
+/* A linked card answers the pointer: 2px up, a darker border, a soft shadow. */
 .kv-starter:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--border);
   background: var(--elevated);
+  box-shadow: 0 14px 28px -20px rgb(0 0 0 / 0.45);
 }
 
 .kv-starter:active:not(:disabled) {
+  transform: translateY(0) scale(0.99);
   background: var(--active);
 }
 
 .kv-starter:focus-visible {
   z-index: 1;
-  box-shadow: inset 0 0 0 2px var(--accent);
+  box-shadow:
+    var(--focus-ring),
+    0 14px 28px -20px rgb(0 0 0 / 0.45);
 }
 
 .kv-starter:disabled {
@@ -1219,7 +1269,7 @@ html.light {
 .kv-starter:hover .kv-starter-arrow,
 .kv-starter:focus-visible .kv-starter-arrow {
   opacity: 1;
-  transform: translate(0, 0);
+  transform: translate(3px, -3px);
 }
 
 /* With messages: dock area padding 8 24 16. */
@@ -1241,6 +1291,18 @@ html.light {
   margin-inline: auto;
   padding: 24px 0 72px;
   min-width: 0;
+  animation: kv-page-in var(--duration-slow) var(--ease-enter) both;
+}
+
+@keyframes kv-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .kv-feature-header {
@@ -1356,6 +1418,47 @@ html.light {
   padding-left: 36px;
 }
 
+/* A trailing toggle inside the field (Memory: passage-level search). */
+.kv-feature-search:has(.kv-search-toggle) input {
+  padding-right: 100px;
+}
+
+.kv-search-toggle {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  height: 28px;
+  padding: 0 10px;
+  transform: translateY(-50%);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.kv-search-toggle[aria-pressed='true'] {
+  background: var(--accent-subtle);
+  color: var(--accent);
+}
+
+/* Native select, styled to sit beside the feature-page inputs. */
+.kv-select {
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  outline: none;
+  transition: border-color var(--duration-focus) var(--ease-standard);
+}
+
+.kv-select:focus-visible {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 40%, transparent);
+}
+
 /* Segmented control used for tier, view-mode and category selection. */
 .kv-segmented {
   display: inline-flex;
@@ -1447,6 +1550,18 @@ html.light {
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
   min-width: 0;
+}
+
+.kv-memory-add {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+}
+
+/* The narrow-screen control floor must not flatten the writing area. */
+.kv-memory-add [data-slot='textarea'] {
+  min-height: 7rem;
 }
 
 .kv-memory-list {
@@ -1846,6 +1961,13 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
     transform: none;
   }
 
+  /* The dock uses a 12px gutter here; the composer reaches it without moving
+     the greeting or the starter cards. */
+  .kv-welcome .kv-composer-root {
+    width: calc(100% + 16px);
+    margin-inline: -8px;
+  }
+
   .kv-dock {
     padding: 8px 12px max(14px, env(safe-area-inset-bottom));
   }
@@ -1855,7 +1977,7 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
   }
 
   .kv-starter-grid {
-    border-radius: 12px;
+    gap: 10px;
   }
 
   .kv-starter {
@@ -1932,6 +2054,12 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
 
   .kv-shell .row-button {
     min-width: 0;
+  }
+
+  /* Rows and the model picker pin their own height; touch still gets 40px. */
+  .kv-shell .kv-sidebar .action,
+  .kv-shell .kv-topbar .kv-model-picker {
+    min-height: var(--kv-touch-target);
   }
 
   .kv-sidebar .row-menu {

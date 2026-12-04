@@ -169,10 +169,8 @@ export function WorkspaceShell() {
   useShortcuts({
     'command-palette': () => setPalette((v) => !v),
     'toggle-sidebar': toggle,
-    'new-chat': newThread,
     'toggle-workbench': toggleWorkbench,
     'shortcuts-dialog': () => setShortcutsOpen(true),
-    'settings-dialog': openSettings,
     'toggle-extended': () => setExtended((v) => !v),
     'stop-generation': stop,
   });

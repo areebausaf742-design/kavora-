@@ -160,7 +160,7 @@ describe('workspace integration', () => {
     expect(messages[messages.length - 1].status).toBe('stopped');
   });
 
-  it('opens Settings and Shortcuts dialogs via their global shortcuts', async () => {
+  it('opens the Shortcuts dialog via its global shortcut', async () => {
     render(<WorkspaceShell />);
     expect(screen.getByRole('button', { name: /^Settings/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Shortcuts/ })).not.toBeInTheDocument();
@@ -170,8 +170,8 @@ describe('workspace integration', () => {
     const shortcutsHeading = await screen.findByRole('heading', { name: 'Keyboard shortcuts' });
     expect(shortcutsHeading).toBeInTheDocument();
     const shortcutsDialog = await screen.findByRole('dialog');
-    // 8 core shortcuts + voice dictation (Mod+Shift+M).
-    expect(within(shortcutsDialog).getAllByRole('listitem')).toHaveLength(9);
+    // Only shortcuts a browser lets the page receive.
+    expect(within(shortcutsDialog).getAllByRole('listitem')).toHaveLength(6);
     fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
 
     // The prompt minimap is no longer part of the shell.

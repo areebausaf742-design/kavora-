@@ -594,8 +594,12 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       expect(within(dialog).getByRole('group', { name: 'Appearance' })).toBeTruthy();
       expect(within(dialog).getByRole('group', { name: 'Threads' })).toBeTruthy();
 
-      const shortcuts = dialog.querySelectorAll('[data-slot="command-shortcut"]');
-      expect(shortcuts.length).toBeGreaterThanOrEqual(4);
+      // Only real, browser-delivered shortcuts are shown: Toggle sidebar and
+      // Keyboard shortcuts. New thread and Settings have none to advertise.
+      const shortcuts = [...dialog.querySelectorAll('[data-slot="command-shortcut"]')].map(
+        (node) => node.textContent,
+      );
+      expect(shortcuts).toEqual(['⌘B', '⌘/']);
       expect(within(dialog).getByRole('option', { name: 'New thread' })).toBeTruthy();
 
       fireEvent.change(searchInput, { target: { value: 'zzzz-nonexistent-query' } });

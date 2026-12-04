@@ -40,3 +40,5 @@ artifacts
 # local agent scratch (project skills are reviewed and committed)
 .agents/*
 !.agents/skills/
+.claude/
+agent/

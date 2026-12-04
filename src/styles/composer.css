@@ -129,6 +129,10 @@
   color: var(--text-muted);
   cursor: pointer;
   white-space: nowrap;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 
 .kv-composer-pill:hover:not(:disabled) {
@@ -189,10 +193,11 @@
 .kv-composer-send:hover:not(:disabled) {
   background: var(--accent-hover);
   color: var(--accent-contrast);
+  transform: translateY(-1px);
 }
 
 .kv-composer-send:active:not(:disabled) {
-  transform: scale(0.96);
+  transform: translateY(0) scale(0.96);
 }
 
 .kv-composer-send:disabled {
@@ -202,6 +207,8 @@
   cursor: default;
 }
 
+/* The key hints answer a question the moment it arises: they appear while the
+   field has focus and leave when it does not. */
 .kv-composer-caption {
   position: absolute;
   top: calc(100% + 8px);
@@ -215,6 +222,12 @@
   font-size: 12px;
   line-height: 16px;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--duration-base) var(--ease-standard);
+}
+
+.kv-composer-box:focus-within .kv-composer-caption {
+  opacity: 1;
 }
 
 .kv-composer-deep-compact {

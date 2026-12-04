@@ -123,11 +123,6 @@ export const Sidebar = memo(function Sidebar({
         >
           <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className={collapsed ? 'sr-only' : 'truncate'}>New chat</span>
-          {!collapsed && (
-            <kbd className="kv-key-hint" aria-hidden="true">
-              ⌘N
-            </kbd>
-          )}
         </Button>
         <Button
           className="action quiet flex items-center"
