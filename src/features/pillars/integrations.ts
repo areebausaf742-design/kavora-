@@ -1,5 +1,6 @@
-export const INTEGRATION_PROVIDERS = ['make', 'google', 'notion', 'webhook'] as const;
+export const INTEGRATION_PROVIDERS = ['make', 'google', 'notion', 'workflow'] as const;
 export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
+
 export type IntegrationConnection = {
   id: string;
   provider: IntegrationProvider;
@@ -25,7 +26,7 @@ export function validateWebhookUrl(value: string) {
 }
 
 export function integrationDisplayName(provider: IntegrationProvider) {
-  return { make: 'Make.com', google: 'Google', notion: 'Notion', webhook: 'External workflow' }[
+  return { make: 'Make.com', google: 'Google', notion: 'Notion', workflow: 'External workflow' }[
     provider
   ];
 }

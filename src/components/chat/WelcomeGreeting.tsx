@@ -44,12 +44,17 @@ export const WelcomeGreeting = memo(function WelcomeGreeting({ animate }: { anim
     };
   }, [animate]);
 
+  const complete = visibleCharacters >= GREETING.length;
+
   return (
-    <div className="kv-welcome-greeting" aria-label={GREETING}>
-      <h1 className="kv-welcome-title" aria-hidden="true">
-        {GREETING.slice(0, visibleCharacters)}
-        {visibleCharacters < GREETING.length ? <span className="kv-welcome-cursor" /> : null}
-      </h1>
-    </div>
+    <h2
+      className="kv-greeting kv-typewriter-greeting"
+      aria-label={GREETING}
+      data-complete={complete ? 'true' : 'false'}
+      data-testid="welcome-greeting"
+    >
+      <span aria-hidden="true">{GREETING.slice(0, visibleCharacters)}</span>
+      <span className="kv-typewriter-cursor" aria-hidden="true" />
+    </h2>
   );
 });

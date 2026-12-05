@@ -49,7 +49,7 @@ describe('seven pillars functional behavior', () => {
 
   it('selects and compares healthy Kavora tiers without provider exposure', () => {
     const rows = compareKavoraTiers(
-      { research: true },
+      { wantsResearch: true },
       { kavora: { available: true }, pro: { available: false }, light: { available: true } },
     );
     expect(rows.find((row) => row.recommended)?.tier).toBe('kavora');

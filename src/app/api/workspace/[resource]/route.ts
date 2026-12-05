@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { validateWebhookUrl } from '@/features/pillars/integrations';
 import { withRequestOwner } from '@/server/db/request-owner';
 import {
   isSupabaseConfigured,
@@ -6,28 +7,139 @@ import {
   supabaseSelect,
   supabaseUpsert,
 } from '@/server/supabase/client';
-import { validateWebhookUrl } from '@/features/pillars/integrations';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+type ResourceConfig = {
+  table: string;
+  max: number;
+  hasId: boolean;
+  hasUpdatedAt: boolean;
+  mutable: boolean;
+};
+
 const resourceConfig = {
-  spaces: { table: 'kavora_conversation_spaces', max: 100 },
-  branches: { table: 'kavora_thread_branches', max: 500 },
-  provenance: { table: 'kavora_message_provenance', max: 1_000 },
-  assets: { table: 'kavora_multimodal_assets', max: 500 },
-  research: { table: 'kavora_research_reports', max: 200 },
-  routing: { table: 'kavora_model_routing_events', max: 1_000 },
-  personalization: { table: 'kavora_personalization_profiles', max: 1 },
-  integrations: { table: 'kavora_integration_connections', max: 50 },
-} as const;
+  spaces: {
+    table: 'kavora_conversation_spaces',
+    max: 100,
+    hasId: true,
+    hasUpdatedAt: true,
+    mutable: true,
+  },
+  branches: {
+    table: 'kavora_thread_branches',
+    max: 500,
+    hasId: true,
+    hasUpdatedAt: false,
+    mutable: true,
+  },
+  provenance: {
+    table: 'kavora_message_provenance',
+    max: 1_000,
+    hasId: false,
+    hasUpdatedAt: false,
+    mutable: true,
+  },
+  assets: {
+    table: 'kavora_multimodal_assets',
+    max: 500,
+    hasId: true,
+    hasUpdatedAt: false,
+    mutable: true,
+  },
+  research: {
+    table: 'kavora_research_reports',
+    max: 200,
+    hasId: true,
+    hasUpdatedAt: true,
+    mutable: true,
+  },
+  routing: {
+    table: 'kavora_model_routing_events',
+    max: 1_000,
+    hasId: true,
+    hasUpdatedAt: false,
+    mutable: true,
+  },
+  personalization: {
+    table: 'kavora_user_memory_preferences',
+    max: 1,
+    hasId: false,
+    hasUpdatedAt: true,
+    mutable: true,
+  },
+  integrations: {
+    table: 'kavora_integration_connections',
+    max: 50,
+    hasId: true,
+    hasUpdatedAt: true,
+    mutable: true,
+  },
+} as const satisfies Record<string, ResourceConfig>;
 
 type Resource = keyof typeof resourceConfig;
+
 const resourceSchema = z.enum(Object.keys(resourceConfig) as [Resource, ...Resource[]]);
 const idSchema = z.string().uuid();
 const bodySchema = z
-  .object({ id: z.string().uuid().optional(), data: z.record(z.string(), z.unknown()) })
+  .object({
+    id: z.string().uuid().optional(),
+    data: z.record(z.string(), z.unknown()),
+  })
   .strict();
+
+const allowedFields = {
+  spaces: new Set(['name', 'description', 'pinned_thread_ids', 'sort_order']),
+  branches: new Set(['parent_thread_id', 'branched_from_message_id', 'child_thread_id', 'branch_title']),
+  provenance: new Set([
+    'message_id',
+    'source_index',
+    'title',
+    'url',
+    'domain',
+    'snippet',
+    'quote',
+    'credibility_label',
+  ]),
+  assets: new Set([
+    'thread_id',
+    'message_id',
+    'file_name',
+    'mime_type',
+    'size_bytes',
+    'extracted_text',
+    'extraction_status',
+  ]),
+  research: new Set([
+    'thread_id',
+    'message_id',
+    'topic',
+    'status',
+    'summary',
+    'sources',
+    'verified_claims',
+    'follow_up_questions',
+  ]),
+  routing: new Set([
+    'thread_id',
+    'message_id',
+    'requested_tier',
+    'selected_tier',
+    'task_signals',
+    'fallback_reason',
+    'latency_ms',
+  ]),
+  personalization: new Set([
+    'custom_instructions',
+    'response_style',
+    'default_web_search',
+    'default_deep_research',
+    'default_extended_thinking',
+    'memory_enabled',
+  ]),
+  integrations: new Set(['provider', 'status', 'scopes', 'metadata', 'last_error', 'connected_at']),
+} satisfies Record<Resource, Set<string>>;
 
 function resolveResource(value: string) {
   const parsed = resourceSchema.safeParse(value);
@@ -41,15 +153,29 @@ function unavailable() {
   );
 }
 
+function sanitizeData(resource: Resource, input: Record<string, unknown>) {
+  const allowed = allowedFields[resource];
+  const row: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (allowed.has(key)) row[key] = value;
+  }
+  return row;
+}
+
+function orderColumn(resource: Resource) {
+  return resource === 'personalization' ? 'updated_at' : 'created_at';
+}
+
 export async function GET(request: Request, context: { params: Promise<{ resource: string }> }) {
   const resource = resolveResource((await context.params).resource);
   if (!resource) return Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404 });
+
   return withRequestOwner(request, async (ownerId) => {
     if (!isSupabaseConfigured()) return unavailable();
     const { table, max } = resourceConfig[resource];
     const rows = await supabaseSelect<Record<string, unknown>>(
       table,
-      `owner_id=eq.${encodeURIComponent(ownerId)}&order=created_at.desc&limit=${max}`,
+      `owner_id=eq.${encodeURIComponent(ownerId)}&order=${orderColumn(resource)}.desc&limit=${max}`,
     );
     return Response.json({ resource, items: rows }, { headers: { 'Cache-Control': 'no-store' } });
   });
@@ -58,23 +184,49 @@ export async function GET(request: Request, context: { params: Promise<{ resourc
 export async function POST(request: Request, context: { params: Promise<{ resource: string }> }) {
   const resource = resolveResource((await context.params).resource);
   if (!resource) return Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404 });
+
   return withRequestOwner(request, async (ownerId) => {
     if (!isSupabaseConfigured()) return unavailable();
+
     const parsed = bodySchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) {
-      return Response.json({ error: { code: 'VALIDATION_ERROR', issues: parsed.error.issues } }, { status: 400 });
+      return Response.json(
+        { error: { code: 'VALIDATION_ERROR', issues: parsed.error.issues } },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } },
+      );
     }
+
+    const data = sanitizeData(resource, parsed.data.data);
     if (resource === 'integrations') {
-      const endpoint = parsed.data.data.webhook_url;
-      if (typeof endpoint === 'string') validateWebhookUrl(endpoint);
+      const endpoint = data.metadata;
+      if (
+        endpoint &&
+        typeof endpoint === 'object' &&
+        !Array.isArray(endpoint) &&
+        typeof (endpoint as { webhook_url?: unknown }).webhook_url === 'string'
+      ) {
+        try {
+          validateWebhookUrl((endpoint as { webhook_url: string }).webhook_url);
+        } catch (error) {
+          return Response.json(
+            {
+              error: {
+                code: 'VALIDATION_ERROR',
+                message: error instanceof Error ? error.message : 'Invalid integration endpoint.',
+              },
+            },
+            { status: 400, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+      }
     }
-    const row = {
-      ...parsed.data.data,
-      id: parsed.data.id,
-      owner_id: ownerId,
-      updated_at: new Date().toISOString(),
-    };
-    const ok = await supabaseUpsert(resourceConfig[resource].table, [row]);
+
+    const config = resourceConfig[resource];
+    const row: Record<string, unknown> = { ...data, owner_id: ownerId };
+    if (config.hasId && parsed.data.id) row.id = parsed.data.id;
+    if (config.hasUpdatedAt) row.updated_at = new Date().toISOString();
+
+    const ok = await supabaseUpsert(config.table, [row]);
     if (!ok) return unavailable();
     return Response.json({ ok: true, item: row }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
   });
@@ -83,10 +235,24 @@ export async function POST(request: Request, context: { params: Promise<{ resour
 export async function DELETE(request: Request, context: { params: Promise<{ resource: string }> }) {
   const resource = resolveResource((await context.params).resource);
   if (!resource) return Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404 });
+
   return withRequestOwner(request, async (ownerId) => {
     if (!isSupabaseConfigured()) return unavailable();
+    if (!resourceConfig[resource].hasId) {
+      return Response.json(
+        { error: { code: 'UNSUPPORTED_OPERATION', message: 'This workspace resource cannot be deleted by id.' } },
+        { status: 405, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
     const parsedId = idSchema.safeParse(new URL(request.url).searchParams.get('id'));
-    if (!parsedId.success) return Response.json({ error: { code: 'VALIDATION_ERROR' } }, { status: 400 });
+    if (!parsedId.success) {
+      return Response.json(
+        { error: { code: 'VALIDATION_ERROR' } },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
     const ok = await supabaseDelete(resourceConfig[resource].table, parsedId.data, ownerId);
     if (!ok) return unavailable();
     return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
