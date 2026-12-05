@@ -35,7 +35,7 @@ describe('Composer & streaming UI responsiveness contracts', () => {
     // Plain Enter submits and clears draft.
     fireEvent.keyDown(textarea, { key: 'Enter' });
     expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onSend).toHaveBeenCalledWith('日本語入力中', false, false, false);
+    expect(onSend).toHaveBeenCalledWith('日本語入力中', false, false, false, []);
     expect((textarea as HTMLTextAreaElement).value).toBe('');
   });
 
@@ -49,7 +49,7 @@ describe('Composer & streaming UI responsiveness contracts', () => {
         onExtendedChange={vi.fn()}
       />,
     );
-    expect(screen.getByLabelText('Context file')).toBeInTheDocument();
+    expect(screen.getByLabelText('Choose photos and files')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Attach file' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toBeInTheDocument();
   });

@@ -190,7 +190,7 @@ describe('ComposerDock sending and streaming', () => {
     expect(onSend).not.toHaveBeenCalled();
     fireEvent.keyDown(textarea, { key: 'Enter' });
     expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onSend).toHaveBeenCalledWith('Hello world', true, true, false);
+    expect(onSend).toHaveBeenCalledWith('Hello world', true, true, false, []);
     expect((textarea as HTMLTextAreaElement).value).toBe('');
   });
 
@@ -232,12 +232,12 @@ describe('ComposerDock sending and streaming', () => {
 describe('ComposerDock context attachment', () => {
   it('attaches a small text file, shows the chip, and removes it', async () => {
     renderDock();
-    const fileInput = screen.getByLabelText('Context file') as HTMLInputElement;
+    const fileInput = screen.getByLabelText('Choose photos and files') as HTMLInputElement;
     const file = new File(['hello world'], 'notes.md', { type: 'text/markdown' });
     Object.defineProperty(file, 'text', { value: async () => 'hello world' });
     fireEvent.change(fileInput, { target: { files: [file] } });
     expect(await screen.findByText('notes.md')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Remove context' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove notes.md' }));
     expect(screen.queryByText('notes.md')).not.toBeInTheDocument();
   });
 });

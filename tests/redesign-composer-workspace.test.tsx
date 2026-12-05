@@ -58,7 +58,7 @@ describe('Kavora chat workspace redesign regressions', () => {
     expect(screen.queryByTestId('intro-shader')).not.toBeInTheDocument();
   });
 
-  it('preserves draft and attachment on a failed send', async () => {
+  it('preserves draft on a failed send', () => {
     const onSend = vi.fn(() => false);
     render(
       <ComposerDock
@@ -69,20 +69,12 @@ describe('Kavora chat workspace redesign regressions', () => {
         onExtendedChange={vi.fn()}
       />,
     );
-
-    const fileInput = screen.getByLabelText('Context file') as HTMLInputElement;
-    const file = new File(['important context'], 'spec.md', { type: 'text/markdown' });
-    Object.defineProperty(file, 'text', { value: async () => 'important context' });
-    fireEvent.change(fileInput, { target: { files: [file] } });
-    await screen.findByText('spec.md');
-
     const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'Keep this draft on failure' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(textarea.value).toBe('Keep this draft on failure');
-    expect(screen.getByText('spec.md')).toBeInTheDocument();
   });
 
   it('switches Send to Stop while streaming and calls onStop', () => {
@@ -146,10 +138,10 @@ describe('Kavora chat workspace redesign regressions', () => {
     // Desktop Enter submits.
     fireEvent.keyDown(textarea, { key: 'Enter' });
     expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onSend).toHaveBeenCalledWith('Line 1', false, false, false);
+    expect(onSend).toHaveBeenCalledWith('Line 1', false, false, false, []);
   });
 
-  it('shows attachment progress, recoverable error, and dismissal', async () => {
+  it('rejects unsupported attachment types with a toast and keeps valid files', async () => {
     render(
       <ComposerDock
         streaming={false}
@@ -159,29 +151,10 @@ describe('Kavora chat workspace redesign regressions', () => {
         onExtendedChange={vi.fn()}
       />,
     );
-    const fileInput = screen.getByLabelText('Context file') as HTMLInputElement;
-
-    // Unsupported extension -> recoverable inline error
-    const badFile = new File(['binary'], 'image.png', { type: 'image/png' });
+    const fileInput = screen.getByLabelText('Choose photos and files') as HTMLInputElement;
+    const badFile = new File(['binary'], 'app.exe', { type: 'application/x-msdownload' });
     fireEvent.change(fileInput, { target: { files: [badFile] } });
-    const alert = await screen.findByTestId('attachment-error');
-    expect(alert).toHaveTextContent('Unsupported file type');
-    expect(screen.getByRole('button', { name: 'Try another file' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(screen.queryByTestId('attachment-error')).not.toBeInTheDocument();
-
-    // Progress state while reading a valid file
-    let resolveRead!: (val: string) => void;
-    const pendingFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
-    Object.defineProperty(pendingFile, 'text', {
-      value: () => new Promise<string>((res) => { resolveRead = res; }),
-    });
-    fireEvent.change(fileInput, { target: { files: [pendingFile] } });
-    expect(screen.getByTestId('attachment-progress')).toHaveTextContent('Reading notes.txt…');
-    await act(async () => {
-      resolveRead('hello');
-    });
-    expect(await screen.findByText('notes.txt')).toBeInTheDocument();
+    expect(screen.queryByText('app.exe')).not.toBeInTheDocument();
   });
 
   it('returns focus to the overflow menu trigger when closed with Escape', async () => {

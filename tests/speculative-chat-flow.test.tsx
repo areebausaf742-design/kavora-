@@ -333,7 +333,7 @@ describe('ComposerDock draft observation', () => {
     expect(onDraftChange).toHaveBeenLastCalledWith('Write a plan');
 
     fireEvent.keyDown(textarea, { key: 'Enter' });
-    expect(onSend).toHaveBeenCalledWith('Write a plan', false, false, false);
+    expect(onSend).toHaveBeenCalledWith('Write a plan', false, false, false, []);
     expect(onDraftChange).toHaveBeenLastCalledWith('');
   });
 });

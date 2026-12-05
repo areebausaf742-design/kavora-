@@ -53,7 +53,7 @@ describe('premium composer', () => {
     expect(onWebSearchChange).toHaveBeenCalledWith(false);
     fireEvent.change(screen.getByLabelText('Message Kavora'), { target: { value: 'Hello' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-    expect(onSend).toHaveBeenCalledWith('Hello', false, true, false);
+    expect(onSend).toHaveBeenCalledWith('Hello', false, true, false, []);
     rerender(<ComposerDock {...props} streaming />);
     fireEvent.click(screen.getByRole('button', { name: 'Stop response' }));
     expect(onStop).toHaveBeenCalledOnce();
