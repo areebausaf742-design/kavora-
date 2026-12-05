@@ -1,0 +1,42 @@
+.kv-typewriter-greeting {
+  min-height: 1.25em;
+  margin-bottom: 28px;
+  font-family: var(--font-heading, var(--font-ui));
+  font-size: clamp(2rem, 4.8vw, 3.75rem);
+  line-height: 1.04;
+  font-weight: 540;
+  letter-spacing: -0.055em;
+  text-wrap: balance;
+}
+
+.kv-typewriter-cursor {
+  display: inline-block;
+  width: 0.075em;
+  height: 0.82em;
+  margin-left: 0.09em;
+  border-radius: 999px;
+  background: currentColor;
+  vertical-align: -0.03em;
+  animation: kv-cursor-blink 920ms steps(1, end) infinite;
+}
+
+.kv-typewriter-greeting[data-complete='true'] .kv-typewriter-cursor {
+  opacity: 0.62;
+}
+
+@keyframes kv-cursor-blink {
+  0%, 46% { opacity: 0.82; }
+  47%, 100% { opacity: 0.12; }
+}
+
+@media (max-width: 767px) {
+  .kv-typewriter-greeting {
+    margin-bottom: 22px;
+    font-size: clamp(2rem, 10vw, 2.8rem);
+    letter-spacing: -0.045em;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-typewriter-cursor { animation: none; opacity: 0.55; }
+}
