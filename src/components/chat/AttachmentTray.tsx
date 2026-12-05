@@ -10,7 +10,6 @@ import {
 } from '@/features/attachments/client';
 import {
   MAX_ATTACHMENTS,
-  extensionOf,
   sanitizeAttachmentName,
   validateAttachment,
   validateAttachmentBatch,
@@ -109,6 +108,8 @@ export function AttachmentTray({
   useEffect(() => {
     if (resetSignal === 0) return;
     for (const item of itemsRef.current) if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    // Syncing with the parent-driven reset signal requires one state write.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     commit([]);
   }, [resetSignal, commit]);
 
