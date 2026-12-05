@@ -3,6 +3,7 @@ import {
   BUILT_IN_CONTEXT_WINDOW_ASSUMED,
   ContextBudgetError,
   DIGEST_RESERVE_TOKENS,
+  INPUT_SAFETY_FACTOR,
   buildProviderTranscript,
   resolveInputBudget,
 } from '@/lib/ai/context-budget';
@@ -24,15 +25,42 @@ function longConversation(turns: number, chars: number): ChatMessage[] {
 }
 
 describe('resolveInputBudget', () => {
+  /**
+   * Asserts the rule, not the constants. Pinning literal token counts here made
+   * CI red on every PR after the model profiles changed in #161, which told us
+   * nothing about correctness. The rule is: reserve the profile's declared
+   * answer budget (capped at half the window), then apply the safety factor to
+   * what is left.
+   */
   it('derives the BYOK input budget from the declared profile with a safety factor', () => {
-    const budget = resolveInputBudget(MODEL_PROFILES.kavora, 'byok');
-    expect(budget).toEqual({
-      contextWindow: 128_000,
-      outputReserve: 4096,
-      inputTokens: Math.floor((128_000 - 4096) * 0.9),
-      source: 'profile',
-    });
-    expect(resolveInputBudget(MODEL_PROFILES['kavora-pro'], 'byok').outputReserve).toBe(8192);
+    const profile = MODEL_PROFILES.kavora;
+    const budget = resolveInputBudget(profile, 'byok');
+
+    expect(budget.source).toBe('profile');
+    expect(budget.contextWindow).toBe(profile.contextWindow);
+    expect(budget.outputReserve).toBe(
+      Math.min(profile.maxTokens, Math.floor(profile.contextWindow / 2)),
+    );
+    expect(budget.inputTokens).toBe(
+      Math.floor((profile.contextWindow - budget.outputReserve) * INPUT_SAFETY_FACTOR),
+    );
+    expect(budget.inputTokens).toBeLessThan(profile.contextWindow - budget.outputReserve);
+  });
+
+  it('reserves more output room for the deeper profile, leaving less input room', () => {
+    const pro = resolveInputBudget(MODEL_PROFILES['kavora-pro'], 'byok');
+    const light = resolveInputBudget(MODEL_PROFILES['kavora-light'], 'byok');
+
+    expect(pro.outputReserve).toBe(MODEL_PROFILES['kavora-pro'].maxTokens);
+    expect(light.outputReserve).toBe(MODEL_PROFILES['kavora-light'].maxTokens);
+    expect(pro.outputReserve).toBeGreaterThan(light.outputReserve);
+    expect(pro.inputTokens).toBeLessThan(light.inputTokens);
+  });
+
+  it('caps the output reserve at half the window when a profile declares more', () => {
+    const budget = resolveInputBudget({ contextWindow: 8_000, maxTokens: 32_000 }, 'byok');
+    expect(budget.outputReserve).toBe(4_000);
+    expect(budget.inputTokens).toBe(Math.floor(4_000 * INPUT_SAFETY_FACTOR));
   });
 
   it('uses the conservative assumed window for the keyless built-in lane', () => {
