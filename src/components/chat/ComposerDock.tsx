@@ -16,7 +16,7 @@ import {
 import { toast } from 'sonner';
 import { DropdownMenu, Input, MenuItem } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
-import { models } from '@/lib/mock-threads';
+import { models } from '@/config/models';
 import { VoiceButton } from './VoiceButton';
 import { DictationButton } from './DictationButton';
 import { DictationBar } from './DictationBar';
