@@ -83,9 +83,10 @@ export default function PrivacyPage() {
         <p>
           Settings → Data controls can export a JSON archive containing chats, artifacts, memories,
           and settings, or delete all chats. Settings → Privacy can delete chats, clear memory, or
-          delete all application data for the current workspace. These controls remove the selected
-          data from this browser and request deletion from the configured workspace backend. Kavora
-          does not currently expose an account-authentication deletion control.
+          delete all application data for the current workspace. They request deletion from the
+          configured workspace backend and clear the corresponding browser data only after that
+          request succeeds. If the backend is not configured or a deletion request fails, the data
+          remains. Kavora does not currently expose an account-authentication deletion control.
         </p>
       </section>
 

@@ -40,12 +40,23 @@ const SCOPE_COPY: Record<DeleteScope, { title: string; copy: string; action: str
  * sync links (artifact links survive a chats-only delete because thread
  * deletion detaches artifacts), and notify any mounted workspace.
  */
-function purgeChatsLocal(): void {
+function purgeChatsLocal(resetSettings = false): void {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const snapshot = raw ? parseWorkspace(raw) : null;
     const empty = snapshot
-      ? { ...snapshot, threads: [], conversations: {}, activeId: null }
+      ? {
+          ...snapshot,
+          threads: [],
+          conversations: {},
+          activeId: null,
+          ...(resetSettings
+            ? {
+                modelId: 'kavora',
+                settings: { systemInstructions: '', defaultExtendedThinking: false },
+              }
+            : {}),
+        }
       : {
           version: 1 as const,
           threads: [],
@@ -98,7 +109,7 @@ function purgeMemoryLocal(): void {
 
 /** Full local wipe: chats, memory, settings cache, and all sync links. */
 function purgeAllLocal(): void {
-  purgeChatsLocal();
+  purgeChatsLocal(true);
   purgeMemoryLocal();
   try {
     localStorage.removeItem(SETTINGS_CACHE_KEY);
