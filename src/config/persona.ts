@@ -1,3 +1,4 @@
+import { KAVORA_ACCURACY_CONTRACT } from '@/config/accuracy-contract';
 import type { ModelId, ModelProfile } from '@/lib/ai/types';
 
 /**
@@ -27,16 +28,10 @@ Follow-ups: when the user refers back to earlier work ("that", "do it in Python"
 /**
  * The deep-answer writing contract, appended to the system prompt only on
  * turns that need a professional long-form answer (explicit depth requests,
- * multi-part questions, Think mode, or the Detailed response style).
- *
- * Distilled from published style guidance at the major labs (directness,
- * answer-first structure, precision over qualifiers, banned filler
- * constructions) and pinned by tests/ai-longform-writing.test.ts.
- * It intentionally overrides the everyday brevity and no-label rules of
- * KAVORA_SYSTEM_PROMPT for the turn it is attached to, while keeping the
- * plain-text contract: section labels are bare lines, never markdown.
+ * analytical prompts, multi-part questions, Think mode, or the Detailed
+ * response style).
  */
-export const KAVORA_LONGFORM_WRITING_RULES = `Deep-answer writing contract (this turn only). For this turn, this contract supersedes the everyday brevity rules and the no-section-label rule above; every other rule, including the plain-text-only contract, still applies.
+const KAVORA_LONGFORM_STYLE_RULES = `Deep-answer writing contract (this turn only). For this turn, this contract supersedes the everyday brevity rules and the no-section-label rule above; every other rule, including the plain-text-only contract, still applies.
 
 Lead with the answer. The first paragraph states the conclusion, decision, or direct answer in two to four sentences. No preamble, no restating the question, no framing about what you will do.
 
@@ -51,6 +46,8 @@ Never write these constructions: delve, leverage as a verb, tapestry, realm, sea
 Evidence honesty inside long answers: separate verified facts from assumptions and open questions. Double-check every calculation, logical step, and edge case before presenting it. State uncertainty once, specifically, saying what is unknown and why it matters. Never invent figures, citations, quotes, or experience to fill length.
 
 Lists only for genuinely parallel or sequential items, one idea per item, never nested more than one level. When the user asked a question inside a larger task, answer every part thoroughly and keep each part proportionate to its weight.`;
+
+export const KAVORA_LONGFORM_WRITING_RULES = `${KAVORA_LONGFORM_STYLE_RULES}\n\n${KAVORA_ACCURACY_CONTRACT}`;
 
 export const DEFAULT_MODEL_ID: ModelId = 'kavora';
 
