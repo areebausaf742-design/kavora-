@@ -2,8 +2,6 @@
 
 import '@/styles/welcome-greeting.css';
 import { memo, useEffect, useRef, useState } from 'react';
-import { KavoraPillarRail } from '@/features/pillars/KavoraPillarRail';
-import { KAVORA_POSITIONING } from '@/features/pillars/pillar-registry';
 
 const GREETING = 'How are you today?';
 const TYPE_DELAY_MS = 42;
@@ -46,23 +44,12 @@ export const WelcomeGreeting = memo(function WelcomeGreeting({ animate }: { anim
     };
   }, [animate]);
 
-  const complete = visibleCharacters >= GREETING.length;
-
   return (
-    <section className="w-full text-center" aria-label="Kavora welcome">
-      <h2
-        className="kv-greeting kv-typewriter-greeting"
-        aria-label={GREETING}
-        data-complete={complete ? 'true' : 'false'}
-        data-testid="welcome-greeting"
-      >
-        <span aria-hidden="true">{GREETING.slice(0, visibleCharacters)}</span>
-        <span className="kv-typewriter-cursor" aria-hidden="true" />
-      </h2>
-      <p className="mx-auto mt-3 max-w-2xl text-sm text-[var(--text-muted)]">
-        {KAVORA_POSITIONING}
-      </p>
-      <KavoraPillarRail />
-    </section>
+    <div className="kv-welcome-greeting" aria-label={GREETING}>
+      <h1 className="kv-welcome-title" aria-hidden="true">
+        {GREETING.slice(0, visibleCharacters)}
+        {visibleCharacters < GREETING.length ? <span className="kv-welcome-cursor" /> : null}
+      </h1>
+    </div>
   );
 });
