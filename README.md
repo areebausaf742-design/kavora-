@@ -14,13 +14,14 @@ npm install
 npm run dev
 ```
 
-## Live chat and provider keys
+## Live chat and models
 
-Chat uses the server's live `/api/chat` stream. Configure a provider in Provider Hub or
-with a server environment key; otherwise Kavora tries a built-in keyless cloud model.
-Browser-entered API keys are session-only by default. **Remember key on this device**
-opts in to unencrypted browser storage, and **Delete saved key** removes the browser copy.
-See [Architecture](docs/ARCHITECTURE.md) for what chat and search send to upstream services.
+Chat uses the server's live `/api/chat` stream. Pick a model from the composer: **Kavora**
+(everyday answers), **Kavora Pro** (deeper reasoning), or **Kavora Light** (lowest latency).
+Each one routes server-side to a configured provider; if none is configured, Kavora tries a
+built-in keyless cloud model. See [Architecture](docs/ARCHITECTURE.md) for what chat and
+search send to upstream services, including how `/api/chat` still accepts an optional
+per-request provider key for API clients.
 
 The staged background worker design and its current deployment limitations are documented
 in [Kavora Autopilot](docs/AUTOPILOT.md).
