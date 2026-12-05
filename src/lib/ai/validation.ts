@@ -1,3 +1,4 @@
+import { validatePreparedAttachments, type PreparedAttachment } from '@/features/attachments/contracts';
 import { isApiKey, isModel, isProvider, type Provider } from '@/lib/ai/provider-client';
 import { DEFAULT_MODEL_ID, MODEL_ID_ALIASES, MODEL_PROFILES } from '@/config/persona';
 import { MODEL_IDS } from '@/lib/ai/types';
@@ -177,6 +178,20 @@ export function validateChatRequest(
     });
   }
 
+  let attachments: PreparedAttachment[] | undefined;
+  if (payload.attachments !== undefined) {
+    const prepared = validatePreparedAttachments(payload.attachments);
+    if (!prepared.ok) {
+      errors.push({
+        path: 'attachments',
+        code: 'invalid_attachments',
+        message: prepared.message,
+      });
+    } else {
+      attachments = prepared.attachments.length ? prepared.attachments : undefined;
+    }
+  }
+
   const instruction = payload.systemInstructions;
   if (
     instruction !== undefined &&
@@ -246,6 +261,7 @@ export function validateChatRequest(
       modelId,
       extendedThinking,
       webSearch,
+      ...(attachments ? { attachments } : {}),
       systemInstructions: typeof instruction === 'string' ? instruction.trim() : undefined,
       responseStyle,
       providerConfig: isProvider(provider)

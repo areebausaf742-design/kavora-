@@ -146,7 +146,54 @@ export type Verification = {
   latencyMs: number;
   message: string;
 };
-type Message = { role: 'system' | 'user' | 'assistant'; content: string };
+export type ProviderImage = { mimeType: string; data: string };
+type Message = { role: 'system' | 'user' | 'assistant'; content: string; images?: ProviderImage[] };
+
+/** OpenAI-compatible wire format: images ride beside the text as `image_url` data URLs. */
+function openAiWireMessages(messages: Message[]): object[] {
+  return messages.map((message) =>
+    message.images?.length
+      ? {
+          role: message.role,
+          content: [
+            ...(message.content ? [{ type: 'text', text: message.content }] : []),
+            ...message.images.map((image) => ({
+              type: 'image_url',
+              image_url: { url: `data:${image.mimeType};base64,${image.data}`, detail: 'high' },
+            })),
+          ],
+        }
+      : { role: message.role, content: message.content },
+  );
+}
+
+/** Anthropic accepts base64 image blocks ahead of the text block. */
+function anthropicWireMessages(messages: Message[]): object[] {
+  return messages.map((message) =>
+    message.images?.length
+      ? {
+          role: message.role,
+          content: [
+            ...message.images.map((image) => ({
+              type: 'image',
+              source: { type: 'base64', media_type: image.mimeType, data: image.data },
+            })),
+            ...(message.content ? [{ type: 'text', text: message.content }] : []),
+          ],
+        }
+      : { role: message.role, content: message.content },
+  );
+}
+
+/** Gemini inline-data parts; images precede the text part for the same turn. */
+function geminiParts(message: Message): object[] {
+  return [
+    ...(message.images ?? []).map((image) => ({
+      inline_data: { mime_type: image.mimeType, data: image.data },
+    })),
+    ...(message.content ? [{ text: message.content }] : []),
+  ];
+}
 export const isProvider = (value: unknown): value is Provider =>
   typeof value === 'string' && Object.hasOwn(providers, value);
 export const isModel = (value: unknown): value is string =>
@@ -285,6 +332,8 @@ export interface BuiltInLiveModel {
   supportsReasoningEffort: boolean;
   /** True only when `high` effort is documented for this exact model. */
   supportsHighEffort: boolean;
+  /** True when the catalogue advertises image input for this model. */
+  supportsVision: boolean;
 }
 
 function stringList(value: unknown): string[] | undefined {
@@ -328,6 +377,10 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
   const reasoning = record.reasoning === true || capabilities?.includes('reasoning') === true;
   // Parameter presence proves the control is honored, never the accepted levels.
   const supportsReasoningEffort = parameters?.includes('reasoning_effort') ?? false;
+  const inputs = stringList(record.input_modalities);
+  const supportsVision =
+    inputs?.includes('image') === true ||
+    capabilities?.some((capability) => capability === 'vision' || capability === 'image' || capability === 'multimodal') === true;
 
   const health = record.health;
   const rawHealth =
@@ -348,6 +401,7 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
     reasoning,
     supportsReasoningEffort,
     supportsHighEffort: reasoning && supportsDocumentedHighReasoningEffort(id),
+    supportsVision,
   };
 }
 
@@ -364,7 +418,7 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
  */
 export function selectBuiltInLiveModel(
   payload: unknown,
-  options: { requireReasoning?: boolean; preferReasoning?: boolean } = {},
+  options: { requireReasoning?: boolean; preferReasoning?: boolean; requireVision?: boolean } = {},
 ): BuiltInLiveModel | null {
   if (typeof payload !== 'object' || payload === null) return null;
   const data = (payload as { data?: unknown }).data;
@@ -383,9 +437,13 @@ export function selectBuiltInLiveModel(
           // A reasoning lane needs confirmed health: missing metadata is unknown,
           // never healthy.
           model.healthVerified),
-    );
+    )
+    .filter((model) => !options.requireVision || model.supportsVision);
   if (usable.length === 0) return null;
   return [...usable].sort((a, b) => {
+    if (options.requireVision && a.supportsVision !== b.supportsVision) {
+      return Number(b.supportsVision) - Number(a.supportsVision);
+    }
     if (options.preferReasoning) {
       const aVerified = Number(a.supportsHighEffort);
       const bVerified = Number(b.supportsHighEffort);
@@ -408,7 +466,7 @@ type DiscoveryCache = {
 
 // Capability requirements are part of the cache key: normal discovery, strict
 // reasoning discovery, failures, and concurrent work never share results.
-let discoveryCache = new Map<'normal' | 'preferred' | 'reasoning', DiscoveryCache>();
+let discoveryCache = new Map<'normal' | 'preferred' | 'reasoning' | 'vision' | 'reasoning-vision', DiscoveryCache>();
 
 /** Drop the cached catalogue selection (test hook and redeploy hygiene). */
 export function resetBuiltInLiveModelCache(): void {
@@ -423,7 +481,7 @@ export function peekBuiltInLiveModelId(): string | null {
 
 async function fetchBuiltInLiveModelCatalogue(
   fetchImpl: typeof fetch,
-  options: { requireReasoning?: boolean; preferReasoning?: boolean } = {},
+  options: { requireReasoning?: boolean; preferReasoning?: boolean; requireVision?: boolean } = {},
 ): Promise<BuiltInLiveModel> {
   if (typeof fetchImpl !== 'function') throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
   let response: Response;
@@ -447,6 +505,7 @@ async function fetchBuiltInLiveModelCatalogue(
     const model = selectBuiltInLiveModel(payload, {
       requireReasoning: options.requireReasoning,
       preferReasoning: options.preferReasoning,
+      requireVision: options.requireVision,
     });
     if (!model && options.requireReasoning) throw new ReasoningUnavailableError();
     if (!model) throw new Error(BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE);
@@ -478,13 +537,24 @@ export async function resolveBuiltInLiveModelEntry(
     fetchImpl?: typeof fetch;
     now?: () => number;
     requireReasoning?: boolean;
+    /** Require a model whose catalogue metadata advertises image input. */
+    requireVision?: boolean;
     /** @deprecated Prefer requireReasoning; retained for ordinary model ordering. */
     preferReasoning?: boolean;
   } = {},
 ): Promise<BuiltInLiveModel> {
   const now = options.now ?? Date.now;
   const requireReasoning = options.requireReasoning === true;
-  const key = requireReasoning ? 'reasoning' : options.preferReasoning ? 'preferred' : 'normal';
+  const requireVision = options.requireVision === true;
+  const key = requireVision
+    ? requireReasoning
+      ? 'reasoning-vision'
+      : 'vision'
+    : requireReasoning
+      ? 'reasoning'
+      : options.preferReasoning
+        ? 'preferred'
+        : 'normal';
   const cache = discoveryCache.get(key) ?? {};
   discoveryCache.set(key, cache);
   if (cache.model && cache.model.expiresAt > now()) return cache.model.value;
@@ -495,6 +565,7 @@ export async function resolveBuiltInLiveModelEntry(
     cache.inflight = fetchBuiltInLiveModelCatalogue(fetchImpl, {
       requireReasoning,
       preferReasoning: options.preferReasoning,
+      requireVision,
     })
       .then((model) => {
         cache.model = {
@@ -867,6 +938,8 @@ export async function* streamBuiltInFreeProvider(
     noRetry?: boolean;
     reasoningEffort?: 'low' | 'medium' | 'high';
     requireReasoning?: boolean;
+    /** Select a catalogue model that advertises image input. */
+    requireVision?: boolean;
     onFinish?: (reason: 'length' | 'stop' | 'other') => void;
   } = {},
 ): AsyncGenerator<string> {
@@ -879,6 +952,7 @@ export async function* streamBuiltInFreeProvider(
     fetchImpl,
     requireReasoning,
     preferReasoning: options.reasoningEffort === 'high',
+    requireVision: options.requireVision === true,
   });
   const model = discovered.id;
   const reasoningEffort = requireReasoning
@@ -913,7 +987,10 @@ export async function* streamBuiltInFreeProvider(
         headers: { ...outboundHeaders(options.headers), ...builtInLiveAuthHeaders() },
         body: JSON.stringify({
           model,
-          messages: [...(system ? [{ role: 'system' as const, content: system }] : []), ...turns],
+          messages: openAiWireMessages([
+            ...(system ? [{ role: 'system' as const, content: system }] : []),
+            ...turns,
+          ]),
           stream: true,
           ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         }),
@@ -1195,7 +1272,7 @@ export async function* streamProvider(
   let path = '/chat/completions';
   let body: object = {
     model,
-    messages,
+    messages: openAiWireMessages(messages),
     stream: true,
     ...(maxOutputTokens === undefined ? {} : { max_tokens: maxOutputTokens }),
     ...sampling,
@@ -1205,7 +1282,7 @@ export async function* streamProvider(
     path = '/messages';
     body = {
       model,
-      messages: turns,
+      messages: anthropicWireMessages(turns),
       ...(system ? { system } : {}),
       stream: true,
       // Anthropic requires an explicit output cap; 4096 is the historical default.
@@ -1221,7 +1298,7 @@ export async function* streamProvider(
     body = {
       contents: turns.map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }],
+        parts: geminiParts(m),
       })),
       ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
       generationConfig: {

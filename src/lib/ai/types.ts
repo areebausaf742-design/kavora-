@@ -1,5 +1,6 @@
 import type { WebSearchErrorCode, WebSource } from '@/types/web-search';
 import type { DeepResearchEvent } from '@/types/deep-research';
+import type { PreparedAttachment } from '@/features/attachments/contracts';
 
 export const MODEL_IDS = ['kavora', 'kavora-pro', 'kavora-light'] as const;
 
@@ -18,6 +19,8 @@ export interface ChatRequest {
   extendedThinking: boolean;
   /** When true, the latest user turn is answered from live web-search evidence. */
   webSearch?: boolean;
+  /** Server-processed files for this turn (images normalized, documents extracted). */
+  attachments?: PreparedAttachment[];
 }
 
 export interface ModelProfile {

@@ -40,6 +40,13 @@ function readSpeculationId(headers: Headers): string | null {
 export const maxDuration = 60;
 
 export const CHAT_MAX_BODY_BYTES = 512_000;
+/**
+ * Chat bodies that carry server-processed attachments are larger because image
+ * turns include bounded JPEG data URLs (up to 4 MB each, 12 files). The client
+ * opts in with `x-kavora-attachments: 1`; ordinary chat keeps the 512 KB cap.
+ */
+export const CHAT_MAX_ATTACHMENT_BODY_BYTES = 80_000_000;
+export const ATTACHMENT_BODY_HEADER = 'x-kavora-attachments';
 
 function jsonError(message: string, errors?: ValidationIssue[]): Response {
   return Response.json(
@@ -76,9 +83,13 @@ export async function POST(request: Request): Promise<Response> {
   if (!isSameOriginRequest(request)) return crossOriginRejectionResponse();
 
   const clientKey = getClientKey(request);
+  const bodyLimit =
+    request.headers.get(ATTACHMENT_BODY_HEADER) === '1'
+      ? CHAT_MAX_ATTACHMENT_BODY_BYTES
+      : CHAT_MAX_BODY_BYTES;
 
   // 413 before parsing, then the rate limit, then the bounded read/parse.
-  if (contentLengthExceeds(request, CHAT_MAX_BODY_BYTES)) {
+  if (contentLengthExceeds(request, bodyLimit)) {
     return payloadTooLargeResponse();
   }
 
@@ -98,7 +109,7 @@ export async function POST(request: Request): Promise<Response> {
     return response;
   }
 
-  const parsed = await readJsonBody(request, CHAT_MAX_BODY_BYTES);
+  const parsed = await readJsonBody(request, bodyLimit);
   if (!parsed.ok) {
     if (parsed.status === 413) return payloadTooLargeResponse();
     return jsonError('Request body must contain valid JSON.', [
