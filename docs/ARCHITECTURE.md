@@ -48,10 +48,9 @@ fallback when the API is unreachable; Web Search does not silently fall back to 
   server. The server sends the prepared conversation and relevant grounding context to the
   model provider. Some turns may also send a derived topic to Wikipedia for public grounding.
 - The chat API still accepts an optional per-request provider key
-  (`providerConfig.apiKey`) from API clients. The product UI has no screen for entering one
-  since Provider Hub was removed (PR #160). When a request carries a key, the server uses it
-  to authenticate that request to the selected provider. Server environment keys are never
-  sent to the browser.
+  (`providerConfig.apiKey`) from API clients. The product UI has no screen for entering one.
+  When a request carries a key, the server uses it to authenticate that request to the
+  selected provider. Server environment keys are never sent to the browser.
 - Compare sends the shared prompt and per-slot model mappings to `/api/compare`. With a
   configured provider, each slot uses its own mapping; the built-in keyless lane can use
   the same cloud model for multiple tiers.
