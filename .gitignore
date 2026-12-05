@@ -42,3 +42,10 @@ artifacts
 !.agents/skills/
 .claude/
 agent/
+
+# AI coding-tool scratch (transcripts, caches). Local state, never source:
+# committing it publishes every prompt and pasted snippet from those sessions.
+.aider*
+.cursor/
+.windsurf/
+.continue/
