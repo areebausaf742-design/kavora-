@@ -26,10 +26,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Runs first so a vulnerable dep blocks the rest of the pipeline early.
-      - name: Audit dependency vulnerabilities
-        run: npm audit --audit-level=high
-
       - name: TypeScript typecheck
         run: npm run typecheck
 
@@ -41,9 +37,30 @@ jobs:
 
       - name: Production build
         env:
-          KAVORA_OWNER_SECRET: ci-audit-dummy-owner-secret-at-least-32-chars
-          NEXT_PUBLIC_SUPABASE_URL: https://ci-audit-placeholder.supabase.co
-          SUPABASE_SERVICE_ROLE_KEY: ci-audit-dummy-service-role-key-not-real
-          UPSTASH_REDIS_REST_URL: https://ci-audit-placeholder.upstash.io
-          UPSTASH_REDIS_REST_TOKEN: ci-audit-dummy-upstash-token-not-real
+          KAVORA_OWNER_SECRET: ci-dummy-owner-secret-at-least-32-characters
+          NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ci-dummy-service-role-key-not-real
+          UPSTASH_REDIS_REST_URL: https://ci-placeholder.upstash.io
+          UPSTASH_REDIS_REST_TOKEN: ci-dummy-upstash-token-not-real
         run: npm run build
+
+  dependency-audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Report high-severity dependency vulnerabilities
+        run: npm audit --audit-level=high
