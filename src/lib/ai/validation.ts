@@ -1,260 +1,99 @@
 import { isApiKey, isModel, isProvider, type Provider } from '@/lib/ai/provider-client';
 import { DEFAULT_MODEL_ID, MODEL_ID_ALIASES, MODEL_PROFILES } from '@/config/persona';
 import { MODEL_IDS } from '@/lib/ai/types';
-import type { ChatMessage, ChatRequest, ModelId, ValidationIssue } from '@/lib/ai/types';
+import type { ChatContentPart, ChatMessage, ChatRequest, ModelId, ValidationIssue } from '@/lib/ai/types';
 
 export const MAX_MESSAGE_LENGTH = 32_000;
-
+export const MAX_PARTS_PER_MESSAGE = 48;
+export const MAX_EVIDENCE_PART_LENGTH = 240_000;
 export type ResponseStylePreference = 'concise' | 'balanced' | 'detailed';
-
-export type ValidatedChatRequest = ChatRequest & {
-  systemInstructions?: string;
-  /** User response-style preference (lower priority than the server rules). */
-  responseStyle?: ResponseStylePreference;
-  providerConfig?: { provider: Provider; apiKey?: string; upstreamModel?: string };
-};
-
-export type ChatValidationResult =
-  { success: true; data: ValidatedChatRequest } | { success: false; errors: ValidationIssue[] };
-
+export type ValidatedChatRequest = ChatRequest & { systemInstructions?: string; responseStyle?: ResponseStylePreference; providerConfig?: { provider: Provider; apiKey?: string; upstreamModel?: string } };
+export type ChatValidationResult = { success: true; data: ValidatedChatRequest } | { success: false; errors: ValidationIssue[] };
 const VALID_ROLES = ['system', 'user', 'assistant'] as const;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
+function normalizeModelId(value: string): ModelId | undefined { return MODEL_IDS.includes(value as ModelId) ? value as ModelId : Object.hasOwn(MODEL_ID_ALIASES, value) ? MODEL_ID_ALIASES[value] : undefined; }
+function invalidPart(errors: ValidationIssue[], path: string, message: string) { errors.push({ path, code: 'invalid_part', message }); }
+function validDataUrl(value: unknown, allowedPrefix: string): value is string { return typeof value === 'string' && value.startsWith(allowedPrefix) && value.length < 70_000_000; }
+
+function validateParts(value: unknown, path: string, errors: ValidationIssue[]): ChatContentPart[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) { invalidPart(errors, path, 'Message parts must be an array.'); return undefined; }
+  if (value.length > MAX_PARTS_PER_MESSAGE) invalidPart(errors, path, `A message can include at most ${MAX_PARTS_PER_MESSAGE} parts.`);
+  const parts: ChatContentPart[] = [];
+  value.slice(0, MAX_PARTS_PER_MESSAGE).forEach((part, index) => {
+    const itemPath = `${path}[${index}]`;
+    if (!isRecord(part) || typeof part.type !== 'string') return invalidPart(errors, itemPath, 'Each part must include a type.');
+    if (part.type === 'text') {
+      if (typeof part.text !== 'string' || part.text.length > MAX_MESSAGE_LENGTH) return invalidPart(errors, `${itemPath}.text`, 'Text parts must be non-binary strings within the message limit.');
+      parts.push({ type: 'text', text: part.text });
+    } else if (part.type === 'image') {
+      if (typeof part.mimeType !== 'string' || !part.mimeType.startsWith('image/')) return invalidPart(errors, `${itemPath}.mimeType`, 'Image parts need a valid image MIME type.');
+      if (!validDataUrl(part.dataUrl, `data:${part.mimeType};base64,`)) return invalidPart(errors, `${itemPath}.dataUrl`, 'Image parts must be base64 data URLs.');
+      parts.push({ type: 'image', mimeType: part.mimeType, dataUrl: part.dataUrl, name: typeof part.name === 'string' ? part.name.slice(0, 180) : undefined });
+    } else if (part.type === 'document') {
+      if (!validDataUrl(part.dataUrl, 'data:application/pdf;base64,')) return invalidPart(errors, `${itemPath}.dataUrl`, 'PDF document parts must be base64 PDF data URLs.');
+      parts.push({ type: 'document', mimeType: 'application/pdf', dataUrl: part.dataUrl, name: typeof part.name === 'string' ? part.name.slice(0, 180) : 'document.pdf' });
+    } else if (part.type === 'evidence') {
+      if (typeof part.text !== 'string' || part.text.length > MAX_EVIDENCE_PART_LENGTH) return invalidPart(errors, `${itemPath}.text`, 'Evidence parts must be extracted text within the evidence limit.');
+      parts.push({ type: 'evidence', text: part.text, name: typeof part.name === 'string' ? part.name.slice(0, 180) : 'attachment', references: [] });
+    } else invalidPart(errors, `${itemPath}.type`, 'Unsupported message part type.');
+  });
+  return parts;
 }
 
-function normalizeModelId(value: string): ModelId | undefined {
-  if (MODEL_IDS.includes(value as ModelId)) return value as ModelId;
-  return Object.hasOwn(MODEL_ID_ALIASES, value) ? MODEL_ID_ALIASES[value] : undefined;
-}
-
-/** Validate and normalize an untrusted POST /api/chat JSON payload. */
-export function validateChatRequest(
-  payload: unknown,
-  headers = new Headers(),
-): ChatValidationResult {
+export function validateChatRequest(payload: unknown, headers = new Headers()): ChatValidationResult {
   const errors: ValidationIssue[] = [];
-
-  if (!isRecord(payload)) {
-    return {
-      success: false,
-      errors: [
-        {
-          path: '',
-          code: 'invalid_type',
-          message: 'Request body must be a JSON object.',
-        },
-      ],
-    };
-  }
-
+  if (!isRecord(payload)) return { success: false, errors: [{ path: '', code: 'invalid_type', message: 'Request body must be a JSON object.' }] };
   const messages: ChatMessage[] = [];
   const rawMessages = payload.messages;
-
-  if (!Array.isArray(rawMessages)) {
-    errors.push({
-      path: 'messages',
-      code: 'invalid_type',
-      message: 'Messages must be an array.',
-    });
-  } else if (rawMessages.length === 0) {
-    errors.push({
-      path: 'messages',
-      code: 'too_small',
-      message: 'At least one message is required.',
-    });
-  } else {
-    rawMessages.forEach((rawMessage, index) => {
-      const path = `messages[${index}]`;
-
-      if (!isRecord(rawMessage)) {
-        errors.push({
-          path,
-          code: 'invalid_type',
-          message: 'Each message must be an object.',
-        });
-        return;
-      }
-
-      const role = rawMessage.role;
-      const content = rawMessage.content;
-      let isValidMessage = true;
-
-      if (typeof role !== 'string' || !VALID_ROLES.includes(role as (typeof VALID_ROLES)[number])) {
-        errors.push({
-          path: `${path}.role`,
-          code: 'invalid_role',
-          message: 'Role must be system, user, or assistant.',
-        });
-        isValidMessage = false;
-      }
-
-      if (typeof content !== 'string') {
-        errors.push({
-          path: `${path}.content`,
-          code: 'invalid_type',
-          message: 'Message content must be a string.',
-        });
-        isValidMessage = false;
-      } else {
-        if (content.trim().length === 0) {
-          errors.push({
-            path: `${path}.content`,
-            code: 'too_small',
-            message: 'Message content must not be empty.',
-          });
-          isValidMessage = false;
-        }
-
-        if (content.length > MAX_MESSAGE_LENGTH) {
-          errors.push({
-            path: `${path}.content`,
-            code: 'too_big',
-            message: `Message content must not exceed ${MAX_MESSAGE_LENGTH} characters.`,
-          });
-          isValidMessage = false;
-        }
-      }
-
-      if (isValidMessage) {
-        messages.push({ role: role as ChatMessage['role'], content: content as string });
-      }
-    });
-  }
-
+  if (!Array.isArray(rawMessages)) errors.push({ path: 'messages', code: 'invalid_type', message: 'Messages must be an array.' });
+  else if (rawMessages.length === 0) errors.push({ path: 'messages', code: 'too_small', message: 'At least one message is required.' });
+  else rawMessages.forEach((rawMessage, index) => {
+    const path = `messages[${index}]`;
+    if (!isRecord(rawMessage)) { errors.push({ path, code: 'invalid_type', message: 'Each message must be an object.' }); return; }
+    const role = rawMessage.role;
+    const content = rawMessage.content;
+    const parts = validateParts(rawMessage.parts, `${path}.parts`, errors);
+    let isValidMessage = true;
+    if (typeof role !== 'string' || !VALID_ROLES.includes(role as (typeof VALID_ROLES)[number])) { errors.push({ path: `${path}.role`, code: 'invalid_role', message: 'Role must be system, user, or assistant.' }); isValidMessage = false; }
+    if (typeof content !== 'string') { errors.push({ path: `${path}.content`, code: 'invalid_type', message: 'Message content must be a string.' }); isValidMessage = false; }
+    else {
+      if (content.trim().length === 0 && !parts?.length) { errors.push({ path: `${path}.content`, code: 'too_small', message: 'Message content must not be empty.' }); isValidMessage = false; }
+      if (content.length > MAX_MESSAGE_LENGTH) { errors.push({ path: `${path}.content`, code: 'too_big', message: `Message content must not exceed ${MAX_MESSAGE_LENGTH} characters.` }); isValidMessage = false; }
+    }
+    if (isValidMessage) messages.push({ role: role as ChatMessage['role'], content: content as string, ...(parts?.length ? { parts } : {}) });
+  });
   let modelId: ModelId = DEFAULT_MODEL_ID;
   if (payload.modelId !== undefined) {
-    if (typeof payload.modelId !== 'string') {
-      errors.push({
-        path: 'modelId',
-        code: 'invalid_type',
-        message: 'Model ID must be a string.',
-      });
-    } else {
-      const normalizedModelId = normalizeModelId(payload.modelId);
-      if (!normalizedModelId || !MODEL_PROFILES[normalizedModelId]) {
-        errors.push({
-          path: 'modelId',
-          code: 'invalid_model',
-          message: `Model ID must be one of: ${MODEL_IDS.join(', ')}.`,
-        });
-      } else {
-        modelId = normalizedModelId;
-      }
-    }
+    if (typeof payload.modelId !== 'string') errors.push({ path: 'modelId', code: 'invalid_type', message: 'Model ID must be a string.' });
+    else { const normalizedModelId = normalizeModelId(payload.modelId); if (!normalizedModelId || !MODEL_PROFILES[normalizedModelId]) errors.push({ path: 'modelId', code: 'invalid_model', message: `Model ID must be one of: ${MODEL_IDS.join(', ')}.` }); else modelId = normalizedModelId; }
   }
-
   let extendedThinking = false;
-  if (payload.extendedThinking !== undefined) {
-    if (typeof payload.extendedThinking !== 'boolean') {
-      errors.push({
-        path: 'extendedThinking',
-        code: 'invalid_type',
-        message: 'Extended thinking must be a boolean.',
-      });
-    } else {
-      extendedThinking = payload.extendedThinking;
-    }
-  }
-
+  if (payload.extendedThinking !== undefined) { if (typeof payload.extendedThinking !== 'boolean') errors.push({ path: 'extendedThinking', code: 'invalid_type', message: 'Extended thinking must be a boolean.' }); else extendedThinking = payload.extendedThinking; }
   let webSearch = false;
-  if (payload.webSearch !== undefined) {
-    if (typeof payload.webSearch !== 'boolean') {
-      errors.push({
-        path: 'webSearch',
-        code: 'invalid_type',
-        message: 'Web search must be a boolean.',
-      });
-    } else {
-      webSearch = payload.webSearch;
-    }
-  }
-  if (webSearch && !messages.some((message) => message.role === 'user' && message.content.trim())) {
-    errors.push({
-      path: 'messages',
-      code: 'invalid_query',
-      message: 'Web search requires a user message to search for.',
-    });
-  }
-
+  if (payload.webSearch !== undefined) { if (typeof payload.webSearch !== 'boolean') errors.push({ path: 'webSearch', code: 'invalid_type', message: 'Web search must be a boolean.' }); else webSearch = payload.webSearch; }
+  if (webSearch && !messages.some((message) => message.role === 'user' && message.content.trim())) errors.push({ path: 'messages', code: 'invalid_query', message: 'Web search requires a user message to search for.' });
   const instruction = payload.systemInstructions;
-  if (
-    instruction !== undefined &&
-    (typeof instruction !== 'string' || instruction.length > MAX_MESSAGE_LENGTH)
-  ) {
-    errors.push({
-      path: 'systemInstructions',
-      code: 'invalid_instructions',
-      message: `System instructions must be a string of at most ${MAX_MESSAGE_LENGTH} characters.`,
-    });
-  }
-
+  if (instruction !== undefined && (typeof instruction !== 'string' || instruction.length > MAX_MESSAGE_LENGTH)) errors.push({ path: 'systemInstructions', code: 'invalid_instructions', message: `System instructions must be a string of at most ${MAX_MESSAGE_LENGTH} characters.` });
   const RESPONSE_STYLES: readonly ResponseStylePreference[] = ['concise', 'balanced', 'detailed'];
   let responseStyle: ResponseStylePreference | undefined;
-  if (payload.responseStyle !== undefined) {
-    if (
-      typeof payload.responseStyle !== 'string' ||
-      !RESPONSE_STYLES.includes(payload.responseStyle as ResponseStylePreference)
-    ) {
-      errors.push({
-        path: 'responseStyle',
-        code: 'invalid_response_style',
-        message: 'Response style must be one of: concise, balanced, detailed.',
-      });
-    } else {
-      responseStyle = payload.responseStyle as ResponseStylePreference;
-    }
-  }
-
+  if (payload.responseStyle !== undefined) { if (typeof payload.responseStyle !== 'string' || !RESPONSE_STYLES.includes(payload.responseStyle as ResponseStylePreference)) errors.push({ path: 'responseStyle', code: 'invalid_response_style', message: 'Response style must be one of: concise, balanced, detailed.' }); else responseStyle = payload.responseStyle as ResponseStylePreference; }
   const config = payload.providerConfig;
   const body = isRecord(config) ? config : undefined;
-  const headerProvider = headers.get('x-kavora-provider');
-  const headerKey = headers.get('x-kavora-api-key');
-  const headerModel = headers.get('x-kavora-model');
-  const invalid = (path: string, message: string) =>
-    errors.push({ path, code: 'invalid_provider_config', message });
-  if (config !== undefined && !body)
-    invalid('providerConfig', 'Provider configuration must be an object.');
-  if (body && !isProvider(body.provider))
-    invalid('providerConfig.provider', 'Select a supported provider.');
-  if (body?.apiKey !== undefined && !isApiKey(body.apiKey))
-    invalid('providerConfig.apiKey', 'Invalid API key format.');
-  if (body?.upstreamModel !== undefined && !isModel(body.upstreamModel))
-    invalid('providerConfig.upstreamModel', 'Invalid upstream model identifier.');
-  if (headerProvider !== null && !isProvider(headerProvider))
-    invalid('x-kavora-provider', 'Select a supported provider.');
-  if (headerKey !== null && !isApiKey(headerKey))
-    invalid('x-kavora-api-key', 'Invalid API key format.');
-  if (headerModel !== null && !isModel(headerModel))
-    invalid('x-kavora-model', 'Invalid upstream model identifier.');
-  if (headerProvider !== null && body && body.provider !== headerProvider) {
-    invalid('x-kavora-provider', 'Header and body providers must agree.');
-  }
+  const headerProvider = headers.get('x-kavora-provider'); const headerKey = headers.get('x-kavora-api-key'); const headerModel = headers.get('x-kavora-model');
+  const invalid = (path: string, message: string) => errors.push({ path, code: 'invalid_provider_config', message });
+  if (config !== undefined && !body) invalid('providerConfig', 'Provider configuration must be an object.');
+  if (body && !isProvider(body.provider)) invalid('providerConfig.provider', 'Select a supported provider.');
+  if (body?.apiKey !== undefined && !isApiKey(body.apiKey)) invalid('providerConfig.apiKey', 'Invalid API key format.');
+  if (body?.upstreamModel !== undefined && !isModel(body.upstreamModel)) invalid('providerConfig.upstreamModel', 'Invalid upstream model identifier.');
+  if (headerProvider !== null && !isProvider(headerProvider)) invalid('x-kavora-provider', 'Select a supported provider.');
+  if (headerKey !== null && !isApiKey(headerKey)) invalid('x-kavora-api-key', 'Invalid API key format.');
+  if (headerModel !== null && !isModel(headerModel)) invalid('x-kavora-model', 'Invalid upstream model identifier.');
+  if (headerProvider !== null && body && body.provider !== headerProvider) invalid('x-kavora-provider', 'Header and body providers must agree.');
   const provider = headerProvider ?? body?.provider;
-  if ((headerKey !== null || headerModel !== null) && !isProvider(provider)) {
-    invalid('x-kavora-provider', 'A provider is required for a runtime key or model.');
-  }
-  const apiKey = headerKey ?? body?.apiKey;
-  const upstreamModel = headerModel ?? body?.upstreamModel;
-
+  if ((headerKey !== null || headerModel !== null) && !isProvider(provider)) invalid('x-kavora-provider', 'A provider is required for a runtime key or model.');
+  const apiKey = headerKey ?? body?.apiKey; const upstreamModel = headerModel ?? body?.upstreamModel;
   if (errors.length > 0) return { success: false, errors };
-
-  return {
-    success: true,
-    data: {
-      messages,
-      modelId,
-      extendedThinking,
-      webSearch,
-      systemInstructions: typeof instruction === 'string' ? instruction.trim() : undefined,
-      responseStyle,
-      providerConfig: isProvider(provider)
-        ? {
-            provider,
-            apiKey: isApiKey(apiKey) ? apiKey : undefined,
-            upstreamModel: isModel(upstreamModel) ? upstreamModel : undefined,
-          }
-        : undefined,
-    },
-  };
+  return { success: true, data: { messages, modelId, extendedThinking, webSearch, systemInstructions: typeof instruction === 'string' ? instruction.trim() : undefined, responseStyle, providerConfig: isProvider(provider) ? { provider, apiKey: isApiKey(apiKey) ? apiKey : undefined, upstreamModel: isModel(upstreamModel) ? upstreamModel : undefined } : undefined } };
 }

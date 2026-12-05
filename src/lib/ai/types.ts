@@ -7,9 +7,17 @@ export type ModelId = (typeof MODEL_IDS)[number];
 export type EngineMode = 'live' | 'synthesizer';
 export type MessageRole = 'system' | 'user' | 'assistant';
 
+/** Binary parts are provider-native inputs. Evidence remains untrusted user-role data. */
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mimeType: string; dataUrl: string; name?: string }
+  | { type: 'document'; mimeType: 'application/pdf'; dataUrl: string; name: string }
+  | { type: 'evidence'; text: string; name: string; references: Array<{ label: string; index?: number }> };
+
 export interface ChatMessage {
   role: MessageRole;
   content: string;
+  parts?: ChatContentPart[];
 }
 
 export interface ChatRequest {
@@ -38,52 +46,9 @@ export interface ValidationIssue {
 export type ChatStreamEvent =
   | DeepResearchEvent
   | { type: 'reasoning'; step: string }
-  | {
-      type: 'search';
-      status: 'searching' | 'synthesizing' | 'complete' | 'error';
-      sources?: WebSource[];
-      error?: { code: WebSearchErrorCode; message: string };
-    }
+  | { type: 'search'; status: 'searching' | 'synthesizing' | 'complete' | 'error'; sources?: WebSource[]; error?: { code: WebSearchErrorCode; message: string } }
   | { type: 'delta'; content: string }
-  | {
-      type: 'artifact';
-      artifact: {
-        id: string;
-        title: string;
-        language: string;
-        code: string;
-        summary: string;
-      };
-    }
-  | {
-      type: 'meta';
-      usage: {
-        promptTokens: number;
-        completionTokens: number;
-        totalTokens: number;
-        latencyMs: number;
-        mode: EngineMode;
-        /**
-         * `provider` only when the live upstream reported both counts; otherwise
-         * `estimated` (approximate characters / 4, never a billed figure).
-         */
-        usageSource: 'provider' | 'estimated';
-        /** The provider selected for this turn (e.g. 'openai', 'gemini'). Only set for live mode. */
-        provider?: string;
-        /** The upstream model selected for this turn. Only set for live mode. */
-        model?: string;
-      };
-    }
-  | {
-      type: 'error';
-      code:
-        | 'provider_auth'
-        | 'provider_model'
-        | 'provider_quota'
-        | 'provider_unavailable'
-        | 'reasoning_unavailable'
-        | 'timeout'
-        | 'empty';
-      message: string;
-    }
+  | { type: 'artifact'; artifact: { id: string; title: string; language: string; code: string; summary: string } }
+  | { type: 'meta'; usage: { promptTokens: number; completionTokens: number; totalTokens: number; latencyMs: number; mode: EngineMode; usageSource: 'provider' | 'estimated'; provider?: string; model?: string } }
+  | { type: 'error'; code: 'provider_auth' | 'provider_model' | 'provider_quota' | 'provider_unavailable' | 'reasoning_unavailable' | 'timeout' | 'empty'; message: string }
   | { type: 'done' };
