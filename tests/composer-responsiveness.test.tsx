@@ -39,7 +39,7 @@ describe('Composer & streaming UI responsiveness contracts', () => {
     expect((textarea as HTMLTextAreaElement).value).toBe('');
   });
 
-  it('keeps the retired attachment controls out of the focused composer', () => {
+  it('exposes attachment controls in the composer', () => {
     render(
       <ComposerDock
         streaming={false}
@@ -49,8 +49,8 @@ describe('Composer & streaming UI responsiveness contracts', () => {
         onExtendedChange={vi.fn()}
       />,
     );
-    expect(screen.queryByLabelText('Context file')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Remove context' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Context file')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Attach file' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toBeInTheDocument();
   });
 

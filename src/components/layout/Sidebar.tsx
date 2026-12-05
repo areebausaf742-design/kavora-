@@ -13,7 +13,6 @@ import { Button, DropdownMenu, MenuItem, ScrollArea, Tooltip } from '@/component
 import { isBrowserRuntime, isDemoThread } from '@/lib/workspace-storage';
 import { THEME_OPTIONS, type ThemePreference } from '@/features/settings/settings-schema';
 import type { Thread } from '@/types/workspace';
-import { Brand } from './Brand';
 
 export function ThemeToggle({ setTheme }: { setTheme: (theme: ThemePreference) => void }) {
   return (
@@ -89,7 +88,12 @@ export const Sidebar = memo(function Sidebar({
           collapsed ? 'w-full justify-center' : 'justify-between'
         }`}
       >
-        {collapsed ? null : <Brand />}
+        <span
+          className={`wordmark kv-wordmark ${collapsed ? 'sr-only' : ''}`}
+          aria-label="Kavora workspace"
+        >
+          Kavora
+        </span>
         <Tooltip label="Toggle sidebar · ⌘B">
           <Button
             className="icon kv-icon-button flex items-center justify-center"
@@ -104,39 +108,24 @@ export const Sidebar = memo(function Sidebar({
           </Button>
         </Tooltip>
       </div>
-
-      <div className="kv-sidebar-primary">
-        <Button
-          className="action sidebar-new-thread flex items-center"
-          aria-label="New thread"
-          onClick={newThread}
-        >
-          <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className={collapsed ? 'sr-only' : 'truncate'}>New chat</span>
-        </Button>
-        <Button
-          className="action quiet flex items-center"
-          aria-label="Search threads"
-          onClick={search}
-        >
-          <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className={collapsed ? 'sr-only' : 'truncate'}>Search chats</span>
-          {!collapsed && (
-            <kbd className="kv-key-hint" aria-hidden="true">
-              ⌘K
-            </kbd>
-          )}
-        </Button>
-      </div>
-
+      <Button
+        className="action sidebar-new-thread flex items-center"
+        aria-label="New thread"
+        onClick={newThread}
+      >
+        <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className={collapsed ? 'sr-only' : 'truncate'}>New chat</span>
+      </Button>
+      <Button
+        className="action quiet flex items-center"
+        aria-label="Search threads"
+        onClick={search}
+      >
+        <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className={collapsed ? 'sr-only' : 'truncate'}>Search chats</span>
+      </Button>
       <ScrollArea>
-        {!collapsed && <h2 className="group-label kv-caption kv-recents-label">Recent chats</h2>}
-        {!collapsed && visibleThreads.length === 0 && (
-          <div className="empty">
-            <p>No conversations yet</p>
-            <span>Your recent chats will appear here.</span>
-          </div>
-        )}
+        {!collapsed && visibleThreads.length === 0 && <p className="empty">No conversations yet</p>}
         {!collapsed &&
           (['Pinned', 'Today', 'Previous 7 Days'] as const).map((group) => {
             const items = visibleThreads.filter((t) => t.group === group);
@@ -181,13 +170,21 @@ export const Sidebar = memo(function Sidebar({
             ) : null;
           })}
       </ScrollArea>
-
       <div className="footer">
-        <Button className="footer-settings" aria-label="Settings" onClick={openSettings}>
-          <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className={collapsed ? 'sr-only' : ''}>Settings</span>
-        </Button>
-        <ThemeToggle setTheme={setTheme} />
+        <div
+          className={`flex items-center gap-1 ${
+            collapsed ? 'flex-col justify-center' : 'justify-start'
+          }`}
+        >
+          <ThemeToggle setTheme={setTheme} />
+          <Button
+            className="icon kv-icon-button"
+            aria-label="Settings"
+            onClick={openSettings}
+          >
+            <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
+          </Button>
+        </div>
       </div>
     </nav>
   );

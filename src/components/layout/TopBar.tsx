@@ -11,6 +11,7 @@ type TopBarProps = {
   selectModel: (id: string) => void;
   threadTitle?: string;
   messages?: Message[];
+  showModelPicker?: boolean;
   openSearch?: () => void;
 };
 
@@ -19,9 +20,10 @@ function areTopBarPropsEqual(prev: TopBarProps, next: TopBarProps): boolean {
     prev.collapsed === next.collapsed &&
     prev.modelId === next.modelId &&
     prev.threadTitle === next.threadTitle &&
+    prev.showModelPicker === next.showModelPicker &&
+    prev.openSearch === next.openSearch &&
     prev.toggle === next.toggle &&
-    prev.selectModel === next.selectModel &&
-    prev.openSearch === next.openSearch
+    prev.selectModel === next.selectModel
   );
 }
 
@@ -31,11 +33,12 @@ export const TopBar = memo(function TopBar({
   toggle,
   selectModel,
   threadTitle,
+  showModelPicker = true,
   openSearch,
 }: TopBarProps) {
   return (
     <header
-      className="topbar kv-topbar flex min-w-0 shrink-0 items-center justify-between gap-2 bg-[var(--bg)] px-3 pt-[env(safe-area-inset-top)]"
+      className="topbar kv-topbar flex min-w-0 shrink-0 items-center justify-between gap-2 bg-[var(--bg)] pt-[env(safe-area-inset-top)]"
       aria-label="Workspace controls"
     >
       <div className="topbar-side flex shrink-0 items-center gap-1.5">
@@ -48,51 +51,47 @@ export const TopBar = memo(function TopBar({
             <PanelLeftOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
           </Button>
         </Tooltip>
-        <DropdownMenu
-          trigger={
-            <Button className="action kv-model-picker flex items-center" aria-label="Select model">
-              <span className="truncate">{models.find((m) => m.id === modelId)?.name}</span>
-              <ChevronDown className="kv-model-chevron h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            </Button>
-          }
-        >
-          {models.map((m) => (
-            <MenuItem key={m.id} onSelect={() => selectModel(m.id)}>
-              <span className="kv-model-option">
-                <span className="kv-model-name">{m.name}</span>
-                <small>{m.description}</small>
-              </span>
-              {m.id === modelId && (
-                <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
-              )}
-            </MenuItem>
-          ))}
-        </DropdownMenu>
+        {showModelPicker && (
+          <DropdownMenu
+            trigger={
+              <Button className="action kv-model-picker flex items-center" aria-label="Select model">
+                <span className="truncate">{models.find((m) => m.id === modelId)?.name}</span>
+                <ChevronDown className="kv-model-chevron h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              </Button>
+            }
+          >
+            {models.map((m) => (
+              <MenuItem key={m.id} onSelect={() => selectModel(m.id)}>
+                <span className="kv-model-option">
+                  <span className="kv-model-name">{m.name}</span>
+                  <small>{m.description}</small>
+                </span>
+                {m.id === modelId && (
+                  <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
+                )}
+              </MenuItem>
+            ))}
+          </DropdownMenu>
+        )}
       </div>
       {threadTitle && (
         <span
-          className="topbar-title min-w-0 flex-1 truncate text-center text-sm font-medium text-[var(--text-muted)]"
+          className="topbar-title min-w-0 flex-1 truncate text-center text-sm font-medium text-[var(--text)]"
           data-testid="topbar-thread-title"
         >
           {threadTitle}
         </span>
       )}
-      <div className="topbar-side topbar-actions flex shrink-0 items-center justify-end">
-        {openSearch && (
-          <Button
-            className="kv-command-trigger"
-            aria-label="Open quick search"
-            aria-keyshortcuts="Meta+K Control+K"
-            onClick={openSearch}
-          >
-            <Search aria-hidden="true" />
-            <span className="kv-command-label">Quick search</span>
-            <kbd className="kv-key-hint" aria-hidden="true">
-              ⌘K
-            </kbd>
-          </Button>
-        )}
-      </div>
+      {openSearch && (
+        <Button
+          className="icon kv-icon-button"
+          aria-label="Open quick search"
+          aria-keyshortcuts="Meta+K Control+K"
+          onClick={openSearch}
+        >
+          <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+        </Button>
+      )}
     </header>
   );
 }, areTopBarPropsEqual);

@@ -1,10 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
-import '@fontsource-variable/instrument-sans';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
-import '@fontsource/instrument-serif/400.css';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ThemeProvider } from '@/components/layout/theme-provider';
@@ -27,20 +25,23 @@ export const metadata: Metadata = {
     default: 'Kavora',
     template: '%s | Kavora',
   },
-  description: 'A focused workspace for live chat and web search with your choice of provider.',
+  description:
+    'A focused workspace for live chat and web search with your choice of provider.',
   applicationName: 'Kavora',
   manifest: '/manifest.webmanifest',
   openGraph: {
     type: 'website',
     siteName: 'Kavora',
     title: 'Kavora',
-    description: 'A focused workspace for live chat and web search with your choice of provider.',
+    description:
+      'A focused workspace for live chat and web search with your choice of provider.',
     url: '/',
   },
   twitter: {
     card: 'summary',
     title: 'Kavora',
-    description: 'A focused workspace for live chat and web search with your choice of provider.',
+    description:
+      'A focused workspace for live chat and web search with your choice of provider.',
   },
   alternates: { canonical: '/' },
   appleWebApp: {
@@ -70,8 +71,8 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
   interactiveWidget: 'resizes-content',
   themeColor: [
-    { media: '(prefers-color-scheme: dark)', color: '#111111' },
-    { media: '(prefers-color-scheme: light)', color: '#f7f7f7' },
+    { media: '(prefers-color-scheme: dark)', color: '#111110' },
+    { media: '(prefers-color-scheme: light)', color: '#F6F5F1' },
   ],
   colorScheme: 'light dark',
 };
@@ -82,7 +83,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   // theme script simply renders without a nonce.
   const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
-    <html lang="en" className="bg-background" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <body>
         <MobileViewportController />
         <UXFrictionTelemetry />

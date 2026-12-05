@@ -5,22 +5,22 @@ import { useThemePreference } from '@/features/settings/use-theme-preference';
 import { toast } from 'sonner';
 import { Button, Dialog, Input } from '@/components/ui';
 import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
+import { isTabletViewport } from '@/lib/utils';
 import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { ComposerDock } from '@/components/chat/ComposerDock';
+import { IntroShader } from '@/components/chat/IntroShader';
 import { MessageList } from '@/components/chat/MessageList';
 import type { Message, Thread } from '@/types/workspace';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { OfflineBanner } from './OfflineBanner';
 
-// The palette and shortcuts dialog only ever appear on explicit user action,
-// so their code (and the fuzzy-search index) stays out of the initial bundle.
 const CommandPalette = lazy(() =>
-  import('./CommandPalette').then((m) => ({ default: m.CommandPalette })),
+  import('./CommandPalette').then((module) => ({ default: module.CommandPalette })),
 );
 const ShortcutsDialog = lazy(() =>
-  import('./ShortcutsDialog').then((m) => ({ default: m.ShortcutsDialog })),
+  import('./ShortcutsDialog').then((module) => ({ default: module.ShortcutsDialog })),
 );
 
 const EMPTY_MESSAGES: Message[] = [];
@@ -48,6 +48,13 @@ export function WorkspaceShell() {
   const messages: Message[] = state.conversations[activeId ?? ''] ?? EMPTY_MESSAGES;
 
   const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    if (isTabletViewport()) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCollapsed(true);
+    }
+  }, []);
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -57,6 +64,14 @@ export function WorkspaceShell() {
   const [webSearch, setWebSearch] = useState(false);
   const [deepResearch, setDeepResearch] = useState(false);
   const [trackedDefault, setTrackedDefault] = useState(settings.defaultExtendedThinking);
+  const [hasEverSent, setHasEverSent] = useState(() => messages.length > 0);
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setHasEverSent(true);
+    }
+  }, [messages.length]);
 
   // Speculative pre-execution: predicts the answer opening while the user types,
   // so a matching send can render text at once instead of waiting for first token.
@@ -80,19 +95,24 @@ export function WorkspaceShell() {
   // Deep Research turns never consume speculation: the run streams from its own endpoint,
   // so a chat-oriented speculative prefix must not be applied to it.
   const sendWithSpeculation = useCallback(
-    (content: string, sendExtended: boolean, sendWebSearch: boolean, sendDeepResearch = false) => {
+    (
+      content: string,
+      sendExtended: boolean,
+      sendWebSearch: boolean,
+      sendDeepResearch = false,
+    ) => {
       const hit = sendDeepResearch ? null : speculationRef.current.consume(content);
-      return send(content, sendExtended, sendWebSearch, hit ?? undefined, sendDeepResearch);
+      const sent = send(content, sendExtended, sendWebSearch, hit ?? undefined, sendDeepResearch);
+      if (sent) setHasEverSent(true);
+      return sent;
     },
     [send],
   );
 
   const extendedRef = useRef(extended);
-  const stateRef = useRef(state);
 
   useEffect(() => {
     extendedRef.current = extended;
-    stateRef.current = state;
   });
 
   // Re-align the composer's extended-thinking default when the setting changes.
@@ -120,8 +140,6 @@ export function WorkspaceShell() {
     else setCollapsed((v) => !v);
   }, []);
 
-  // Stable identities: the composer is memoized, and inline arrows here would
-  // re-render it (textarea, dictation hook, buttons) on every streamed token.
   const handleWebSearchChange = useCallback((value: boolean) => {
     setWebSearch(value);
     if (value) setDeepResearch(false);
@@ -257,7 +275,6 @@ export function WorkspaceShell() {
 
   const composer = (
     <ComposerDock
-      key={activeId}
       streaming={streaming}
       onSend={sendWithSpeculation}
       onDraftChange={speculation.updateDraft}
@@ -268,13 +285,14 @@ export function WorkspaceShell() {
       onWebSearchChange={handleWebSearchChange}
       deepResearch={deepResearch}
       onDeepResearchChange={handleDeepResearchChange}
+      modelId={modelId}
+      onSelectModel={selectModel}
     />
   );
 
   const activeThread = threads.find((t) => t.id === activeId);
   const activeThreadTitle =
-    activeThread &&
-    (messages.length > 0 || activeThread.title.trim().toLowerCase() !== 'new thread')
+    activeThread && (messages.length > 0 || activeThread.title.trim().toLowerCase() !== 'new thread')
       ? activeThread.title
       : undefined;
 
@@ -308,7 +326,7 @@ export function WorkspaceShell() {
         open={drawer}
         onOpenChange={setDrawer}
         title="Workspace navigation"
-        contentClassName="backdrop:bg-[var(--overlay)] bg-[var(--surface)] border-r border-[var(--hairline)]"
+        contentClassName="backdrop:bg-[var(--overlay)] bg-[var(--surface)] border-r border-[var(--hairline)] max-w-80"
       >
         {renderSidebar(false)}
       </Dialog>
@@ -321,38 +339,50 @@ export function WorkspaceShell() {
           selectModel={selectModel}
           threadTitle={activeThreadTitle}
           messages={messages}
+          showModelPicker={false}
           openSearch={openSearchPalette}
         />
         <main
-          className={`chat-main kv-chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden ${messages.length ? 'has-messages' : 'is-empty'}`}
+          className={`chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden ${messages.length ? 'has-messages' : 'is-empty'}`}
         >
-          <h1 className="sr-only">{activeThread?.title ?? 'Start a new thread'}</h1>
+          <h1 className="sr-only">
+            {activeThread?.title ?? 'Start a new thread'}
+          </h1>
           {storageError && (
             <p className="storage-notice kv-storage-notice" role="status">
               Local storage is unavailable or unreadable. Keep this tab open to retain your changes.
             </p>
           )}
-          {messages.length > 0 ? (
-            <>
-              <MessageList
-                key={activeId}
-                messages={messages}
-                busy={streaming}
-                onRevise={handleRevise}
-                onBranch={handleBranch}
-                onSteerResearch={steerResearch}
-              />
-              <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">
-                {composer}
-              </div>
-            </>
-          ) : (
-            <div className="welcome kv-welcome my-auto flex min-h-0 w-full flex-1 flex-col items-stretch justify-center">
-              <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-stretch">
-                <div className="kv-welcome-composer w-full">{composer}</div>
-              </div>
+          {!messages.length && !hasEverSent && (
+            <div className="kv-empty-stage" aria-hidden="true">
+              <IntroShader active={!messages.length && !hasEverSent} />
             </div>
           )}
+          {messages.length > 0 ? (
+            <MessageList
+              key={activeId}
+              messages={messages}
+              busy={streaming}
+              onRevise={handleRevise}
+              onBranch={handleBranch}
+              onSteerResearch={steerResearch}
+            />
+          ) : (
+            <div className="kv-welcome-spacer" aria-hidden="true" />
+          )}
+          <div className={messages.length > 0 ? 'dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]' : 'welcome kv-welcome flex w-full flex-col items-center'}>
+            <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-stretch">
+              {!messages.length && (
+                <h2 className={`kv-greeting ${!hasEverSent ? 'kv-intro-reveal' : ''}`}>
+                  What are you working on?
+                </h2>
+              )}
+              <div className={`w-full ${!messages.length && !hasEverSent ? 'kv-intro-reveal' : ''}`}>
+                {composer}
+              </div>
+            </div>
+          </div>
+          {!messages.length && <div className="kv-welcome-spacer" aria-hidden="true" />}
         </main>
       </div>
       {palette && (
@@ -405,11 +435,7 @@ export function WorkspaceShell() {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
-          <Button
-            className="action primary kv-dialog-primary"
-            type="submit"
-            disabled={!title.trim()}
-          >
+          <Button className="action primary kv-dialog-primary" type="submit" disabled={!title.trim()}>
             Save changes
           </Button>
         </form>

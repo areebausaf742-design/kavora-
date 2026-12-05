@@ -32,33 +32,29 @@ describe('composer and web-search geometry contract (16px root)', () => {
     expect(declared(name)).toBe(value);
   });
 
-  it('uses a centered, responsive composer column and pill radius', () => {
+  it('keeps the 760px composer column with the shared 20px box radius', () => {
+    expect(composerCss).toMatch(/\.kv-composer-root\s*\{[\s\S]*?max-width:\s*760px/);
+    expect(declared('radius-composer')).toBe('20px');
     expect(composerCss).toMatch(
-      /\.kv-composer-root\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*560px;/,
+      /\.kv-composer-box\s*\{[^}]*border-radius:\s*var\(--radius-composer\);/,
     );
-    expect(composerCss).toMatch(/\.kv-composer-box\s*\{[^}]*border-radius:\s*32px;/);
   });
 
-  it('keeps composer actions aligned in the input row', () => {
-    expect(composerCss).toMatch(
-      /\.kv-composer-box\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;/,
-    );
-    expect(composerCss).toMatch(
-      /\.kv-composer-actions\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;/,
-    );
+  it('keeps the search control on one 44px touch-target row inside the composer rail', () => {
+    expect(composerCss).toMatch(/\.kv-composer-rail\s*\{[\s\S]*?min-height:\s*var\(--control-target\)/);
+    expect(composerCss).toMatch(/\.kv-composer-pill\s*\{[\s\S]*?min-height:\s*var\(--control-target\)[\s\S]*?white-space:\s*nowrap/);
+    expect(composerCss).toMatch(/\.kv-composer-pill-web\[aria-pressed='true'\]/);
   });
 
   it('uses the shared 12px source row radius and hairline border', () => {
     expect(declared('radius-md')).toBe('12px');
-    expect(chatCss).toMatch(
-      /\.kv-src-row\s*\{[\s\S]*?border-radius:\s*12px[\s\S]*?border:\s*1px solid var\(--hairline\)/,
-    );
+    expect(chatCss).toMatch(/\.kv-src-row\s*\{[\s\S]*?border-radius:\s*12px[\s\S]*?border:\s*1px solid var\(--hairline\)/);
   });
 
-  it('keeps the message input labelled without the retired search control', () => {
-    expect(composer).toContain('htmlFor="composer-message"');
-    expect(composer).toContain('placeholder="Ask anything"');
-    expect(composer).not.toContain('aria-label="Web Search"');
+  it('keeps the search label readable on wide screens and compact on phones', () => {
+    expect(composerCss).toMatch(/@media \(max-width: 479px\)\s*\{[\s\S]*?\.kv-composer-pill-label\s*\{\s*display:\s*none;/);
+    expect(composer).toContain('aria-label="Web Search"');
+    expect(composer).toContain('aria-pressed={webSearch}');
   });
 
   it('honors reduced motion across shell, composer, and chat animations', () => {

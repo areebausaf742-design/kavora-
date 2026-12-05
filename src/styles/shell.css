@@ -7,11 +7,11 @@
    chat.css also declares --kv-web on :root, so the light-theme accents
    use an html-qualified selector to stay authoritative in either order. */
 :root {
-  --hover: rgb(240 243 237 / 0.055);
-  --active: rgb(240 243 237 / 0.09);
+  --hover: rgb(255 255 255 / 0.05);
+  --active: rgb(255 255 255 / 0.08);
   --line-soft: color-mix(in srgb, var(--border) 70%, transparent);
-  --kv-web: #80bfa7;
-  --kv-think: #d0b47a;
+  --kv-web: #56b8a8;
+  --kv-think: #d9ae62;
 }
 
 /* --------------------------------------------------------------------------
@@ -67,14 +67,14 @@
 
 [data-theme='light'],
 .light {
-  --hover: rgb(23 32 25 / 0.05);
-  --active: rgb(23 32 25 / 0.085);
+  --hover: rgb(17 17 16 / 0.05);
+  --active: rgb(17 17 16 / 0.08);
 }
 
 html[data-theme='light'],
 html.light {
-  --kv-web: #216e59;
-  --kv-think: #795d22;
+  --kv-web: #0b7a6c;
+  --kv-think: #8f5f0a;
 }
 
 /* --------------------------------------------------------------------------
@@ -123,31 +123,28 @@ html.light {
   letter-spacing: -0.02em;
 }
 
-/* The opening is a working surface, not a marketing hero. Its left-aligned
-   display line establishes one strong editorial gesture before the composer. */
+/* Greeting display heading inside the empty-state welcome stack. */
 .kv-greeting,
 .kv-welcome .kv-greeting {
-  max-width: 760px;
-  margin: 0 0 16px;
-  color: var(--text);
-  font-family: var(--font-greeting);
+  font-family: var(--font-ui);
   font-size: var(--kv-greeting-size);
   line-height: var(--kv-greeting-leading);
   font-weight: 500;
-  letter-spacing: -0.045em;
-  text-align: left;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  text-align: center;
   text-wrap: balance;
+  margin: 0 0 24px;
 }
 
 .kv-welcome-subtitle {
-  max-width: 600px;
-  margin: 0 0 32px;
+  max-width: 520px;
+  margin: 0 auto 24px;
   color: var(--text-muted);
-  font-size: 16px;
-  line-height: 26px;
+  font-size: 14px;
+  line-height: 22px;
   font-weight: 400;
-  text-align: left;
-  text-wrap: pretty;
+  text-align: center;
 }
 
 /* --------------------------------------------------------------------------
@@ -167,8 +164,7 @@ html.light {
   color: var(--text-muted);
   transition:
     background-color var(--duration-focus) var(--ease-standard),
-    color var(--duration-focus) var(--ease-standard),
-    transform var(--duration-focus) var(--ease-standard);
+    color var(--duration-focus) var(--ease-standard);
 }
 
 .kv-icon-button:hover {
@@ -176,11 +172,8 @@ html.light {
   color: var(--text);
 }
 
-/* A press answers the finger: compositor-only scale, same depth as the
-   composer send button. */
-.kv-icon-button:active:not(:disabled) {
+.kv-icon-button:active {
   background: var(--active);
-  transform: scale(0.94);
 }
 
 .kv-icon-button svg {
@@ -215,13 +208,97 @@ html.light {
 }
 
 .kv-shell main:has(> .kv-welcome) .kv-welcome {
-  margin: auto 0;
+  margin: 0;
   flex-shrink: 0;
 }
 
 .kv-shell main:not(:has(> .kv-welcome)) .kv-dock {
   margin-top: auto;
   flex-shrink: 0;
+}
+
+.kv-welcome-spacer {
+  flex: 1 1 0%;
+  min-height: 16px;
+}
+
+.kv-empty-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.kv-intro-shader {
+  position: relative;
+  width: 100%;
+  max-width: 720px;
+  height: 320px;
+  max-height: 320px;
+  opacity: 0;
+  animation: kv-shader-fade-in 500ms var(--ease-standard) forwards;
+}
+
+.kv-intro-shader.kv-intro-shader-fallback {
+  background: radial-gradient(
+    ellipse 68% 64% at 50% 48%,
+    var(--kv-shader-warm) 0%,
+    var(--kv-shader-mid) 46%,
+    transparent 76%
+  );
+}
+
+.kv-intro-shader-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+@keyframes kv-shader-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.28;
+  }
+}
+
+.kv-intro-reveal {
+  opacity: 0;
+  transform: translateY(6px);
+  animation: kv-intro-rise 240ms var(--ease-standard) forwards;
+}
+
+@keyframes kv-intro-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-intro-shader {
+    animation: none;
+    opacity: 0.28;
+  }
+
+  .kv-intro-reveal {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  .kv-welcome .kv-welcome-inner > * {
+    animation: none !important;
+  }
 }
 
 .kv-storage-notice {
@@ -239,15 +316,11 @@ html.light {
   border-right: 0;
   background: var(--surface);
   transition: width 220ms var(--ease-standard);
-  /* Isolate the rail's interior from the stage: the width animation relayouts
-     the flex row, but sidebar content (fixed at --sidebar-width) never
-     re-wraps, and its paint is clipped and contained here. */
-  contain: layout paint style;
 }
 
 .kv-shell .desktop-sidebar[aria-hidden='true'],
 .kv-shell .desktop-sidebar:has(> .is-collapsed) {
-  width: var(--sidebar-rail-width, 64px);
+  width: var(--sidebar-rail-width, 56px);
 }
 
 .kv-sidebar {
@@ -257,8 +330,7 @@ html.light {
   flex-direction: column;
   padding: 0 0 8px;
   gap: 2px;
-  /* A notch dimmer than the stage, so the work in the middle stands out. */
-  background: color-mix(in srgb, var(--surface) 62%, var(--bg));
+  background: var(--surface);
   border-right: var(--space-hairline) solid var(--hairline);
   font-family: var(--font-ui);
   font-size: 14px;
@@ -268,7 +340,7 @@ html.light {
 }
 
 .kv-sidebar.is-collapsed {
-  width: var(--sidebar-rail-width, 64px);
+  width: var(--sidebar-rail-width, 56px);
   padding: 0 0 8px;
   align-items: center;
   border-right: 0;
@@ -279,11 +351,11 @@ html.light {
   align-items: center;
   height: var(--kv-sidebar-header-height);
   min-height: var(--kv-sidebar-header-height);
-  padding: 0 14px;
+  padding: 0 12px;
   margin: 0;
   gap: 8px;
   justify-content: space-between;
-  border-bottom: 1px solid var(--hairline);
+  border-bottom: 0;
 }
 
 .kv-sidebar.is-collapsed .sidebar-header {
@@ -291,45 +363,15 @@ html.light {
   justify-content: center;
 }
 
-.kv-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.kv-brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  flex-shrink: 0;
-  border-radius: 9px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-contrast) 8%, transparent);
-}
-
-.kv-brand-mark svg {
-  width: 22px;
-  height: 22px;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.kv-brand-mark .kv-brand-mark-cut {
-  opacity: 0.42;
-}
-
 .kv-wordmark {
-  color: var(--text);
-  font-size: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
   line-height: 24px;
-  font-weight: 650;
-  letter-spacing: -0.035em;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
 }
 
 .kv-sidebar .action {
@@ -338,9 +380,9 @@ html.light {
   text-align: left;
   height: var(--kv-row-height);
   min-height: var(--kv-row-height);
-  width: calc(100% - 24px);
-  margin: 0 12px;
-  padding: 0 12px;
+  width: calc(100% - 16px);
+  margin: 0 8px;
+  padding: 0 10px;
   gap: 10px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -348,11 +390,7 @@ html.light {
   color: var(--text);
   font-size: 14px;
   line-height: 20px;
-  font-weight: 450;
-  text-decoration: none;
-  transition:
-    background-color var(--duration-focus) var(--ease-standard),
-    color var(--duration-focus) var(--ease-standard);
+  font-weight: 400;
 }
 
 .kv-sidebar .action:hover {
@@ -370,84 +408,15 @@ html.light {
   color: var(--text-muted);
 }
 
-.kv-sidebar-primary {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 14px 0 4px;
-}
-
-/* The primary action is quiet: a raised surface with an accent plus, so the
-   only bright thing on screen is the composer. */
-.kv-sidebar .sidebar-new-thread {
-  border: 1px solid var(--hairline);
-  background: var(--elevated);
-  color: var(--text);
-  font-weight: 550;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.1);
-  transition:
-    background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard),
-    transform var(--duration-fast) var(--ease-standard);
+.kv-sidebar .sidebar-new-thread,
+.kv-sidebar .sidebar-new-thread:hover {
+  background: transparent;
+  border: 0;
+  font-weight: 400;
 }
 
 .kv-sidebar .sidebar-new-thread:hover {
-  border-color: var(--border);
-  background: color-mix(in srgb, var(--elevated) 86%, var(--text));
-  transform: translateY(-1px);
-}
-
-.kv-sidebar .sidebar-new-thread:active {
-  transform: translateY(0) scale(0.99);
-}
-
-.kv-sidebar .sidebar-new-thread svg {
-  color: var(--accent);
-}
-
-.kv-key-hint {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 26px;
-  height: 20px;
-  margin-left: auto;
-  padding: 0 5px;
-  border: 1px solid var(--hairline);
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--bg) 42%, transparent);
-  color: var(--text-faint);
-  font-family: var(--font-ui);
-  font-size: 11px;
-  line-height: 16px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.kv-sidebar .sidebar-new-thread .kv-key-hint {
-  border-color: color-mix(in srgb, var(--accent-contrast) 16%, transparent);
-  background: color-mix(in srgb, var(--accent-contrast) 7%, transparent);
-  color: color-mix(in srgb, var(--accent-contrast) 72%, transparent);
-}
-
-.kv-sidebar-links {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.kv-sidebar-links .group-label {
-  margin: 20px 22px 6px;
-}
-
-.kv-sidebar .kv-sidebar-link {
-  color: var(--text-muted);
-}
-
-.kv-sidebar .kv-sidebar-link:hover {
-  color: var(--text);
+  background: var(--hover);
 }
 
 .kv-sidebar.is-collapsed .action {
@@ -468,20 +437,6 @@ html.light {
 
 .kv-sidebar.is-collapsed .scroll {
   padding: 0;
-}
-
-.kv-sidebar.is-collapsed .kv-sidebar-primary,
-.kv-sidebar.is-collapsed .kv-sidebar-links {
-  align-items: center;
-  width: 100%;
-}
-
-.kv-sidebar.is-collapsed .kv-sidebar-links {
-  padding-top: 10px;
-}
-
-.kv-sidebar.is-collapsed .kv-sidebar-link {
-  justify-content: center;
 }
 
 .kv-scroll-viewport {
@@ -518,25 +473,10 @@ html.light {
 }
 
 .kv-sidebar .empty {
-  margin: 14px 10px 6px;
+  margin: 20px 10px 6px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--text-faint);
-  font-size: 13px;
-  line-height: 20px;
-}
-
-.kv-sidebar .empty p {
-  margin: 0 0 2px;
-  color: var(--text-muted);
-  font-weight: 500;
-}
-
-.kv-sidebar .empty span {
-  display: block;
-  max-width: 190px;
-}
-
-.kv-sidebar .kv-recents-label {
-  margin-top: 18px;
 }
 
 .kv-sidebar .row {
@@ -546,9 +486,6 @@ html.light {
   height: var(--kv-row-height);
   border-radius: var(--radius-sm);
   color: var(--text-muted);
-  transition:
-    background-color var(--duration-focus) var(--ease-standard),
-    color var(--duration-focus) var(--ease-standard);
 }
 
 .kv-sidebar .row:hover {
@@ -560,7 +497,6 @@ html.light {
 .kv-sidebar .row.active:hover {
   background: var(--active);
   color: var(--text);
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .kv-sidebar .row-button {
@@ -580,11 +516,7 @@ html.light {
 
 .kv-sidebar .row:hover .row-button,
 .kv-sidebar .row:focus-within .row-button {
-  -webkit-mask-image: linear-gradient(
-    to right,
-    black calc(100% - 36px),
-    transparent calc(100% - 28px)
-  );
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 36px), transparent calc(100% - 28px));
   mask-image: linear-gradient(to right, black calc(100% - 36px), transparent calc(100% - 28px));
 }
 
@@ -614,56 +546,43 @@ html.light {
 .kv-sidebar .footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: var(--s2);
   height: var(--kv-footer-height);
   min-height: var(--kv-footer-height);
   margin: 0;
-  padding: 10px 12px;
-  border-top: 1px solid var(--hairline);
+  padding: 0 12px;
+  border-top: 0;
   flex-wrap: nowrap;
 }
 
-.kv-sidebar .footer-settings {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  height: 40px;
-  min-width: 0;
-  flex: 1;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  font-size: 14px;
-  line-height: 20px;
-  text-align: left;
+.kv-sidebar .footer > div {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 4px;
 }
 
-.kv-sidebar .footer-settings:hover {
-  color: var(--text);
+.kv-sidebar .footer button {
+  width: var(--kv-icon-button);
+  height: var(--kv-icon-button);
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--radius-sm);
 }
 
 .kv-sidebar .footer button[aria-label='Change theme'] {
-  width: var(--kv-icon-button);
-  height: var(--kv-icon-button);
-  flex-shrink: 0;
-  padding: 0;
-  justify-content: center;
+  order: 0;
+  margin-left: 0;
 }
 
 .kv-sidebar.is-collapsed .footer {
-  flex-direction: column;
   height: auto;
   min-height: 0;
-  padding: 10px 0;
+  padding: 8px 0 0;
 }
 
-.kv-sidebar.is-collapsed .footer-settings {
-  width: var(--kv-icon-button);
-  height: var(--kv-icon-button);
-  flex: none;
-  padding: 0;
-  justify-content: center;
+.kv-sidebar.is-collapsed .footer > div {
+  flex-direction: column;
+  align-items: center;
 }
 
 /* --------------------------------------------------------------------------
@@ -676,10 +595,9 @@ html.light {
   flex-shrink: 0;
   height: var(--header-height);
   min-height: calc(var(--header-height) + env(safe-area-inset-top, 0px));
-  padding: env(safe-area-inset-top, 0px) 16px 0;
+  padding: env(safe-area-inset-top, 0px) 12px 0;
   border: 0;
-  border-bottom: 1px solid var(--hairline);
-  gap: 12px;
+  gap: 8px;
   background: var(--bg);
 }
 
@@ -697,19 +615,17 @@ html.light {
   display: flex;
   align-items: center;
   width: auto;
-  max-width: 220px;
-  height: 38px;
-  min-height: 38px;
-  padding: 0 12px;
-  gap: 8px;
-  border: 1px solid var(--hairline);
-  border-radius: 10px;
-  background: var(--surface);
+  height: var(--kv-icon-button);
+  min-height: var(--kv-icon-button);
+  padding: 0 10px;
+  gap: 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--text);
   font-size: 14px;
   line-height: 20px;
-  font-weight: 550;
-  box-shadow: 0 1px 1px rgb(0 0 0 / 0.04);
+  font-weight: 500;
 }
 
 .kv-topbar .kv-model-picker:hover {
@@ -725,45 +641,6 @@ html.light {
   height: 14px;
   stroke-width: 1.5;
   color: var(--text-faint);
-}
-
-.kv-topbar .topbar-side {
-  min-width: 0;
-}
-
-.kv-topbar .topbar-actions {
-  margin-left: auto;
-}
-
-.kv-command-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: 38px;
-  min-height: 38px;
-  padding: 0 7px 0 11px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-}
-
-.kv-command-trigger:hover {
-  border-color: var(--hairline);
-  background: var(--surface);
-  color: var(--text);
-}
-
-.kv-command-trigger > svg {
-  width: 15px;
-  height: 15px;
-}
-
-.kv-command-trigger .kv-key-hint {
-  margin-left: 4px;
 }
 
 /* --------------------------------------------------------------------------
@@ -1097,36 +974,15 @@ html.light {
 }
 
 /* --------------------------------------------------------------------------
-   Empty state — a generous typographic opening, composer, then useful starts.
+   Empty state — greeting + composer block, centered in workspace
    -------------------------------------------------------------------------- */
-.kv-chat-main:has(> .kv-welcome) {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-/* One quiet light behind the opening, so the first screen has depth without
-   a picture or an effect. It never moves. */
-.kv-chat-main:has(> .kv-welcome)::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  height: 70%;
-  background: radial-gradient(
-    90% 100% at 50% 0%,
-    color-mix(in srgb, var(--accent) 7%, transparent) 0%,
-    transparent 62%
-  );
-  pointer-events: none;
-}
-
-/* Same gutters and the same cap as the dock, so the composer does not move by
-   a single pixel when the first message is sent. */
 .kv-welcome {
+  position: relative;
+  z-index: 1;
   width: 100%;
-  max-width: calc(var(--composer-width) + 48px);
-  margin: auto;
-  padding: 40px 24px 48px;
-  transform: translateY(-3vh);
+  max-width: 760px;
+  margin-inline: auto;
+  padding: 0 32px;
   overflow: visible;
 }
 
@@ -1134,28 +990,18 @@ html.light {
   width: 100%;
 }
 
-/* One entrance, once per visit: the greeting, its lead, the composer, then the
-   starters, each one stagger after the last. Nothing fades in on scroll. */
-.kv-welcome-inner > * {
+.kv-welcome .kv-welcome-inner > * {
   animation: kv-rise var(--duration-enter) var(--ease-enter) both;
 }
 
-.kv-welcome-inner > :nth-child(2) {
+.kv-welcome .kv-welcome-inner > :nth-child(2) {
   animation-delay: var(--stagger);
-}
-
-.kv-welcome-inner > :nth-child(3) {
-  animation-delay: calc(var(--stagger) * 2);
-}
-
-.kv-welcome-inner > :nth-child(4) {
-  animation-delay: calc(var(--stagger) * 3);
 }
 
 @keyframes kv-rise {
   from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateY(var(--space-3));
   }
   to {
     opacity: 1;
@@ -1163,131 +1009,15 @@ html.light {
   }
 }
 
-.kv-starters {
-  width: 100%;
-  margin-top: 18px;
-}
-
-.kv-starter-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.kv-starter {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  min-width: 0;
-  min-height: 112px;
-  padding: 18px;
-  border: 1px solid var(--hairline);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--surface) 38%, transparent);
-  color: var(--text);
-  text-align: left;
-  transition:
-    transform 180ms var(--ease-standard),
-    border-color 180ms var(--ease-standard),
-    background-color var(--duration-fast) var(--ease-standard),
-    box-shadow 180ms var(--ease-standard);
-}
-
-/* A linked card answers the pointer: 2px up, a darker border, a soft shadow. */
-.kv-starter:hover:not(:disabled) {
-  transform: translateY(-2px);
-  border-color: var(--border);
-  background: var(--elevated);
-  box-shadow: 0 14px 28px -20px rgb(0 0 0 / 0.45);
-}
-
-.kv-starter:active:not(:disabled) {
-  transform: translateY(0) scale(0.99);
-  background: var(--active);
-}
-
-.kv-starter:focus-visible {
-  z-index: 1;
-  box-shadow:
-    var(--focus-ring),
-    0 14px 28px -20px rgb(0 0 0 / 0.45);
-}
-
-.kv-starter:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.kv-starter-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  flex-shrink: 0;
-  border-radius: 9px;
-  background: var(--accent-subtle);
-  color: var(--accent);
-}
-
-.kv-starter-icon svg {
-  width: 17px;
-  height: 17px;
-  stroke-width: 1.65;
-}
-
-.kv-starter-copy {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-  padding-right: 8px;
-}
-
-.kv-starter-title {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.kv-starter-description {
-  max-width: 40ch;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 19px;
-  text-wrap: pretty;
-}
-
-.kv-starter-arrow {
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--text-faint);
-  opacity: 0;
-  transform: translate(-2px, 2px);
-  transition:
-    opacity var(--duration-fast) var(--ease-standard),
-    transform var(--duration-fast) var(--ease-standard);
-}
-
-.kv-starter:hover .kv-starter-arrow,
-.kv-starter:focus-visible .kv-starter-arrow {
-  opacity: 1;
-  transform: translate(3px, -3px);
-}
-
-/* With messages: dock area padding 8 24 16. */
+/* Active conversation dock: 24px bottom gap + safe area on desktop */
 .kv-dock {
-  padding: 12px 24px 20px;
-  border-top: 1px solid color-mix(in srgb, var(--hairline) 58%, transparent);
-  background: var(--bg);
+  position: relative;
+  z-index: 1;
+  padding: 8px 32px calc(24px + env(safe-area-inset-bottom, 0px));
 }
 
-/* The composer and chat column own their internal geometry. */
+/* The composer (kv-composer-*) and chat column (kv-msg-*) own their own
+   styles. The composer uses the shared 20px --radius-composer token from tokens.css. */
 
 /* ==========================================================================
    Feature pages — Providers, Memory, Artifacts
@@ -1295,57 +1025,42 @@ html.light {
    ========================================================================== */
 
 .kv-feature-page {
-  width: min(calc(100% - 64px), 1180px);
+  width: min(calc(100% - 48px), 1120px);
   margin-inline: auto;
-  padding: 24px 0 72px;
+  padding: 32px 0 56px;
   min-width: 0;
-  animation: kv-page-in var(--duration-slow) var(--ease-enter) both;
-}
-
-@keyframes kv-page-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .kv-feature-header {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 32px;
-  margin-bottom: 36px;
+  gap: 24px;
+  margin-bottom: 28px;
 }
 
 .kv-feature-title {
   margin: 0;
   color: var(--text);
-  font-size: 32px;
-  line-height: 40px;
+  font-size: 24px;
+  line-height: 32px;
   font-weight: 600;
-  letter-spacing: -0.035em;
-  text-wrap: balance;
+  letter-spacing: -0.025em;
 }
 
 .kv-feature-description {
-  max-width: 660px;
-  margin-top: 10px;
+  max-width: 620px;
+  margin-top: 6px;
   color: var(--text-muted);
-  font-size: 15px;
-  line-height: 24px;
-  text-wrap: pretty;
+  font-size: 14px;
+  line-height: 22px;
 }
 
 .kv-feature-card {
   min-width: 0;
-  background: var(--elevated);
+  background: var(--surface);
   border: 1px solid var(--hairline);
-  border-radius: 14px;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.035);
+  border-radius: 12px;
 }
 
 /* Shared navigation strip. Same order and same destinations on every page. */
@@ -1353,11 +1068,9 @@ html.light {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px 4px;
   min-width: 0;
-  margin-bottom: 48px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 24px;
 }
 
 .kv-feature-nav a {
@@ -1381,9 +1094,8 @@ html.light {
 }
 
 .kv-feature-nav a[aria-current='page'] {
-  background: var(--accent-subtle);
-  color: var(--accent);
-  font-weight: 600;
+  color: var(--text);
+  font-weight: 500;
 }
 
 /* Feature-page toolbar: one height for filter + search rows on every page. */
@@ -1424,47 +1136,6 @@ html.light {
 
 .kv-feature-search input {
   padding-left: 36px;
-}
-
-/* A trailing toggle inside the field (Memory: passage-level search). */
-.kv-feature-search:has(.kv-search-toggle) input {
-  padding-right: 100px;
-}
-
-.kv-search-toggle {
-  position: absolute;
-  top: 50%;
-  right: 6px;
-  height: 28px;
-  padding: 0 10px;
-  transform: translateY(-50%);
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.kv-search-toggle[aria-pressed='true'] {
-  background: var(--accent-subtle);
-  color: var(--accent);
-}
-
-/* Native select, styled to sit beside the feature-page inputs. */
-.kv-select {
-  height: 40px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 14px;
-  outline: none;
-  transition: border-color var(--duration-focus) var(--ease-standard);
-}
-
-.kv-select:focus-visible {
-  border-color: var(--ring);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 40%, transparent);
 }
 
 /* Segmented control used for tier, view-mode and category selection. */
@@ -1558,18 +1229,6 @@ html.light {
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
   min-width: 0;
-}
-
-.kv-memory-add {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 20px;
-}
-
-/* The narrow-screen control floor must not flatten the writing area. */
-.kv-memory-add [data-slot='textarea'] {
-  min-height: 7rem;
 }
 
 .kv-memory-list {
@@ -1955,6 +1614,37 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
 /* --------------------------------------------------------------------------
    Responsive
    -------------------------------------------------------------------------- */
+@media (min-width: 768px) {
+  .kv-topbar {
+    height: 56px;
+    min-height: calc(56px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 24px 0;
+  }
+}
+
+@media (min-width: 1200px) {
+  .kv-topbar {
+    padding: env(safe-area-inset-top, 0px) 32px 0;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1199px) {
+  .kv-welcome {
+    padding: 0 24px;
+  }
+
+  .kv-dock {
+    padding: 8px 24px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .kv-greeting,
+  .kv-welcome .kv-greeting {
+    font-size: var(--kv-greeting-size-tablet);
+    line-height: var(--kv-greeting-leading-tablet);
+    margin-bottom: 24px;
+  }
+}
+
 @media (max-width: 767px) {
   .desktop-sidebar {
     display: none;
@@ -1965,80 +1655,28 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
   }
 
   .kv-welcome {
-    padding: 28px 20px 36px;
-    transform: none;
-  }
-
-  /* The dock uses a 12px gutter here; the composer reaches it without moving
-     the greeting or the starter cards. */
-  .kv-welcome .kv-composer-root {
-    width: calc(100% + 16px);
-    margin-inline: -8px;
+    padding: 0 16px;
   }
 
   .kv-dock {
-    padding: 8px 12px max(14px, env(safe-area-inset-bottom));
-  }
-
-  .kv-starters {
-    margin-top: 24px;
-  }
-
-  .kv-starter-grid {
-    gap: 10px;
-  }
-
-  .kv-starter {
-    align-items: center;
-    gap: 10px;
-    min-height: 88px;
-    padding: 12px;
-  }
-
-  .kv-starter-icon {
-    width: 30px;
-    height: 30px;
-  }
-
-  .kv-starter-copy {
-    padding-right: 0;
-  }
-
-  .kv-starter-title {
-    font-size: 13px;
-    line-height: 18px;
-  }
-
-  .kv-starter-description,
-  .kv-starter-arrow {
-    display: none;
+    padding: 8px 16px calc(12px + env(safe-area-inset-bottom, 0px) + var(--kavora-keyboard-offset, 0px));
   }
 
   .kv-topbar {
-    padding: env(safe-area-inset-top, 0px) 12px 0;
+    height: 52px;
+    min-height: calc(52px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 16px 0;
   }
 
-  .kv-command-trigger {
-    width: 40px;
-    height: 40px;
-    padding: 0;
-  }
-
-  .kv-command-label,
-  .kv-command-trigger .kv-key-hint {
-    display: none;
-  }
-
-  .kv-sidebar .row-menu {
-    opacity: 1;
-  }
-}
-
-@media (max-width: 639px) {
   .kv-greeting,
   .kv-welcome .kv-greeting {
     font-size: var(--kv-greeting-size-mobile);
     line-height: var(--kv-greeting-leading-mobile);
+    margin-bottom: 20px;
+  }
+
+  .kv-sidebar .row-menu {
+    opacity: 1;
   }
 }
 
@@ -2064,12 +1702,6 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
     min-width: 0;
   }
 
-  /* Rows and the model picker pin their own height; touch still gets 40px. */
-  .kv-shell .kv-sidebar .action,
-  .kv-shell .kv-topbar .kv-model-picker {
-    min-height: var(--kv-touch-target);
-  }
-
   .kv-sidebar .row-menu {
     opacity: 1;
   }
@@ -2091,10 +1723,6 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
 
   .kv-menu[data-state='open'] {
     animation: none;
-  }
-
-  .kv-icon-button:active:not(:disabled) {
-    transform: none;
   }
 }
 
@@ -2171,50 +1799,4 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
   color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-/* The composer is the focal point; the rest of the canvas stays quiet. */
-.kv-chat-main:has(> .kv-welcome)::before {
-  inset: 0;
-  height: auto;
-  background:
-    radial-gradient(1px 1px at 21% 29%, #777 98%, transparent),
-    radial-gradient(1px 1px at 78% 22%, #777 98%, transparent),
-    radial-gradient(1px 1px at 69% 74%, #777 98%, transparent),
-    radial-gradient(1px 1px at 30% 81%, #777 98%, transparent);
-  opacity: 0.45;
-}
-.light .kv-chat-main:has(> .kv-welcome)::before,
-[data-theme='light'] .kv-chat-main:has(> .kv-welcome)::before {
-  display: none;
-}
-.kv-shell main:has(> .kv-welcome) .kv-welcome {
-  width: 100%;
-  max-width: 608px;
-  min-height: 100%;
-  padding: 24px;
-  margin: 0;
-  transform: none;
-}
-.kv-welcome-inner {
-  width: 100%;
-}
-.kv-welcome-inner > * {
-  animation: none;
-}
-.kv-shell .kv-welcome .kv-composer-root {
-  width: 100%;
-  margin: 0;
-}
-.kv-dock {
-  border: 0;
-  padding: 12px 24px max(20px, env(safe-area-inset-bottom));
-}
-@media (max-width: 767px) {
-  .kv-shell main:has(> .kv-welcome) .kv-welcome {
-    padding: 24px;
-  }
-  .kv-dock {
-    padding: 12px 16px max(16px, env(safe-area-inset-bottom));
-  }
 }

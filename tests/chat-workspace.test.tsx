@@ -62,7 +62,7 @@ describe('editorial conversation workspace', () => {
     startThread();
     expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toHaveAttribute(
       'placeholder',
-      'Ask anything',
+      'Message Kavora…',
     );
     expect(screen.queryByRole('region', { name: 'Starter prompts' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Responses stream from Kavora/)).not.toBeInTheDocument();
