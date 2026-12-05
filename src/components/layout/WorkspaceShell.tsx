@@ -11,6 +11,7 @@ import { useShortcuts } from '@/hooks/use-shortcuts';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { IntroShader } from '@/components/chat/IntroShader';
 import { MessageList } from '@/components/chat/MessageList';
+import { TypedGreeting } from '@/components/chat/TypedGreeting';
 import type { Message, Thread } from '@/types/workspace';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
@@ -30,338 +31,218 @@ export function WorkspaceShell() {
   const handleWorkspaceError = useCallback((error: WorkspaceError) => {
     toast.error(error.message);
   }, []);
-  const engine = useWorkspace({ onError: handleWorkspaceError });
   const {
-    state,
-    setState,
+    snapshot,
+    collapsed,
+    setCollapsed,
+    activeId,
+    activeThread,
+    messages,
     streaming,
-    send,
-    stop,
-    steerResearch,
-    revise,
-    branch,
-    newThread: createThread,
-    reset: resetWorkspace,
+    loading,
     storageError,
-  } = engine;
-  const { threads, activeId, modelId, settings } = state;
-  const messages: Message[] = state.conversations[activeId ?? ''] ?? EMPTY_MESSAGES;
-
-  const [collapsed, setCollapsed] = useState(false);
-
-  useEffect(() => {
-    if (isTabletViewport()) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setCollapsed(true);
-    }
-  }, []);
-  const [drawer, setDrawer] = useState(false);
+    newThread,
+    selectThread,
+    pinThread,
+    renameThread,
+    removeThread,
+    clearHistory,
+    setModel,
+    setWebSearch,
+    setDeepResearch,
+    setThinkMode,
+    send,
+    reviseMessage,
+    branchFromMessage,
+    steerResearch,
+    cancel,
+  } = useWorkspace({ onError: handleWorkspaceError });
+  const router = useRouter();
   const [palette, setPalette] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [editing, setEditing] = useState<Thread | null>(null);
-  const [title, setTitle] = useState('');
-  const [extended, setExtended] = useState(settings.defaultExtendedThinking);
-  const [webSearch, setWebSearch] = useState(false);
-  const [deepResearch, setDeepResearch] = useState(false);
-  const [trackedDefault, setTrackedDefault] = useState(settings.defaultExtendedThinking);
-  const [hasEverSent, setHasEverSent] = useState(() => messages.length > 0);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [hasEverSent, setHasEverSent] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const speculativeInput = useSpeculativeInput();
 
   useEffect(() => {
-    if (messages.length > 0) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setHasEverSent(true);
-    }
+    if (messages.length > 0) setHasEverSent(true);
   }, [messages.length]);
 
-  // Speculative pre-execution: predicts the answer opening while the user types,
-  // so a matching send can render text at once instead of waiting for first token.
-  // Context is read through a ref by the hook, so the callback stays stable.
-  const speculation = useSpeculativeInput({
-    getContext: () => ({
-      modelId,
-      extendedThinking: extended,
-      webSearch,
-      deepResearch,
-      responseStyle: preferences.chat.responseStyle,
-      threadId: activeId,
-    }),
-  });
-  const speculationRef = useRef(speculation);
-  useEffect(() => {
-    speculationRef.current = speculation;
-  });
-  // The composer only forwards (text, extended, webSearch, deepResearch); the hit is
-  // attached here so `useWorkspace.send` keeps its positional signature for other callers.
-  // Deep Research turns never consume speculation: the run streams from its own endpoint,
-  // so a chat-oriented speculative prefix must not be applied to it.
-  const sendWithSpeculation = useCallback(
-    (
-      content: string,
-      sendExtended: boolean,
-      sendWebSearch: boolean,
-      sendDeepResearch = false,
-    ) => {
-      const hit = sendDeepResearch ? null : speculationRef.current.consume(content);
-      const sent = send(content, sendExtended, sendWebSearch, hit ?? undefined, sendDeepResearch);
-      if (sent) setHasEverSent(true);
-      return sent;
+  const createThread = useCallback(() => {
+    newThread();
+    setHasEverSent(false);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [newThread]);
+
+  const handleSend = useCallback(
+    (content: string, files?: File[]) => {
+      setHasEverSent(true);
+      return send(content, files);
     },
     [send],
   );
 
-  const extendedRef = useRef(extended);
-
-  useEffect(() => {
-    extendedRef.current = extended;
-  });
-
-  // Re-align the composer's extended-thinking default when the setting changes.
-  if (settings.defaultExtendedThinking !== trackedDefault) {
-    setTrackedDefault(settings.defaultExtendedThinking);
-    setExtended(settings.defaultExtendedThinking);
-  }
-
-  // Apply local preferences immediately and again after account sync completes.
-  useEffect(() => {
-    // Synchronize composer defaults with the external settings store.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setExtended(preferences.chat.defaultExtendedThinking);
-    setWebSearch(preferences.chat.webSearchDefault);
-    if (!preferences.chat.deepResearchDefault) setDeepResearch(false);
-    else setDeepResearch(true);
-  }, [
-    preferences.chat.defaultExtendedThinking,
-    preferences.chat.webSearchDefault,
-    preferences.chat.deepResearchDefault,
-  ]);
-
-  const toggle = useCallback(() => {
-    if (window.innerWidth < 768) setDrawer((v) => !v);
-    else setCollapsed((v) => !v);
-  }, []);
-
-  const handleWebSearchChange = useCallback((value: boolean) => {
-    setWebSearch(value);
-    if (value) setDeepResearch(false);
-  }, []);
-  const handleDeepResearchChange = useCallback((value: boolean) => {
-    setDeepResearch(value);
-    if (value) setWebSearch(false);
-  }, []);
-
-  const newThread = useCallback(() => {
-    createThread();
-    setDrawer(false);
-  }, [createThread]);
-
-  // Settings lives at /settings. useRouter throws outside the App Router
-  // (unit tests render the shell without one), so fall back to a hard
-  // navigation there instead of crashing.
-  let router: ReturnType<typeof useRouter> | null = null;
-  try {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    router = useRouter();
-  } catch {
-    router = null;
-  }
-  const openSettings = useCallback(() => {
-    if (router) router.push('/settings');
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Hard navigation is the intentional fallback when the App Router is unavailable (unit tests render the shell without one).
-    else window.location.assign('/settings');
-  }, [router]);
-
-  useShortcuts({
-    'command-palette': () => setPalette((v) => !v),
-    'toggle-sidebar': toggle,
-    'shortcuts-dialog': () => setShortcutsOpen(true),
-    'toggle-extended': () => setExtended((v) => !v),
-    'stop-generation': stop,
-  });
-
-  const select = useCallback(
+  const handleSelect = useCallback(
     (id: string) => {
-      setState((s) => ({
-        ...s,
-        activeId: id,
-        modelId: s.threads.find((t) => t.id === id)?.modelId ?? 'kavora',
-      }));
-      setDrawer(false);
+      selectThread(id);
+      setHasEverSent(true);
     },
-    [setState],
-  );
-
-  const openSearchPalette = useCallback(() => {
-    setDrawer(false);
-    setPalette(true);
-  }, []);
-  const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
-  const pinThread = useCallback(
-    (id: string) =>
-      setState((s) => ({
-        ...s,
-        threads: s.threads.map((t) =>
-          t.id === id ? { ...t, group: t.group === 'Pinned' ? 'Today' : 'Pinned' } : t,
-        ),
-      })),
-    [setState],
-  );
-  const renameThread = useCallback((thread: Thread) => {
-    setEditing(thread);
-    setTitle(thread.title);
-  }, []);
-  const removeThread = useCallback(
-    (id: string) => {
-      stop();
-      setState((s) => {
-        const conversations = { ...s.conversations };
-        delete conversations[id];
-        return {
-          ...s,
-          threads: s.threads.filter((t) => t.id !== id),
-          conversations,
-          activeId: s.activeId === id ? null : s.activeId,
-        };
-      });
-      toast.success('Thread deleted');
-    },
-    [setState, stop],
-  );
-  const resetThreads = useCallback(() => {
-    resetWorkspace();
-    toast.success('Conversation history cleared');
-  }, [resetWorkspace]);
-
-  const selectModel = useCallback(
-    (id: string) => {
-      setState((s) => ({
-        ...s,
-        modelId: id,
-        threads: s.threads.map((t) => (t.id === s.activeId ? { ...t, modelId: id } : t)),
-      }));
-    },
-    [setState],
+    [selectThread],
   );
 
   const handleRevise = useCallback(
-    (id: string, text?: string) => revise(id, text, extendedRef.current),
-    [revise],
+    (messageId: string, content: string) => {
+      setHasEverSent(true);
+      return reviseMessage(messageId, content);
+    },
+    [reviseMessage],
   );
 
   const handleBranch = useCallback(
-    (id: string) => {
-      branch(id);
+    (messageId: string) => {
+      setHasEverSent(true);
+      return branchFromMessage(messageId);
     },
-    [branch],
+    [branchFromMessage],
   );
 
-  const renderSidebar = (isCollapsed: boolean) => (
-    <Sidebar
-      threads={threads}
-      activeId={activeId}
-      collapsed={isCollapsed}
-      toggle={toggle}
-      newThread={newThread}
-      search={openSearchPalette}
-      select={select}
-      pin={pinThread}
-      rename={renameThread}
-      remove={removeThread}
-      reset={resetThreads}
-      setTheme={setThemePreference}
-      openSettings={openSettings}
-      openShortcuts={openShortcuts}
-    />
-  );
+  const setTheme = useCallback(() => {
+    const next = preferences.theme === 'dark' ? 'light' : 'dark';
+    setThemePreference(next);
+  }, [preferences.theme, setThemePreference]);
 
-  const composer = (
-    <ComposerDock
-      streaming={streaming}
-      onSend={sendWithSpeculation}
-      onDraftChange={speculation.updateDraft}
-      onStop={stop}
-      extended={extended}
-      onExtendedChange={setExtended}
-      webSearch={webSearch}
-      onWebSearchChange={handleWebSearchChange}
-      deepResearch={deepResearch}
-      onDeepResearchChange={handleDeepResearchChange}
-      modelId={modelId}
-      onSelectModel={selectModel}
-    />
-  );
+  const beginRename = useCallback((thread: Thread) => {
+    setEditing(thread);
+    setDraftTitle(thread.title);
+  }, []);
 
-  const activeThread = threads.find((t) => t.id === activeId);
-  const activeThreadTitle =
-    activeThread && (messages.length > 0 || activeThread.title.trim().toLowerCase() !== 'new thread')
-      ? activeThread.title
-      : undefined;
+  const commitRename = useCallback(() => {
+    if (!editing) return;
+    const next = draftTitle.trim();
+    if (next) renameThread(editing.id, next);
+    setEditing(null);
+  }, [draftTitle, editing, renameThread]);
+
+  useShortcuts({
+    onNewThread: createThread,
+    onToggleSidebar: () => setCollapsed((value) => !value),
+    onSearch: () => setPalette(true),
+    onOpenShortcuts: () => setShortcutsOpen(true),
+    onEscape: () => {
+      setPalette(false);
+      setShortcutsOpen(false);
+    },
+    onSubmit: () => inputRef.current?.form?.requestSubmit(),
+    enabled: !editing,
+  });
+
+  if (loading) {
+    return <div className="kv-shell-loading" role="status" aria-label="Loading workspace" />;
+  }
+
+  const composerMessages = activeThread ? messages : EMPTY_MESSAGES;
+  const isEmpty = composerMessages.length === 0;
+  const showIntro = isEmpty && !hasEverSent;
 
   return (
-    <div className="workspace kv-shell flex h-dvh min-h-0 w-full overflow-hidden">
-      {/* The collapsed rail stays visible and focusable (its icon buttons are
-          the only way back to New chat, Search, Theme and Settings), so it must
-          stay in the accessibility tree — an aria-hidden region that still
-          contains focusable controls is a WCAG 4.1.2 failure. On mobile the
-          aside is display:none via CSS, which already removes it from both the
-          tab order and the a11y tree. */}
+    <div className="workspace kv-shell flex h-dvh-safe min-h-dvh-safe w-full overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       <aside
-        className={`desktop-sidebar hidden shrink-0 overflow-hidden transition-[width] md:flex ${
-          collapsed
-            ? 'collapsed md:w-[var(--sidebar-rail-width)]! md:translate-x-0! md:opacity-100! md:visible! md:pointer-events-auto!'
-            : 'md:w-[var(--sidebar-width)]!'
+        className={`desktop-sidebar hidden shrink-0 overflow-hidden transition-[width] duration-[var(--duration-base)] md:block ${
+          collapsed ? 'md:w-[var(--sidebar-rail-width)]!' : 'md:w-[var(--sidebar-width)]!'
         }`}
       >
-        {renderSidebar(collapsed)}
+        <Sidebar
+          threads={snapshot.threads}
+          activeId={activeId}
+          collapsed={collapsed}
+          toggle={() => setCollapsed((value) => !value)}
+          newThread={createThread}
+          search={() => setPalette(true)}
+          select={handleSelect}
+          pin={pinThread}
+          rename={beginRename}
+          remove={removeThread}
+          clearHistory={() => {
+            clearHistory();
+            toast.success('Conversation history cleared');
+          }}
+          setTheme={setTheme}
+          openSettings={() => router.push('/settings')}
+          openShortcuts={() => setShortcutsOpen(true)}
+        />
       </aside>
-      {drawer && (
-        <div
-          aria-hidden="true"
+
+      {!collapsed && isTabletViewport() && (
+        <button
+          type="button"
+          aria-label="Close sidebar"
           data-testid="mobile-drawer-backdrop"
-          className="fixed inset-0 z-40 bg-[var(--overlay)] md:hidden"
-          onClick={() => setDrawer(false)}
+          className="fixed inset-0 z-[var(--z-drawer)] bg-[var(--overlay)] md:hidden"
+          onClick={() => setCollapsed(true)}
         />
       )}
-      <Dialog
-        drawer
-        open={drawer}
-        onOpenChange={setDrawer}
-        title="Workspace navigation"
-        contentClassName="backdrop:bg-[var(--overlay)] bg-[var(--surface)] border-r border-[var(--hairline)] max-w-80"
-      >
-        {renderSidebar(false)}
-      </Dialog>
-      <div className="stage flex flex-1 flex-col min-w-0 min-h-0">
-        <OfflineBanner />
+
+      {!collapsed && (
+        <aside className="fixed inset-y-0 left-0 z-[calc(var(--z-drawer)+1)] md:hidden">
+          <Sidebar
+            threads={snapshot.threads}
+            activeId={activeId}
+            collapsed={false}
+            toggle={() => setCollapsed(true)}
+            newThread={createThread}
+            search={() => setPalette(true)}
+            select={(id) => {
+              handleSelect(id);
+              setCollapsed(true);
+            }}
+            pin={pinThread}
+            rename={beginRename}
+            remove={removeThread}
+            clearHistory={() => {
+              clearHistory();
+              toast.success('Conversation history cleared');
+            }}
+            setTheme={setTheme}
+            openSettings={() => router.push('/settings')}
+            openShortcuts={() => setShortcutsOpen(true)}
+          />
+        </aside>
+      )}
+
+      <section className="stage flex flex-1 flex-col min-w-0 min-h-0">
         <TopBar
           collapsed={collapsed}
-          toggle={toggle}
-          modelId={modelId}
-          selectModel={selectModel}
-          threadTitle={activeThreadTitle}
-          messages={messages}
-          showModelPicker={false}
-          openSearch={openSearchPalette}
+          modelId={snapshot.settings.modelId}
+          toggle={() => setCollapsed((value) => !value)}
+          selectModel={setModel}
+          threadTitle={activeThread?.title}
+          messages={composerMessages}
         />
+        <OfflineBanner />
+
         <main
-          className={`chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden ${messages.length ? 'has-messages' : 'is-empty'}`}
+          className={`chat-main relative flex min-h-0 flex-1 flex-col overflow-hidden ${
+            isEmpty ? 'is-empty' : 'has-messages'
+          }`}
         >
-          <h1 className="sr-only">
-            {activeThread?.title ?? 'Start a new thread'}
-          </h1>
+          <h1 className="sr-only">Kavora AI workspace</h1>
           {storageError && (
             <p className="storage-notice kv-storage-notice" role="status">
               Local storage is unavailable or unreadable. Keep this tab open to retain your changes.
             </p>
           )}
-          {!messages.length && !hasEverSent && (
+          {showIntro && (
             <div className="kv-empty-stage" aria-hidden="true">
-              <IntroShader active={!messages.length && !hasEverSent} />
+              <IntroShader active={showIntro} />
             </div>
           )}
-          {messages.length > 0 ? (
+
+          {!isEmpty ? (
             <MessageList
               key={activeId}
-              messages={messages}
+              messages={composerMessages}
               busy={streaming}
               onRevise={handleRevise}
               onBranch={handleBranch}
@@ -370,75 +251,83 @@ export function WorkspaceShell() {
           ) : (
             <div className="kv-welcome-spacer" aria-hidden="true" />
           )}
-          <div className={messages.length > 0 ? 'dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]' : 'welcome kv-welcome flex w-full flex-col items-center'}>
+
+          <div
+            className={
+              !isEmpty
+                ? 'dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]'
+                : 'welcome kv-welcome flex w-full flex-col items-center'
+            }
+          >
             <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-stretch">
-              {!messages.length && (
-                <h2 className={`kv-greeting ${!hasEverSent ? 'kv-intro-reveal' : ''}`}>
-                  What are you working on?
+              {isEmpty && (
+                <h2 className={`kv-greeting ${showIntro ? 'kv-intro-reveal' : ''}`}>
+                  <TypedGreeting />
                 </h2>
               )}
-              <div className={`w-full ${!messages.length && !hasEverSent ? 'kv-intro-reveal' : ''}`}>
-                {composer}
+              <div className={`w-full ${showIntro ? 'kv-intro-reveal' : ''}`}>
+                <ComposerDock
+                  inputRef={inputRef}
+                  messages={composerMessages}
+                  modelId={snapshot.settings.modelId}
+                  webSearch={snapshot.settings.webSearch}
+                  deepResearch={snapshot.settings.deepResearch}
+                  thinkMode={snapshot.settings.thinkMode}
+                  streaming={streaming}
+                  speculativeInput={speculativeInput}
+                  onSpeculativeInputChange={speculativeInput.setValue}
+                  onModelChange={setModel}
+                  onWebSearchChange={setWebSearch}
+                  onDeepResearchChange={setDeepResearch}
+                  onThinkModeChange={setThinkMode}
+                  onSend={handleSend}
+                  onCancel={cancel}
+                />
               </div>
             </div>
           </div>
-          {!messages.length && <div className="kv-welcome-spacer" aria-hidden="true" />}
         </main>
-      </div>
-      {palette && (
-        <Suspense fallback={null}>
-          <CommandPalette
-            open
-            close={() => setPalette(false)}
-            threads={threads}
-            select={select}
-            newThread={newThread}
-            toggle={toggle}
-            setTheme={setThemePreference}
-            openSettings={openSettings}
-            openShortcuts={openShortcuts}
-          />
-        </Suspense>
-      )}
-      {shortcutsOpen && (
-        <Suspense fallback={null}>
-          <ShortcutsDialog open onOpenChange={setShortcutsOpen} />
-        </Suspense>
-      )}
+      </section>
+
+      <Suspense fallback={null}>
+        <CommandPalette
+          open={palette}
+          close={() => setPalette(false)}
+          threads={snapshot.threads}
+          select={handleSelect}
+          newThread={createThread}
+          toggle={() => setCollapsed((value) => !value)}
+          setTheme={setTheme}
+          openSettings={() => router.push('/settings')}
+          openShortcuts={() => setShortcutsOpen(true)}
+        />
+        <ShortcutsDialog open={shortcutsOpen} close={() => setShortcutsOpen(false)} />
+      </Suspense>
+
       <Dialog
-        open={!!editing}
+        open={Boolean(editing)}
         onOpenChange={(open) => {
           if (!open) setEditing(null);
         }}
         title="Rename thread"
-        contentClassName="rounded-2xl border border-[var(--hairline)] bg-[var(--elevated)] text-[var(--text)] shadow-[var(--shadow-lg)]"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setEditing(null)}>
+              Cancel
+            </Button>
+            <Button onClick={commitRename}>Save</Button>
+          </>
+        }
       >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!title.trim()) return;
-            setState((s) => ({
-              ...s,
-              threads: s.threads.map((t) =>
-                t.id === editing?.id
-                  ? { ...t, title: title.trim(), updatedAt: new Date().toISOString() }
-                  : t,
-              ),
-            }));
-            setEditing(null);
+        <Input
+          value={draftTitle}
+          onChange={(event) => setDraftTitle(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') commitRename();
           }}
-        >
-          <label htmlFor="thread-title">Thread title</label>
-          <Input
-            id="thread-title"
-            autoFocus
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <Button className="action primary kv-dialog-primary" type="submit" disabled={!title.trim()}>
-            Save changes
-          </Button>
-        </form>
+          aria-label="Thread title"
+          autoFocus
+        />
       </Dialog>
     </div>
   );
