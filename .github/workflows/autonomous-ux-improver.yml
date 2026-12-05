@@ -28,7 +28,7 @@ jobs:
         env:
           UX_TELEMETRY_REPORT_URL: ${{ vars.UX_TELEMETRY_REPORT_URL }}
           UX_TELEMETRY_REPORT_TOKEN: ${{ secrets.UX_TELEMETRY_REPORT_TOKEN }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v7.0.1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.0
         with:
           name: ux-remediation-report
           path: ux-remediation-report.json
