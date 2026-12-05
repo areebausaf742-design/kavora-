@@ -10,6 +10,7 @@ import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { IntroShader } from '@/components/chat/IntroShader';
+import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
 import { MessageList } from '@/components/chat/MessageList';
 import type { Message, Thread } from '@/types/workspace';
 import { Sidebar } from './Sidebar';
@@ -373,9 +374,7 @@ export function WorkspaceShell() {
           <div className={messages.length > 0 ? 'dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]' : 'welcome kv-welcome flex w-full flex-col items-center'}>
             <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-stretch">
               {!messages.length && (
-                <h2 className={`kv-greeting ${!hasEverSent ? 'kv-intro-reveal' : ''}`}>
-                  What are you working on?
-                </h2>
+                <WelcomeGreeting animate={!hasEverSent} />
               )}
               <div className={`w-full ${!messages.length && !hasEverSent ? 'kv-intro-reveal' : ''}`}>
                 {composer}
