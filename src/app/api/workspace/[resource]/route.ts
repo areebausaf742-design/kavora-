@@ -5,6 +5,7 @@ import {
   isSupabaseConfigured,
   supabaseDelete,
   supabaseSelect,
+  supabaseSelectResult,
   supabaseUpsert,
 } from '@/server/supabase/client';
 
@@ -16,7 +17,8 @@ type ResourceConfig = {
   max: number;
   hasId: boolean;
   hasUpdatedAt: boolean;
-  mutable: boolean;
+  /** Timestamp column that exists on the table and is used for newest-first lists. */
+  orderBy: string;
 };
 
 const resourceConfig = {
@@ -25,60 +27,62 @@ const resourceConfig = {
     max: 100,
     hasId: true,
     hasUpdatedAt: true,
-    mutable: true,
+    orderBy: 'created_at',
   },
   branches: {
     table: 'kavora_thread_branches',
     max: 500,
     hasId: true,
     hasUpdatedAt: false,
-    mutable: true,
+    orderBy: 'created_at',
   },
   provenance: {
     table: 'kavora_message_provenance',
     max: 1_000,
     hasId: false,
     hasUpdatedAt: false,
-    mutable: true,
+    orderBy: 'retrieved_at',
   },
   assets: {
     table: 'kavora_multimodal_assets',
     max: 500,
     hasId: true,
     hasUpdatedAt: false,
-    mutable: true,
+    orderBy: 'created_at',
   },
   research: {
     table: 'kavora_research_reports',
     max: 200,
     hasId: true,
     hasUpdatedAt: true,
-    mutable: true,
+    orderBy: 'created_at',
   },
   routing: {
     table: 'kavora_model_routing_events',
     max: 1_000,
     hasId: true,
     hasUpdatedAt: false,
-    mutable: true,
+    orderBy: 'created_at',
   },
   personalization: {
     table: 'kavora_user_memory_preferences',
     max: 1,
     hasId: false,
     hasUpdatedAt: true,
-    mutable: true,
+    orderBy: 'updated_at',
   },
   integrations: {
     table: 'kavora_integration_connections',
     max: 50,
     hasId: true,
     hasUpdatedAt: true,
-    mutable: true,
+    orderBy: 'updated_at',
   },
 } as const satisfies Record<string, ResourceConfig>;
 
 type Resource = keyof typeof resourceConfig;
+
+const NO_STORE = { 'Cache-Control': 'no-store' } as const;
 
 const resourceSchema = z.enum(Object.keys(resourceConfig) as [Resource, ...Resource[]]);
 const idSchema = z.string().uuid();
@@ -149,8 +153,12 @@ function resolveResource(value: string) {
 function unavailable() {
   return Response.json(
     { error: { code: 'PERSISTENCE_UNAVAILABLE', message: 'Workspace persistence is unavailable.' } },
-    { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    { status: 503, headers: NO_STORE },
   );
+}
+
+function notFound() {
+  return Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404, headers: NO_STORE });
 }
 
 function sanitizeData(resource: Resource, input: Record<string, unknown>) {
@@ -162,28 +170,24 @@ function sanitizeData(resource: Resource, input: Record<string, unknown>) {
   return row;
 }
 
-function orderColumn(resource: Resource) {
-  return resource === 'personalization' ? 'updated_at' : 'created_at';
-}
-
 export async function GET(request: Request, context: { params: Promise<{ resource: string }> }) {
   const resource = resolveResource((await context.params).resource);
-  if (!resource) return Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404 });
+  if (!resource) return notFound();
 
   return withRequestOwner(request, async (ownerId) => {
     if (!isSupabaseConfigured()) return unavailable();
-    const { table, max } = resourceConfig[resource];
+    const { table, max, orderBy } = resourceConfig[resource];
     const rows = await supabaseSelect<Record<string, unknown>>(
       table,
-      `owner_id=eq.${encodeURIComponent(ownerId)}&order=${orderColumn(resource)}.desc&limit=${max}`,
+      `owner_id=eq.${encodeURIComponent(ownerId)}&order=${orderBy}.desc&limit=${max}`,
     );
-    return Response.json({ resource, items: rows }, { headers: { 'Cache-Control': 'no-store' } });
+    return Response.json({ resource, items: rows }, { headers: NO_STORE });
   });
 }
 
 export async function POST(request: Request, context: { params: Promise<{ resource: string }> }) {
   const resource = resolveResource((await context.params).resource);
-  if (!resource) return Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404 });
+  if (!resource) return notFound();
 
   return withRequestOwner(request, async (ownerId) => {
     if (!isSupabaseConfigured()) return unavailable();
@@ -192,7 +196,7 @@ export async function POST(request: Request, context: { params: Promise<{ resour
     if (!parsed.success) {
       return Response.json(
         { error: { code: 'VALIDATION_ERROR', issues: parsed.error.issues } },
-        { status: 400, headers: { 'Cache-Control': 'no-store' } },
+        { status: 400, headers: NO_STORE },
       );
     }
 
@@ -215,7 +219,7 @@ export async function POST(request: Request, context: { params: Promise<{ resour
                 message: error instanceof Error ? error.message : 'Invalid integration endpoint.',
               },
             },
-            { status: 400, headers: { 'Cache-Control': 'no-store' } },
+            { status: 400, headers: NO_STORE },
           );
         }
       }
@@ -223,38 +227,46 @@ export async function POST(request: Request, context: { params: Promise<{ resour
 
     const config = resourceConfig[resource];
     const row: Record<string, unknown> = { ...data, owner_id: ownerId };
-    if (config.hasId && parsed.data.id) row.id = parsed.data.id;
+
+    if (config.hasId && parsed.data.id) {
+      // The upsert merges on the primary key, so a caller-supplied id must never
+      // be allowed to overwrite a row that belongs to a different workspace.
+      const existing = await supabaseSelectResult<{ owner_id: string }>(
+        config.table,
+        `id=eq.${encodeURIComponent(parsed.data.id)}&select=owner_id&limit=1`,
+      );
+      if (!existing.ok) return unavailable();
+      if (existing.data.some((item) => item.owner_id !== ownerId)) return notFound();
+      row.id = parsed.data.id;
+    }
     if (config.hasUpdatedAt) row.updated_at = new Date().toISOString();
 
     const ok = await supabaseUpsert(config.table, [row]);
     if (!ok) return unavailable();
-    return Response.json({ ok: true, item: row }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
+    return Response.json({ ok: true, item: row }, { status: 201, headers: NO_STORE });
   });
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ resource: string }> }) {
   const resource = resolveResource((await context.params).resource);
-  if (!resource) return Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404 });
+  if (!resource) return notFound();
 
   return withRequestOwner(request, async (ownerId) => {
     if (!isSupabaseConfigured()) return unavailable();
     if (!resourceConfig[resource].hasId) {
       return Response.json(
         { error: { code: 'UNSUPPORTED_OPERATION', message: 'This workspace resource cannot be deleted by id.' } },
-        { status: 405, headers: { 'Cache-Control': 'no-store' } },
+        { status: 405, headers: NO_STORE },
       );
     }
 
     const parsedId = idSchema.safeParse(new URL(request.url).searchParams.get('id'));
     if (!parsedId.success) {
-      return Response.json(
-        { error: { code: 'VALIDATION_ERROR' } },
-        { status: 400, headers: { 'Cache-Control': 'no-store' } },
-      );
+      return Response.json({ error: { code: 'VALIDATION_ERROR' } }, { status: 400, headers: NO_STORE });
     }
 
     const ok = await supabaseDelete(resourceConfig[resource].table, parsedId.data, ownerId);
     if (!ok) return unavailable();
-    return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+    return new Response(null, { status: 204, headers: NO_STORE });
   });
 }
