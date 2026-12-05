@@ -92,10 +92,22 @@ describe('legal pages', () => {
 
   it('describes only data handling that exists in the repository', () => {
     const privacy = readFileSync(join(root, 'src/app/privacy/page.tsx'), 'utf8');
-    // These facts are backed by the workspace store, the owner cookie and the
-    // provider-key store respectively.
+    // These facts are backed by the workspace store and the owner cookie.
     expect(privacy).toMatch(/browser storage/i);
     expect(privacy).toMatch(/HttpOnly/);
-    expect(privacy).toMatch(/Provider keys|API keys/);
+    expect(privacy).toMatch(/Web Search/);
+  });
+
+  it('never describes features that were removed from the product', () => {
+    // Provider Hub was removed in PR #160. A privacy notice that describes it
+    // tells users about controls that no longer exist.
+    for (const page of ['privacy', 'terms']) {
+      const source = readFileSync(join(root, 'src/app', page, 'page.tsx'), 'utf8');
+      expect(source).not.toMatch(/Provider Hub/i);
+    }
+    for (const doc of ['README.md', 'docs/ARCHITECTURE.md']) {
+      const source = readFileSync(join(root, doc), 'utf8');
+      expect(source, `${doc} still mentions Provider Hub`).not.toMatch(/Provider Hub/i);
+    }
   });
 });

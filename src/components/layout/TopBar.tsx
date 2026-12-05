@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { Check, ChevronDown, PanelLeftOpen, Search } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, Tooltip } from '@/components/ui';
-import { models } from '@/lib/mock-threads';
+import { models } from '@/config/models';
 import type { Message } from '@/types/workspace';
 
 type TopBarProps = {
@@ -10,6 +10,11 @@ type TopBarProps = {
   toggle: () => void;
   selectModel: (id: string) => void;
   threadTitle?: string;
+  /**
+   * @deprecated Unused. Never read by TopBar and intentionally excluded from
+   * the memo comparator. Kept optional only so existing callers type-check;
+   * stop passing it and delete it in a follow-up.
+   */
   messages?: Message[];
   showModelPicker?: boolean;
   openSearch?: () => void;

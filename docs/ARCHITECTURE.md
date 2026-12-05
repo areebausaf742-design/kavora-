@@ -34,9 +34,12 @@ fallback when the API is unreachable; Web Search does not silently fall back to 
 
 ### Server provider selection and data flow
 
-- The server checks the requested provider and browser-supplied API key first. A selected
-  provider without a browser key can use its server environment key. If no provider is
-  selected, the server checks the supported provider environment keys in registry order.
+- Users choose between the named Kavora models (Kavora, Kavora Pro, Kavora Light). The
+  server maps that choice to an upstream provider and model in `src/lib/ai/model-router.ts`.
+  The upstream provider is an implementation detail and can change with availability.
+- If a server environment key is configured for a provider, the server uses it. If no
+  provider is selected, the server checks the supported provider environment keys in
+  registry order.
 - Without usable credentials, Kavora normally tries its built-in keyless cloud model
   (Pollinations). If it cannot start a live answer, the server can use its synthesizer.
   Stream metadata distinguishes `live` from `synthesizer`.
@@ -44,10 +47,10 @@ fallback when the API is unreachable; Web Search does not silently fall back to 
   relevant pinned memory), and any attachment text included in the message to the Kavora
   server. The server sends the prepared conversation and relevant grounding context to the
   model provider. Some turns may also send a derived topic to Wikipedia for public grounding.
-- Bring-your-own-key (BYOK) requests send the key to Kavora's API, which uses it to
-  authenticate to the selected model provider. Provider Hub verifies a user-entered key
-  directly with that provider from the browser; server-key verification instead goes
-  through Kavora's API. Server environment keys are not sent to the browser.
+- The chat API still accepts an optional per-request provider key
+  (`providerConfig.apiKey`) from API clients. The product UI has no screen for entering one.
+  When a request carries a key, the server uses it to authenticate that request to the
+  selected provider. Server environment keys are never sent to the browser.
 - Compare sends the shared prompt and per-slot model mappings to `/api/compare`. With a
   configured provider, each slot uses its own mapping; the built-in keyless lane can use
   the same cloud model for multiple tiers.
@@ -60,15 +63,8 @@ part of the message on send and can be stored in the snapshot. Interrupted strea
 restored as stopped. Writes are debounced and flushed on page hide; storage failures
 leave the in-memory workspace usable.
 
-Provider selection and model mappings use `localStorage` (`kavora.providers.v1`). BYOK keys
-are kept in the tab's `sessionStorage` by default (or in memory if it is unavailable) and
-can survive a reload in that tab. Only **Remember key on this device** persists a provider's
-key to `localStorage`. Keys saved in either browser storage area are **not encrypted**.
-Existing local keys without opt-in are moved into the session and removed from
-`localStorage` when provider settings are first read. Unchecking Remember moves the key
-back into the current session; **Delete saved key** removes it from local storage and the
-current session without revoking it with the provider. Avoid sending or storing sensitive
-information in a shared browser profile.
+Avoid sending or storing sensitive information in a shared browser profile: workspace
+snapshots in browser storage are not encrypted.
 
 `src/components/chat` contains the editorial message canvas, safe Markdown renderer,
 read-only code artifacts, responsive workbench, and composer. All visual constants live

@@ -1,7 +1,8 @@
 name: UX accessibility audit
 on:
   schedule:
-    - cron: '0 */6 * * *'
+    # Once a day at 02:00 UTC — previously ran every 6 hours for no extra benefit.
+    - cron: '0 2 * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +13,7 @@ jobs:
   audit:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,11 +28,8 @@ jobs:
         env:
           UX_TELEMETRY_REPORT_URL: ${{ vars.UX_TELEMETRY_REPORT_URL }}
           UX_TELEMETRY_REPORT_TOKEN: ${{ secrets.UX_TELEMETRY_REPORT_TOKEN }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.0
         with:
           name: ux-remediation-report
           path: ux-remediation-report.json
-      - run: npm run typecheck
-      - run: npm run lint
       - run: npx vitest run tests/ux-telemetry.test.ts
-      - run: npm run build

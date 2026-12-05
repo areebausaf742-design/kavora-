@@ -49,9 +49,9 @@ export default function TermsPage() {
       <section>
         <h2>Your keys and your account</h2>
         <p>
-          If you supply your own provider API key, you are responsible for that key and for the
-          charges your provider bills you. Keys you enter stay in your browser session unless you
-          choose to remember them on this device.
+          If you or an API client you use supplies a provider API key with a request, you are
+          responsible for that key and for the charges your provider bills you. Keys sent with a
+          request are used only to authenticate that request and are not written to the database.
         </p>
       </section>
 
