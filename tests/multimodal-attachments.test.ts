@@ -16,7 +16,8 @@ describe('multimodal attachment foundation', () => {
     for (const name of ['a.png', 'a.pdf', 'a.docx', 'a.xlsx', 'a.pptx', 'a.zip', 'a.md', 'a.ts']) expect(validateAttachment({ name, size: 1 }).ok).toBe(true);
   });
   it('checks count, total bytes, MIME spoofing and unsafe archive paths', () => {
-    expect(validateAttachmentBatch(Array.from({ length: 13 }, (_, i) => ({ name: `${i}.txt`, size: 1 }))).toContain('Attach up to 12 files at once.');
+    const batchErrors = validateAttachmentBatch(Array.from({ length: 13 }, (_, index) => ({ name: `${index}.txt`, size: 1 })));
+    expect(batchErrors).toContain('Attach up to 12 files at once.');
     expect(validateAttachment({ name: 'fake.jpg', type: 'application/pdf', size: 4 }).ok).toBe(false);
     expect(isSafeZipEntry('../secret')).toBe(false);
     expect(isSafeZipEntry('folder/file.txt')).toBe(true);
