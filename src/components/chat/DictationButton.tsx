@@ -8,14 +8,12 @@
  *
  * Precision features surfaced here:
  *   - listening state with a pulsing ring (the waveform lives in DictationBar),
- *   - hotkey hint (Mod+Shift+M) in the tooltip,
  *   - distinct error styling for permission/microphone/network failures.
  */
 
-import { memo, useMemo } from 'react';
+import { memo } from 'react';
 import { Mic, MicOff } from 'lucide-react';
 import type { DictationErrorCode } from '@/features/voice/dictation/dictation-engine';
-import { formatShortcutDisplay, isMacPlatform, SHORTCUT_MAP } from '@/hooks/use-shortcuts';
 
 export interface DictationButtonProps {
   /** Composer is streaming: dictation is paused. */
@@ -45,23 +43,14 @@ export const DictationButton = memo(function DictationButton({
   errorCode = null,
   onToggle,
 }: DictationButtonProps) {
-  // Hotkey display stays in sync with the shortcut registry (⌘⇧M / Ctrl+Shift+M).
-  const hotkey = useMemo(
-    () =>
-      typeof window === 'undefined'
-        ? SHORTCUT_MAP.dictation.display
-        : formatShortcutDisplay(SHORTCUT_MAP.dictation, isMacPlatform()),
-    [],
-  );
-
   if (!supported) return null;
 
   const hasError = errorCode !== null && !listening;
   const title = listening
-    ? `Stop dictation (${hotkey})`
+    ? 'Stop dictation'
     : hasError && errorCode
-      ? (ERROR_TITLES[errorCode] ?? `Dictate by voice (${hotkey})`)
-      : `Dictate by voice (${hotkey})`;
+      ? (ERROR_TITLES[errorCode] ?? 'Dictate by voice')
+      : 'Dictate by voice';
 
   return (
     <button

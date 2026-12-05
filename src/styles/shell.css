@@ -295,6 +295,10 @@ html.light {
     opacity: 1;
     transform: none;
   }
+
+  .kv-welcome .kv-welcome-inner > * {
+    animation: none !important;
+  }
 }
 
 .kv-storage-notice {
@@ -984,6 +988,25 @@ html.light {
 
 .kv-welcome-inner {
   width: 100%;
+}
+
+.kv-welcome .kv-welcome-inner > * {
+  animation: kv-rise var(--duration-enter) var(--ease-enter) both;
+}
+
+.kv-welcome .kv-welcome-inner > :nth-child(2) {
+  animation-delay: var(--stagger);
+}
+
+@keyframes kv-rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-3));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 /* Active conversation dock: 24px bottom gap + safe area on desktop */

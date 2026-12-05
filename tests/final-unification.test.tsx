@@ -11,11 +11,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { CommandPalette } from '@/components/layout/CommandPalette';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { MEMORY_STORAGE_KEY, saveMemories, type MemoryItem } from '@/features/memory/memory-store';
-import {
-  defaultState,
-  PROVIDER_STORAGE_KEY,
-  saveProviderState,
-} from '@/features/providers/provider-store';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { initialThreads } from '@/lib/mock-threads';
 
@@ -74,6 +69,9 @@ describe('clean sidebar and command palette without studio navigation', () => {
     // The Explore studios disclosure and its 11 route links are gone.
     expect(screen.queryByText('Explore studios')).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Studios' })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: 'Providers' })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: 'Memory' })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: 'Artifacts' })).not.toBeInTheDocument();
     expect(within(nav).queryAllByRole('link')).toHaveLength(0);
     for (const label of STUDIO_LABELS) {
       expect(within(nav).queryByRole('link', { name: label })).not.toBeInTheDocument();
@@ -152,15 +150,8 @@ describe('clean sidebar and command palette without studio navigation', () => {
   });
 });
 
-describe('useWorkspace live BYOK provider, Memory Vault, and clean mode wiring', () => {
-  it('forwards active BYOK provider headers, providerConfig, and pinned memories on send and regenerate', async () => {
-    saveProviderState(localStorage, {
-      ...defaultState,
-      activeProvider: 'openai',
-      keys: { openai: 'sk-live-byok-test-key' },
-      models: { openai: { kavora: 'gpt-4.1' } },
-    });
-
+describe('useWorkspace Memory Vault wiring', () => {
+  it('forwards pinned memories on send and regenerate', async () => {
     const memories: MemoryItem[] = [
       {
         id: 'mem-pinned-1',
@@ -208,9 +199,6 @@ describe('useWorkspace live BYOK provider, Memory Vault, and clean mode wiring',
     const { result } = renderHook(() => useWorkspace({ transport: 'sse' }));
     await waitFor(() => expect(result.current.ready).toBe(true));
 
-    expect(result.current.activeProvider).toBe('openai');
-    expect(result.current.modeLabel).toBe('LIVE AI');
-
     act(() => {
       result.current.updateSettings({ systemInstructions: 'Lead with decisions.' });
     });
@@ -221,20 +209,9 @@ describe('useWorkspace live BYOK provider, Memory Vault, and clean mode wiring',
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [, firstInit] = fetchMock.mock.calls[0]!;
-    const headers = firstInit?.headers as Record<string, string>;
-    expect(headers['x-kavora-provider']).toBe('openai');
-    expect(headers['x-kavora-api-key']).toBe('sk-live-byok-test-key');
-    expect(headers['x-kavora-model']).toBe('gpt-4.1');
-
     const firstBody = JSON.parse(String(firstInit?.body)) as {
       systemInstructions?: string;
-      providerConfig?: { provider: string; apiKey?: string; upstreamModel?: string };
     };
-    expect(firstBody.providerConfig).toEqual({
-      provider: 'openai',
-      apiKey: 'sk-live-byok-test-key',
-      upstreamModel: 'gpt-4.1',
-    });
     expect(firstBody.systemInstructions).toContain('Lead with decisions.');
     expect(firstBody.systemInstructions).toContain('Strict Architecture Rule');
     expect(firstBody.systemInstructions).toContain(
@@ -242,7 +219,7 @@ describe('useWorkspace live BYOK provider, Memory Vault, and clean mode wiring',
     );
     expect(firstBody.systemInstructions).not.toContain('Unpinned scratch note');
 
-    // Regenerating the assistant reply forwards the exact same BYOK headers & pinned memory context.
+    // Regenerating the assistant reply forwards the exact same pinned memory context.
     const activeMessages =
       result.current.state.conversations[result.current.state.activeId ?? ''] ?? [];
     const lastAssistant = activeMessages[activeMessages.length - 1];
@@ -253,58 +230,14 @@ describe('useWorkspace live BYOK provider, Memory Vault, and clean mode wiring',
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [, secondInit] = fetchMock.mock.calls[1]!;
-    const secondHeaders = secondInit?.headers as Record<string, string>;
-    expect(secondHeaders['x-kavora-provider']).toBe('openai');
-    expect(secondHeaders['x-kavora-api-key']).toBe('sk-live-byok-test-key');
-    expect(secondHeaders['x-kavora-model']).toBe('gpt-4.1');
     const secondBody = JSON.parse(String(secondInit?.body)) as {
       systemInstructions?: string;
-      providerConfig?: { provider: string; apiKey?: string; upstreamModel?: string };
     };
-    expect(secondBody.providerConfig).toEqual({
-      provider: 'openai',
-      apiKey: 'sk-live-byok-test-key',
-      upstreamModel: 'gpt-4.1',
-    });
     expect(secondBody.systemInstructions).toContain('Strict Architecture Rule');
     expect(localStorage.getItem(MEMORY_STORAGE_KEY)).toContain('Strict Architecture Rule');
   });
 
-  it('starts with an empty threads list when cleanWorkspaceMode / Real AI Only Mode is enabled', async () => {
-    localStorage.setItem(
-      PROVIDER_STORAGE_KEY,
-      JSON.stringify({
-        activeProvider: 'anthropic',
-        cleanWorkspaceMode: true,
-        keys: { anthropic: 'sk-ant-clean-mode-key' },
-        models: {},
-      }),
-    );
-
-    const { result } = renderHook(() => useWorkspace({ transport: 'local' }));
-    await waitFor(() => expect(result.current.ready).toBe(true));
-
-    expect(result.current.cleanMode).toBe(true);
-    expect(result.current.state.threads).toEqual([]);
-    expect(result.current.state.activeId).toBeNull();
-    expect(result.current.modeLabel).toBe('LIVE AI');
-  });
-
-  it('reports LIVE AI mode and renders no LOCAL DEMO badges when an active provider is set', async () => {
-    saveProviderState(localStorage, {
-      ...defaultState,
-      activeProvider: 'gemini',
-      keys: { gemini: 'gm-live-provider-key' },
-      models: {},
-    });
-
-    // The chat redesign removed the visible mode byline; the live lane is
-    // now reported by the workspace hook instead of a DOM badge.
-    const { result, unmount } = renderHook(() => useWorkspace({ transport: 'local' }));
-    await waitFor(() => expect(result.current.ready).toBe(true));
-    expect(result.current.modeLabel).toBe('LIVE AI');
-    unmount();
-
+  it('renders no LOCAL DEMO badges', async () => {
     render(<WorkspaceShell />);
     expect(screen.queryByText('LOCAL DEMO')).not.toBeInTheDocument();
   });

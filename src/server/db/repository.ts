@@ -2972,7 +2972,7 @@ function storageError(error: unknown): RepositoryError {
  * Get a repository snapshot for one HTTP request. Supabase-backed requests
  * always start from the durable database rather than a process-local cache.
  */
-export async function getDatabaseForRequest(ownerId: string): Promise<ServerDatabase> {
+export async function getDatabaseForRequest(ownerId: string, options: { signal?: AbortSignal } = {}): Promise<ServerDatabase> {
   const normalizedOwnerId = resolveOwnerId(ownerId);
   if (!isPostgrestConfigured()) {
     if (process.env.NODE_ENV === 'production') {
@@ -2986,7 +2986,7 @@ export async function getDatabaseForRequest(ownerId: string): Promise<ServerData
   }
 
   try {
-    const snapshot = await loadPostgrestRepositoryRecords(normalizedOwnerId);
+    const snapshot = await loadPostgrestRepositoryRecords(normalizedOwnerId, options);
     const database = new ServerDatabase({ persistPath: null });
     database.loadRepositoryRecords(snapshot, normalizedOwnerId);
     postgrestScopeByDatabase.set(database, {
@@ -3000,7 +3000,7 @@ export async function getDatabaseForRequest(ownerId: string): Promise<ServerData
 }
 
 /** Persist a changed PostgREST-backed snapshot before its HTTP success reply. */
-export async function persistDatabase(database: ServerDatabase, ownerId: string): Promise<void> {
+export async function persistDatabase(database: ServerDatabase, ownerId: string, options: { signal?: AbortSignal } = {}): Promise<void> {
   const normalizedOwnerId = resolveOwnerId(ownerId);
   if (!isPostgrestConfigured()) {
     if (process.env.NODE_ENV === 'production') {
@@ -3032,6 +3032,7 @@ export async function persistDatabase(database: ServerDatabase, ownerId: string)
       records,
       scope.revision,
       normalizedOwnerId,
+      options,
     );
     postgrestScopeByDatabase.set(database, { ownerId: normalizedOwnerId, revision: nextRevision });
   } catch (error) {

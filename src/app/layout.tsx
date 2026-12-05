@@ -3,7 +3,6 @@ import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
-import '@fontsource-variable/newsreader';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ThemeProvider } from '@/components/layout/theme-provider';

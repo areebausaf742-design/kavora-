@@ -28,7 +28,6 @@ import {
   LOW_CONFIDENCE_THRESHOLD,
   resolveDictationLanguage,
 } from '@/features/voice/dictation/dictation-settings';
-import { useShortcuts } from '@/hooks/use-shortcuts';
 
 const DICTATION_ERROR_MESSAGES: Record<string, string> = {
   permission:
@@ -372,17 +371,6 @@ export const ComposerDock = memo(function ComposerDock({
     }
     if (!code) lastDictationErrorRef.current = null;
   }, [dictation.errorCode]);
-
-  // Mod+Shift+M toggles dictation from anywhere, including inside the field.
-  useShortcuts(
-    {
-      dictation: () => {
-        if (streamingRef.current) return;
-        dictation.toggle();
-      },
-    },
-    { enabled: dictation.supported },
-  );
 
   const readyAttachment = attachment?.status === 'ready' ? attachment : null;
   const isReadingAttachment = attachment?.status === 'reading';

@@ -63,7 +63,7 @@ export async function GET(
           message: 'An artifact id is required (maximum 200 characters).',
         },
       ]);
-    const database = await getDatabaseForRequest(ownerId);
+    const database = await getDatabaseForRequest(ownerId, { signal: request.signal });
     const { ownerId: ignoredOwnerId, ...artifact } = database.getArtifact(ownerId, id);
     void ignoredOwnerId;
     return Response.json({ artifact }, { headers: NO_STORE_HEADERS });
@@ -85,9 +85,9 @@ export async function DELETE(
           message: 'An artifact id is required (maximum 200 characters).',
         },
       ]);
-    const database = await getDatabaseForRequest(ownerId);
+    const database = await getDatabaseForRequest(ownerId, { signal: request.signal });
     const result = database.deleteArtifact(ownerId, id);
-    await persistDatabase(database, ownerId);
+    await persistDatabase(database, ownerId, { signal: request.signal });
     return Response.json(result, { headers: NO_STORE_HEADERS });
   });
 }

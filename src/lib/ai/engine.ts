@@ -261,7 +261,7 @@ export function systemPromptFor(
   return [
     KAVORA_SYSTEM_PROMPT,
     request.extendedThinking
-      ? 'Give a concise rationale with relevant assumptions, trade-offs, and edge cases. Do not disclose hidden deliberations.'
+      ? 'Think deeply and thoroughly before answering: test assumptions, trace edge cases, weigh genuine trade-offs, and double-check all logic, math, and facts. Give a concise rationale for each step while developing a natural, complete answer without disclosing hidden deliberations.'
       : '',
     depth === 'deep' ? KAVORA_LONGFORM_WRITING_RULES : '',
     request.systemInstructions

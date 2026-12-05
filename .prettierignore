@@ -3,6 +3,9 @@ node_modules
 out
 build
 coverage
+.agents
+.claude
+agent
 *.tsbuildinfo
 next-env.d.ts
 package-lock.json

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Brain, MessageSquareText } from 'lucide-react';
+import { MessageSquareText } from 'lucide-react';
 import { toast } from 'sonner';
 import { SettingsCard } from '../SettingsCard';
 import { SettingsHeader } from '../SettingsHeader';
@@ -22,7 +22,11 @@ const emptySubscribe = () => () => {};
 
 export function PersonalizeSection() {
   const { data, user, ready, update } = useSettings();
-  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
   const [styleSheetOpen, setStyleSheetOpen] = useState(false);
   const [draftOverride, setDraftOverride] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -44,9 +48,7 @@ export function PersonalizeSection() {
     };
   }, []);
 
-  const displayedInstructions = mounted
-    ? (draftOverride ?? data.chat.systemInstructions)
-    : '';
+  const displayedInstructions = mounted ? (draftOverride ?? data.chat.systemInstructions) : '';
 
   const persistInstructions = useCallback(
     async (value: string) => {
@@ -124,13 +126,7 @@ export function PersonalizeSection() {
   };
 
   const resolvedStatus: SaveStatus =
-    saveStatus !== 'idle'
-      ? saveStatus
-      : ready
-        ? user
-          ? 'saved-account'
-          : 'saved-local'
-        : 'idle';
+    saveStatus !== 'idle' ? saveStatus : ready ? (user ? 'saved-account' : 'saved-local') : 'idle';
 
   const statusLabel = !mounted
     ? null
@@ -153,7 +149,6 @@ export function PersonalizeSection() {
             icon={MessageSquareText}
             onClick={() => setStyleSheetOpen(true)}
           />
-          <SettingsRow label="Memory" icon={Brain} href="/memory" />
         </SettingsCard>
 
         <div className="kv-settings-field">

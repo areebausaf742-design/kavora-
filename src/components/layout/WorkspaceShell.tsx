@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useThemePreference } from '@/features/settings/use-theme-preference';
 import { toast } from 'sonner';
@@ -11,23 +11,26 @@ import { useShortcuts } from '@/hooks/use-shortcuts';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { IntroShader } from '@/components/chat/IntroShader';
 import { MessageList } from '@/components/chat/MessageList';
-import { WorkbenchPanel } from '@/components/chat/WorkbenchPanel';
-import type { Artifact, Message, Thread } from '@/types/workspace';
+import type { Message, Thread } from '@/types/workspace';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
-import { CommandPalette } from './CommandPalette';
 import { OfflineBanner } from './OfflineBanner';
-import { ShortcutsDialog } from './ShortcutsDialog';
+
+const CommandPalette = lazy(() =>
+  import('./CommandPalette').then((module) => ({ default: module.CommandPalette })),
+);
+const ShortcutsDialog = lazy(() =>
+  import('./ShortcutsDialog').then((module) => ({ default: module.ShortcutsDialog })),
+);
 
 const EMPTY_MESSAGES: Message[] = [];
 
 export function WorkspaceShell() {
   const { data: preferences, setThemePreference } = useThemePreference();
-  const [artifact, setArtifact] = useState<Artifact | null>(null);
   const handleWorkspaceError = useCallback((error: WorkspaceError) => {
     toast.error(error.message);
   }, []);
-  const engine = useWorkspace({ onArtifact: setArtifact, onError: handleWorkspaceError });
+  const engine = useWorkspace({ onError: handleWorkspaceError });
   const {
     state,
     setState,
@@ -107,15 +110,9 @@ export function WorkspaceShell() {
   );
 
   const extendedRef = useRef(extended);
-  const stateRef = useRef(state);
-  const artifactRef = useRef(artifact);
-  const messagesRef = useRef(messages);
 
   useEffect(() => {
     extendedRef.current = extended;
-    stateRef.current = state;
-    artifactRef.current = artifact;
-    messagesRef.current = messages;
   });
 
   // Re-align the composer's extended-thinking default when the setting changes.
@@ -143,21 +140,19 @@ export function WorkspaceShell() {
     else setCollapsed((v) => !v);
   }, []);
 
+  const handleWebSearchChange = useCallback((value: boolean) => {
+    setWebSearch(value);
+    if (value) setDeepResearch(false);
+  }, []);
+  const handleDeepResearchChange = useCallback((value: boolean) => {
+    setDeepResearch(value);
+    if (value) setWebSearch(false);
+  }, []);
+
   const newThread = useCallback(() => {
     createThread();
     setDrawer(false);
-    setArtifact(null);
   }, [createThread]);
-
-  const toggleWorkbench = useCallback(() => {
-    if (artifactRef.current) {
-      setArtifact(null);
-      return;
-    }
-    const latest = [...messagesRef.current].reverse().find((message) => message.artifact);
-    if (latest?.artifact) setArtifact(latest.artifact);
-    else toast('No artifact in this thread yet.');
-  }, []);
 
   // Settings lives at /settings. useRouter throws outside the App Router
   // (unit tests render the shell without one), so fall back to a hard
@@ -178,17 +173,13 @@ export function WorkspaceShell() {
   useShortcuts({
     'command-palette': () => setPalette((v) => !v),
     'toggle-sidebar': toggle,
-    'new-chat': newThread,
-    'toggle-workbench': toggleWorkbench,
     'shortcuts-dialog': () => setShortcutsOpen(true),
-    'settings-dialog': openSettings,
     'toggle-extended': () => setExtended((v) => !v),
     'stop-generation': stop,
   });
 
   const select = useCallback(
     (id: string) => {
-      setArtifact(null);
       setState((s) => ({
         ...s,
         activeId: id,
@@ -221,7 +212,6 @@ export function WorkspaceShell() {
   const removeThread = useCallback(
     (id: string) => {
       stop();
-      setArtifact(null);
       setState((s) => {
         const conversations = { ...s.conversations };
         delete conversations[id];
@@ -238,7 +228,6 @@ export function WorkspaceShell() {
   );
   const resetThreads = useCallback(() => {
     resetWorkspace();
-    setArtifact(null);
     toast.success('Conversation history cleared');
   }, [resetWorkspace]);
 
@@ -261,7 +250,6 @@ export function WorkspaceShell() {
   const handleBranch = useCallback(
     (id: string) => {
       branch(id);
-      setArtifact(null);
     },
     [branch],
   );
@@ -294,15 +282,9 @@ export function WorkspaceShell() {
       extended={extended}
       onExtendedChange={setExtended}
       webSearch={webSearch}
-      onWebSearchChange={(value: boolean) => {
-        setWebSearch(value);
-        if (value) setDeepResearch(false);
-      }}
+      onWebSearchChange={handleWebSearchChange}
       deepResearch={deepResearch}
-      onDeepResearchChange={(value: boolean) => {
-        setDeepResearch(value);
-        if (value) setWebSearch(false);
-      }}
+      onDeepResearchChange={handleDeepResearchChange}
       modelId={modelId}
       onSelectModel={selectModel}
     />
@@ -325,7 +307,7 @@ export function WorkspaceShell() {
       <aside
         className={`desktop-sidebar hidden shrink-0 overflow-hidden transition-[width] md:flex ${
           collapsed
-            ? 'collapsed md:w-16! md:translate-x-0! md:opacity-100! md:visible! md:pointer-events-auto!'
+            ? 'collapsed md:w-[var(--sidebar-rail-width)]! md:translate-x-0! md:opacity-100! md:visible! md:pointer-events-auto!'
             : 'md:w-[var(--sidebar-width)]!'
         }`}
       >
@@ -358,6 +340,7 @@ export function WorkspaceShell() {
           threadTitle={activeThreadTitle}
           messages={messages}
           showModelPicker={false}
+          openSearch={openSearchPalette}
         />
         <main
           className={`chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden ${messages.length ? 'has-messages' : 'is-empty'}`}
@@ -380,7 +363,6 @@ export function WorkspaceShell() {
               key={activeId}
               messages={messages}
               busy={streaming}
-              onOpen={setArtifact}
               onRevise={handleRevise}
               onBranch={handleBranch}
               onSteerResearch={steerResearch}
@@ -389,33 +371,40 @@ export function WorkspaceShell() {
             <div className="kv-welcome-spacer" aria-hidden="true" />
           )}
           <div className={messages.length > 0 ? 'dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]' : 'welcome kv-welcome flex w-full flex-col items-center'}>
-            {!messages.length && (
-              <h2 className={`kv-greeting ${!hasEverSent ? 'kv-intro-reveal' : ''}`}>
-                What are you working on?
-              </h2>
-            )}
-            <div className={`w-full ${!messages.length && !hasEverSent ? 'kv-intro-reveal' : ''}`}>
-              {composer}
+            <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-stretch">
+              {!messages.length && (
+                <h2 className={`kv-greeting ${!hasEverSent ? 'kv-intro-reveal' : ''}`}>
+                  What are you working on?
+                </h2>
+              )}
+              <div className={`w-full ${!messages.length && !hasEverSent ? 'kv-intro-reveal' : ''}`}>
+                {composer}
+              </div>
             </div>
           </div>
           {!messages.length && <div className="kv-welcome-spacer" aria-hidden="true" />}
         </main>
       </div>
-      {artifact && <WorkbenchPanel artifact={artifact} onClose={() => setArtifact(null)} />}
       {palette && (
-        <CommandPalette
-          open
-          close={() => setPalette(false)}
-          threads={threads}
-          select={select}
-          newThread={newThread}
-          toggle={toggle}
-          setTheme={setThemePreference}
-          openSettings={openSettings}
-          openShortcuts={openShortcuts}
-        />
+        <Suspense fallback={null}>
+          <CommandPalette
+            open
+            close={() => setPalette(false)}
+            threads={threads}
+            select={select}
+            newThread={newThread}
+            toggle={toggle}
+            setTheme={setThemePreference}
+            openSettings={openSettings}
+            openShortcuts={openShortcuts}
+          />
+        </Suspense>
       )}
-      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      {shortcutsOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsDialog open onOpenChange={setShortcutsOpen} />
+        </Suspense>
+      )}
       <Dialog
         open={!!editing}
         onOpenChange={(open) => {

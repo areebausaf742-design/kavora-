@@ -4,6 +4,7 @@ import { chunkDocument, retrieveRelevantChunks, tokenize } from "@/lib/context-c
 import {
   addMemory,
   DEFAULT_MEMORIES,
+  deriveMemoryTitle,
   filterMemories,
   getPinnedTokenTotal,
   loadMemories,
@@ -184,6 +185,37 @@ describe("relevance ranking within a token budget", () => {
   });
 });
 
+describe("deriveMemoryTitle", () => {
+  it("names a memory after its first meaningful line, without Markdown marks", () => {
+    expect(deriveMemoryTitle("## Release checklist\nRun the smoke suite.")).toBe("Release checklist");
+    expect(deriveMemoryTitle("- Always cite the source\n- Keep answers short")).toBe("Always cite the source");
+    expect(deriveMemoryTitle("**Bold start** and more")).toBe("Bold start and more");
+    expect(deriveMemoryTitle("1. Ship on Tuesday")).toBe("Ship on Tuesday");
+    expect(deriveMemoryTitle("> Quoted line")).toBe("Quoted line");
+    expect(deriveMemoryTitle("See [the guide](https://example.test) first")).toBe("See the guide first");
+  });
+
+  it("skips blank lines and code fences", () => {
+    expect(deriveMemoryTitle("\n\n   \nThe real first line")).toBe("The real first line");
+    expect(deriveMemoryTitle("```ts\nconst a = 1;\n```")).toBe("const a = 1;");
+  });
+
+  it("caps the title at 60 characters on a word boundary", () => {
+    const title = deriveMemoryTitle(
+      "This is a very long sentence that keeps going and going well past the sixty character limit",
+    );
+    expect(title.length).toBeLessThanOrEqual(60);
+    expect(title.length).toBeGreaterThan(20);
+    expect(title.endsWith(" ")).toBe(false);
+    expect("This is a very long sentence that keeps going and going well past the sixty character limit".startsWith(title)).toBe(true);
+  });
+
+  it("falls back to a neutral title when there is nothing to name", () => {
+    expect(deriveMemoryTitle("")).toBe("Untitled memory");
+    expect(deriveMemoryTitle("   \n  ")).toBe("Untitled memory");
+  });
+});
+
 describe("memory store CRUD and pinning", () => {
   it("ships six rich defaults across all categories", () => {
     expect(DEFAULT_MEMORIES.length).toBe(6);
@@ -256,7 +288,9 @@ describe("MemoryVault interface", () => {
     expect(screen.getByText(/Chunk Inspector/)).toBeInTheDocument();
     expect(screen.getAllByText("Design Token & Zero-Raw-Pixel Law").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Architecture" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add memory" })).toBeInTheDocument();
+    // Adding is the page's first job: the form is on the page, not behind a dialog.
+    expect(screen.getByRole("heading", { name: "Add memory" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save memory" })).toBeInTheDocument();
   });
 
   it("filters by category and search and updates the budget on pin", () => {
@@ -290,9 +324,8 @@ describe("MemoryVault interface", () => {
     expect(screen.getAllByText("Injected").length).toBeGreaterThan(0);
   });
 
-  it("creates a new memory through the dialog form", () => {
+  it("creates a new memory from the inline form and clears it", () => {
     render(<MemoryVault />);
-    fireEvent.click(screen.getByRole("button", { name: "Add memory" }));
     fireEvent.change(screen.getByLabelText("Title"), {
       target: { value: "My Custom Rule" },
     });
@@ -301,5 +334,33 @@ describe("MemoryVault interface", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save memory" }));
     expect(screen.getAllByText("My Custom Rule").length).toBeGreaterThan(0);
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Content (Markdown)") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("saves a memory without a title by naming it after its first line", () => {
+    render(<MemoryVault />);
+    fireEvent.change(screen.getByLabelText("Content (Markdown)"), {
+      target: { value: "## Release checklist\nRun the smoke suite before tagging." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save memory" }));
+    expect(screen.getAllByText("Release checklist").length).toBeGreaterThan(0);
+  });
+
+  it("keeps Save memory disabled until there is content to save", () => {
+    render(<MemoryVault />);
+    expect(screen.getByRole("button", { name: "Save memory" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Only a title" } });
+    expect(screen.getByRole("button", { name: "Save memory" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Content (Markdown)"), { target: { value: "Now there is content." } });
+    expect(screen.getByRole("button", { name: "Save memory" })).toBeEnabled();
+  });
+
+  it("saves with Mod+Enter from the content field", () => {
+    render(<MemoryVault />);
+    const content = screen.getByLabelText("Content (Markdown)");
+    fireEvent.change(content, { target: { value: "Keyboard saved note" } });
+    fireEvent.keyDown(content, { key: "Enter", metaKey: true });
+    expect(screen.getAllByText("Keyboard saved note").length).toBeGreaterThan(0);
   });
 });

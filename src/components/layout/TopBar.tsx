@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { Check, ChevronDown, PanelLeftOpen } from 'lucide-react';
+import { Check, ChevronDown, PanelLeftOpen, Search } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, Tooltip } from '@/components/ui';
 import { models } from '@/lib/mock-threads';
 import type { Message } from '@/types/workspace';
@@ -12,6 +12,7 @@ type TopBarProps = {
   threadTitle?: string;
   messages?: Message[];
   showModelPicker?: boolean;
+  openSearch?: () => void;
 };
 
 function areTopBarPropsEqual(prev: TopBarProps, next: TopBarProps): boolean {
@@ -20,6 +21,7 @@ function areTopBarPropsEqual(prev: TopBarProps, next: TopBarProps): boolean {
     prev.modelId === next.modelId &&
     prev.threadTitle === next.threadTitle &&
     prev.showModelPicker === next.showModelPicker &&
+    prev.openSearch === next.openSearch &&
     prev.toggle === next.toggle &&
     prev.selectModel === next.selectModel
   );
@@ -32,6 +34,7 @@ export const TopBar = memo(function TopBar({
   selectModel,
   threadTitle,
   showModelPicker = true,
+  openSearch,
 }: TopBarProps) {
   return (
     <header
@@ -78,6 +81,16 @@ export const TopBar = memo(function TopBar({
         >
           {threadTitle}
         </span>
+      )}
+      {openSearch && (
+        <Button
+          className="icon kv-icon-button"
+          aria-label="Open quick search"
+          aria-keyshortcuts="Meta+K Control+K"
+          onClick={openSearch}
+        >
+          <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+        </Button>
       )}
     </header>
   );

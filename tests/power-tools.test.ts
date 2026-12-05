@@ -327,9 +327,9 @@ describe('session export', () => {
 
 describe('keyboard shortcuts', () => {
   it('exposes a complete registry for the help modal', () => {
-    expect(SHORTCUT_REGISTRY).toHaveLength(9);
+    expect(SHORTCUT_REGISTRY).toHaveLength(5);
     const ids = SHORTCUT_REGISTRY.map((entry) => entry.id);
-    expect(new Set(ids).size).toBe(9);
+    expect(new Set(ids).size).toBe(5);
     for (const entry of SHORTCUT_REGISTRY) {
       expect(entry.title.length).toBeGreaterThan(0);
       expect(entry.description.length).toBeGreaterThan(0);
@@ -339,25 +339,25 @@ describe('keyboard shortcuts', () => {
     }
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+K');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+B');
-    expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+N');
-    expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+.');
+    expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).not.toContain('Mod+.');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+/');
-    expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+,');
+    expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+Shift+E');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+Shift+Backspace');
-    expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+Shift+M');
+    // Browsers reserve these for themselves, so the page never receives them:
+    // listing them would be a shortcut that cannot fire.
+    const combos = SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'));
+    expect(combos).not.toContain('Mod+N');
+    expect(combos).not.toContain('Mod+,');
+    expect(combos).not.toContain('Mod+Shift+M');
   });
 
-  it('matches Cmd/Ctrl+K, B, N, and period', () => {
+  it('matches Cmd/Ctrl+K, B, and slash', () => {
     expect(matchesShortcut(keyEvent({ key: 'k', metaKey: true }), 'command-palette')).toBe(true);
     expect(matchesShortcut(keyEvent({ key: 'k', ctrlKey: true }), 'command-palette')).toBe(true);
     expect(matchesShortcut(keyEvent({ key: 'K', metaKey: true }), 'command-palette')).toBe(true);
     expect(matchesShortcut(keyEvent({ key: 'b', metaKey: true }), 'toggle-sidebar')).toBe(true);
     expect(matchesShortcut(keyEvent({ key: 'b', ctrlKey: true }), 'toggle-sidebar')).toBe(true);
-    expect(matchesShortcut(keyEvent({ key: 'n', metaKey: true }), 'new-chat')).toBe(true);
-    expect(matchesShortcut(keyEvent({ key: '.', metaKey: true }), 'toggle-workbench')).toBe(true);
-    expect(matchesShortcut(keyEvent({ key: '.', ctrlKey: true }), 'toggle-workbench')).toBe(true);
     expect(matchesShortcut(keyEvent({ key: '/', metaKey: true }), 'shortcuts-dialog')).toBe(true);
-    expect(matchesShortcut(keyEvent({ key: ',', ctrlKey: true }), 'settings-dialog')).toBe(true);
     expect(
       matchesShortcut(keyEvent({ key: 'E', metaKey: true, shiftKey: true }), 'toggle-extended'),
     ).toBe(true);
@@ -416,12 +416,9 @@ describe('keyboard shortcuts', () => {
       shouldHandleShortcut(keyEvent({ key: 'b', metaKey: true, target: input }), 'toggle-sidebar'),
     ).toBe(false);
     expect(
-      shouldHandleShortcut(keyEvent({ key: 'n', metaKey: true, target: input }), 'new-chat'),
-    ).toBe(false);
-    expect(
       shouldHandleShortcut(
-        keyEvent({ key: '.', metaKey: true, target: input }),
-        'toggle-workbench',
+        keyEvent({ key: 'e', metaKey: true, shiftKey: true, target: input }),
+        'toggle-extended',
       ),
     ).toBe(false);
     expect(
@@ -457,15 +454,18 @@ describe('keyboard shortcuts', () => {
   it('finds the matching shortcut for an event', () => {
     expect(findMatchingShortcut(keyEvent({ key: 'k', metaKey: true }))).toBe('command-palette');
     expect(findMatchingShortcut(keyEvent({ key: 'b', ctrlKey: true }))).toBe('toggle-sidebar');
-    expect(findMatchingShortcut(keyEvent({ key: 'n', metaKey: true }))).toBe('new-chat');
-    expect(findMatchingShortcut(keyEvent({ key: '.', metaKey: true }))).toBe('toggle-workbench');
+    expect(findMatchingShortcut(keyEvent({ key: '.', metaKey: true }))).toBeNull();
     expect(findMatchingShortcut(keyEvent({ key: '/', metaKey: true }))).toBe('shortcuts-dialog');
-    expect(findMatchingShortcut(keyEvent({ key: ',', metaKey: true }))).toBe('settings-dialog');
     expect(
       findMatchingShortcut(keyEvent({ key: 'Backspace', metaKey: true, shiftKey: true })),
     ).toBe('stop-generation');
     expect(findMatchingShortcut(keyEvent({ key: 'k' }))).toBeNull();
     expect(findMatchingShortcut(keyEvent({ key: 'x', metaKey: true }))).toBeNull();
+    // Browser-reserved: new window, Chrome settings, Chrome profile menu.
+    expect(findMatchingShortcut(keyEvent({ key: 'n', metaKey: true }))).toBeNull();
+    expect(findMatchingShortcut(keyEvent({ key: 'n', ctrlKey: true }))).toBeNull();
+    expect(findMatchingShortcut(keyEvent({ key: ',', metaKey: true }))).toBeNull();
+    expect(findMatchingShortcut(keyEvent({ key: 'm', metaKey: true, shiftKey: true }))).toBeNull();
   });
 
   it('formats shortcut displays per platform', () => {
@@ -479,20 +479,20 @@ describe('keyboard shortcuts', () => {
   });
 
   it('invokes handlers for global keydowns and prevents the default', () => {
-    const onNewChat = vi.fn();
-    const { unmount } = renderHook(() => useShortcuts({ 'new-chat': onNewChat }));
+    const onToggleSidebar = vi.fn();
+    const { unmount } = renderHook(() => useShortcuts({ 'toggle-sidebar': onToggleSidebar }));
     const event = new KeyboardEvent('keydown', {
-      key: 'n',
+      key: 'b',
       metaKey: true,
       bubbles: true,
       cancelable: true,
     });
     window.dispatchEvent(event);
-    expect(onNewChat).toHaveBeenCalledTimes(1);
+    expect(onToggleSidebar).toHaveBeenCalledTimes(1);
     expect(event.defaultPrevented).toBe(true);
     unmount();
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true, bubbles: true }));
-    expect(onNewChat).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', metaKey: true, bubbles: true }));
+    expect(onToggleSidebar).toHaveBeenCalledTimes(1);
   });
 
   it('does not fire disallowed shortcuts from inside inputs', () => {
@@ -513,8 +513,10 @@ describe('keyboard shortcuts', () => {
 
   it('respects the enabled flag', () => {
     const handler = vi.fn();
-    const { unmount } = renderHook(() => useShortcuts({ 'new-chat': handler }, { enabled: false }));
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true, bubbles: true }));
+    const { unmount } = renderHook(() =>
+      useShortcuts({ 'toggle-sidebar': handler }, { enabled: false }),
+    );
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', metaKey: true, bubbles: true }));
     expect(handler).not.toHaveBeenCalled();
     unmount();
   });

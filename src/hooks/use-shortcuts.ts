@@ -4,15 +4,7 @@ import { useEffect, useRef } from 'react';
 
 /** Semantic shortcut identifiers used across Kavora. */
 export type ShortcutId =
-  | 'command-palette'
-  | 'toggle-sidebar'
-  | 'new-chat'
-  | 'toggle-workbench'
-  | 'shortcuts-dialog'
-  | 'settings-dialog'
-  | 'toggle-extended'
-  | 'stop-generation'
-  | 'dictation';
+  'command-palette' | 'toggle-sidebar' | 'shortcuts-dialog' | 'toggle-extended' | 'stop-generation';
 
 /** Structured registry entry for a help modal / settings page. */
 export interface ShortcutDefinition {
@@ -31,6 +23,11 @@ export interface ShortcutDefinition {
 /**
  * Structured shortcut registry for a help modal.
  * `Mod` means Cmd on macOS and Ctrl elsewhere.
+ *
+ * Only combinations a browser actually delivers to the page are listed.
+ * `Mod+N` (new window), `Mod+,` (Chrome settings on macOS) and
+ * `Mod+Shift+M` (Chrome profile menu) are reserved by the browser, so a page
+ * never receives them and must not advertise them.
  */
 export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
   {
@@ -52,38 +49,11 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     category: 'Navigation',
   },
   {
-    id: 'new-chat',
-    title: 'New chat',
-    description: 'Start a new conversation thread.',
-    keys: ['Mod', 'N'],
-    display: '⌘N',
-    allowInInputs: false,
-    category: 'Chat',
-  },
-  {
-    id: 'toggle-workbench',
-    title: 'Toggle workbench',
-    description: 'Open or close the artifact workbench for this thread.',
-    keys: ['Mod', '.'],
-    display: '⌘.',
-    allowInInputs: false,
-    category: 'Workspace',
-  },
-  {
     id: 'shortcuts-dialog',
     title: 'Keyboard shortcuts',
     description: 'Open the keyboard shortcut reference dialog.',
     keys: ['Mod', '/'],
     display: '⌘/',
-    allowInInputs: true,
-    category: 'Navigation',
-  },
-  {
-    id: 'settings-dialog',
-    title: 'Settings',
-    description: 'Open workspace settings, data, and shortcuts.',
-    keys: ['Mod', ','],
-    display: '⌘,',
     allowInInputs: true,
     category: 'Navigation',
   },
@@ -105,32 +75,15 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     allowInInputs: true,
     category: 'Chat',
   },
-  {
-    id: 'dictation',
-    title: 'Dictate by voice',
-    description: 'Start or stop precise voice dictation into the message field.',
-    keys: ['Mod', 'Shift', 'M'],
-    display: '⌘⇧M',
-    allowInInputs: true,
-    category: 'Chat',
-  },
 ];
 
 /** Alias for the registry (convenience for help-modal consumers). */
 export const SHORTCUTS = SHORTCUT_REGISTRY;
 
 /** Lookup map from shortcut id to its registry entry. */
-export const SHORTCUT_MAP: Record<ShortcutId, ShortcutDefinition> = {
-  'command-palette': SHORTCUT_REGISTRY[0],
-  'toggle-sidebar': SHORTCUT_REGISTRY[1],
-  'new-chat': SHORTCUT_REGISTRY[2],
-  'toggle-workbench': SHORTCUT_REGISTRY[3],
-  'shortcuts-dialog': SHORTCUT_REGISTRY[4],
-  'settings-dialog': SHORTCUT_REGISTRY[5],
-  'toggle-extended': SHORTCUT_REGISTRY[6],
-  'stop-generation': SHORTCUT_REGISTRY[7],
-  dictation: SHORTCUT_REGISTRY[8],
-};
+export const SHORTCUT_MAP = Object.fromEntries(
+  SHORTCUT_REGISTRY.map((definition) => [definition.id, definition]),
+) as Record<ShortcutId, ShortcutDefinition>;
 
 /** Minimal event shape accepted by the pure matching helpers (testable without a DOM). */
 export interface ShortcutEventLike {
@@ -195,20 +148,12 @@ export function matchesShortcut(event: ShortcutEventLike, shortcutId: ShortcutId
       return hasMod && !event.shiftKey && !event.altKey && key.toLowerCase() === 'k';
     case 'toggle-sidebar':
       return hasMod && !event.shiftKey && !event.altKey && key.toLowerCase() === 'b';
-    case 'new-chat':
-      return hasMod && !event.shiftKey && !event.altKey && key.toLowerCase() === 'n';
-    case 'toggle-workbench':
-      return hasMod && !event.shiftKey && !event.altKey && key === '.';
     case 'shortcuts-dialog':
       return hasMod && !event.shiftKey && !event.altKey && key === '/';
-    case 'settings-dialog':
-      return hasMod && !event.shiftKey && !event.altKey && key === ',';
     case 'toggle-extended':
       return hasMod && event.shiftKey && !event.altKey && key.toLowerCase() === 'e';
     case 'stop-generation':
       return hasMod && event.shiftKey && !event.altKey && key === 'Backspace';
-    case 'dictation':
-      return hasMod && event.shiftKey && !event.altKey && key.toLowerCase() === 'm';
     default:
       return false;
   }

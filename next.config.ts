@@ -9,6 +9,18 @@ import type { NextConfig } from 'next';
  */
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Keep the preview representative of the product; build/runtime errors still surface.
+  devIndicators: false,
+  // React Compiler auto-memoizes every component, so streaming re-renders and
+  // settings/memory surfaces skip unchanged subtrees without hand-written
+  // memo() everywhere. The Rust port runs natively inside Turbopack (the
+  // default bundler in Next 16) — no Babel pass, no extra dependency.
+  reactCompiler: true,
+  experimental: {
+    turbopackRustReactCompiler: true,
+    // Barrel packages: load only the components actually imported, in dev too.
+    optimizePackageImports: ['radix-ui', '@base-ui/react'],
+  },
   images: {
     remotePatterns: [
       { protocol: 'https', hostname: 'upload.wikimedia.org' },

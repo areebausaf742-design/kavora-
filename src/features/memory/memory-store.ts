@@ -308,8 +308,34 @@ export function resetMemories(): MemoryItem[] {
   return cloneDefaults();
 }
 
+const TITLE_MAX = 60;
+const FENCE_LINE = /^(?:`{3,}|~{3,})\s*\S*$/;
+
+/** Names a memory after the first line a person would actually read. */
+export function deriveMemoryTitle(content: string): string {
+  const firstLine = content
+    .split("\n")
+    .map((line) => line.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>+\s*)?/, "").trim())
+    .map((line) => (FENCE_LINE.test(line) ? "" : line))
+    .find((line) => line.length > 0);
+  if (!firstLine) return "Untitled memory";
+
+  const plain = firstLine
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/(`+|_+|\*+|~+)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!plain) return "Untitled memory";
+  if (plain.length <= TITLE_MAX) return plain;
+
+  const cut = plain.slice(0, TITLE_MAX + 1);
+  const lastSpace = cut.lastIndexOf(" ");
+  return (lastSpace > 0 ? cut.slice(0, lastSpace) : plain.slice(0, TITLE_MAX)).trim();
+}
+
 export function createMemoryItem(input: CreateMemoryInput, now?: string): MemoryItem {
-  const title = input.title.trim() || "Untitled memory";
+  const title = input.title.trim() || deriveMemoryTitle(input.content);
   const content = input.content;
   const stamp = now ?? new Date().toISOString();
   const randomPart = Math.random().toString(36).slice(2, 8);

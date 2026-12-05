@@ -14,6 +14,7 @@
     --accent: #d8be98;
     --accent-hover: #e2cca9;
     --accent-contrast: #201a13;
+    --accent-subtle: #30291f;
     --kv-shader-base: #111110;
     --kv-shader-mid: #28251f;
     --kv-shader-warm: #4a3d2e;
@@ -30,9 +31,16 @@
     --radius-card: 12px;
     --radius-composer: 20px;
     --duration-fast: 150ms;
+    --duration-instant: 90ms;
+    --duration-base: 220ms;
+    --duration-slow: 320ms;
+    --duration-enter: 520ms;
+    --stagger: 60ms;
     --duration-skeleton: 1.6s;
     --duration-spin: 0.9s;
     --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-exit: cubic-bezier(0.4, 0, 1, 1);
     --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
     --focus-ring-danger: 0 0 0 2px var(--bg), 0 0 0 4px var(--danger);
     --sidebar-width: 248px;
@@ -185,6 +193,7 @@
     --accent: #201a13;
     --accent-hover: #382e23;
     --accent-contrast: #f6f5f1;
+    --accent-subtle: #e8e3d9;
     --kv-shader-base: #f6f5f1;
     --kv-shader-mid: #e6dfd3;
     --kv-shader-warm: #d4c4ae;

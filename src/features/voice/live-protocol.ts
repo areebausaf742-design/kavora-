@@ -10,6 +10,18 @@ import { KAVORA_SYSTEM_PROMPT } from '@/config/persona';
 /** The only states the mic control is allowed to show. */
 export type LiveVoiceState = 'idle' | 'listening' | 'speaking';
 
+/** Allowlisted, actionable failures; raw upstream/server messages are never rendered. */
+export type LiveVoiceFailureCode =
+  | 'permission_denied'
+  | 'unavailable'
+  | 'tool_failed'
+  | 'disabled'
+  | 'not_configured'
+  | 'rate_limited'
+  | 'upstream_error'
+  | 'owner_unauthorized'
+  | 'identity_unavailable';
+
 /** Who a transcript line came from. */
 export type LiveTranscriptRole = 'user' | 'assistant';
 
@@ -50,8 +62,44 @@ export const LIVE_VOICE_FAILURE_MESSAGE = "I couldn't find reliable info on that
 /** Shown when the browser blocks the microphone. */
 export const LIVE_VOICE_PERMISSION_MESSAGE =
   'Microphone access is blocked. Allow the microphone in your browser settings, then try again.';
-/** Shown when the server has no Gemini key configured. */
+/** Shown when an unclassified startup failure occurs. */
 export const LIVE_VOICE_UNAVAILABLE_MESSAGE = 'Voice is not available right now.';
+export const LIVE_VOICE_NOT_CONFIGURED_MESSAGE =
+  'Voice is not configured on this server. Ask the site owner to configure Gemini Live.';
+export const LIVE_VOICE_DISABLED_MESSAGE =
+  'Voice is disabled on this server. Ask the site owner to enable it.';
+export const LIVE_VOICE_RATE_LIMIT_MESSAGE =
+  'Too many voice sessions were started. Wait a moment, then try again.';
+export const LIVE_VOICE_UPSTREAM_MESSAGE =
+  'Gemini Live could not be reached. Check the server configuration and try again shortly.';
+export const LIVE_VOICE_OWNER_MESSAGE =
+  'Your voice session could not be verified. Refresh the page and try again.';
+export const LIVE_VOICE_IDENTITY_MESSAGE =
+  'Voice identity is not configured on this server. Ask the site owner to fix it.';
+
+/** Fixed user-facing copy for each allowlisted failure. */
+export function liveVoiceFailureMessage(code: LiveVoiceFailureCode): string {
+  switch (code) {
+    case 'permission_denied':
+      return LIVE_VOICE_PERMISSION_MESSAGE;
+    case 'tool_failed':
+      return LIVE_VOICE_FAILURE_MESSAGE;
+    case 'disabled':
+      return LIVE_VOICE_DISABLED_MESSAGE;
+    case 'not_configured':
+      return LIVE_VOICE_NOT_CONFIGURED_MESSAGE;
+    case 'rate_limited':
+      return LIVE_VOICE_RATE_LIMIT_MESSAGE;
+    case 'upstream_error':
+      return LIVE_VOICE_UPSTREAM_MESSAGE;
+    case 'owner_unauthorized':
+      return LIVE_VOICE_OWNER_MESSAGE;
+    case 'identity_unavailable':
+      return LIVE_VOICE_IDENTITY_MESSAGE;
+    default:
+      return LIVE_VOICE_UNAVAILABLE_MESSAGE;
+  }
+}
 
 export const LIVE_WEB_SEARCH_DECLARATION = {
   name: LIVE_WEB_SEARCH_TOOL,

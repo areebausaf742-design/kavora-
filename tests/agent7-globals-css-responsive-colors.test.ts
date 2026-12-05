@@ -60,7 +60,6 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
       "@import './../styles/tokens.css';",
       "@import 'tailwindcss';",
       "@import 'tw-animate-css';",
-      "@import 'shadcn/tailwind.css';",
       "@import '../styles/shell.css';",
     ];
     for (const imp of requiredImports) {

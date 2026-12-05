@@ -268,16 +268,16 @@ describe('feature removal', () => {
     }
   });
 
-  it('keeps memory, artifacts, providers, and the research engine used by /api/research', () => {
+  it('keeps memory, artifacts, and the research engine used by /api/research', () => {
     for (const path of [
       'src/app/memory/page.tsx',
       'src/app/artifacts/page.tsx',
-      'src/app/providers/page.tsx',
       'src/app/api/research/route.ts',
       'src/features/research/research-engine.ts',
     ]) {
       expect(existsSync(join(root, path)), path).toBe(true);
     }
+    expect(existsSync(join(root, 'src/app/providers/page.tsx'))).toBe(false);
   });
 
   it('keeps emoji and banned iconography out of shell sources', () => {

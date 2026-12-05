@@ -9,7 +9,7 @@ import { MemoryVault } from '@/features/memory/MemoryVault';
 
 // Real application routes only. `/compare` and `/workflows` were retired along
 // with their pages, so linking to them produced dead navigation.
-const STUDIO_ROUTES = ['/', '/providers', '/memory', '/artifacts', '/settings'] as const;
+const STUDIO_ROUTES = ['/', '/memory', '/artifacts', '/settings'] as const;
 const RETIRED_ROUTES = ['/compare', '/workflows', '/prompts', '/analytics'] as const;
 
 const STUDIO_FILES = [
@@ -146,14 +146,14 @@ describe('Claude Audit Priority #5 — Studio Navigation, 100dvh Geometry & Prod
     const { unmount } = render(createElement(MemoryVault));
 
     // Clear product terminology in MemoryVault
-    expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Passages' })).toBeInTheDocument();
     expect(screen.queryByText(/Hybrid RAG Search/i)).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Context Preview' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Excerpts' })).toBeInTheDocument();
     expect(screen.queryByText('Semantic chunks')).not.toBeInTheDocument();
 
     // Hybrid search surfaces clean relevance percentage badge instead of raw RRF score
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Passages' }));
     fireEvent.change(screen.getByLabelText('Search memories'), {
       target: { value: 'pixel' },
     });

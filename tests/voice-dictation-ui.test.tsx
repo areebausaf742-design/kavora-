@@ -243,13 +243,22 @@ describe('ComposerDock dictation flow', () => {
     expect(recognition.stopped).toBeGreaterThan(0);
   });
 
-  it('restarting with the hotkey begins a fresh session', async () => {
+  it('restarting with the button begins a fresh session', async () => {
+    render(<ComposerDock {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start voice dictation' }));
+    await waitFor(() => expect(FakeRecognition.instances).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop voice dictation' }));
+    await waitFor(() => expect(screen.queryByTestId('dictation-bar')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Start voice dictation' }));
+    await waitFor(() => expect(FakeRecognition.instances).toHaveLength(2));
+  });
+
+  it('ignores the browser-reserved Mod+Shift+M combination', async () => {
     render(<ComposerDock {...props} />);
     fireEvent.keyDown(window, { key: 'M', ctrlKey: true, shiftKey: true });
-    await waitFor(() => expect(FakeRecognition.instances).toHaveLength(1));
-    fireEvent.keyDown(window, { key: 'M', ctrlKey: true, shiftKey: true });
-    await waitFor(() => expect(screen.queryByTestId('dictation-bar')).not.toBeInTheDocument());
-    fireEvent.keyDown(window, { key: 'M', ctrlKey: true, shiftKey: true });
-    await waitFor(() => expect(FakeRecognition.instances).toHaveLength(2));
+    fireEvent.keyDown(window, { key: 'm', metaKey: true, shiftKey: true });
+    await waitFor(() => expect(screen.getByLabelText('Message Kavora')).toBeInTheDocument());
+    expect(FakeRecognition.instances).toHaveLength(0);
+    expect(screen.queryByTestId('dictation-bar')).not.toBeInTheDocument();
   });
 });

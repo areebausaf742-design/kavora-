@@ -56,7 +56,15 @@ const TABLES = {
 const VERSION_TABLE = 'kavora_repository_versions';
 const REPLACE_RPC = 'kavora_replace_thread_records';
 const PAGE_SIZE = 1_000;
+const MAX_ROWS_PER_TABLE = 100_000;
 const MAX_SNAPSHOT_ATTEMPTS = 3;
+const UPSTREAM_TIMEOUT_MS = 10_000;
+export interface PostgrestRequestOptions { signal?: AbortSignal }
+
+function upstreamSignal(parent?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
+  return parent ? AbortSignal.any([parent, timeout]) : timeout;
+}
 
 function getConfig(): SupabaseConfig | null {
   // Accept either documented name so readiness checks (which already accept
@@ -89,9 +97,9 @@ function authHeaders(key: string): HeadersInit {
   };
 }
 
-async function fetchResponse(url: URL | string, init: RequestInit): Promise<Response> {
+async function fetchResponse(url: URL | string, init: RequestInit, parentSignal?: AbortSignal): Promise<Response> {
   try {
-    return await fetch(url, { cache: 'no-store', ...init });
+    return await fetch(url, { cache: 'no-store', redirect: 'error', ...init, signal: upstreamSignal(parentSignal) });
   } catch {
     throw new PostgrestStorageError('unavailable');
   }
@@ -127,12 +135,12 @@ function ownerFilter(ownerId: string): string {
   return `eq."${escaped}"`;
 }
 
-async function readRevision(config: SupabaseConfig, ownerId: string): Promise<number> {
+async function readRevision(config: SupabaseConfig, ownerId: string, options: PostgrestRequestOptions): Promise<number> {
   const url = new URL(`${config.url}/rest/v1/${VERSION_TABLE}`);
   url.searchParams.set('select', 'revision');
   url.searchParams.set('scope_key', `eq.${scopeKey(ownerId)}`);
   url.searchParams.set('limit', '1');
-  const response = await fetchResponse(url, { headers: authHeaders(config.key) });
+  const response = await fetchResponse(url, { headers: authHeaders(config.key) }, options.signal);
   await throwForFailedResponse(response);
   let rows: unknown;
   try {
@@ -156,6 +164,7 @@ async function readTable(
   config: SupabaseConfig,
   table: string,
   ownerId: string,
+  options: PostgrestRequestOptions,
 ): Promise<unknown[]> {
   const result: unknown[] = [];
   let offset = 0;
@@ -168,7 +177,7 @@ async function readTable(
     url.searchParams.set('offset', String(offset));
     const response = await fetchResponse(url, {
       headers: { ...authHeaders(config.key), Prefer: 'count=exact' },
-    });
+    }, options.signal);
     await throwForFailedResponse(response);
     let rows: unknown;
     try {
@@ -177,6 +186,7 @@ async function readTable(
       throw new PostgrestStorageError('unavailable');
     }
     if (!Array.isArray(rows)) throw new PostgrestStorageError('unavailable');
+    if (result.length + rows.length > MAX_ROWS_PER_TABLE) throw new PostgrestStorageError('unavailable');
     for (const row of rows) {
       if (typeof row !== 'object' || row === null || !('payload' in row)) {
         throw new PostgrestStorageError('unavailable');
@@ -213,18 +223,19 @@ async function readTable(
  */
 export async function loadPostgrestRepositoryRecords(
   ownerId: string,
+  options: PostgrestRequestOptions = {},
 ): Promise<LoadedRepositoryRecords> {
   const config = getConfig();
   if (!config) throw new PostgrestStorageError('unavailable');
 
   for (let attempt = 0; attempt < MAX_SNAPSHOT_ATTEMPTS; attempt += 1) {
-    const before = await readRevision(config, ownerId);
+    const before = await readRevision(config, ownerId, options);
     const [threads, messages, artifacts] = await Promise.all([
-      readTable(config, TABLES.threads, ownerId),
-      readTable(config, TABLES.messages, ownerId),
-      readTable(config, TABLES.artifacts, ownerId),
+      readTable(config, TABLES.threads, ownerId, options),
+      readTable(config, TABLES.messages, ownerId, options),
+      readTable(config, TABLES.artifacts, ownerId, options),
     ]);
-    const after = await readRevision(config, ownerId);
+    const after = await readRevision(config, ownerId, options);
     if (before === after) return { revision: after, threads, messages, artifacts };
   }
   throw new PostgrestStorageError('conflict');
@@ -235,6 +246,7 @@ export async function replacePostgrestRepositoryRecords(
   records: RepositoryRecords,
   expectedRevision: number,
   ownerId: string,
+  options: PostgrestRequestOptions = {},
 ): Promise<number> {
   const config = getConfig();
   if (!config) throw new PostgrestStorageError('unavailable');
@@ -257,7 +269,7 @@ export async function replacePostgrestRepositoryRecords(
       p_messages: records.messages,
       p_artifacts: records.artifacts,
     }),
-  });
+  }, options.signal);
   await throwForFailedResponse(response);
   let value: unknown;
   try {

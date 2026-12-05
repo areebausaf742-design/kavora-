@@ -295,8 +295,12 @@ describe('Settings sections & /settings/voice SSR fix', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
     expect(within(dialog).getByText('Open command palette')).toBeInTheDocument();
-    expect(within(dialog).getByText('New chat')).toBeInTheDocument();
-    expect(within(dialog).getByText('Settings')).toBeInTheDocument();
+    expect(within(dialog).getByText('Toggle sidebar')).toBeInTheDocument();
+    expect(within(dialog).getByText('Stop generation')).toBeInTheDocument();
+    // Browser-reserved combinations are not advertised.
+    expect(within(dialog).queryByText('New chat')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('Settings')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('Dictate by voice')).not.toBeInTheDocument();
 
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => {

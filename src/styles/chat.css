@@ -13,7 +13,7 @@
 */
 
 :root {
-  --kv-web: #56b8a8;
+  --kv-web: #80bfa7;
 }
 
 /* --------------------------------------------------------------------------
@@ -79,12 +79,23 @@
   gap: 32px;
 }
 
-/* A turn is a block of text, not a card: no border, no background. */
+/* A turn is a block of text, not a card: no border, no background.
+   Offscreen turns skip layout and paint entirely (content-visibility), so a
+   thousand-turn thread costs like the handful of turns on screen — streaming,
+   sidebar resizes, and window resizes only reflow what is visible. The `auto`
+   intrinsic size remembers each turn's real height, keeping the scrollbar and
+   scroll anchoring stable while scrolling through skipped content.
+   The 6px inline padding (returned as negative margin so geometry is
+   unchanged) gives the implied paint containment room for focus rings at the
+   column edges. Browsers without content-visibility simply render as before. */
 .message-turn {
   margin: 0;
   min-width: 0;
-  max-width: 100%;
-  contain: layout style;
+  max-width: calc(100% + 12px);
+  padding-inline: 6px;
+  margin-inline: -6px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
   animation: message-turn-in 240ms var(--ease-standard);
 }
 

@@ -2,9 +2,7 @@
 import { memo } from 'react';
 import { Mic, Square } from 'lucide-react';
 import {
-  LIVE_VOICE_FAILURE_MESSAGE,
-  LIVE_VOICE_PERMISSION_MESSAGE,
-  LIVE_VOICE_UNAVAILABLE_MESSAGE,
+  liveVoiceFailureMessage,
   type LiveTranscript,
   type LiveVoiceState,
 } from '@/features/voice/live-protocol';
@@ -41,14 +39,7 @@ export const VoiceButton = memo(function VoiceButton({
 }: VoiceButtonProps) {
   const { state, active, failure, toggle } = useVoiceSession({ onFinalTranscript, sessionDeps });
 
-  const message =
-    failure === 'permission_denied'
-      ? LIVE_VOICE_PERMISSION_MESSAGE
-      : failure === 'tool_failed'
-        ? LIVE_VOICE_FAILURE_MESSAGE
-        : failure === 'unavailable'
-          ? LIVE_VOICE_UNAVAILABLE_MESSAGE
-          : null;
+  const message = failure ? liveVoiceFailureMessage(failure) : null;
 
   return (
     <span className="inline-flex min-w-0 items-center">

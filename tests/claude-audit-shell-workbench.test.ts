@@ -355,7 +355,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
   });
 
   describe('WorkspaceShell layout', () => {
-    it('uses clean flex layout with WorkbenchPanel, ComposerDock, and the sans-serif greeting', () => {
+    it('uses clean flex layout with the intro shader, ComposerDock, and the sans-serif greeting', () => {
       const source = readFileSync(
         resolve(process.cwd(), 'src/components/layout/WorkspaceShell.tsx'),
         'utf8',
@@ -363,16 +363,16 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       expect(source).toContain('className="workspace kv-shell flex');
       expect(source).toContain('className="stage flex flex-1 flex-col min-w-0 min-h-0"');
       expect(source).toContain('What are you working on?');
-      expect(source).toContain('WorkbenchPanel');
+      expect(source).toContain('IntroShader');
       expect(source).toContain('ComposerDock');
     });
 
-    it('vertically centers empty-state greeting + composer, docks active-state composer, and wires w-16 collapsed rail + overlay backdrop', () => {
+    it('vertically centers empty-state greeting + composer, docks active-state composer, and wires tokenized sidebar rail + overlay backdrop', () => {
       const source = readFileSync(
         resolve(process.cwd(), 'src/components/layout/WorkspaceShell.tsx'),
         'utf8',
       );
-      expect(source).toContain('md:w-16!');
+      expect(source).toContain('md:w-[var(--sidebar-rail-width)]!');
       expect(source).toContain('md:w-[var(--sidebar-width)]!');
       expect(source).toContain('bg-[var(--overlay)]');
       expect(source).toContain('welcome kv-welcome flex w-full flex-col items-center');
@@ -412,9 +412,9 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       ).toContain('kv-greeting');
 
       fireEvent.click(screen.getByRole('button', { name: 'Close sidebar' }));
-      expect(aside.className).toContain('md:w-16!');
+      expect(aside.className).toContain('md:w-[var(--sidebar-rail-width)]!');
       const nav = within(aside).getByRole('navigation', { name: 'Threads', hidden: true });
-      expect(nav.className).toContain('w-16');
+      expect(nav.className).toContain('w-[var(--sidebar-rail-width)]');
 
       fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
       expect(aside.className).toContain('md:w-[var(--sidebar-width)]!');
@@ -454,7 +454,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       },
     ];
 
-    it('uses var(--sidebar-width) when expanded, w-16 when collapsed, h-4 w-4 icons, and neutral --active thread state', () => {
+    it('uses shared width tokens when expanded and collapsed, h-4 w-4 icons, and neutral --active thread state', () => {
       const { container, rerender } = render(
         createElement(Sidebar, {
           threads: sampleThreads,
@@ -508,7 +508,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
 
-      expect(nav.className).toContain('w-16');
+      expect(nav.className).toContain('w-[var(--sidebar-rail-width)]');
       expect(nav.getAttribute('data-collapsed')).toBe('true');
       expect(container.querySelector('nav.sidebar > .sidebar-header')).toBeTruthy();
       expect(container.querySelector('nav.sidebar > .footer')).toBeTruthy();
@@ -570,7 +570,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       expect(within(dialog).getByRole('group', { name: 'Threads' })).toBeTruthy();
 
       const shortcuts = dialog.querySelectorAll('[data-slot="command-shortcut"]');
-      expect(shortcuts.length).toBeGreaterThanOrEqual(4);
+      expect(shortcuts.length).toBeGreaterThanOrEqual(2);
       expect(within(dialog).getByRole('option', { name: 'New thread' })).toBeTruthy();
 
       fireEvent.change(searchInput, { target: { value: 'zzzz-nonexistent-query' } });
