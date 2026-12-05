@@ -12,10 +12,11 @@ import {
   Paperclip,
   Plus,
   Square,
-  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { DropdownMenu, Input, MenuItem } from '@/components/ui';
+import { DropdownMenu, MenuItem } from '@/components/ui';
+import { AttachmentTray } from './AttachmentTray';
+import type { ProcessedAttachment } from '@/features/attachments/contracts';
 import { Textarea } from '@/components/ui/textarea';
 import { models } from '@/config/models';
 import { VoiceButton } from './VoiceButton';
@@ -41,21 +42,13 @@ const DICTATION_ERROR_MESSAGES: Record<string, string> = {
 };
 
 const MAX_DRAFT_LENGTH = 10000;
-const MAX_CONTEXT_FILE_BYTES = 10000;
 const MAX_TOTAL_SEND_LENGTH = 20000;
 const DESKTOP_TEXTAREA_MAX_HEIGHT = 192;
 const MOBILE_TEXTAREA_MAX_HEIGHT = 120;
 const MOBILE_BREAKPOINT = 768;
-const SUPPORTED_EXTENSIONS = new Set(['.txt', '.md', '.json', '.csv', '.ts', '.tsx', '.js', '.py']);
 const VOICE_ENABLED = process.env.NEXT_PUBLIC_KAVORA_VOICE === 'on';
 const WEB_SEARCH_HINT_ID = 'composer-web-search-hint';
 const DEEP_RESEARCH_HINT_ID = 'composer-deep-research-hint';
-
-type AttachmentState =
-  | { status: 'reading'; name: string; progress: number }
-  | { status: 'ready'; name: string; text: string }
-  | { status: 'error'; name?: string; message: string }
-  | null;
 
 function isMobileInputContext(): boolean {
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
@@ -64,35 +57,6 @@ function isMobileInputContext(): boolean {
     typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
   return coarse && window.innerWidth < MOBILE_BREAKPOINT;
 }
-
-function hasSupportedExtension(fileName: string): boolean {
-  const dotIndex = fileName.lastIndexOf('.');
-  if (dotIndex === -1) return false;
-  return SUPPORTED_EXTENSIONS.has(fileName.slice(dotIndex).toLowerCase());
-}
-
-const ComposerContextChip = memo(function ComposerContextChip({
-  name,
-  onRemove,
-}: {
-  name: string;
-  onRemove: () => void;
-}) {
-  return (
-    <div className="context-chip kv-composer-context-chip">
-      <Paperclip aria-hidden="true" focusable="false" />
-      <span className="truncate">{name}</span>
-      <button
-        type="button"
-        className="kv-composer-context-remove"
-        aria-label="Remove context"
-        onClick={onRemove}
-      >
-        <X className="h-3.5 w-3.5" aria-hidden="true" focusable="false" />
-      </button>
-    </div>
-  );
-});
 
 const CommandMenu = memo(function CommandMenu({
   extended,
@@ -213,7 +177,13 @@ export const ComposerDock = memo(function ComposerDock({
   onDraftChange,
 }: {
   streaming: boolean;
-  onSend: (text: string, extended: boolean, webSearch: boolean, deepResearch: boolean) => boolean;
+  onSend: (
+    text: string,
+    extended: boolean,
+    webSearch: boolean,
+    deepResearch: boolean,
+    attachments: ProcessedAttachment[],
+  ) => boolean;
   onStop: () => void;
   initialDraft?: string;
   extended: boolean;
@@ -238,16 +208,19 @@ export const ComposerDock = memo(function ComposerDock({
   onDraftChange?: (draft: string) => void;
 }) {
   const [draft, setDraft] = useState(initialDraft);
-  const [attachment, setAttachment] = useState<AttachmentState>(null);
+  const [attachments, setAttachments] = useState<ProcessedAttachment[]>([]);
+  const [attachmentsBusy, setAttachmentsBusy] = useState(false);
+  const [attachmentReset, setAttachmentReset] = useState(0);
+  const [attachSignal, setAttachSignal] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const isComposingRef = useRef(false);
 
   const draftRef = useRef(draft);
-  const attachmentRef = useRef(attachment);
+  const attachmentsRef = useRef(attachments);
+  const attachmentsBusyRef = useRef(attachmentsBusy);
   const extendedRef = useRef(extended);
   const webSearchRef = useRef(webSearch);
   const deepResearchRef = useRef(deepResearch);
@@ -262,7 +235,8 @@ export const ComposerDock = memo(function ComposerDock({
 
   useEffect(() => {
     draftRef.current = draft;
-    attachmentRef.current = attachment;
+    attachmentsRef.current = attachments;
+    attachmentsBusyRef.current = attachmentsBusy;
     extendedRef.current = extended;
     webSearchRef.current = webSearch;
     deepResearchRef.current = deepResearch;
@@ -373,10 +347,8 @@ export const ComposerDock = memo(function ComposerDock({
     if (!code) lastDictationErrorRef.current = null;
   }, [dictation.errorCode]);
 
-  const readyAttachment = attachment?.status === 'ready' ? attachment : null;
-  const isReadingAttachment = attachment?.status === 'reading';
   const canSend =
-    !isReadingAttachment && (draft.trim().length > 0 || readyAttachment !== null);
+    !attachmentsBusy && (draft.trim().length > 0 || attachments.length > 0);
 
   // Mode priority: deep research > web > think > chat. The shell enforces
   // mutual exclusivity between web and deep research.
@@ -394,24 +366,27 @@ export const ComposerDock = memo(function ComposerDock({
   }, []);
 
   const send = useCallback(() => {
-    if (attachmentRef.current?.status === 'reading') return;
-    const activeContext = attachmentRef.current?.status === 'ready' ? attachmentRef.current : null;
-    const text = [
-      draftRef.current.trim(),
-      activeContext ? `Attached context (${activeContext.name}):\n${activeContext.text}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+    if (attachmentsBusyRef.current) return;
+    const active = attachmentsRef.current;
+    const text =
+      draftRef.current.trim() || (active.length > 0 ? 'Analyze the attached files.' : '');
     if (text.length > MAX_TOTAL_SEND_LENGTH) {
-      toast.error('Shorten the message or remove some context before sending.');
+      toast.error('Shorten the message before sending.');
       return;
     }
     if (
       text &&
-      onSendRef.current(text, extendedRef.current, webSearchRef.current, deepResearchRef.current)
+      onSendRef.current(
+        text,
+        extendedRef.current,
+        webSearchRef.current,
+        deepResearchRef.current,
+        active,
+      )
     ) {
       updateDraft('');
-      setAttachment(null);
+      setAttachments([]);
+      setAttachmentReset((value) => value + 1);
       if (!isMobileInputContext()) {
         textarea.current?.focus();
       }
@@ -434,14 +409,9 @@ export const ComposerDock = memo(function ComposerDock({
     if (next && webSearchRef.current) onWebSearchChangeRef.current?.(false);
   }, []);
 
-  const handleAttachClick = useCallback(() => {
+  const requestAttach = useCallback(() => {
     setMenuOpen(false);
-    fileInput.current?.click();
-  }, []);
-
-  const handleRemoveContext = useCallback(() => {
-    setAttachment(null);
-    requestAnimationFrame(() => textarea.current?.focus());
+    setAttachSignal((value) => value + 1);
   }, []);
 
   const handleSelectModel = useCallback((id: string) => {
@@ -510,108 +480,18 @@ export const ComposerDock = memo(function ComposerDock({
             }
           }}
         />
-        {attachment && (
-          <div className="kv-composer-attachments">
-            {attachment.status === 'reading' && (
-              <div
-                className="kv-composer-progress-chip"
-                role="status"
-                aria-live="polite"
-                data-testid="attachment-progress"
-              >
-                <span className="truncate">Reading {attachment.name}…</span>
-                <div className="kv-composer-progress-track" aria-hidden="true">
-                  <div
-                    className="kv-composer-progress-fill"
-                    style={{ width: `${attachment.progress}%` }}
-                  />
-                </div>
-                <span className="tabular-nums">{attachment.progress}%</span>
-              </div>
-            )}
-            {attachment.status === 'ready' && (
-              <ComposerContextChip name={attachment.name} onRemove={handleRemoveContext} />
-            )}
-            {attachment.status === 'error' && (
-              <div
-                className="kv-composer-error-banner"
-                role="alert"
-                data-testid="attachment-error"
-              >
-                <span>{attachment.message}</span>
-                <span className="kv-composer-error-actions">
-                  <button
-                    type="button"
-                    className="kv-composer-error-btn"
-                    onClick={() => fileInput.current?.click()}
-                  >
-                    Try another file
-                  </button>
-                  <button
-                    type="button"
-                    className="kv-composer-error-btn"
-                    onClick={handleRemoveContext}
-                  >
-                    Dismiss
-                  </button>
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-        <Input
-          ref={fileInput}
-          className="sr-only"
-          tabIndex={-1}
-          type="file"
-          aria-label="Context file"
-          accept=".txt,.md,.json,.csv,.ts,.tsx,.js,.py"
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (!file) return;
-            if (!hasSupportedExtension(file.name)) {
-              setAttachment({
-                status: 'error',
-                name: file.name,
-                message: 'Unsupported file type. Choose .txt, .md, .json, .csv, .ts, .tsx, .js, or .py.',
-              });
-              return;
-            }
-            if (file.size > MAX_CONTEXT_FILE_BYTES) {
-              setAttachment({
-                status: 'error',
-                name: file.name,
-                message: `${file.name} exceeds 10 KB. Choose a smaller text file.`,
-              });
-              return;
-            }
-            setAttachment({ status: 'reading', name: file.name, progress: 40 });
-            try {
-              const text = await file.text();
-              setAttachment({ status: 'ready', name: file.name, text });
-            } catch {
-              setAttachment({
-                status: 'error',
-                name: file.name,
-                message: `Could not read ${file.name}. Try another plain text file.`,
-              });
-            }
-          }}
-        />
+        <div className="kv-composer-attachments">
+          <AttachmentTray
+            attachments={attachments}
+            onChange={setAttachments}
+            onBusyChange={setAttachmentsBusy}
+            resetSignal={attachmentReset}
+            openSignal={attachSignal}
+            disabled={streaming}
+          />
+        </div>
         <div className="kv-composer-rail" data-testid="composer-rail">
           <div className="kv-composer-rail-group">
-            <button
-              type="button"
-              aria-label="Attach file"
-              title="Attach file"
-              data-testid="attach-button"
-              disabled={streaming}
-              onClick={handleAttachClick}
-              className="kv-composer-icon-btn"
-            >
-              <Paperclip strokeWidth={1.75} aria-hidden="true" focusable="false" />
-            </button>
             <span className="kv-composer-more">
               <button
                 ref={moreTriggerRef}
@@ -635,7 +515,7 @@ export const ComposerDock = memo(function ComposerDock({
                   webSearch={webSearch}
                   deepResearch={deepResearch}
                   disabled={streaming}
-                  onAttach={handleAttachClick}
+                  onAttach={requestAttach}
                   onToggleExtended={() => {
                     handleToggleExtended();
                     closeMenu(true);

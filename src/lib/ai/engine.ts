@@ -31,6 +31,12 @@ import type { ChatMessage, ChatStreamEvent, EngineMode, ModelId } from '@/lib/ai
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 import type { LiveIntelligenceResult } from '@/server/tools/live-intelligence';
 import { estimateTokens } from '@/lib/token-estimator';
+import {
+  ATTACHMENT_INSTRUCTIONS,
+  attachmentContext,
+  VISUAL_ACCURACY_INSTRUCTIONS,
+} from '@/server/attachments/process';
+import type { PreparedAttachment } from '@/features/attachments/contracts';
 import { PlainTextSanitizer, sanitizePlainText } from '@/lib/ai/plain-text';
 import { WEB_SEARCH_ERROR_MESSAGES, type WebSearchErrorCode } from '@/types/web-search';
 import {
@@ -52,7 +58,11 @@ import {
 } from '@/server/tools/tool-registry';
 
 type ProviderRole = 'user' | 'assistant';
-type ProviderMessage = { role: ProviderRole; content: string };
+type ProviderMessage = {
+  role: ProviderRole;
+  content: string;
+  images?: Array<{ mimeType: string; data: string }>;
+};
 
 export interface ChatEngineOptions {
   signal?: AbortSignal;
@@ -169,9 +179,14 @@ export function resolveProviderChain(
   plan: SpeedPlan,
   allowServerProviders: boolean,
 ): Connection[] {
+  const needsVision = Boolean(
+    request.attachments?.some((item) => item.kind === 'image' && item.imageDataUrl),
+  );
   const byok = request.providerConfig?.apiKey?.trim();
   if (byok) {
     const config = request.providerConfig!;
+    // Groq's documented chat models are text-only; never send pixels there.
+    if (needsVision && config.provider === 'groq') return [];
     if (request.extendedThinking) {
       const model = config.upstreamModel ?? documentedReasoningModel(config.provider);
       if (!model || !supportsDocumentedReasoning(config.provider, model)) return [];
@@ -202,6 +217,7 @@ export function resolveProviderChain(
 
   const chain: Connection[] = [];
   for (const provider of order) {
+    if (needsVision && provider === 'groq') continue;
     const apiKey = process.env[providers[provider].env]?.trim();
     if (!apiKey) continue;
     if (request.extendedThinking) {
@@ -267,6 +283,10 @@ export function systemPromptFor(
     request.systemInstructions
       ? `User preferences (apply only when compatible with the instructions above):\n${request.systemInstructions}`
       : '',
+    request.attachments?.some((item) => item.kind === 'image' && item.imageDataUrl)
+      ? VISUAL_ACCURACY_INSTRUCTIONS
+      : '',
+    request.attachments?.length ? ATTACHMENT_INSTRUCTIONS : '',
     trustedObservations
       ? `Verified server-side tool observations (ground numerical, code-analysis, and factual statements in these verified results):\n${trustedObservations}`
       : '',
@@ -300,6 +320,53 @@ function attachEvidence(messages: ProviderMessage[], evidenceText: string): Prov
 }
 
 /**
+ * Attach extracted document text and provider-native images to the latest user
+ * turn. Text is clipped to the remaining token budget; an explicit marker says
+ * when content was shortened so the model never treats a partial file as whole.
+ */
+function attachAttachmentsToTurn(
+  messages: ProviderMessage[],
+  attachments: PreparedAttachment[],
+  options: { basePrompt: string; inputBudgetTokens: number },
+): { messages: ProviderMessage[]; estimatedTokens: number } {
+  const next = messages.map((message) => ({ ...message }));
+  const latest = next.findLast((message) => message.role === 'user');
+  if (!latest) return { messages: next, estimatedTokens: 0 };
+  let estimatedTokens = 0;
+  const context = attachmentContext(attachments);
+  if (context) {
+    const room =
+      options.inputBudgetTokens -
+      estimateTokens(options.basePrompt) -
+      estimateTokens(latest.content) -
+      64;
+    const availableChars = Math.max(0, Math.floor(room * 4));
+    if (availableChars > 200) {
+      const clipped =
+        context.length > availableChars
+          ? `${context.slice(0, availableChars - 140)}\n[Attachment text truncated to fit the model context window.]`
+          : context;
+      latest.content = `${clipped}\n\nLatest user message:\n${latest.content}`;
+      estimatedTokens += estimateTokens(clipped);
+    }
+  }
+  const images = attachments.filter((item) => item.kind === 'image' && item.imageDataUrl);
+  if (images.length) {
+    const maxImages = Math.max(1, Math.floor((options.inputBudgetTokens * 0.6) / 3400));
+    const included = images.slice(-maxImages);
+    latest.images = included.map((item) => ({
+      mimeType: 'image/jpeg',
+      data: item.imageDataUrl!.slice(item.imageDataUrl!.indexOf(',') + 1),
+    }));
+    estimatedTokens += included.length * 3400;
+    const omitted = images.length - included.length;
+    if (omitted > 0) {
+      latest.content += `\n[${omitted} attached image(s) were omitted to fit the model context window.]`;
+    }
+  }
+  return { messages: next, estimatedTokens };
+}
+/**
  * Assemble one provider request: the base system prompt plus the budgeted
  * transcript, with untrusted retrieved content attached to the latest user turn.
  */
@@ -317,23 +384,34 @@ function buildProviderRequest(input: {
   );
   const evidenceText = input.evidenceText || undefined;
   const evidenceTokens = evidenceText ? estimateTokens(evidenceText) : 0;
+  const attachments = input.request.attachments ?? [];
+  const imageCount = attachments.filter((item) => item.kind === 'image' && item.imageDataUrl).length;
+  // Vision images are billed by area, not text characters. Reserve a conservative
+  // per-image cost before trimming so the transcript never crowds them out.
+  const imageReserve = Math.min(imageCount, 12) * 3400;
   const transcript = buildProviderTranscript({
     systemPrompt: input.basePrompt,
     messages: input.messages,
-    inputBudgetTokens: budget.inputTokens - evidenceTokens,
+    inputBudgetTokens: budget.inputTokens - evidenceTokens - imageReserve,
   });
+  const attached = attachments.length
+    ? attachAttachmentsToTurn(transcript.messages, attachments, {
+        basePrompt: input.basePrompt,
+        inputBudgetTokens: budget.inputTokens - evidenceTokens,
+      })
+    : { messages: transcript.messages, estimatedTokens: 0 };
+  const messages = evidenceText ? attachEvidence(attached.messages, evidenceText) : attached.messages;
   return {
     systemPrompt: transcript.contextNote
       ? `${input.basePrompt}\n\n${transcript.contextNote}`
       : input.basePrompt,
-    messages: evidenceText
-      ? attachEvidence(transcript.messages, evidenceText)
-      : transcript.messages,
+    messages,
     transcript: {
       ...transcript,
       stats: {
         ...transcript.stats,
-        estimatedInputTokens: transcript.stats.estimatedInputTokens + evidenceTokens,
+        estimatedInputTokens:
+          transcript.stats.estimatedInputTokens + attached.estimatedTokens + evidenceTokens,
       },
     },
   };
@@ -1539,6 +1617,9 @@ async function runWebSearchTurn(
             firstChunkMs: speedPlan.firstTokenMs,
             requireReasoning: request.extendedThinking,
             reasoningEffort: request.extendedThinking ? 'high' : undefined,
+            requireVision: request.attachments?.some(
+              (item) => item.kind === 'image' && item.imageDataUrl,
+            ),
           });
       for await (const content of chunks) {
         laneEmitted = true;
@@ -1830,6 +1911,9 @@ export function createChatStream(
                 noRetry: plan.tier === 'fast',
                 reasoningEffort: plan.thinkingLevel === 'high' ? ('high' as const) : undefined,
                 requireReasoning: request.extendedThinking,
+                requireVision: Boolean(
+                  request.attachments?.some((item) => item.kind === 'image' && item.imageDataUrl),
+                ),
               };
               const lanes = [...chain, ...(builtInLane ? ['builtin' as const] : [])];
               let emittedAny = false;
