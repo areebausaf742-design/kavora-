@@ -1,9 +1,7 @@
-import type { ModelOption, Thread } from '@/types/workspace';
-export const models: ModelOption[] = [
-  { id: 'kavora', name: 'Kavora', badge: 'Everyday', description: 'Fast everyday answers' },
-  { id: 'pro', name: 'Kavora Pro', badge: 'Pro', description: 'Deeper reasoning' },
-  { id: 'light', name: 'Kavora Light', badge: 'Light', description: 'Lowest latency' },
-];
+import type { Thread } from '@/types/workspace';
+
+// Local demo fixtures only. The shipped model lineup lives in
+// `src/config/models.ts`; do not add product configuration to this file.
 export const initialThreads: Thread[] = [
   ['1', 'Product launch roadmap', 'Pinned', 'pro'],
   ['2', 'Writing that sounds like me', 'Pinned', 'kavora'],

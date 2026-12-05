@@ -1,8 +1,7 @@
 import { memo } from 'react';
 import { Check, ChevronDown, PanelLeftOpen, Search } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, Tooltip } from '@/components/ui';
-import { models } from '@/lib/mock-threads';
-import type { Message } from '@/types/workspace';
+import { models } from '@/config/models';
 
 type TopBarProps = {
   collapsed: boolean;
@@ -10,7 +9,6 @@ type TopBarProps = {
   toggle: () => void;
   selectModel: (id: string) => void;
   threadTitle?: string;
-  messages?: Message[];
   showModelPicker?: boolean;
   openSearch?: () => void;
 };
