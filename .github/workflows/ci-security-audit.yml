@@ -1,52 +1,19 @@
+# This workflow was merged into ci.yml on 5 Dec 2026.
+# File kept as a placeholder for one week so GitHub branch-protection rules
+# that required this check name can be updated. Delete it after 12 Dec 2026.
+#
+# DO NOT ADD STEPS HERE: everything runs in ci.yml.
 name: CI Security & Production Readiness Audit
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  security-audit:
-    name: Typecheck, Lint, Test & Production Build
+  _retired:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Uses the repository's pinned Node runtime (.nvmrc -> 24.x) required by
-      # package.json engines and jsdom@31 / undici test runtime dependencies.
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: '.nvmrc'
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Audit dependency vulnerabilities
-        run: npm audit --audit-level=high
-
-      - name: TypeScript typecheck
-        run: npm run typecheck
-
-      - name: ESLint check
-        run: npm run lint
-
-      - name: Run unit & integration test suite
-        run: npm test
-
-      - name: Production build verification
-        env:
-          KAVORA_OWNER_SECRET: ci-audit-dummy-owner-secret-at-least-32-chars
-          NEXT_PUBLIC_SUPABASE_URL: https://ci-audit-placeholder.supabase.co
-          SUPABASE_SERVICE_ROLE_KEY: ci-audit-dummy-service-role-key-not-real
-          UPSTASH_REDIS_REST_URL: https://ci-audit-placeholder.upstash.io
-          UPSTASH_REDIS_REST_TOKEN: ci-audit-dummy-upstash-token-not-real
-        run: npm run build
+      - name: Retired
+        run: echo 'This workflow has been retired. All checks run in ci.yml.'
