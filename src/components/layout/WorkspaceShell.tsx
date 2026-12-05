@@ -5,9 +5,11 @@ import { useThemePreference } from '@/features/settings/use-theme-preference';
 import { toast } from 'sonner';
 import { Button, Dialog, Input } from '@/components/ui';
 import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
+import { isTabletViewport } from '@/lib/utils';
 import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { ComposerDock } from '@/components/chat/ComposerDock';
+import { IntroShader } from '@/components/chat/IntroShader';
 import { MessageList } from '@/components/chat/MessageList';
 import { WorkbenchPanel } from '@/components/chat/WorkbenchPanel';
 import type { Artifact, Message, Thread } from '@/types/workspace';
@@ -43,6 +45,13 @@ export function WorkspaceShell() {
   const messages: Message[] = state.conversations[activeId ?? ''] ?? EMPTY_MESSAGES;
 
   const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    if (isTabletViewport()) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCollapsed(true);
+    }
+  }, []);
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -52,6 +61,14 @@ export function WorkspaceShell() {
   const [webSearch, setWebSearch] = useState(false);
   const [deepResearch, setDeepResearch] = useState(false);
   const [trackedDefault, setTrackedDefault] = useState(settings.defaultExtendedThinking);
+  const [hasEverSent, setHasEverSent] = useState(() => messages.length > 0);
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setHasEverSent(true);
+    }
+  }, [messages.length]);
 
   // Speculative pre-execution: predicts the answer opening while the user types,
   // so a matching send can render text at once instead of waiting for first token.
@@ -82,7 +99,9 @@ export function WorkspaceShell() {
       sendDeepResearch = false,
     ) => {
       const hit = sendDeepResearch ? null : speculationRef.current.consume(content);
-      return send(content, sendExtended, sendWebSearch, hit ?? undefined, sendDeepResearch);
+      const sent = send(content, sendExtended, sendWebSearch, hit ?? undefined, sendDeepResearch);
+      if (sent) setHasEverSent(true);
+      return sent;
     },
     [send],
   );
@@ -268,7 +287,6 @@ export function WorkspaceShell() {
 
   const composer = (
     <ComposerDock
-      key={activeId}
       streaming={streaming}
       onSend={sendWithSpeculation}
       onDraftChange={speculation.updateDraft}
@@ -285,6 +303,8 @@ export function WorkspaceShell() {
         setDeepResearch(value);
         if (value) setWebSearch(false);
       }}
+      modelId={modelId}
+      onSelectModel={selectModel}
     />
   );
 
@@ -305,7 +325,7 @@ export function WorkspaceShell() {
       <aside
         className={`desktop-sidebar hidden shrink-0 overflow-hidden transition-[width] md:flex ${
           collapsed
-            ? 'collapsed md:w-14! md:translate-x-0! md:opacity-100! md:visible! md:pointer-events-auto!'
+            ? 'collapsed md:w-16! md:translate-x-0! md:opacity-100! md:visible! md:pointer-events-auto!'
             : 'md:w-[var(--sidebar-width)]!'
         }`}
       >
@@ -324,7 +344,7 @@ export function WorkspaceShell() {
         open={drawer}
         onOpenChange={setDrawer}
         title="Workspace navigation"
-        contentClassName="backdrop:bg-[var(--overlay)] bg-[var(--surface)] border-r border-[var(--hairline)]"
+        contentClassName="backdrop:bg-[var(--overlay)] bg-[var(--surface)] border-r border-[var(--hairline)] max-w-80"
       >
         {renderSidebar(false)}
       </Dialog>
@@ -337,6 +357,7 @@ export function WorkspaceShell() {
           selectModel={selectModel}
           threadTitle={activeThreadTitle}
           messages={messages}
+          showModelPicker={false}
         />
         <main
           className={`chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden ${messages.length ? 'has-messages' : 'is-empty'}`}
@@ -349,30 +370,35 @@ export function WorkspaceShell() {
               Local storage is unavailable or unreadable. Keep this tab open to retain your changes.
             </p>
           )}
-          {messages.length > 0 ? (
-            <>
-              <MessageList
-                key={activeId}
-                messages={messages}
-                busy={streaming}
-                onOpen={setArtifact}
-                onRevise={handleRevise}
-                onBranch={handleBranch}
-                onSteerResearch={steerResearch}
-              />
-              <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">{composer}</div>
-            </>
-          ) : (
-            <div className="welcome kv-welcome my-auto flex min-h-0 w-full flex-1 flex-col items-center justify-center py-8">
-              <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-center">
-                <h2 className="kv-greeting">Where should we begin?</h2>
-                <p className="kv-welcome-subtitle">
-                  Ask, research, and create—without losing your place.
-                </p>
-                <div className="w-full">{composer}</div>
-              </div>
+          {!messages.length && !hasEverSent && (
+            <div className="kv-empty-stage" aria-hidden="true">
+              <IntroShader active={!messages.length && !hasEverSent} />
             </div>
           )}
+          {messages.length > 0 ? (
+            <MessageList
+              key={activeId}
+              messages={messages}
+              busy={streaming}
+              onOpen={setArtifact}
+              onRevise={handleRevise}
+              onBranch={handleBranch}
+              onSteerResearch={steerResearch}
+            />
+          ) : (
+            <div className="kv-welcome-spacer" aria-hidden="true" />
+          )}
+          <div className={messages.length > 0 ? 'dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]' : 'welcome kv-welcome flex w-full flex-col items-center'}>
+            {!messages.length && (
+              <h2 className={`kv-greeting ${!hasEverSent ? 'kv-intro-reveal' : ''}`}>
+                What are you working on?
+              </h2>
+            )}
+            <div className={`w-full ${!messages.length && !hasEverSent ? 'kv-intro-reveal' : ''}`}>
+              {composer}
+            </div>
+          </div>
+          {!messages.length && <div className="kv-welcome-spacer" aria-hidden="true" />}
         </main>
       </div>
       {artifact && <WorkbenchPanel artifact={artifact} onClose={() => setArtifact(null)} />}

@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   Check,
+  ChevronDown,
   Globe,
   Lightbulb,
   Microscope,
@@ -13,8 +14,9 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { Input } from '@/components/ui';
+import { DropdownMenu, Input, MenuItem } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
+import { models } from '@/lib/mock-threads';
 import { VoiceButton } from './VoiceButton';
 import { DictationButton } from './DictationButton';
 import { DictationBar } from './DictationBar';
@@ -41,10 +43,33 @@ const DICTATION_ERROR_MESSAGES: Record<string, string> = {
 const MAX_DRAFT_LENGTH = 10000;
 const MAX_CONTEXT_FILE_BYTES = 10000;
 const MAX_TOTAL_SEND_LENGTH = 20000;
-const TEXTAREA_MAX_HEIGHT_PX = 192;
+const DESKTOP_TEXTAREA_MAX_HEIGHT = 192;
+const MOBILE_TEXTAREA_MAX_HEIGHT = 120;
+const MOBILE_BREAKPOINT = 768;
+const SUPPORTED_EXTENSIONS = new Set(['.txt', '.md', '.json', '.csv', '.ts', '.tsx', '.js', '.py']);
 const VOICE_ENABLED = process.env.NEXT_PUBLIC_KAVORA_VOICE === 'on';
 const WEB_SEARCH_HINT_ID = 'composer-web-search-hint';
 const DEEP_RESEARCH_HINT_ID = 'composer-deep-research-hint';
+
+type AttachmentState =
+  | { status: 'reading'; name: string; progress: number }
+  | { status: 'ready'; name: string; text: string }
+  | { status: 'error'; name?: string; message: string }
+  | null;
+
+function isMobileInputContext(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  if (document.documentElement.dataset.mobileViewport === 'true') return true;
+  const coarse =
+    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  return coarse && window.innerWidth < MOBILE_BREAKPOINT;
+}
+
+function hasSupportedExtension(fileName: string): boolean {
+  const dotIndex = fileName.lastIndexOf('.');
+  if (dotIndex === -1) return false;
+  return SUPPORTED_EXTENSIONS.has(fileName.slice(dotIndex).toLowerCase());
+}
 
 const ComposerContextChip = memo(function ComposerContextChip({
   name,
@@ -55,15 +80,15 @@ const ComposerContextChip = memo(function ComposerContextChip({
 }) {
   return (
     <div className="context-chip kv-composer-context-chip">
-      <Paperclip aria-hidden="true" />
+      <Paperclip aria-hidden="true" focusable="false" />
       <span className="truncate">{name}</span>
       <button
         type="button"
-        className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text)]"
+        className="kv-composer-context-remove"
         aria-label="Remove context"
         onClick={onRemove}
       >
-        <X className="h-3 w-3" aria-hidden="true" focusable="false" />
+        <X className="h-3.5 w-3.5" aria-hidden="true" focusable="false" />
       </button>
     </div>
   );
@@ -71,14 +96,22 @@ const ComposerContextChip = memo(function ComposerContextChip({
 
 const CommandMenu = memo(function CommandMenu({
   extended,
+  webSearch,
+  deepResearch,
   disabled,
   onAttach,
   onToggleExtended,
+  onToggleWebSearch,
+  onToggleDeepResearch,
 }: {
   extended: boolean;
+  webSearch: boolean;
+  deepResearch: boolean;
   disabled: boolean;
   onAttach: () => void;
   onToggleExtended: () => void;
+  onToggleWebSearch: () => void;
+  onToggleDeepResearch: () => void;
 }) {
   return (
     <div
@@ -101,6 +134,44 @@ const CommandMenu = memo(function CommandMenu({
           focusable="false"
         />
         <span>Attach file</span>
+      </button>
+      <button
+        type="button"
+        role="menuitemcheckbox"
+        aria-checked={webSearch}
+        data-testid="popover-web-search"
+        disabled={disabled}
+        onClick={onToggleWebSearch}
+        className="kv-composer-menu-item kv-composer-overflow-tool"
+      >
+        <Globe
+          className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+          aria-hidden="true"
+          focusable="false"
+        />
+        <span>Web Search</span>
+        {webSearch && (
+          <Check className="kv-composer-menu-check h-4 w-4" aria-hidden="true" focusable="false" />
+        )}
+      </button>
+      <button
+        type="button"
+        role="menuitemcheckbox"
+        aria-checked={deepResearch}
+        data-testid="popover-deep-research"
+        disabled={disabled}
+        onClick={onToggleDeepResearch}
+        className="kv-composer-menu-item kv-composer-overflow-tool"
+      >
+        <Microscope
+          className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+          aria-hidden="true"
+          focusable="false"
+        />
+        <span>Deep Research</span>
+        {deepResearch && (
+          <Check className="kv-composer-menu-check h-4 w-4" aria-hidden="true" focusable="false" />
+        )}
       </button>
       <button
         type="button"
@@ -136,6 +207,8 @@ export const ComposerDock = memo(function ComposerDock({
   onWebSearchChange,
   deepResearch = false,
   onDeepResearchChange,
+  modelId = 'kavora',
+  onSelectModel,
   onVoiceTranscript,
   onDraftChange,
 }: {
@@ -150,6 +223,8 @@ export const ComposerDock = memo(function ComposerDock({
   /** Multi-Hop Deep Research mode — mutually exclusive with Web Search. */
   deepResearch?: boolean;
   onDeepResearchChange?: (deepResearch: boolean) => void;
+  modelId?: string;
+  onSelectModel?: (id: string) => void;
   /**
    * Receives the final transcript of every finished voice turn. The workspace
    * shell can append it to the active thread.
@@ -163,15 +238,16 @@ export const ComposerDock = memo(function ComposerDock({
   onDraftChange?: (draft: string) => void;
 }) {
   const [draft, setDraft] = useState(initialDraft);
-  const [context, setContext] = useState<{ name: string; text: string } | null>(null);
+  const [attachment, setAttachment] = useState<AttachmentState>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const isComposingRef = useRef(false);
 
   const draftRef = useRef(draft);
-  const contextRef = useRef(context);
+  const attachmentRef = useRef(attachment);
   const extendedRef = useRef(extended);
   const webSearchRef = useRef(webSearch);
   const deepResearchRef = useRef(deepResearch);
@@ -180,12 +256,13 @@ export const ComposerDock = memo(function ComposerDock({
   const onExtendedChangeRef = useRef(onExtendedChange);
   const onWebSearchChangeRef = useRef(onWebSearchChange);
   const onDeepResearchChangeRef = useRef(onDeepResearchChange);
+  const onSelectModelRef = useRef(onSelectModel);
   const onVoiceTranscriptRef = useRef(onVoiceTranscript);
   const onDraftChangeRef = useRef(onDraftChange);
 
   useEffect(() => {
     draftRef.current = draft;
-    contextRef.current = context;
+    attachmentRef.current = attachment;
     extendedRef.current = extended;
     webSearchRef.current = webSearch;
     deepResearchRef.current = deepResearch;
@@ -194,6 +271,7 @@ export const ComposerDock = memo(function ComposerDock({
     onExtendedChangeRef.current = onExtendedChange;
     onWebSearchChangeRef.current = onWebSearchChange;
     onDeepResearchChangeRef.current = onDeepResearchChange;
+    onSelectModelRef.current = onSelectModel;
     onVoiceTranscriptRef.current = onVoiceTranscript;
     onDraftChangeRef.current = onDraftChange;
   });
@@ -203,13 +281,24 @@ export const ComposerDock = memo(function ComposerDock({
     const el = textarea.current;
     if (!el) return;
     if (typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content')) return;
+    const maxHeight =
+      typeof window !== 'undefined' && window.innerWidth < MOBILE_BREAKPOINT
+        ? MOBILE_TEXTAREA_MAX_HEIGHT
+        : DESKTOP_TEXTAREA_MAX_HEIGHT;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, TEXTAREA_MAX_HEIGHT_PX)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`;
   }, []);
 
   useEffect(() => {
     syncTextareaHeight();
   }, [draft, syncTextareaHeight]);
+
+  const closeMenu = useCallback((returnFocus = false) => {
+    setMenuOpen(false);
+    if (returnFocus) {
+      requestAnimationFrame(() => moreTriggerRef.current?.focus());
+    }
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -219,7 +308,9 @@ export const ComposerDock = memo(function ComposerDock({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false);
+      if (event.key === 'Escape') {
+        closeMenu(true);
+      }
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -227,7 +318,7 @@ export const ComposerDock = memo(function ComposerDock({
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [menuOpen]);
+  }, [menuOpen, closeMenu]);
 
   /* ---------------------------- dictation session --------------------------- */
   // One session for the whole composer: the button, the live bar, and the
@@ -293,7 +384,10 @@ export const ComposerDock = memo(function ComposerDock({
     { enabled: dictation.supported },
   );
 
-  const canSend = draft.trim().length > 0 || context !== null;
+  const readyAttachment = attachment?.status === 'ready' ? attachment : null;
+  const isReadingAttachment = attachment?.status === 'reading';
+  const canSend =
+    !isReadingAttachment && (draft.trim().length > 0 || readyAttachment !== null);
 
   // Mode priority: deep research > web > think > chat. The shell enforces
   // mutual exclusivity between web and deep research.
@@ -311,7 +405,8 @@ export const ComposerDock = memo(function ComposerDock({
   }, []);
 
   const send = useCallback(() => {
-    const activeContext = contextRef.current;
+    if (attachmentRef.current?.status === 'reading') return;
+    const activeContext = attachmentRef.current?.status === 'ready' ? attachmentRef.current : null;
     const text = [
       draftRef.current.trim(),
       activeContext ? `Attached context (${activeContext.name}):\n${activeContext.text}` : '',
@@ -327,8 +422,10 @@ export const ComposerDock = memo(function ComposerDock({
       onSendRef.current(text, extendedRef.current, webSearchRef.current, deepResearchRef.current)
     ) {
       updateDraft('');
-      setContext(null);
-      textarea.current?.focus();
+      setAttachment(null);
+      if (!isMobileInputContext()) {
+        textarea.current?.focus();
+      }
     }
   }, [updateDraft]);
 
@@ -354,7 +451,12 @@ export const ComposerDock = memo(function ComposerDock({
   }, []);
 
   const handleRemoveContext = useCallback(() => {
-    setContext(null);
+    setAttachment(null);
+    requestAnimationFrame(() => textarea.current?.focus());
+  }, []);
+
+  const handleSelectModel = useCallback((id: string) => {
+    onSelectModelRef.current?.(id);
   }, []);
 
   // A finished voice turn surfaces its final transcript to the host workspace.
@@ -363,6 +465,8 @@ export const ComposerDock = memo(function ComposerDock({
     if (!text) return;
     onVoiceTranscriptRef.current?.(text);
   }, []);
+
+  const activeModelName = models.find((m) => m.id === modelId)?.name ?? 'Kavora';
 
   return (
     <div ref={wrapRef} className="kv-composer-root">
@@ -390,8 +494,8 @@ export const ComposerDock = memo(function ComposerDock({
         <Textarea
           ref={textarea}
           id="composer-message"
-          className="kv-composer-input border-0 bg-transparent p-0 min-h-12 max-h-48 resize-none rounded-none outline-none text-base leading-6 placeholder:text-[var(--text-faint)] focus-visible:border-transparent md:text-base"
-          placeholder="Message Kavora"
+          className="kv-composer-input border-0 bg-transparent p-0 min-h-12 resize-none rounded-none outline-none text-base leading-6 placeholder:text-[var(--text-faint)] focus-visible:border-transparent md:text-base"
+          placeholder="Message Kavora…"
           maxLength={MAX_DRAFT_LENGTH}
           value={draft}
           onChange={(e) => updateDraft(e.target.value)}
@@ -409,12 +513,63 @@ export const ComposerDock = memo(function ComposerDock({
               !isComposingRef.current &&
               e.keyCode !== 229
             ) {
+              if (isMobileInputContext()) {
+                return;
+              }
               e.preventDefault();
               if (!streamingRef.current) send();
             }
           }}
         />
-        {context && <ComposerContextChip name={context.name} onRemove={handleRemoveContext} />}
+        {attachment && (
+          <div className="kv-composer-attachments">
+            {attachment.status === 'reading' && (
+              <div
+                className="kv-composer-progress-chip"
+                role="status"
+                aria-live="polite"
+                data-testid="attachment-progress"
+              >
+                <span className="truncate">Reading {attachment.name}…</span>
+                <div className="kv-composer-progress-track" aria-hidden="true">
+                  <div
+                    className="kv-composer-progress-fill"
+                    style={{ width: `${attachment.progress}%` }}
+                  />
+                </div>
+                <span className="tabular-nums">{attachment.progress}%</span>
+              </div>
+            )}
+            {attachment.status === 'ready' && (
+              <ComposerContextChip name={attachment.name} onRemove={handleRemoveContext} />
+            )}
+            {attachment.status === 'error' && (
+              <div
+                className="kv-composer-error-banner"
+                role="alert"
+                data-testid="attachment-error"
+              >
+                <span>{attachment.message}</span>
+                <span className="kv-composer-error-actions">
+                  <button
+                    type="button"
+                    className="kv-composer-error-btn"
+                    onClick={() => fileInput.current?.click()}
+                  >
+                    Try another file
+                  </button>
+                  <button
+                    type="button"
+                    className="kv-composer-error-btn"
+                    onClick={handleRemoveContext}
+                  >
+                    Dismiss
+                  </button>
+                </span>
+              </div>
+            )}
+          </div>
+        )}
         <Input
           ref={fileInput}
           className="sr-only"
@@ -426,21 +581,51 @@ export const ComposerDock = memo(function ComposerDock({
             const file = e.target.files?.[0];
             e.target.value = '';
             if (!file) return;
-            if (file.size > MAX_CONTEXT_FILE_BYTES) {
-              toast.error('Choose a text file smaller than 10 KB.');
+            if (!hasSupportedExtension(file.name)) {
+              setAttachment({
+                status: 'error',
+                name: file.name,
+                message: 'Unsupported file type. Choose .txt, .md, .json, .csv, .ts, .tsx, .js, or .py.',
+              });
               return;
             }
+            if (file.size > MAX_CONTEXT_FILE_BYTES) {
+              setAttachment({
+                status: 'error',
+                name: file.name,
+                message: `${file.name} exceeds 10 KB. Choose a smaller text file.`,
+              });
+              return;
+            }
+            setAttachment({ status: 'reading', name: file.name, progress: 40 });
             try {
-              setContext({ name: file.name, text: await file.text() });
+              const text = await file.text();
+              setAttachment({ status: 'ready', name: file.name, text });
             } catch {
-              toast.error('Could not read this file. Try a plain text file.');
+              setAttachment({
+                status: 'error',
+                name: file.name,
+                message: `Could not read ${file.name}. Try another plain text file.`,
+              });
             }
           }}
         />
         <div className="kv-composer-rail" data-testid="composer-rail">
           <div className="kv-composer-rail-group">
+            <button
+              type="button"
+              aria-label="Attach file"
+              title="Attach file"
+              data-testid="attach-button"
+              disabled={streaming}
+              onClick={handleAttachClick}
+              className="kv-composer-icon-btn"
+            >
+              <Paperclip strokeWidth={1.75} aria-hidden="true" focusable="false" />
+            </button>
             <span className="kv-composer-more">
               <button
+                ref={moreTriggerRef}
                 type="button"
                 aria-label="More options"
                 title="More options"
@@ -448,17 +633,32 @@ export const ComposerDock = memo(function ComposerDock({
                 aria-haspopup="menu"
                 data-testid="command-menu-trigger"
                 disabled={streaming}
-                onClick={() => setMenuOpen((open) => !open)}
+                onClick={() => {
+                  setMenuOpen((open) => !open);
+                }}
                 className="kv-composer-icon-btn"
               >
-                <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" focusable="false" />
+                <Plus strokeWidth={1.75} aria-hidden="true" focusable="false" />
               </button>
               {menuOpen && (
                 <CommandMenu
                   extended={extended}
+                  webSearch={webSearch}
+                  deepResearch={deepResearch}
                   disabled={streaming}
                   onAttach={handleAttachClick}
-                  onToggleExtended={handleToggleExtended}
+                  onToggleExtended={() => {
+                    handleToggleExtended();
+                    closeMenu(true);
+                  }}
+                  onToggleWebSearch={() => {
+                    handleToggleWebSearch();
+                    closeMenu(true);
+                  }}
+                  onToggleDeepResearch={() => {
+                    handleToggleDeepResearch();
+                    closeMenu(true);
+                  }}
                 />
               )}
             </span>
@@ -470,9 +670,9 @@ export const ComposerDock = memo(function ComposerDock({
               data-testid="web-search-toggle"
               disabled={streaming}
               onClick={handleToggleWebSearch}
-              className="kv-composer-pill kv-composer-pill-web"
+              className="kv-composer-pill kv-composer-pill-web kv-composer-secondary-tool"
             >
-              <Globe className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" focusable="false" />
+              <Globe strokeWidth={1.75} aria-hidden="true" focusable="false" />
               <span className="kv-composer-pill-label">Search</span>
             </button>
             <span id={WEB_SEARCH_HINT_ID} className="sr-only">
@@ -488,14 +688,9 @@ export const ComposerDock = memo(function ComposerDock({
               data-testid="deep-research-toggle"
               disabled={streaming}
               onClick={handleToggleDeepResearch}
-              className="kv-composer-pill kv-composer-pill-deep"
+              className="kv-composer-pill kv-composer-pill-deep kv-composer-secondary-tool"
             >
-              <Microscope
-                className="h-4 w-4"
-                strokeWidth={1.75}
-                aria-hidden="true"
-                focusable="false"
-              />
+              <Microscope strokeWidth={1.75} aria-hidden="true" focusable="false" />
               <span className="kv-composer-pill-label">Deep Research</span>
             </button>
             <span id={DEEP_RESEARCH_HINT_ID} className="sr-only">
@@ -510,14 +705,9 @@ export const ComposerDock = memo(function ComposerDock({
               data-testid="think-toggle"
               disabled={streaming}
               onClick={handleToggleExtended}
-              className="kv-composer-pill kv-composer-pill-think"
+              className="kv-composer-pill kv-composer-pill-think kv-composer-secondary-tool"
             >
-              <Lightbulb
-                className="h-4 w-4"
-                strokeWidth={1.75}
-                aria-hidden="true"
-                focusable="false"
-              />
+              <Lightbulb strokeWidth={1.75} aria-hidden="true" focusable="false" />
               <span className="kv-composer-pill-label">Think</span>
             </button>
           </div>
@@ -532,6 +722,42 @@ export const ComposerDock = memo(function ComposerDock({
             {VOICE_ENABLED && (
               <VoiceButton onFinalTranscript={handleVoiceTranscript} disabled={streaming} />
             )}
+            <span className="kv-composer-model-wrap">
+              <DropdownMenu
+                trigger={
+                  <button
+                    type="button"
+                    aria-label="Select model"
+                    data-testid="composer-model-picker"
+                    disabled={streaming}
+                    className="kv-composer-model-btn"
+                  >
+                    <span className="kv-composer-model-name">{activeModelName}</span>
+                    <ChevronDown
+                      className="kv-composer-model-chevron"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      focusable="false"
+                    />
+                  </button>
+                }
+              >
+                {models.map((m) => (
+                  <MenuItem key={m.id} onSelect={() => handleSelectModel(m.id)}>
+                    <span className="kv-model-option">
+                      <span className="kv-model-name">{m.name}</span>
+                      <small>{m.description}</small>
+                    </span>
+                    {m.id === modelId && (
+                      <Check
+                        className="kv-model-check h-4 w-4 shrink-0"
+                        aria-label="Selected"
+                      />
+                    )}
+                  </MenuItem>
+                ))}
+              </DropdownMenu>
+            </span>
             {streaming ? (
               <button
                 type="button"
@@ -541,7 +767,6 @@ export const ComposerDock = memo(function ComposerDock({
                 className="kv-composer-send"
               >
                 <Square
-                  className="h-3 w-3"
                   fill="currentColor"
                   aria-hidden="true"
                   focusable="false"
@@ -555,12 +780,7 @@ export const ComposerDock = memo(function ComposerDock({
                 disabled={!canSend}
                 className="kv-composer-send"
               >
-                <ArrowUp
-                  className="h-4 w-4"
-                  strokeWidth={2.25}
-                  aria-hidden="true"
-                  focusable="false"
-                />
+                <ArrowUp strokeWidth={2.25} aria-hidden="true" focusable="false" />
               </button>
             )}
           </div>

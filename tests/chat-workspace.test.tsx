@@ -62,7 +62,7 @@ describe('editorial conversation workspace', () => {
   it('shows only the centered heading and composer in an empty thread', () => {
     render(<WorkspaceShell />);
     startThread();
-    expect(screen.getByRole('heading', { name: 'Where should we begin?' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'What are you working on?' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Starter prompts')).not.toBeInTheDocument();
     expect(screen.queryByText(/Responses stream from Kavora/)).not.toBeInTheDocument();
@@ -83,7 +83,7 @@ describe('editorial conversation workspace', () => {
     render(<WorkspaceShell />);
     // Fresh empty chat: no conversation auto-selected on remount
     await waitFor(() =>
-      expect(screen.getByRole('heading', { name: 'Where should we begin?' })).toBeInTheDocument(),
+      expect(screen.getByRole('heading', { name: 'What are you working on?' })).toBeInTheDocument(),
     );
     // But the conversation is preserved in storage and can be reopened
     const stored = JSON.parse(

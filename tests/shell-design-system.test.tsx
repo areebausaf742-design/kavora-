@@ -53,16 +53,16 @@ describe('shell palette tokens', () => {
   const lightBlock = tokens.slice(tokens.indexOf('.light {'));
 
   it.each([
-    ['bg', '#0e0e0d', '#f6f6f3'],
-    ['surface', '#141413', '#efefea'],
-    ['elevated', '#1b1b1a', '#ffffff'],
-    ['border', '#262625', '#deded8'],
-    ['hairline', '#1f1f1e', '#e7e7e2'],
-    ['text', '#f2f1ec', '#111110'],
-    ['text-muted', '#a3a199', '#5f5e58'],
-    ['text-faint', '#8a8982', '#6e6d66'],
-    ['accent', '#f2f1ec', '#111110'],
-    ['accent-contrast', '#0e0e0d', '#f6f6f3'],
+    ['bg', '#111110', '#f6f5f1'],
+    ['surface', '#151514', '#efece6'],
+    ['elevated', '#1c1c1a', '#faf9f5'],
+    ['border', '#353531', '#d9d6ce'],
+    ['hairline', '#262623', '#e5e2da'],
+    ['text', '#f2f0eb', '#1a1917'],
+    ['text-muted', '#a7a49b', '#5c5a54'],
+    ['text-faint', '#8a877f', '#6c6962'],
+    ['accent', '#d8be98', '#201a13'],
+    ['accent-contrast', '#201a13', '#f6f5f1'],
     ['kv-web', '#56b8a8', '#0b7a6c'],
     ['kv-think', '#d9ae62', '#8f5f0a'],
   ])('defines --%s for dark and light themes', (name, dark, light) => {
@@ -71,10 +71,10 @@ describe('shell palette tokens', () => {
   });
 
   it('defines exact hover and active overlays per theme', () => {
-    expect(darkBlock).toContain('--hover: rgb(255 255 255 / 0.05);');
-    expect(darkBlock).toContain('--active: rgb(255 255 255 / 0.08);');
-    expect(lightBlock).toContain('--hover: rgb(17 17 16 / 0.05);');
-    expect(lightBlock).toContain('--active: rgb(17 17 16 / 0.08);');
+    expect(darkBlock).toContain('--hover: rgb(242 240 235 / 0.05);');
+    expect(darkBlock).toContain('--active: rgb(242 240 235 / 0.09);');
+    expect(lightBlock).toContain('--hover: rgb(26 25 23 / 0.05);');
+    expect(lightBlock).toContain('--active: rgb(26 25 23 / 0.08);');
     // shell.css re-asserts exact rgb hover/active values from tokens.css.
     expect(shell).toContain('--hover: rgb(255 255 255 / 0.05);');
     expect(shell).toContain('--active: rgb(17 17 16 / 0.08);');
@@ -96,8 +96,8 @@ describe('shell palette tokens', () => {
 
   it('updates the browser theme colors to the new backgrounds', () => {
     expect(viewport.themeColor).toEqual([
-      { media: '(prefers-color-scheme: dark)', color: '#0E0E0D' },
-      { media: '(prefers-color-scheme: light)', color: '#F6F6F3' },
+      { media: '(prefers-color-scheme: dark)', color: '#111110' },
+      { media: '(prefers-color-scheme: light)', color: '#F6F5F1' },
     ]);
   });
 });
@@ -135,8 +135,8 @@ describe('shell stylesheet contract', () => {
   });
 
   it('pins sidebar, topbar, menu, dialog, drawer, and dock geometry', () => {
-    expect(tokens).toContain('--sidebar-width: 260px;');
-    expect(tokens).toContain('--sidebar-rail-width: 56px;');
+    expect(tokens).toContain('--sidebar-width: 248px;');
+    expect(tokens).toContain('--sidebar-rail-width: 64px;');
     expect(tokens).toContain('--kv-sidebar-header-height: 56px;');
     expect(tokens).toContain('--kv-footer-height: 56px;');
     expect(tokens).toContain('--kv-row-height: 36px;');
@@ -147,16 +147,14 @@ describe('shell stylesheet contract', () => {
     expect(tokens).toContain('--duration-menu: 140ms;');
     expect(shell).toContain('width: min(480px, calc(100vw - 32px));');
     expect(shell).toContain('width: min(300px, 86vw);');
-    expect(shell).toContain('padding: 8px 24px 16px;');
-    expect(shell).toContain('padding: 8px 12px max(12px, env(safe-area-inset-bottom));');
-    expect(shell).toContain('transform: translateY(-6vh);');
-    expect(shell).toContain('margin: 0 0 28px;');
+    expect(shell).toContain('padding: 8px 32px calc(24px + env(safe-area-inset-bottom, 0px));');
+    expect(shell).toContain('margin: 0 0 24px;');
     expect(shell).toContain('margin: 20px 10px 6px;');
     expect(shell).toMatch(/@media \(pointer: coarse\)[\s\S]*?min-height: var\(--kv-touch-target\);/);
-    expect(tokens).toContain('--kv-touch-target: 40px;');
+    expect(tokens).toContain('--kv-touch-target: 44px;');
   });
 
-  it('defines the type scale and the Newsreader greeting', () => {
+  it('defines the type scale and the sans-serif greeting', () => {
     for (const [cls, size, leading, weight] of [
       ['kv-caption', '12px', '16px', '500'],
       ['kv-control', '13px', '20px', '500'],
@@ -172,23 +170,23 @@ describe('shell stylesheet contract', () => {
       expect(rule).toContain(`line-height: ${leading};`);
       expect(rule).toContain(`font-weight: ${weight};`);
     }
-    expect(tokens).toContain("--font-newsreader: 'Newsreader Variable';");
-    expect(tokens).toContain('--kv-greeting-size: 40px;');
-    expect(tokens).toContain('--kv-greeting-leading: 48px;');
+    expect(tokens).toContain('--font-greeting: var(--font-ui);');
+    expect(tokens).toContain('--kv-greeting-size: 48px;');
+    expect(tokens).toContain('--kv-greeting-leading: 54px;');
+    expect(tokens).toContain('--kv-greeting-size-tablet: 40px;');
+    expect(tokens).toContain('--kv-greeting-leading-tablet: 46px;');
     expect(tokens).toContain('--kv-greeting-size-mobile: 32px;');
-    expect(tokens).toContain('--kv-greeting-leading-mobile: 40px;');
-    expect(shell).toMatch(/\.kv-greeting \{[\s\S]*?font-family: var\(--font-greeting\);/);
-    expect(shell).toMatch(/@media \(max-width: 639px\)[\s\S]*?\.kv-greeting/);
-    expect(read('src/app/layout.tsx')).toContain("import '@fontsource-variable/newsreader';");
-    expect(read('package.json')).toContain('@fontsource-variable/newsreader');
+    expect(tokens).toContain('--kv-greeting-leading-mobile: 38px;');
+    expect(shell).toMatch(/\.kv-greeting\s*\{[\s\S]*?font-family: var\(--font-ui\);/);
+    expect(shell).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.kv-greeting/);
   });
 });
 
 describe('shell components', () => {
-  it('renders the Newsreader greeting and no legacy heading in the empty state', () => {
+  it('renders the sans-serif greeting and no legacy heading in the empty state', () => {
     render(createElement(WorkspaceShell));
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
-    const greeting = screen.getByRole('heading', { name: 'Where should we begin?' });
+    const greeting = screen.getByRole('heading', { name: 'What are you working on?' });
     expect(greeting.className).toContain('kv-greeting');
     expect(screen.queryByText('What can I help with?')).not.toBeInTheDocument();
     const source = read('src/components/layout/WorkspaceShell.tsx');

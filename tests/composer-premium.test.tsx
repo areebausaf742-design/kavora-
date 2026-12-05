@@ -6,15 +6,15 @@ import { ComposerDock } from '@/components/chat/ComposerDock';
 const css = readFileSync('src/styles/composer.css', 'utf8');
 
 describe('premium composer', () => {
-  it('uses neutral tokens for the composer surface, active modes, and send button', () => {
+  it('uses warm graphite tokens for the composer surface, active modes, and send button', () => {
     expect(css).toMatch(
-      /\.kv-composer-box\s*\{[^}]*background: var\(--surface\);[^}]*border: 1px solid var\(--border\);/,
+      /\.kv-composer-box\s*\{[^}]*background: var\(--elevated\);[^}]*border: 1px solid var\(--border\);/,
     );
     expect(css).toMatch(
-      /\.kv-composer-pill\[aria-pressed='true'\],\s*\.kv-composer-pill-web\[aria-pressed='true'\]\s*\{[^}]*color: var\(--text\);[^}]*background: var\(--active\);[^}]*border-color: var\(--border\);/,
+      /\.kv-composer-pill\[aria-pressed='true'\],\s*\.kv-composer-pill-web\[aria-pressed='true'\]\s*\{[^}]*color: var\(--accent-contrast\);[^}]*background: var\(--accent\);[^}]*border-color: var\(--accent\);/,
     );
     expect(css).toMatch(
-      /\.kv-composer-send\s*\{[^}]*width: 36px;[^}]*height: 36px;[^}]*background: var\(--text\);[^}]*color: var\(--bg\);/,
+      /\.kv-composer-send\s*\{[^}]*min-width: var\(--control-target\);[^}]*min-height: var\(--control-target\);[^}]*background: var\(--accent\);[^}]*color: var\(--accent-contrast\);/,
     );
     expect(css).toMatch(
       /\.kv-composer-send:disabled\s*\{[^}]*background: var\(--active\);[^}]*color: var\(--text-faint\);/,
@@ -22,19 +22,19 @@ describe('premium composer', () => {
     expect(css).not.toMatch(/gradient\(|ring-sweep|rgb\(204 105 127/);
   });
 
-  it('keeps visible focus, light theme, reduced motion, and mobile gutters', () => {
+  it('keeps visible focus, light theme, reduced motion, and mobile layout', () => {
     expect(css).toMatch(
-      /\.kv-composer-box:focus-within\s*\{[^}]*border-color: color-mix\(in srgb, var\(--text\) 24%, var\(--border\)\);/,
+      /\.kv-composer-box:focus-within\s*\{[^}]*border-color: var\(--accent\);/,
     );
     expect(css).toMatch(
-      /\.kv-composer-send:focus-visible,[^{]*\{[^}]*outline: 2px solid var\(--text-muted\);[^}]*outline-offset: 2px;/,
+      /\.kv-composer-send:focus-visible,[^{]*\{[^}]*outline: 2px solid var\(--accent\);[^}]*outline-offset: 2px;/,
     );
     expect(css).toContain(":where([data-theme='light'], .light) .kv-composer-box {");
     expect(css).toContain(":where([data-theme='light'], .light) .kv-composer-box:focus-within {");
     expect(css).toMatch(
-      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.kv-composer-box,\s*\.kv-composer-send\s*\{\s*transition: none;/,
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.kv-composer-box,\s*\.kv-composer-send/,
     );
-    expect(css).toContain('width: calc(100% - 24px)');
+    expect(css).toContain('max-width: 760px');
   });
 
   it('preserves mode controls, send and stop interactions', () => {

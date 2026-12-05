@@ -76,7 +76,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
   });
 
   describe('TopBar (D5)', () => {
-    it('renders a clean h-12 safe-area header with sidebar toggle, thread title, and actions', () => {
+    it('renders a clean safe-area header with sidebar toggle, thread title, and actions', () => {
       const messages: Message[] = [
         { id: 'u1', role: 'user', content: 'Hello' },
       ];
@@ -93,7 +93,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       );
 
       const header = screen.getByRole('banner', { name: 'Workspace controls' });
-      expect(header.className).toContain('h-12');
+      expect(header.className).toContain('kv-topbar');
       expect(header.className).toContain('pt-[env(safe-area-inset-top)]');
       expect(within(header).getByRole('button', { name: 'Open sidebar' })).toBeTruthy();
       expect(within(header).getByTestId('topbar-thread-title').textContent).toBe('UI Audit Review');
@@ -355,34 +355,31 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
   });
 
   describe('WorkspaceShell layout', () => {
-    it('uses clean flex layout with WorkbenchPanel, ComposerDock, and the Newsreader greeting', () => {
+    it('uses clean flex layout with WorkbenchPanel, ComposerDock, and the sans-serif greeting', () => {
       const source = readFileSync(
         resolve(process.cwd(), 'src/components/layout/WorkspaceShell.tsx'),
         'utf8',
       );
       expect(source).toContain('className="workspace kv-shell flex');
       expect(source).toContain('className="stage flex flex-1 flex-col min-w-0 min-h-0"');
-      expect(source).toContain('Where should we begin?');
+      expect(source).toContain('What are you working on?');
       expect(source).toContain('WorkbenchPanel');
       expect(source).toContain('ComposerDock');
     });
 
-    it('vertically centers empty-state greeting + composer, docks active-state composer, and wires w-14 collapsed rail + overlay backdrop', () => {
+    it('vertically centers empty-state greeting + composer, docks active-state composer, and wires w-16 collapsed rail + overlay backdrop', () => {
       const source = readFileSync(
         resolve(process.cwd(), 'src/components/layout/WorkspaceShell.tsx'),
         'utf8',
       );
-      expect(source).toContain('md:w-14!');
+      expect(source).toContain('md:w-16!');
       expect(source).toContain('md:w-[var(--sidebar-width)]!');
       expect(source).toContain('bg-[var(--overlay)]');
-      expect(source).toContain(
-        'welcome kv-welcome my-auto flex min-h-0 w-full flex-1 flex-col items-center justify-center',
-      );
-      expect(source).toContain('welcome-inner kv-welcome-inner flex w-full flex-col items-center');
+      expect(source).toContain('welcome kv-welcome flex w-full flex-col items-center');
       expect(source).toContain('dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]');
     });
 
-    it('renders active docked state and empty centered state, collapses desktop sidebar to w-14 rail, and renders mobile drawer overlay backdrop', () => {
+    it('renders active docked state and empty centered state, collapses desktop sidebar to w-16 rail, and renders mobile drawer overlay backdrop', () => {
       const originalInnerWidth = window.innerWidth;
       Object.defineProperty(window, 'innerWidth', {
         value: 1280,
@@ -407,17 +404,17 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       const welcome = container.querySelector('.welcome');
       expect(welcome).toBeTruthy();
       expect(
-        within(welcome as HTMLElement).getByRole('heading', { name: 'Where should we begin?' }),
+        within(welcome as HTMLElement).getByRole('heading', { name: 'What are you working on?' }),
       ).toBeTruthy();
       expect(
-        within(welcome as HTMLElement).getByRole('heading', { name: 'Where should we begin?' })
+        within(welcome as HTMLElement).getByRole('heading', { name: 'What are you working on?' })
           .className,
       ).toContain('kv-greeting');
 
       fireEvent.click(screen.getByRole('button', { name: 'Close sidebar' }));
-      expect(aside.className).toContain('md:w-14!');
+      expect(aside.className).toContain('md:w-16!');
       const nav = within(aside).getByRole('navigation', { name: 'Threads', hidden: true });
-      expect(nav.className).toContain('w-14');
+      expect(nav.className).toContain('w-16');
 
       fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
       expect(aside.className).toContain('md:w-[var(--sidebar-width)]!');
@@ -457,7 +454,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       },
     ];
 
-    it('uses var(--sidebar-width) when expanded, w-14 when collapsed, h-4 w-4 icons, and neutral --active thread state', () => {
+    it('uses var(--sidebar-width) when expanded, w-16 when collapsed, h-4 w-4 icons, and neutral --active thread state', () => {
       const { container, rerender } = render(
         createElement(Sidebar, {
           threads: sampleThreads,
@@ -511,7 +508,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
 
-      expect(nav.className).toContain('w-14');
+      expect(nav.className).toContain('w-16');
       expect(nav.getAttribute('data-collapsed')).toBe('true');
       expect(container.querySelector('nav.sidebar > .sidebar-header')).toBeTruthy();
       expect(container.querySelector('nav.sidebar > .footer')).toBeTruthy();

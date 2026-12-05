@@ -214,8 +214,8 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     const rootMatch = tokensCss.match(/:root\s*\{([\s\S]*?)\}/);
     expect(rootMatch).not.toBeNull();
     const rootBlock = rootMatch?.[1] ?? '';
-    expect(rootBlock).toMatch(/--text-faint:\s*#8a8982;/i);
-    expect(rootBlock).toMatch(/--hairline:\s*#1f1f1e;/i);
+    expect(rootBlock).toMatch(/--text-faint:\s*#8a877f;/i);
+    expect(rootBlock).toMatch(/--hairline:\s*#262623;/i);
 
     // Light theme block checks ([data-theme="light"], .light)
     expect(tokensCss).toContain('[data-theme="light"]');
@@ -223,12 +223,12 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     const lightMatch = tokensCss.match(/\.light\s*\{([\s\S]*?)\}/);
     expect(lightMatch).not.toBeNull();
     const lightBlock = lightMatch?.[1] ?? '';
-    expect(lightBlock).toMatch(/--text-faint:\s*#6e6d66;/i);
-    expect(lightBlock).toMatch(/--hairline:\s*#e7e7e2;/i);
+    expect(lightBlock).toMatch(/--text-faint:\s*#6c6962;/i);
+    expect(lightBlock).toMatch(/--hairline:\s*#e5e2da;/i);
 
     // Contrast sanity checks against theme backgrounds
-    expect(contrastRatio('#8a8982', '#0e0e0d')).toBeGreaterThan(4.3);
-    expect(contrastRatio('#6e6d66', '#f6f6f3')).toBeGreaterThan(4.4);
+    expect(contrastRatio('#8a877f', '#111110')).toBeGreaterThan(4.5);
+    expect(contrastRatio('#6c6962', '#f6f5f1')).toBeGreaterThan(4.5);
 
     // 4px geometry spacing contract in :root
     const expectedSpacing: Record<string, string> = {
@@ -250,9 +250,9 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     }
 
     // Mathematical component geometry tokens
-    expect(rootBlock).toMatch(/--sidebar-width:\s*260px;/);
-    expect(rootBlock).toMatch(/--sidebar-rail-width:\s*56px;/);
-    expect(rootBlock).toMatch(/--header-height:\s*48px;/);
+    expect(rootBlock).toMatch(/--sidebar-width:\s*248px;/);
+    expect(rootBlock).toMatch(/--sidebar-rail-width:\s*64px;/);
+    expect(rootBlock).toMatch(/--header-height:\s*52px;/);
     expect(rootBlock).toMatch(/--control-target:\s*44px;/);
     expect(rootBlock).toMatch(/--reading-width:\s*720px;/);
     expect(rootBlock).toMatch(/--modal-max-width:\s*480px;/);

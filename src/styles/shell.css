@@ -126,19 +126,15 @@ html.light {
 /* Greeting display heading inside the empty-state welcome stack. */
 .kv-greeting,
 .kv-welcome .kv-greeting {
-  font-family: var(--font-greeting);
+  font-family: var(--font-ui);
   font-size: var(--kv-greeting-size);
   line-height: var(--kv-greeting-leading);
-  font-weight: 400;
-  letter-spacing: -0.01em;
+  font-weight: 500;
+  letter-spacing: -0.02em;
   color: var(--text);
   text-align: center;
-  margin: 0 0 28px;
-}
-
-/* Home-screen subtitle support for Agent 2 (markup lives in WorkspaceShell). */
-.kv-welcome .kv-greeting {
-  margin-bottom: 8px;
+  text-wrap: balance;
+  margin: 0 0 24px;
 }
 
 .kv-welcome-subtitle {
@@ -212,13 +208,93 @@ html.light {
 }
 
 .kv-shell main:has(> .kv-welcome) .kv-welcome {
-  margin: auto 0;
+  margin: 0;
   flex-shrink: 0;
 }
 
 .kv-shell main:not(:has(> .kv-welcome)) .kv-dock {
   margin-top: auto;
   flex-shrink: 0;
+}
+
+.kv-welcome-spacer {
+  flex: 1 1 0%;
+  min-height: 16px;
+}
+
+.kv-empty-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.kv-intro-shader {
+  position: relative;
+  width: 100%;
+  max-width: 720px;
+  height: 320px;
+  max-height: 320px;
+  opacity: 0;
+  animation: kv-shader-fade-in 500ms var(--ease-standard) forwards;
+}
+
+.kv-intro-shader.kv-intro-shader-fallback {
+  background: radial-gradient(
+    ellipse 68% 64% at 50% 48%,
+    var(--kv-shader-warm) 0%,
+    var(--kv-shader-mid) 46%,
+    transparent 76%
+  );
+}
+
+.kv-intro-shader-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+@keyframes kv-shader-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.28;
+  }
+}
+
+.kv-intro-reveal {
+  opacity: 0;
+  transform: translateY(6px);
+  animation: kv-intro-rise 240ms var(--ease-standard) forwards;
+}
+
+@keyframes kv-intro-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-intro-shader {
+    animation: none;
+    opacity: 0.28;
+  }
+
+  .kv-intro-reveal {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .kv-storage-notice {
@@ -894,14 +970,15 @@ html.light {
 }
 
 /* --------------------------------------------------------------------------
-   Empty state — greeting + composer block, max 720, shifted up 6vh
+   Empty state — greeting + composer block, centered in workspace
    -------------------------------------------------------------------------- */
 .kv-welcome {
+  position: relative;
+  z-index: 1;
   width: 100%;
-  max-width: var(--reading-width);
-  margin: auto;
-  padding: 0 24px;
-  transform: translateY(-6vh);
+  max-width: 760px;
+  margin-inline: auto;
+  padding: 0 32px;
   overflow: visible;
 }
 
@@ -909,9 +986,11 @@ html.light {
   width: 100%;
 }
 
-/* With messages: dock area padding 8 24 16. */
+/* Active conversation dock: 24px bottom gap + safe area on desktop */
 .kv-dock {
-  padding: 8px 24px 16px;
+  position: relative;
+  z-index: 1;
+  padding: 8px 32px calc(24px + env(safe-area-inset-bottom, 0px));
 }
 
 /* The composer (kv-composer-*) and chat column (kv-msg-*) own their own
@@ -1512,6 +1591,37 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
 /* --------------------------------------------------------------------------
    Responsive
    -------------------------------------------------------------------------- */
+@media (min-width: 768px) {
+  .kv-topbar {
+    height: 56px;
+    min-height: calc(56px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 24px 0;
+  }
+}
+
+@media (min-width: 1200px) {
+  .kv-topbar {
+    padding: env(safe-area-inset-top, 0px) 32px 0;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1199px) {
+  .kv-welcome {
+    padding: 0 24px;
+  }
+
+  .kv-dock {
+    padding: 8px 24px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .kv-greeting,
+  .kv-welcome .kv-greeting {
+    font-size: var(--kv-greeting-size-tablet);
+    line-height: var(--kv-greeting-leading-tablet);
+    margin-bottom: 24px;
+  }
+}
+
 @media (max-width: 767px) {
   .desktop-sidebar {
     display: none;
@@ -1526,23 +1636,24 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
   }
 
   .kv-dock {
-    padding: 8px 12px max(12px, env(safe-area-inset-bottom));
+    padding: 8px 16px calc(12px + env(safe-area-inset-bottom, 0px) + var(--kavora-keyboard-offset, 0px));
   }
 
   .kv-topbar {
-    padding: env(safe-area-inset-top, 0px) 12px 0;
+    height: 52px;
+    min-height: calc(52px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 16px 0;
   }
 
-  .kv-sidebar .row-menu {
-    opacity: 1;
-  }
-}
-
-@media (max-width: 639px) {
   .kv-greeting,
   .kv-welcome .kv-greeting {
     font-size: var(--kv-greeting-size-mobile);
     line-height: var(--kv-greeting-leading-mobile);
+    margin-bottom: 20px;
+  }
+
+  .kv-sidebar .row-menu {
+    opacity: 1;
   }
 }
 

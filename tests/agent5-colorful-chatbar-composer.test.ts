@@ -173,7 +173,7 @@ describe('ComposerDock removed controls stay removed', () => {
   it('keeps the native placeholder and no caption or counter under the box', () => {
     const { container } = renderDock();
     const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
-    expect(textarea).toHaveAttribute('placeholder', 'Message Kavora');
+    expect(textarea).toHaveAttribute('placeholder', 'Message Kavora…');
     const box = getBox(container);
     expect(box.textContent).not.toContain('Message Kavora'.repeat(1) + 'Message Kavora');
     // Nothing rendered below the box inside the wrapper.

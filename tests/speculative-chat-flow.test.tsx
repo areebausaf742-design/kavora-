@@ -328,7 +328,7 @@ describe('ComposerDock draft observation', () => {
         onDraftChange={onDraftChange}
       />,
     );
-    const textarea = screen.getByPlaceholderText('Message Kavora');
+    const textarea = screen.getByPlaceholderText('Message Kavora…');
     fireEvent.change(textarea, { target: { value: 'Write a plan' } });
     expect(onDraftChange).toHaveBeenLastCalledWith('Write a plan');
 

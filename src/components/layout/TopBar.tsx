@@ -11,6 +11,7 @@ type TopBarProps = {
   selectModel: (id: string) => void;
   threadTitle?: string;
   messages?: Message[];
+  showModelPicker?: boolean;
 };
 
 function areTopBarPropsEqual(prev: TopBarProps, next: TopBarProps): boolean {
@@ -18,6 +19,7 @@ function areTopBarPropsEqual(prev: TopBarProps, next: TopBarProps): boolean {
     prev.collapsed === next.collapsed &&
     prev.modelId === next.modelId &&
     prev.threadTitle === next.threadTitle &&
+    prev.showModelPicker === next.showModelPicker &&
     prev.toggle === next.toggle &&
     prev.selectModel === next.selectModel
   );
@@ -29,10 +31,11 @@ export const TopBar = memo(function TopBar({
   toggle,
   selectModel,
   threadTitle,
+  showModelPicker = true,
 }: TopBarProps) {
   return (
     <header
-      className="topbar kv-topbar flex h-12 min-w-0 shrink-0 items-center justify-between gap-2 bg-[var(--bg)] px-3 pt-[env(safe-area-inset-top)]"
+      className="topbar kv-topbar flex min-w-0 shrink-0 items-center justify-between gap-2 bg-[var(--bg)] pt-[env(safe-area-inset-top)]"
       aria-label="Workspace controls"
     >
       <div className="topbar-side flex shrink-0 items-center gap-1.5">
@@ -45,26 +48,28 @@ export const TopBar = memo(function TopBar({
             <PanelLeftOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
           </Button>
         </Tooltip>
-        <DropdownMenu
-          trigger={
-            <Button className="action kv-model-picker flex items-center" aria-label="Select model">
-              <span className="truncate">{models.find((m) => m.id === modelId)?.name}</span>
-              <ChevronDown className="kv-model-chevron h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            </Button>
-          }
-        >
-          {models.map((m) => (
-            <MenuItem key={m.id} onSelect={() => selectModel(m.id)}>
-              <span className="kv-model-option">
-                <span className="kv-model-name">{m.name}</span>
-                <small>{m.description}</small>
-              </span>
-              {m.id === modelId && (
-                <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
-              )}
-            </MenuItem>
-          ))}
-        </DropdownMenu>
+        {showModelPicker && (
+          <DropdownMenu
+            trigger={
+              <Button className="action kv-model-picker flex items-center" aria-label="Select model">
+                <span className="truncate">{models.find((m) => m.id === modelId)?.name}</span>
+                <ChevronDown className="kv-model-chevron h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              </Button>
+            }
+          >
+            {models.map((m) => (
+              <MenuItem key={m.id} onSelect={() => selectModel(m.id)}>
+                <span className="kv-model-option">
+                  <span className="kv-model-name">{m.name}</span>
+                  <small>{m.description}</small>
+                </span>
+                {m.id === modelId && (
+                  <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
+                )}
+              </MenuItem>
+            ))}
+          </DropdownMenu>
+        )}
       </div>
       {threadTitle && (
         <span

@@ -76,7 +76,7 @@ export const Sidebar = memo(function Sidebar({
   return (
     <nav
       className={`sidebar kv-sidebar flex h-full flex-col border-r border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] ${
-        collapsed ? 'is-collapsed w-14 items-center' : 'w-[var(--sidebar-width)]'
+        collapsed ? 'is-collapsed w-16 items-center' : 'w-[var(--sidebar-width)]'
       }`}
       data-collapsed={collapsed ? 'true' : 'false'}
       aria-label="Threads"
