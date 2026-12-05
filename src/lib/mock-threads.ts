@@ -1,5 +1,11 @@
 import type { Thread } from '@/types/workspace';
 
+/**
+ * @deprecated Import from '@/config/models'. Re-exported only so older call
+ * sites (ComposerDock, some tests) keep compiling during the migration.
+ */
+export { models } from '@/config/models';
+
 // Local demo fixtures only. The shipped model lineup lives in
 // `src/config/models.ts`; do not add product configuration to this file.
 export const initialThreads: Thread[] = [
