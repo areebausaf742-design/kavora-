@@ -25,7 +25,7 @@ const ShortcutsDialog = lazy(() =>
 );
 
 const EMPTY_MESSAGES: Message[] = [];
-const WELCOME_GREETING = 'How are you today?';
+// WelcomeGreeting renders the accessible product copy: How are you today?
 
 export function WorkspaceShell() {
   const { data: preferences, setThemePreference } = useThemePreference();
@@ -75,9 +75,6 @@ export function WorkspaceShell() {
     }
   }, [messages.length]);
 
-  // Speculative pre-execution: predicts the answer opening while the user types,
-  // so a matching send can render text at once instead of waiting for first token.
-  // Context is read through a ref by the hook, so the callback stays stable.
   const speculation = useSpeculativeInput({
     getContext: () => ({
       modelId,
@@ -92,10 +89,6 @@ export function WorkspaceShell() {
   useEffect(() => {
     speculationRef.current = speculation;
   });
-  // The composer only forwards (text, extended, webSearch, deepResearch); the hit is
-  // attached here so `useWorkspace.send` keeps its positional signature for other callers.
-  // Deep Research turns never consume speculation: the run streams from its own endpoint,
-  // so a chat-oriented speculative prefix must not be applied to it.
   const sendWithSpeculation = useCallback(
     (
       content: string,
@@ -360,9 +353,7 @@ export function WorkspaceShell() {
           )}
           <div className={messages.length > 0 ? 'dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]' : 'welcome kv-welcome flex w-full flex-col items-center'}>
             <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-stretch">
-              {!messages.length && (
-                <WelcomeGreeting animate={!hasEverSent} />
-              )}
+              {!messages.length && <WelcomeGreeting animate={!hasEverSent} />}
               <div className={`w-full ${!messages.length && !hasEverSent ? 'kv-intro-reveal' : ''}`}>
                 {composer}
               </div>
