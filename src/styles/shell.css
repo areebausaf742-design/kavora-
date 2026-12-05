@@ -1,11 +1,8 @@
-/* ==========================================================================
+/* ========================================================================== 
    Kavora shell — kv- design system
    All shell geometry lives here so component sources stay token-only.
    ========================================================================== */
 
-/* Palette re-assertion: the shell contract uses exact rgb values from tokens.css.
-   chat.css also declares --kv-web on :root, so the light-theme accents
-   use an html-qualified selector to stay authoritative in either order. */
 :root {
   --hover: rgb(255 255 255 / 0.05);
   --active: rgb(255 255 255 / 0.08);
@@ -14,1789 +11,256 @@
   --kv-think: #d9ae62;
 }
 
-/* --------------------------------------------------------------------------
-   Element resets
-   These used to be unscoped (`button`, `input`, `svg`). shell.css is imported
-   after Tailwind, so unlayered element selectors beat every Base Nova
-   utility — which silently restyled buttons, inputs and icons on Providers,
-   Memory, Artifacts and Settings. They are now scoped to the shell surfaces.
-   `:where()` keeps the original specificity (0,0,1 / 0,1,1) so nothing inside
-   the shell changes, while feature pages fall back to Base Nova defaults.
-   -------------------------------------------------------------------------- */
 :where(.kv-shell, .kv-dialog, .kv-menu) button,
 :where(.kv-shell, .kv-dialog, .kv-menu) input {
   font: inherit;
-  color: inherit;
 }
 
-:where(.kv-shell, .kv-dialog, .kv-menu) button {
-  cursor: pointer;
-  border: 0;
-  background: transparent;
-  border-radius: var(--radius);
-}
-
-:where(.kv-shell, .kv-dialog, .kv-menu) button:hover {
-  background: var(--hover);
-}
-
-:where(.kv-shell, .kv-dialog, .kv-menu) button:disabled {
-  cursor: not-allowed;
-}
-
-:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-:where(.kv-shell, .kv-dialog, .kv-menu) input {
-  width: 100%;
+.kv-shell-loading {
+  min-height: 100dvh;
   background: var(--bg);
-  border: var(--space-hairline) solid var(--hairline);
-  padding: var(--s3);
-  border-radius: var(--radius);
 }
 
-/* Icon sizing is shell chrome only — never a universal fixed width/height. */
-:where(.kv-shell, .kv-dialog, .kv-menu) svg {
-  width: var(--icon);
-  height: var(--icon);
-  stroke-width: 1.75;
-  flex-shrink: 0;
-}
-
-[data-theme='light'],
-.light {
-  --hover: rgb(17 17 16 / 0.05);
-  --active: rgb(17 17 16 / 0.08);
-}
-
-html[data-theme='light'],
-html.light {
-  --kv-web: #0b7a6c;
-  --kv-think: #8f5f0a;
-}
-
-/* --------------------------------------------------------------------------
-   Type scale
-   -------------------------------------------------------------------------- */
-.kv-caption {
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 500;
-}
-
-.kv-control {
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-}
-
-.kv-ui {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 400;
-}
-
-.kv-body {
-  font-size: 16px;
-  line-height: 28px;
-  font-weight: 400;
-}
-
-.kv-h3 {
-  font-size: 18px;
-  line-height: 28px;
-  font-weight: 600;
-}
-
-.kv-h2 {
-  font-size: 20px;
-  line-height: 28px;
-  font-weight: 600;
-}
-
-.kv-h1 {
-  font-size: 24px;
-  line-height: 32px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-/* Greeting display heading inside the empty-state welcome stack. */
-.kv-greeting,
-.kv-welcome .kv-greeting {
-  font-family: var(--font-ui);
-  font-size: var(--kv-greeting-size);
-  line-height: var(--kv-greeting-leading);
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  color: var(--text);
-  text-align: center;
-  text-wrap: balance;
-  margin: 0 0 24px;
-}
-
-.kv-welcome-subtitle {
-  max-width: 520px;
-  margin: 0 auto 24px;
-  color: var(--text-muted);
-  font-size: 14px;
-  line-height: 22px;
-  font-weight: 400;
-  text-align: center;
-}
-
-/* --------------------------------------------------------------------------
-   Shared controls
-   -------------------------------------------------------------------------- */
-.kv-icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--kv-icon-button);
-  height: var(--kv-icon-button);
-  padding: 0;
-  flex-shrink: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  transition:
-    background-color var(--duration-focus) var(--ease-standard),
-    color var(--duration-focus) var(--ease-standard);
-}
-
-.kv-icon-button:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.kv-icon-button:active {
-  background: var(--active);
-}
-
-.kv-icon-button svg {
-  width: 16px;
-  height: 16px;
-  stroke-width: 1.5;
-}
-
-/* --------------------------------------------------------------------------
-   Workspace shell & sidebar — 260 wide (rail 56), single 1px right divider
-   -------------------------------------------------------------------------- */
 .kv-shell {
-  display: flex;
-  height: var(--kavora-vvh, 100dvh);
-  overflow: hidden;
+  isolation: isolate;
+}
+
+.kv-storage-notice {
+  position: absolute;
+  inset: var(--space-3) var(--space-4) auto;
+  z-index: var(--z-sticky);
   margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font-ui);
-  font-size: 14px;
-  line-height: 20px;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-}
-
-.kv-shell main:has(> .kv-welcome) {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  overflow-y: auto;
-}
-
-.kv-shell main:has(> .kv-welcome) .kv-welcome {
-  margin: 0;
-  flex-shrink: 0;
-}
-
-.kv-shell main:not(:has(> .kv-welcome)) .kv-dock {
-  margin-top: auto;
-  flex-shrink: 0;
-}
-
-.kv-welcome-spacer {
-  flex: 1 1 0%;
-  min-height: 16px;
+  color: var(--warning);
+  font-size: var(--font-size-sm);
+  text-align: center;
 }
 
 .kv-empty-stage {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
+  z-index: var(--z-base);
   overflow: hidden;
-  z-index: 0;
+  pointer-events: none;
+}
+
+.kv-empty-stage::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: min(42vh, var(--space-24));
+  background: linear-gradient(180deg, var(--kv-entry-sheen), transparent);
+  opacity: 0;
+  transform: translate3d(0, -18%, 0);
+  animation: kv-top-light var(--duration-enter) var(--ease-enter) forwards;
 }
 
 .kv-intro-shader {
-  position: relative;
+  position: absolute;
+  inset: calc(var(--header-height) * -1) 0 auto;
   width: 100%;
-  max-width: 720px;
-  height: 320px;
-  max-height: 320px;
+  height: min(58vh, 32rem);
   opacity: 0;
-  animation: kv-shader-fade-in 500ms var(--ease-standard) forwards;
+  transform: translate3d(0, -12%, 0) scale(1.04);
+  animation: kv-stage-drift 1100ms var(--ease-enter) forwards;
+  mix-blend-mode: normal;
 }
 
-.kv-intro-shader.kv-intro-shader-fallback {
-  background: radial-gradient(
-    ellipse 68% 64% at 50% 48%,
-    var(--kv-shader-warm) 0%,
-    var(--kv-shader-mid) 46%,
-    transparent 76%
-  );
-}
-
-.kv-intro-shader-canvas {
+.kv-intro-shader canvas {
   display: block;
   width: 100%;
   height: 100%;
+  opacity: 0.88;
+  mask-image: linear-gradient(to bottom, black 0%, rgb(0 0 0 / 0.78) 48%, transparent 100%);
 }
 
-@keyframes kv-shader-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 0.28;
-  }
+.kv-intro-shader.kv-intro-shader-fallback {
+  background:
+    radial-gradient(circle at 38% 20%, var(--kv-shader-warm), transparent 38%),
+    radial-gradient(circle at 66% 12%, var(--kv-shader-mid), transparent 42%);
+  mask-image: linear-gradient(to bottom, black 0%, transparent 92%);
+}
+
+.kv-welcome-spacer {
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.kv-welcome {
+  position: relative;
+  z-index: var(--z-sticky);
+  flex: 1 1 auto;
+  justify-content: center;
+  min-height: 0;
+}
+
+.kv-welcome-inner {
+  width: min(100%, var(--composer-width));
+  margin-inline: auto;
+  padding: var(--space-8) var(--space-6) var(--space-20);
+  transform: translateY(-4vh);
+}
+
+.kv-greeting,
+.kv-welcome .kv-greeting {
+  min-height: var(--kv-greeting-leading);
+  max-width: none;
+  margin: 0 0 var(--space-6);
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: var(--kv-greeting-size);
+  font-weight: 400;
+  line-height: var(--kv-greeting-leading);
+  letter-spacing: -0.035em;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.kv-typed-greeting {
+  position: relative;
+  display: inline-flex;
+  min-width: 15.5ch;
+  align-items: baseline;
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+
+.kv-typing-cursor {
+  display: inline-block;
+  width: 0.055em;
+  height: 0.82em;
+  margin-left: 0.07em;
+  border-radius: var(--pill-radius);
+  background: var(--accent);
+  transform: translateY(0.07em);
+  animation: kv-cursor-blink 920ms steps(1, end) infinite;
 }
 
 .kv-intro-reveal {
   opacity: 0;
-  transform: translateY(6px);
-  animation: kv-intro-rise 240ms var(--ease-standard) forwards;
+  transform: translate3d(0, 18px, 0) scale(0.99);
+  animation: kv-rise var(--duration-enter) var(--ease-enter) forwards;
 }
 
-@keyframes kv-intro-rise {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.kv-greeting.kv-intro-reveal {
+  animation-delay: 110ms;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .kv-intro-shader {
-    animation: none;
-    opacity: 0.28;
-  }
-
-  .kv-intro-reveal {
-    animation: none;
-    opacity: 1;
-    transform: none;
-  }
-
-  .kv-welcome .kv-welcome-inner > * {
-    animation: none !important;
-  }
+.kv-welcome-inner > div.kv-intro-reveal {
+  animation-delay: 230ms;
 }
 
-.kv-storage-notice {
-  padding: var(--s2) var(--s4);
-  font-size: var(--font-size-xs);
-  background: transparent;
-  color: var(--text-muted);
-  text-align: center;
+.kv-welcome-inner > * {
+  animation-name: kv-rise;
+  animation-duration: var(--duration-enter);
+  animation-timing-function: var(--ease-enter);
+  animation-fill-mode: both;
 }
 
-.kv-shell .desktop-sidebar {
-  width: var(--sidebar-width);
-  flex-shrink: 0;
-  overflow: hidden;
-  border-right: 0;
-  background: var(--surface);
-  transition: width 220ms var(--ease-standard);
-}
-
-.kv-shell .desktop-sidebar[aria-hidden='true'],
-.kv-shell .desktop-sidebar:has(> .is-collapsed) {
-  width: var(--sidebar-rail-width, 56px);
-}
-
-.kv-sidebar {
-  width: var(--sidebar-width);
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  padding: 0 0 8px;
-  gap: 2px;
-  background: var(--surface);
-  border-right: var(--space-hairline) solid var(--hairline);
-  font-family: var(--font-ui);
-  font-size: 14px;
-  line-height: 20px;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-}
-
-.kv-sidebar.is-collapsed {
-  width: var(--sidebar-rail-width, 56px);
-  padding: 0 0 8px;
-  align-items: center;
-  border-right: 0;
-}
-
-.kv-sidebar .sidebar-header {
-  display: flex;
-  align-items: center;
-  height: var(--kv-sidebar-header-height);
-  min-height: var(--kv-sidebar-header-height);
-  padding: 0 12px;
-  margin: 0;
-  gap: 8px;
-  justify-content: space-between;
-  border-bottom: 0;
-}
-
-.kv-sidebar.is-collapsed .sidebar-header {
-  padding: 0;
-  justify-content: center;
-}
-
-.kv-wordmark {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--text);
-}
-
-.kv-sidebar .action {
-  display: flex;
-  align-items: center;
-  text-align: left;
-  height: var(--kv-row-height);
-  min-height: var(--kv-row-height);
-  width: calc(100% - 16px);
-  margin: 0 8px;
-  padding: 0 10px;
-  gap: 10px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 400;
-}
-
-.kv-sidebar .action:hover {
-  background: var(--hover);
-}
-
-.kv-sidebar .action:active {
-  background: var(--active);
-}
-
-.kv-sidebar .action svg {
-  width: 16px;
-  height: 16px;
-  stroke-width: 1.5;
-  color: var(--text-muted);
-}
-
-.kv-sidebar .sidebar-new-thread,
-.kv-sidebar .sidebar-new-thread:hover {
-  background: transparent;
-  border: 0;
-  font-weight: 400;
-}
-
-.kv-sidebar .sidebar-new-thread:hover {
-  background: var(--hover);
-}
-
-.kv-sidebar.is-collapsed .action {
-  width: var(--kv-icon-button);
-  height: var(--kv-icon-button);
-  min-height: var(--kv-icon-button);
-  margin: 0;
-  padding: 0;
-  justify-content: center;
-}
-
-.kv-sidebar .scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  padding: 0 8px;
-}
-
-.kv-sidebar.is-collapsed .scroll {
-  padding: 0;
-}
-
-.kv-scroll-viewport {
-  width: 100%;
-  height: 100%;
-}
-
-/* REQUIRED: Radix injects inline display:table, which breaks ellipsis */
-.kv-scroll-viewport > div {
-  display: block !important;
-  min-width: 0 !important;
-}
-
-.kv-scrollbar {
-  width: var(--s1);
-}
-
-.kv-scroll-thumb {
-  background: var(--border);
-  border-radius: var(--radius);
-}
-
-.kv-sidebar .group-label {
-  margin: 20px 10px 6px;
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 500;
-  letter-spacing: 0;
-  color: var(--text-faint);
-}
-
-.kv-sidebar section:first-child > .group-label {
-  margin-top: 20px;
-}
-
-.kv-sidebar .empty {
-  margin: 20px 10px 6px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--text-faint);
-}
-
-.kv-sidebar .row {
+.kv-dock {
   position: relative;
-  display: flex;
-  align-items: center;
-  height: var(--kv-row-height);
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
+  z-index: var(--z-dock);
+  padding: var(--space-4) var(--space-6) max(var(--space-4), env(safe-area-inset-bottom));
+  border-top: var(--space-hairline) solid var(--hairline);
 }
 
-.kv-sidebar .row:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.kv-sidebar .row.active,
-.kv-sidebar .row.active:hover {
-  background: var(--active);
-  color: var(--text);
-}
-
-.kv-sidebar .row-button {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  height: 100%;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 400;
-}
-
-.kv-sidebar .row:hover .row-button,
-.kv-sidebar .row:focus-within .row-button {
-  -webkit-mask-image: linear-gradient(to right, black calc(100% - 36px), transparent calc(100% - 28px));
-  mask-image: linear-gradient(to right, black calc(100% - 36px), transparent calc(100% - 28px));
-}
-
-.kv-sidebar .row-button:hover {
-  background: transparent;
-}
-
-.kv-sidebar .row-menu {
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  width: var(--kv-row-menu-button);
-  height: var(--kv-row-menu-button);
-  margin: 0;
-  transform: translateY(-50%);
-  border-radius: 6px;
-  opacity: 0;
-  transition: opacity var(--duration-focus) var(--ease-standard);
-}
-
-.kv-sidebar .row:hover .row-menu,
-.kv-sidebar .row:focus-within .row-menu,
-.kv-sidebar .row-menu[data-state='open'] {
-  opacity: 1;
-}
-
-.kv-sidebar .footer {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  height: var(--kv-footer-height);
-  min-height: var(--kv-footer-height);
-  margin: 0;
-  padding: 0 12px;
-  border-top: 0;
-  flex-wrap: nowrap;
-}
-
-.kv-sidebar .footer > div {
-  width: 100%;
-  justify-content: flex-start;
-  gap: 4px;
-}
-
-.kv-sidebar .footer button {
-  width: var(--kv-icon-button);
-  height: var(--kv-icon-button);
-  padding: 0;
-  justify-content: center;
-  border-radius: var(--radius-sm);
-}
-
-.kv-sidebar .footer button[aria-label='Change theme'] {
-  order: 0;
-  margin-left: 0;
-}
-
-.kv-sidebar.is-collapsed .footer {
-  height: auto;
-  min-height: 0;
-  padding: 8px 0 0;
-}
-
-.kv-sidebar.is-collapsed .footer > div {
-  flex-direction: column;
-  align-items: center;
-}
-
-/* --------------------------------------------------------------------------
-   Topbar — 48 high, no border, padding 0 12
-   -------------------------------------------------------------------------- */
-.kv-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-  height: var(--header-height);
-  min-height: calc(var(--header-height) + env(safe-area-inset-top, 0px));
-  padding: env(safe-area-inset-top, 0px) 12px 0;
-  border: 0;
-  gap: 8px;
-  background: var(--bg);
-}
-
-.kv-mobile-only {
-  display: none;
-}
-
-.kv-topbar .kv-icon-button {
-  width: var(--kv-icon-button);
-  height: var(--kv-icon-button);
-}
-
-/* Scoped to .kv-topbar for model picker sizing. */
-.kv-topbar .kv-model-picker {
-  display: flex;
-  align-items: center;
-  width: auto;
-  height: var(--kv-icon-button);
-  min-height: var(--kv-icon-button);
-  padding: 0 10px;
-  gap: 6px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-}
-
-.kv-topbar .kv-model-picker:hover {
-  background: var(--hover);
-}
-
-.kv-topbar .kv-model-picker[data-state='open'] {
-  background: var(--active);
-}
-
-.kv-topbar .kv-model-picker .kv-model-chevron {
-  width: 14px;
-  height: 14px;
-  stroke-width: 1.5;
-  color: var(--text-faint);
-}
-
-/* --------------------------------------------------------------------------
-   Menus — padding 4, radius 12, hairline border, menu shadow, 140ms entrance
-   -------------------------------------------------------------------------- */
-.kv-menu {
-  z-index: var(--z-menu);
-  min-width: 180px;
-  max-width: calc(100vw - 24px);
-  padding: 4px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--elevated);
-  box-shadow: var(--shadow-menu);
-  font-family: var(--font-ui);
-  font-size: 14px;
-  line-height: 20px;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-}
-
-.kv-menu[data-state='open'] {
-  animation: kv-menu-in var(--duration-menu) var(--ease-standard) both;
-}
-
-@keyframes kv-menu-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.kv-menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  height: var(--kv-row-height);
-  min-height: var(--kv-row-height);
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  font-size: 14px;
-  line-height: 20px;
-  cursor: pointer;
-  outline: none;
-}
-
-.kv-menu-item:hover,
-.kv-menu-item[data-highlighted] {
-  background: var(--hover);
-}
-
-.kv-menu-item:focus-visible {
-  box-shadow: none;
-}
-
-/* Model picker menu: width 280, rows 52 (name 14/500, description 12/16). */
-.kv-menu:has(.kv-model-option) {
-  width: var(--kv-menu-width);
-}
-
-.kv-menu-item:has(.kv-model-option) {
-  height: var(--kv-menu-row-height);
-  min-height: var(--kv-menu-row-height);
-}
-
-.kv-model-option {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.kv-model-name {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-  color: var(--text);
-}
-
-.kv-model-option small {
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 400;
-  color: var(--text-muted);
-}
-
-.kv-model-check {
-  width: 16px;
-  height: 16px;
-  stroke-width: 1.5;
-  color: var(--text);
-}
-
-/* --------------------------------------------------------------------------
-   Dialogs — radius 16, padding 24, width min(480px, 100vw - 32px)
-   -------------------------------------------------------------------------- */
-.kv-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-dialog);
-  background: rgb(0 0 0 / 0.5);
-}
-
-.kv-overlay[data-state='open'] {
-  animation: kv-fade 160ms linear both;
-}
-
-.kv-overlay[data-state='closed'] {
-  animation: kv-fade 120ms linear reverse both;
-}
-
-@keyframes kv-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.kv-dialog {
-  position: fixed;
-  z-index: var(--z-dialog);
-  top: 12vh;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(480px, calc(100vw - 32px));
-  padding: 24px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
-  background: var(--elevated);
-  box-shadow: var(--shadow-lg);
-  font-family: var(--font-ui);
-  font-size: 14px;
-  line-height: 20px;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-}
-
-.kv-dialog[data-state='open'] {
-  animation: kv-dialog-in 200ms var(--ease-standard) both;
-}
-
-.kv-dialog[data-state='closed'] {
-  animation: kv-dialog-in 140ms var(--ease-standard) reverse both;
-}
-
-@keyframes kv-dialog-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 8px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0) scale(1);
-  }
-}
-
-.kv-dialog-title {
-  margin: 0 32px 16px 0;
-  font-size: 18px;
-  line-height: 28px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text);
-}
-
-.dialog-close {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-}
-
-.kv-dialog .kv-icon-button.dialog-close {
-  top: 16px;
-  right: 16px;
-}
-
-.kv-dialog form {
-  display: grid;
-  gap: 8px;
-}
-
-.kv-dialog label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-muted);
-}
-
-.kv-dialog form input {
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 10px;
-}
-
-.kv-dialog form .kv-dialog-primary {
-  justify-self: end;
-  width: auto;
-  height: 40px;
-  margin-top: 8px;
-  padding: 0 16px;
-  border-radius: 10px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-}
-
-.kv-dialog form .kv-dialog-primary:hover {
-  background: var(--accent-hover);
-}
-
-.kv-shortcuts-dialog {
-  max-height: 80vh;
-  overflow: auto;
-}
-
-/* Mobile navigation drawer. */
-.kv-dialog.kv-drawer {
-  inset: 0 auto 0 0;
-  top: 0;
-  transform: none;
-  width: min(300px, 86vw);
-  height: var(--kavora-vvh, 100dvh);
-  padding: 0;
-  border-radius: 0;
-  border-top: 0;
-  border-bottom: 0;
-  border-left: 0;
-}
-
-.kv-drawer[data-state='open'] {
-  animation: kv-drawer-in 220ms var(--ease-standard) both;
-}
-
-.kv-drawer[data-state='closed'] {
-  animation: kv-drawer-in 160ms var(--ease-standard) reverse both;
-}
-
-@keyframes kv-drawer-in {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: none;
-  }
-}
-
-.kv-drawer > .dialog-close {
-  display: none;
-}
-
-.kv-drawer .kv-sidebar {
-  width: 100%;
-  border-right: 0;
-}
-
-/* --------------------------------------------------------------------------
-   Settings rows
-   -------------------------------------------------------------------------- */
-.kv-settings-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.kv-settings-row:last-child {
-  border-bottom: 0;
-}
-
-.kv-settings-label {
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-  color: var(--text);
-}
-
-.kv-settings-hint {
-  margin: 0;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--text-muted);
-}
-
-.kv-settings-button {
-  height: 32px;
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-  transition: background-color var(--duration-focus) var(--ease-standard);
-}
-
-.kv-settings-button:hover {
-  background: var(--hover);
-}
-
-.kv-settings-link {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: var(--kv-row-height);
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-size: 14px;
-  line-height: 20px;
-  text-decoration: none;
-}
-
-.kv-settings-link:hover {
-  background: var(--hover);
-}
-
-.kv-settings-link svg {
-  width: 16px;
-  height: 16px;
-  stroke-width: 1.5;
-  color: var(--text-muted);
-}
-
-/* --------------------------------------------------------------------------
-   Empty state — greeting + composer block, centered in workspace
-   -------------------------------------------------------------------------- */
-.kv-welcome {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  max-width: 760px;
+.kv-dock > * {
+  width: min(100%, var(--composer-width));
   margin-inline: auto;
-  padding: 0 32px;
-  overflow: visible;
 }
 
-.kv-welcome-inner {
-  width: 100%;
+@keyframes kv-top-light {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -18%, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
-.kv-welcome .kv-welcome-inner > * {
-  animation: kv-rise var(--duration-enter) var(--ease-enter) both;
-}
-
-.kv-welcome .kv-welcome-inner > :nth-child(2) {
-  animation-delay: var(--stagger);
+@keyframes kv-stage-drift {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -12%, 0) scale(1.04);
+  }
+  to {
+    opacity: 0.92;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 @keyframes kv-rise {
   from {
     opacity: 0;
-    transform: translateY(var(--space-3));
+    transform: translate3d(0, 18px, 0) scale(0.99);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
-/* Active conversation dock: 24px bottom gap + safe area on desktop */
-.kv-dock {
-  position: relative;
-  z-index: 1;
-  padding: 8px 32px calc(24px + env(safe-area-inset-bottom, 0px));
-}
-
-/* The composer (kv-composer-*) and chat column (kv-msg-*) own their own
-   styles. The composer uses the shared 20px --radius-composer token from tokens.css. */
-
-/* ==========================================================================
-   Feature pages — Providers, Memory, Artifacts
-   One geometry for all three screens so they read as a single product.
-   ========================================================================== */
-
-.kv-feature-page {
-  width: min(calc(100% - 48px), 1120px);
-  margin-inline: auto;
-  padding: 32px 0 56px;
-  min-width: 0;
-}
-
-.kv-feature-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 28px;
-}
-
-.kv-feature-title {
-  margin: 0;
-  color: var(--text);
-  font-size: 24px;
-  line-height: 32px;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-}
-
-.kv-feature-description {
-  max-width: 620px;
-  margin-top: 6px;
-  color: var(--text-muted);
-  font-size: 14px;
-  line-height: 22px;
-}
-
-.kv-feature-card {
-  min-width: 0;
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-}
-
-/* Shared navigation strip. Same order and same destinations on every page. */
-.kv-feature-nav {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 4px;
-  min-width: 0;
-  margin-bottom: 24px;
-}
-
-.kv-feature-nav a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 40px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  font-size: 14px;
-  line-height: 20px;
-  text-decoration: none;
-  transition:
-    background-color var(--duration-focus) var(--ease-standard),
-    color var(--duration-focus) var(--ease-standard);
-}
-
-.kv-feature-nav a:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.kv-feature-nav a[aria-current='page'] {
-  color: var(--text);
-  font-weight: 500;
-}
-
-/* Feature-page toolbar: one height for filter + search rows on every page. */
-.kv-feature-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  min-height: 40px;
-  margin-bottom: 20px;
-}
-
-.kv-feature-toolbar-group {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-width: 0;
-}
-
-.kv-feature-search {
-  position: relative;
-  width: 100%;
-  min-width: 0;
-}
-
-.kv-feature-search svg {
-  position: absolute;
-  top: 50%;
-  left: 12px;
-  width: 16px;
-  height: 16px;
-  transform: translateY(-50%);
-  color: var(--text-faint);
-  pointer-events: none;
-}
-
-.kv-feature-search input {
-  padding-left: 36px;
-}
-
-/* Segmented control used for tier, view-mode and category selection. */
-.kv-segmented {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-
-.kv-segment {
-  height: 40px;
-  min-height: 40px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.kv-segment:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.kv-segment[aria-pressed='true'],
-.kv-segment[aria-selected='true'] {
-  background: var(--elevated);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-
-/* Overline / secondary labels shared by the three feature pages. */
-.kv-feature-overline {
-  margin: 0;
-  color: var(--text-faint);
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-}
-
-.kv-feature-section-title {
-  margin: 0;
-  color: var(--text);
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.kv-feature-meta {
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 20px;
-}
-
-/* Providers ---------------------------------------------------------------- */
-.kv-provider-grid {
-  display: grid;
-  gap: 16px;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.kv-provider-card {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 20px;
-}
-
-.kv-provider-models {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-width: 0;
-}
-
-/* Memory ------------------------------------------------------------------- */
-.kv-memory-split {
-  display: grid;
-  gap: 32px;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-  min-width: 0;
-}
-
-.kv-memory-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.kv-memory-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  transition:
-    background-color var(--duration-focus) var(--ease-standard),
-    border-color var(--duration-focus) var(--ease-standard);
-}
-
-.kv-memory-row:hover {
-  background: var(--hover);
-}
-
-.kv-memory-row[data-selected='true'] {
-  background: var(--elevated);
-  border-color: var(--border);
-}
-
-.kv-memory-row-select {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  padding: 14px 16px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: inherit;
-  text-align: left;
-}
-
-.kv-memory-row-select:hover {
-  background: transparent;
-}
-
-.kv-memory-row-title {
-  color: var(--text);
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-}
-
-.kv-memory-row-excerpt {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 20px;
-}
-
-.kv-memory-row-actions {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 4px;
-  padding: 10px 12px 0 0;
-}
-
-.kv-memory-pin[data-pinned='true'] {
-  color: var(--text);
-}
-
-/* Artifacts --------------------------------------------------------------- */
-.kv-artifact-split {
-  display: grid;
-  gap: 32px;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-  min-width: 0;
-}
-
-.kv-artifact-list {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  background: var(--surface);
-  overflow: hidden;
-}
-
-.kv-artifact-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-  padding: 14px 16px;
-  border: 0;
-  border-bottom: 1px solid var(--hairline);
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  transition: background-color var(--duration-focus) var(--ease-standard);
-}
-
-.kv-artifact-row:last-child {
-  border-bottom: 0;
-}
-
-.kv-artifact-row:hover {
-  background: var(--hover);
-}
-
-.kv-artifact-row[aria-pressed='true'] {
-  background: var(--elevated);
-}
-
-.kv-artifact-inspector {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding: 20px;
-}
-
-.kv-artifact-preview {
-  min-width: 0;
-  overflow-x: auto;
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  background: var(--bg);
-}
-
-.kv-artifact-preview > * {
-  min-width: 0;
-}
-
-.kv-artifact-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 32px 20px;
-  border: 1px dashed var(--border);
-  border-radius: 12px;
-  background: transparent;
-}
-
-.kv-feature-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 28px 20px;
-  border: 1px dashed var(--border);
-  border-radius: 12px;
-  background: transparent;
-}
-
-/* Workbench (chat side panel) ---------------------------------------------
-   chat.css owns `.workbench-tab.kv-wb-tab` at (0,2,0). These selectors carry
-   `aside.kv-wb-panel` so the shared tab sizing wins regardless of the
-   CSS bundle order, keeping gallery and workbench tabs identical. */
-.kv-wb-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  width: 100%;
-  min-height: 48px;
-}
-
-.kv-wb-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.kv-wb-divider {
-  width: 1px;
-  height: 20px;
-  margin: 0 4px;
-  background: var(--hairline);
-}
-
-.kv-wb-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  transition:
-    background-color var(--duration-focus) var(--ease-standard),
-    color var(--duration-focus) var(--ease-standard);
-}
-
-.kv-wb-action:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.kv-wb-action svg {
-  width: 16px;
-  height: 16px;
-}
-
-aside.kv-wb-panel .kv-wb-tabs {
-  height: 44px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-
-aside.kv-wb-panel .kv-wb-tab {
-  height: 40px;
-  min-height: 40px;
-  padding: 0 14px;
-  border-radius: var(--radius-sm);
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-  color: var(--text-muted);
-}
-
-aside.kv-wb-panel .kv-wb-tab svg {
-  width: 14px;
-  height: 14px;
-}
-
-aside.kv-wb-panel .kv-wb-tab:hover:not(:disabled):not([aria-selected='true']) {
-  background: var(--hover);
-  color: var(--text);
-}
-
-aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
-  background: var(--elevated);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-
-/* Native disclosure used for secondary scoring detail. */
-.kv-disclosure {
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--bg);
-}
-
-.kv-disclosure > summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 40px;
-  padding: 0 14px;
-  border-radius: var(--radius-md);
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-  cursor: pointer;
-  list-style: none;
-}
-
-.kv-disclosure > summary::-webkit-details-marker {
-  display: none;
-}
-
-.kv-disclosure > summary:hover {
-  color: var(--text);
-  background: var(--hover);
-}
-
-.kv-disclosure-body {
-  padding: 4px 14px 14px;
-}
-
-@media (min-width: 768px) {
-  .kv-provider-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@keyframes kv-cursor-blink {
+  0%,
+  48% {
+    opacity: 1;
+  }
+  49%,
+  100% {
+    opacity: 0;
   }
 }
 
-@media (min-width: 1200px) {
-  .kv-provider-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 1024px) {
-  .kv-memory-split {
-    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-    gap: 40px;
+@media (max-width: 48rem) {
+  .kv-intro-shader {
+    height: min(46vh, 24rem);
   }
 
-  .kv-artifact-split {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  }
-}
-
-@media (pointer: coarse) {
-  .kv-feature-page button,
-  .kv-feature-page [role='button'],
-  .kv-feature-page a,
-  .kv-feature-page input,
-  .kv-feature-page summary {
-    min-height: var(--control-target);
-  }
-
-  .kv-feature-page .kv-segment,
-  aside.kv-wb-panel .kv-wb-tab {
-    min-height: var(--control-target);
-  }
-
-  .kv-wb-action,
-  aside.kv-wb-panel .kv-wb-tab {
-    min-width: var(--control-target);
-  }
-}
-
-@media (max-width: 767px) {
-  .kv-feature-page {
-    width: calc(100% - 32px);
-    padding: 24px 0 40px;
-  }
-
-  .kv-feature-header {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 12px;
-    margin-bottom: 20px;
-  }
-}
-
-/* Additional narrow-screen behaviour for the feature pages. */
-@media (max-width: 767px) {
-  .kv-feature-nav a {
-    min-height: var(--control-target);
-  }
-
-  .kv-feature-search {
-    max-width: none;
-  }
-
-  .kv-memory-row {
-    flex-direction: column;
-    gap: 0;
-  }
-
-  .kv-memory-row-actions {
-    width: 100%;
-    padding: 0 12px 12px 16px;
-  }
-}
-
-/* --------------------------------------------------------------------------
-   Tooltips
-   -------------------------------------------------------------------------- */
-.kv-tooltip {
-  z-index: var(--z-menu);
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--text);
-  color: var(--bg);
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 500;
-  box-shadow: var(--shadow-md);
-  max-width: var(--tooltip-max-width);
-}
-
-/* --------------------------------------------------------------------------
-   Responsive
-   -------------------------------------------------------------------------- */
-@media (min-width: 768px) {
-  .kv-topbar {
-    height: 56px;
-    min-height: calc(56px + env(safe-area-inset-top, 0px));
-    padding: env(safe-area-inset-top, 0px) 24px 0;
-  }
-}
-
-@media (min-width: 1200px) {
-  .kv-topbar {
-    padding: env(safe-area-inset-top, 0px) 32px 0;
-  }
-}
-
-@media (min-width: 768px) and (max-width: 1199px) {
-  .kv-welcome {
-    padding: 0 24px;
-  }
-
-  .kv-dock {
-    padding: 8px 24px calc(16px + env(safe-area-inset-bottom, 0px));
+  .kv-welcome-inner {
+    padding-inline: var(--space-4);
+    padding-bottom: var(--space-12);
+    transform: translateY(-2vh);
   }
 
   .kv-greeting,
   .kv-welcome .kv-greeting {
+    min-height: var(--kv-greeting-leading-tablet);
     font-size: var(--kv-greeting-size-tablet);
     line-height: var(--kv-greeting-leading-tablet);
-    margin-bottom: 24px;
-  }
-}
-
-@media (max-width: 767px) {
-  .desktop-sidebar {
-    display: none;
-  }
-
-  .kv-mobile-only {
-    display: inline-flex;
-  }
-
-  .kv-welcome {
-    padding: 0 16px;
   }
 
   .kv-dock {
-    padding: 8px 16px calc(12px + env(safe-area-inset-bottom, 0px) + var(--kavora-keyboard-offset, 0px));
+    padding-inline: var(--space-3);
   }
+}
 
-  .kv-topbar {
-    height: 52px;
-    min-height: calc(52px + env(safe-area-inset-top, 0px));
-    padding: env(safe-area-inset-top, 0px) 16px 0;
+@media (max-width: 30rem) {
+  .kv-welcome-inner {
+    padding-inline: var(--space-3);
   }
 
   .kv-greeting,
   .kv-welcome .kv-greeting {
+    min-height: var(--kv-greeting-leading-mobile);
+    margin-bottom: var(--space-5);
     font-size: var(--kv-greeting-size-mobile);
     line-height: var(--kv-greeting-leading-mobile);
-    margin-bottom: 20px;
-  }
-
-  .kv-sidebar .row-menu {
-    opacity: 1;
-  }
-}
-
-/* Touch: every control gets a 40px hit area. */
-@media (pointer: coarse) {
-  .kv-shell button,
-  .kv-shell [role='button'],
-  .kv-shell a,
-  .kv-shell input,
-  .kv-shell select,
-  .kv-shell textarea,
-  .kv-dialog button,
-  .kv-dialog input,
-  .kv-dialog select,
-  .kv-dialog textarea,
-  .kv-dialog a,
-  .kv-menu-item {
-    min-height: var(--kv-touch-target);
-    min-width: var(--kv-touch-target);
-  }
-
-  .kv-shell .row-button {
-    min-width: 0;
-  }
-
-  .kv-sidebar .row-menu {
-    opacity: 1;
-  }
-}
-
-@media (hover: none) {
-  .kv-sidebar .row-menu {
-    opacity: 1;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    transition: none !important;
+  .kv-empty-stage::before,
+  .kv-intro-shader,
+  .kv-intro-reveal,
+  .kv-welcome-inner > *,
+  .kv-typing-cursor {
     animation: none !important;
+    opacity: 1;
+    transform: none;
   }
 
-  .kv-menu[data-state='open'] {
-    animation: none;
+  .kv-typing-cursor {
+    display: none;
   }
-}
-
-/* ---------------------------------------------------------------------------
-   Legal pages (privacy, terms) — shared, dependency-free document layout.
-   --------------------------------------------------------------------------- */
-.kv-legal {
-  max-width: 68ch;
-  margin: 0 auto;
-  padding: calc(env(safe-area-inset-top, 0px) + 48px) 20px 64px;
-  color: var(--text);
-  font-size: 1rem;
-  line-height: 1.65;
-}
-
-.kv-legal h1 {
-  margin: 0 0 12px;
-  font-size: clamp(1.75rem, 1.2rem + 1.6vw, 2.5rem);
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-}
-
-.kv-legal h2 {
-  margin: 32px 0 8px;
-  font-size: 1.125rem;
-  line-height: 1.3;
-}
-
-.kv-legal-lead {
-  margin: 0 0 8px;
-  color: var(--text-muted);
-}
-
-.kv-legal p,
-.kv-legal li {
-  color: var(--text-muted);
-  /* Long unbroken tokens (URLs, identifiers) must wrap instead of forcing
-     horizontal scroll at 320px. */
-  overflow-wrap: anywhere;
-}
-
-.kv-legal ul {
-  margin: 8px 0;
-  padding-left: 1.15rem;
-  list-style: disc;
-}
-
-.kv-legal li + li {
-  margin-top: 6px;
-}
-
-.kv-legal strong {
-  color: var(--text);
-}
-
-.kv-legal code {
-  font-family: var(--font-code);
-  font-size: 0.9em;
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--elevated);
-}
-
-.kv-legal-foot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  margin-top: 40px;
-  padding-top: 20px;
-  border-top: 1px solid var(--hairline);
-}
-
-.kv-legal-foot a {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
