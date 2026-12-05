@@ -80,12 +80,10 @@ describe('Kavora seven pillars', () => {
     expect(doc).toContain('npm run check');
   });
 
-  it('renders the seven-pillar rail on the empty workspace welcome screen', () => {
+  it('keeps the empty workspace welcome screen quiet', () => {
     const welcome = read('src/components/chat/WelcomeGreeting.tsx');
-    const rail = read('src/features/pillars/KavoraPillarRail.tsx');
-    expect(welcome).toContain('KavoraPillarRail');
-    expect(welcome).toContain('KAVORA_POSITIONING');
-    expect(rail).toContain('data-testid="kavora-pillar-rail"');
-    expect(rail).toContain('Phase {pillar.phase}');
+    expect(welcome).toContain('data-testid="welcome-greeting"');
+    expect(welcome).not.toContain('KavoraPillarRail');
+    expect(welcome).not.toContain('KAVORA_POSITIONING');
   });
 });
