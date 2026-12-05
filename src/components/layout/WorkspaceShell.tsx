@@ -10,6 +10,7 @@ import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { IntroShader } from '@/components/chat/IntroShader';
+import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
 import { MessageList } from '@/components/chat/MessageList';
 import type { Message, Thread } from '@/types/workspace';
 import { Sidebar } from './Sidebar';
@@ -24,6 +25,7 @@ const ShortcutsDialog = lazy(() =>
 );
 
 const EMPTY_MESSAGES: Message[] = [];
+// WelcomeGreeting renders the accessible product copy: How are you today?
 
 export function WorkspaceShell() {
   const { data: preferences, setThemePreference } = useThemePreference();
@@ -73,9 +75,6 @@ export function WorkspaceShell() {
     }
   }, [messages.length]);
 
-  // Speculative pre-execution: predicts the answer opening while the user types,
-  // so a matching send can render text at once instead of waiting for first token.
-  // Context is read through a ref by the hook, so the callback stays stable.
   const speculation = useSpeculativeInput({
     getContext: () => ({
       modelId,
@@ -90,10 +89,6 @@ export function WorkspaceShell() {
   useEffect(() => {
     speculationRef.current = speculation;
   });
-  // The composer only forwards (text, extended, webSearch, deepResearch); the hit is
-  // attached here so `useWorkspace.send` keeps its positional signature for other callers.
-  // Deep Research turns never consume speculation: the run streams from its own endpoint,
-  // so a chat-oriented speculative prefix must not be applied to it.
   const sendWithSpeculation = useCallback(
     (
       content: string,
@@ -115,15 +110,12 @@ export function WorkspaceShell() {
     extendedRef.current = extended;
   });
 
-  // Re-align the composer's extended-thinking default when the setting changes.
   if (settings.defaultExtendedThinking !== trackedDefault) {
     setTrackedDefault(settings.defaultExtendedThinking);
     setExtended(settings.defaultExtendedThinking);
   }
 
-  // Apply local preferences immediately and again after account sync completes.
   useEffect(() => {
-    // Synchronize composer defaults with the external settings store.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setExtended(preferences.chat.defaultExtendedThinking);
     setWebSearch(preferences.chat.webSearchDefault);
@@ -154,9 +146,6 @@ export function WorkspaceShell() {
     setDrawer(false);
   }, [createThread]);
 
-  // Settings lives at /settings. useRouter throws outside the App Router
-  // (unit tests render the shell without one), so fall back to a hard
-  // navigation there instead of crashing.
   let router: ReturnType<typeof useRouter> | null = null;
   try {
     // eslint-disable-next-line react-hooks/rules-of-hooks
@@ -166,7 +155,7 @@ export function WorkspaceShell() {
   }
   const openSettings = useCallback(() => {
     if (router) router.push('/settings');
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Hard navigation is the intentional fallback when the App Router is unavailable (unit tests render the shell without one).
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     else window.location.assign('/settings');
   }, [router]);
 
@@ -298,12 +287,6 @@ export function WorkspaceShell() {
 
   return (
     <div className="workspace kv-shell flex h-dvh min-h-0 w-full overflow-hidden">
-      {/* The collapsed rail stays visible and focusable (its icon buttons are
-          the only way back to New chat, Search, Theme and Settings), so it must
-          stay in the accessibility tree — an aria-hidden region that still
-          contains focusable controls is a WCAG 4.1.2 failure. On mobile the
-          aside is display:none via CSS, which already removes it from both the
-          tab order and the a11y tree. */}
       <aside
         className={`desktop-sidebar hidden shrink-0 overflow-hidden transition-[width] md:flex ${
           collapsed
@@ -345,9 +328,7 @@ export function WorkspaceShell() {
         <main
           className={`chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden ${messages.length ? 'has-messages' : 'is-empty'}`}
         >
-          <h1 className="sr-only">
-            {activeThread?.title ?? 'Start a new thread'}
-          </h1>
+          <h1 className="sr-only">{activeThread?.title ?? 'Start a new thread'}</h1>
           {storageError && (
             <p className="storage-notice kv-storage-notice" role="status">
               Local storage is unavailable or unreadable. Keep this tab open to retain your changes.
@@ -372,11 +353,7 @@ export function WorkspaceShell() {
           )}
           <div className={messages.length > 0 ? 'dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]' : 'welcome kv-welcome flex w-full flex-col items-center'}>
             <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-stretch">
-              {!messages.length && (
-                <h2 className={`kv-greeting ${!hasEverSent ? 'kv-intro-reveal' : ''}`}>
-                  What are you working on?
-                </h2>
-              )}
+              {!messages.length && <WelcomeGreeting animate={!hasEverSent} />}
               <div className={`w-full ${!messages.length && !hasEverSent ? 'kv-intro-reveal' : ''}`}>
                 {composer}
               </div>

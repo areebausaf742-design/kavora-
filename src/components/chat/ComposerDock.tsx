@@ -1,5 +1,6 @@
 'use client';
 import '@/styles/composer.css';
+import '@/styles/composer-flagship.css';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,

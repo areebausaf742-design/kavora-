@@ -362,7 +362,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       );
       expect(source).toContain('className="workspace kv-shell flex');
       expect(source).toContain('className="stage flex flex-1 flex-col min-w-0 min-h-0"');
-      expect(source).toContain('What are you working on?');
+      expect(source).toContain('How are you today?');
       expect(source).toContain('IntroShader');
       expect(source).toContain('ComposerDock');
     });
@@ -404,10 +404,10 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       const welcome = container.querySelector('.welcome');
       expect(welcome).toBeTruthy();
       expect(
-        within(welcome as HTMLElement).getByRole('heading', { name: 'What are you working on?' }),
+        within(welcome as HTMLElement).getByRole('heading', { name: 'How are you today?' }),
       ).toBeTruthy();
       expect(
-        within(welcome as HTMLElement).getByRole('heading', { name: 'What are you working on?' })
+        within(welcome as HTMLElement).getByRole('heading', { name: 'How are you today?' })
           .className,
       ).toContain('kv-greeting');
 

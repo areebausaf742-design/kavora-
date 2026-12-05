@@ -186,7 +186,7 @@ describe('shell components', () => {
   it('renders the sans-serif greeting and no legacy heading in the empty state', () => {
     render(createElement(WorkspaceShell));
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
-    const greeting = screen.getByRole('heading', { name: 'What are you working on?' });
+    const greeting = screen.getByRole('heading', { name: 'How are you today?' });
     expect(greeting.className).toContain('kv-greeting');
     expect(screen.queryByText('What can I help with?')).not.toBeInTheDocument();
     const source = read('src/components/layout/WorkspaceShell.tsx');
