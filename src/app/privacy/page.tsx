@@ -79,12 +79,13 @@ export default function PrivacyPage() {
       </section>
 
       <section>
-        <h2>Deleting your data</h2>
+        <h2>Exporting and deleting your data</h2>
         <p>
-          Settings → Data controls can export a conversation, delete all chats, delete memory
-          documents, or delete everything. Password-protected accounts can also delete their account
-          data there. Deletion is immediate in the application and does not keep a recoverable copy
-          in its database.
+          Settings → Data controls can export a JSON archive containing chats, artifacts, memories,
+          and settings, or delete all chats. Settings → Privacy can delete chats, clear memory, or
+          delete all application data for the current workspace. These controls remove the selected
+          data from this browser and request deletion from the configured workspace backend. Kavora
+          does not currently expose an account-authentication deletion control.
         </p>
       </section>
 
