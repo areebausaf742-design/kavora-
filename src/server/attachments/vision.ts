@@ -69,13 +69,15 @@ export async function normalizeImageForVision(bytes: Buffer, mimeType: string): 
         : bytes.subarray(1, 4).toString('latin1') === 'PNG'
           ? 'image/png'
           : 'image/webp';
+      // Keep the data-URL MIME aligned with the raw bytes. Callers must not
+      // assume JPEG here — engine/provider serializers read this header.
       return {
         dataUrl: `data:${detected};base64,${bytes.toString('base64')}`,
         width: originalWidth || 0,
         height: originalHeight || 0,
         originalWidth: originalWidth || 0,
         originalHeight: originalHeight || 0,
-        format: mimeType || 'image',
+        format: detected.slice('image/'.length),
         frames,
       };
     }

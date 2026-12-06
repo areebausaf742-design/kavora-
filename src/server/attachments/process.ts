@@ -4,6 +4,7 @@ import {
   MAX_EXTRACTED_TEXT_CHARS,
   MAX_TOTAL_ATTACHMENT_BYTES,
   MAX_TOTAL_EXTRACTED_TEXT_CHARS,
+  mimeTypeFromDataUrl,
   sanitizeAttachmentName,
   validateAttachment,
   type AttachmentKind,
@@ -218,8 +219,18 @@ export async function processAttachments(raw: unknown): Promise<ProcessedAttachm
     return { ...input, kind: result.kind, mimeType: result.mimeType, bytes };
   });
 
-  let remainingText = MAX_TOTAL_EXTRACTED_TEXT_CHARS;
-  return mapWithConcurrency(decoded, 2, async (input): Promise<ProcessedAttachment> => {
+  // Extract/normalize in parallel, then apply the shared text budget in order.
+  // Mutating remainingText inside concurrent workers raced after the multimodal
+  // merge and could exceed MAX_TOTAL_EXTRACTED_TEXT_CHARS on multi-file turns.
+  type DecodedAttachment = (typeof decoded)[number];
+  type PreparedImage = { kind: 'image'; attachment: ProcessedAttachment };
+  type PreparedDocument = {
+    kind: 'document';
+    input: DecodedAttachment;
+    sha256: string;
+    result: ExtractResult;
+  };
+  const prepared = await mapWithConcurrency(decoded, 2, async (input): Promise<PreparedImage | PreparedDocument> => {
     const sha256 = createHash('sha256').update(input.bytes).digest('hex');
     if (input.kind === 'image') {
       let image;
@@ -229,17 +240,21 @@ export async function processAttachments(raw: unknown): Promise<ProcessedAttachm
         const message = error instanceof Error ? error.message : 'the photo could not be decoded';
         throw new AttachmentProcessingError(`Attachment "${input.name}" could not be read: ${message}`, 'ATTACHMENT_UNREADABLE');
       }
+      const visionMime = mimeTypeFromDataUrl(image.dataUrl) ?? 'image/jpeg';
       return {
-        id: input.id,
-        name: input.name,
-        mimeType: input.mimeType,
-        size: input.size,
-        kind: input.kind,
-        sha256,
-        imageDataUrl: image.dataUrl,
-        width: image.width,
-        height: image.height,
-        provenance: [{ label: `${input.name} ${image.originalWidth || image.width}×${image.originalHeight || image.height}, ${image.format.toUpperCase()}${image.frames > 1 ? `, ${image.frames} frames` : ''}`, kind: 'image' }],
+        kind: 'image',
+        attachment: {
+          id: input.id,
+          name: input.name,
+          mimeType: visionMime,
+          size: input.size,
+          kind: input.kind,
+          sha256,
+          imageDataUrl: image.dataUrl,
+          width: image.width,
+          height: image.height,
+          provenance: [{ label: `${input.name} ${image.originalWidth || image.width}×${image.originalHeight || image.height}, ${image.format.toUpperCase()}${image.frames > 1 ? `, ${image.frames} frames` : ''}`, kind: 'image' }],
+        },
       };
     }
     let result: ExtractResult;
@@ -249,6 +264,13 @@ export async function processAttachments(raw: unknown): Promise<ProcessedAttachm
       const message = error instanceof Error ? error.message : 'the file could not be decoded';
       throw new AttachmentProcessingError(`Attachment "${input.name}" could not be read: ${message}`, 'ATTACHMENT_UNREADABLE');
     }
+    return { kind: 'document', input, sha256, result };
+  });
+
+  let remainingText = MAX_TOTAL_EXTRACTED_TEXT_CHARS;
+  return prepared.map((item): ProcessedAttachment => {
+    if (item.kind === 'image') return item.attachment;
+    const { input, sha256, result } = item;
     const rawText = result.content.trim();
     const content = rawText || noteForEmptyExtraction(input.name, input.kind);
     if (remainingText <= 0) {

@@ -191,6 +191,13 @@ export function imageBytesFromDataUrl(dataUrl: string): number {
   return Math.floor(match[2]!.replace(/[\r\n]/g, '').length * 0.75);
 }
 
+/** MIME type embedded in a `data:` URL, used so provider payloads match the bytes. */
+export function mimeTypeFromDataUrl(dataUrl: string): string | undefined {
+  const match = /^data:([^;,]+)/i.exec(dataUrl);
+  const mime = match?.[1]?.trim().toLowerCase();
+  return mime || undefined;
+}
+
 /**
  * Validate a client-supplied processed attachment before it reaches a model.
  * The upload route already produced these values; this is the chat boundary's
