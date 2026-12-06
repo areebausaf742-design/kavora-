@@ -54,6 +54,9 @@ export type ProductionWarningCode =
   | 'SUPABASE_URL_INVALID'
   | 'SUPABASE_URL_INSECURE_HTTP'
   | 'SUPABASE_ANON_KEY_CANNOT_REPLACE_SERVICE_ROLE'
+  | 'SUPABASE_AUTH_UNCONFIGURED'
+  | 'SUPABASE_AUTH_ANON_KEY_MISSING'
+  | 'SUPABASE_AUTH_URL_MISSING'
   | 'RATE_LIMIT_IN_MEMORY_FALLBACK'
   | 'RATE_LIMIT_FAIL_CLOSED_ACTIVE'
   | 'UPSTASH_PARTIAL_CONFIGURATION'
@@ -66,6 +69,11 @@ export type ProductionWarningCode =
 export interface ProductionReadinessSubsystems {
   ownerIdentity: boolean;
   persistence: boolean;
+  /**
+   * Verified-account (Supabase Auth) sign-in/sign-up in the browser. Needs the
+   * public URL + publishable anon key; guest chat is unaffected when absent.
+   */
+  verifiedAccounts: boolean;
   distributedRateLimit: boolean;
   ragServerSync: boolean;
   secretHygiene: boolean;
@@ -248,6 +256,26 @@ export function evaluateProductionReadiness(
   }
 
   // ---------------------------------------------------------------------------
+  // 3b. Verified Accounts (Supabase Auth for the browser)
+  //
+  // Sign-in / sign-up / token refresh run in the browser with the public anon
+  // key, and the server verifies issued JWTs with the service-role key. This is
+  // an optional feature: guest chat keeps working without it, so a missing key
+  // is a warning that names the failure mode instead of a readiness issue.
+  // ---------------------------------------------------------------------------
+  const anonKey = trimEnv(safeEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+  const verifiedAccounts = hasValidSupabaseUrl && anonKey.length > 0;
+  if (!verifiedAccounts) {
+    warnings.push('SUPABASE_AUTH_UNCONFIGURED');
+    if (!supabaseUrl) {
+      warnings.push('SUPABASE_AUTH_URL_MISSING');
+    }
+    if (!anonKey) {
+      warnings.push('SUPABASE_AUTH_ANON_KEY_MISSING');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // 4. Distributed Rate Limiting Readiness (Upstash Redis REST)
   // ---------------------------------------------------------------------------
   const upstashUrl = trimEnv(safeEnv.UPSTASH_REDIS_REST_URL);
@@ -322,6 +350,7 @@ export function evaluateProductionReadiness(
     subsystems: {
       ownerIdentity,
       persistence,
+      verifiedAccounts,
       distributedRateLimit,
       ragServerSync,
       secretHygiene,

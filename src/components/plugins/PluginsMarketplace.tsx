@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Check, LoaderCircle, RefreshCw, Search, X } from 'lucide-react';
+import Link from 'next/link';
+import { Check, LoaderCircle, LogIn, RefreshCw, Search, X } from 'lucide-react';
 import { ProviderMark, type ProviderKey } from './ProviderMark';
 import {
   beginPluginConnection,
@@ -12,6 +13,7 @@ import {
   type PluginConnectionsSnapshot,
   type PluginProviderId,
 } from '@/features/plugins/ui/api';
+import { useSessionSnapshot } from '@/features/auth/use-session';
 
 const providers: Array<{
   key: ProviderKey;
@@ -103,6 +105,11 @@ export function PluginsMarketplace() {
   const [loading, setLoading] = useState(true);
   const [snapshot, setSnapshot] = useState<PluginConnectionsSnapshot | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [needsAuth, setNeedsAuth] = useState(false);
+  // UI-only view of the stored session; the server re-verifies every request.
+  const session = useSessionSnapshot();
+  const sessionStatus = session.status;
+  const accountEmail = session.email;
   const [actionError, setActionError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [busyProvider, setBusyProvider] = useState<PluginProviderId | null>(null);
@@ -112,11 +119,17 @@ export function PluginsMarketplace() {
     if (!signal?.aborted) {
       setLoading(true);
       setApiError(null);
+      setNeedsAuth(false);
     }
     try {
       setSnapshot(await loadPluginConnections(signal));
     } catch (error) {
       if (signal?.aborted) return;
+      // 401 (guest / expired) and 403 (not permitted) are account problems,
+      // not deployment problems: offer the sign-in path as well as a retry.
+      // Read the status defensively so a plain Error still reports honestly.
+      const status = (error as { status?: unknown } | null)?.status;
+      setNeedsAuth(status === 401 || status === 403);
       setApiError(error instanceof Error ? error.message : 'Connection status is unavailable.');
       setSnapshot(null);
     } finally {
@@ -270,16 +283,40 @@ export function PluginsMarketplace() {
             <div>
               <strong>Could not load connection status</strong>
               <p>{apiError}</p>
-              <button
-                type="button"
-                className="kv-plugin-inline-action"
-                onClick={() => void reloadConnections()}
-                disabled={loading}
-              >
-                Try again
-              </button>
+              {needsAuth && (
+                <p className="kv-plugins-notice-hint">
+                  {sessionStatus === 'expired'
+                    ? 'Your session expired. Sign in again — nothing was changed.'
+                    : 'Guests can chat and search as before; provider connections need a verified account.'}
+                </p>
+              )}
+              <div className="kv-plugins-notice-actions">
+                {needsAuth && (
+                  <Link className="kv-plugin-inline-action" href="/sign-in?next=%2Fplugins">
+                    <LogIn aria-hidden="true" />
+                    {sessionStatus === 'expired'
+                      ? 'Sign in again'
+                      : 'Sign in to a verified account'}
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  className="kv-plugin-inline-action"
+                  onClick={() => void reloadConnections()}
+                  disabled={loading}
+                >
+                  Try again
+                </button>
+              </div>
             </div>
           </div>
+        )}
+
+        {!apiError && sessionStatus !== 'none' && accountEmail && (
+          <p className="kv-plugins-account">
+            Signed in as <strong>{accountEmail}</strong>
+            <Link href="/settings/profile">Account settings</Link>
+          </p>
         )}
 
         {success && (

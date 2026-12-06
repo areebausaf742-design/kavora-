@@ -11,12 +11,17 @@ import {
   type KavoraSettings,
   type SettingsPatch,
 } from './settings-schema';
+import {
+  getValidAccessToken,
+  readStoredSession,
+  signInWithPassword as sharedSignInWithPassword,
+  signOut as sharedSignOut,
+  supabasePublicConfig,
+  toSupabaseUser,
+  type SupabaseUser,
+} from '@/features/auth/supabase-session';
 
-export interface SettingsUser {
-  id: string;
-  email: string | null;
-  displayName: string;
-}
+export type SettingsUser = SupabaseUser;
 
 interface SupabaseSession {
   accessToken: string;
@@ -73,117 +78,30 @@ function writeCache(data: KavoraSettings): void {
   }
 }
 
-function toSettingsUser(raw: unknown): SettingsUser | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const user = raw as {
-    id?: unknown;
-    email?: unknown;
-    user_metadata?: Record<string, unknown>;
-  };
-  if (typeof user.id !== 'string' || user.id.length === 0) return null;
-  const email = typeof user.email === 'string' ? user.email : null;
-  const metadata = user.user_metadata ?? {};
-  const displayName =
-    (typeof metadata.display_name === 'string' && metadata.display_name.trim()) ||
-    (typeof metadata.full_name === 'string' && metadata.full_name.trim()) ||
-    (typeof metadata.name === 'string' && metadata.name.trim()) ||
-    (email ? email.split('@')[0] : '') ||
-    'Guest';
-  return { id: user.id, email, displayName };
-}
-
 /**
- * Read the Supabase Auth session written by supabase-js (or by the sign-in
- * form in the profile section, which uses the same storage key). Returns
- * null for guests.
+ * Read the Supabase Auth session written by the sign-in / sign-up forms
+ * (shared `sb-<project-ref>-auth-token` storage). Returns null for guests.
+ * Delegates to the shared session module so settings sync and plugin
+ * connections observe identical session state.
  */
 export function readSupabaseSession(): SupabaseSession | null {
-  try {
-    for (let index = 0; index < localStorage.length; index += 1) {
-      const key = localStorage.key(index);
-      if (!key || !SESSION_KEY_PATTERN.test(key)) continue;
-      const raw = localStorage.getItem(key);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as { access_token?: unknown; user?: unknown };
-      if (typeof parsed.access_token !== 'string' || !parsed.access_token) continue;
-      const user = toSettingsUser(parsed.user);
-      if (user) return { accessToken: parsed.access_token, user };
-    }
-  } catch {
-    return null;
-  }
-  return null;
+  const stored = readStoredSession();
+  if (!stored) return null;
+  return { accessToken: stored.accessToken, user: stored.user };
 }
 
 /** Refresh expired Supabase sessions before using their access token. */
 async function validSession(): Promise<SupabaseSession | null> {
-  const session = readSupabaseSession();
-  const config = supabasePublicConfig();
-  if (!session || !config) return session;
-  try {
-    const key = `sb-${config.ref}-auth-token`;
-    const raw = localStorage.getItem(key);
-    if (!raw) return session;
-    const stored = JSON.parse(raw) as { expires_at?: number; refresh_token?: string };
-    if (!stored.expires_at || stored.expires_at > Date.now() / 1000 + 60) return session;
-    if (!stored.refresh_token) return null;
-    const response = await fetch(`${config.url}/auth/v1/token?grant_type=refresh_token`, {
-      method: 'POST', headers: { apikey: config.anonKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh_token: stored.refresh_token }),
-    });
-    if (!response.ok) return null;
-    const refreshed = await response.json();
-    localStorage.setItem(key, JSON.stringify(refreshed));
-    return readSupabaseSession();
-  } catch { return null; }
-}
-
-function supabasePublicConfig(): { url: string; anonKey: string; ref: string } | null {
-  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
-  const anonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '').trim();
-  if (!url || !anonKey) return null;
-  let ref = '';
-  try {
-    ref = new URL(url).hostname.split('.')[0] ?? '';
-  } catch {
-    ref = '';
-  }
-  return { url, anonKey, ref };
-}
-
-function clearSupabaseSessions(): void {
-  try {
-    const keys: string[] = [];
-    for (let index = 0; index < localStorage.length; index += 1) {
-      const key = localStorage.key(index);
-      if (key && SESSION_KEY_PATTERN.test(key)) keys.push(key);
-    }
-    for (const key of keys) localStorage.removeItem(key);
-  } catch {
-    // Ignore storage failures during sign-out.
-  }
+  const token = await getValidAccessToken();
+  if (!token) return null;
+  const stored = readStoredSession();
+  if (!stored) return null;
+  return { accessToken: token, user: stored.user };
 }
 
 /** Sign in with email + password against Supabase Auth (REST, no SDK). */
 export async function signInWithPassword(email: string, password: string): Promise<SettingsUser> {
-  const config = supabasePublicConfig();
-  if (!config) throw new Error('Sign-in is not configured for this deployment.');
-  const response = await fetch(`${config.url}/auth/v1/token?grant_type=password`, {
-    method: 'POST',
-    headers: { apikey: config.anonKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: email.trim(), password }),
-  });
-  if (!response.ok) throw new Error('Invalid email or password.');
-  const session = (await response.json()) as { user?: unknown };
-  const user = toSettingsUser(session.user);
-  if (!user) throw new Error('Sign-in failed. Please try again.');
-  try {
-    const key = config.ref ? `sb-${config.ref}-auth-token` : 'sb-kavora-auth-token';
-    localStorage.setItem(key, JSON.stringify(session));
-  } catch {
-    // The session still applies to this tab via the returned user.
-  }
-  return user;
+  return sharedSignInWithPassword(email, password);
 }
 
 /** Sign out: drop the local session and end the server session (best effort). */
@@ -191,19 +109,11 @@ export async function signOut(): Promise<void> {
   // Account boundary: guest-grade local writes must not shield a freshly
   // signed-in (or signed-out) account from its server copy.
   lastLocalWriteAt = 0;
-  const session = readSupabaseSession();
-  const config = supabasePublicConfig();
-  clearSupabaseSessions();
-  try { localStorage.removeItem(SETTINGS_CACHE_KEY); } catch { /* storage unavailable */ }
-  if (session && config) {
-    try {
-      await fetch(`${config.url}/auth/v1/logout?scope=local`, {
-        method: 'POST',
-        headers: { apikey: config.anonKey, Authorization: `Bearer ${session.accessToken}` },
-      });
-    } catch {
-      // Local sign-out already happened; the server session expires on its own.
-    }
+  await sharedSignOut();
+  try {
+    localStorage.removeItem(SETTINGS_CACHE_KEY);
+  } catch {
+    /* storage unavailable */
   }
 }
 
@@ -223,7 +133,7 @@ export async function updateDisplayName(name: string): Promise<SettingsUser> {
   });
   if (!response.ok) throw new Error('Could not save your display name.');
   const updated = (await response.json()) as { user?: unknown };
-  const user = toSettingsUser(updated.user ?? updated);
+  const user = toSupabaseUser(updated.user ?? updated);
   if (!user) throw new Error('Could not save your display name.');
   // Refresh the stored session so the new name is read everywhere.
   try {
@@ -299,45 +209,65 @@ export function useSettings(): UseSettingsResult {
       return;
     }
     let cancelled = false;
-    validSession().then((current) => current ? fetch('/api/settings', {
-      headers: { Authorization: `Bearer ${current.accessToken}` },
-    }) : null)
+    validSession()
+      .then((current) =>
+        current
+          ? fetch('/api/settings', {
+              headers: { Authorization: `Bearer ${current.accessToken}` },
+            })
+          : null,
+      )
       .then((response) => (response?.ok ? response.json() : null))
-      .then(async (body: { data?: unknown; version?: number; updatedAt?: string | null } | null) => {
-        if (cancelled || !body?.data || modifiedRef.current) return;
-        serverVersionRef.current = typeof body.version === 'number' ? body.version : 1;
-        if (!body.updatedAt) {
-          const guest = readCache() ?? dataRef.current;
-          const response = await fetch('/api/settings', {
-            method: 'PATCH',
-            headers: { Authorization: `Bearer ${(await validSession())?.accessToken ?? session.accessToken}`, 'Content-Type': 'application/json', 'If-Match': `"${serverVersionRef.current ?? 1}"`, 'X-Client-Mutation-Id': `migration-${Date.now()}` },
-            body: JSON.stringify(guest),
-          });
-          if (!response.ok) return;
-          try { localStorage.removeItem('guest_settings_migrated'); } catch { /* storage unavailable */ }
-          const saved = await response.json();
-          serverVersionRef.current = typeof saved.version === 'number' ? saved.version : 2;
-          body = { data: saved.data ?? guest, version: saved.version, updatedAt: saved.updatedAt ?? new Date().toISOString() };
-        }
-        const merged = parseStoredSettings(body.data);
-        const cacheEntry = readCacheEntry();
-        const lastWrite = Math.max(lastLocalWriteAt, cacheEntry?.updatedAt ?? 0);
-        if (lastWrite && Date.now() - lastWrite < LOCAL_WRITE_GRACE_MS) {
-          // A local write happened moments ago in this session (possibly in
-          // another component instance or before a reload); the server copy
-          // may predate it. Keep local authoritative — the debounced or
-          // unmount-time PATCH converges the server to it.
-          const local = cacheEntry?.data ?? dataRef.current;
-          lastSyncedRef.current = local;
-          dataRef.current = local;
-          setData(local);
-          return;
-        }
-        lastSyncedRef.current = merged;
-        dataRef.current = merged;
-        setData(merged);
-        writeCache(merged);
-      })
+      .then(
+        async (body: { data?: unknown; version?: number; updatedAt?: string | null } | null) => {
+          if (cancelled || !body?.data || modifiedRef.current) return;
+          serverVersionRef.current = typeof body.version === 'number' ? body.version : 1;
+          if (!body.updatedAt) {
+            const guest = readCache() ?? dataRef.current;
+            const response = await fetch('/api/settings', {
+              method: 'PATCH',
+              headers: {
+                Authorization: `Bearer ${(await validSession())?.accessToken ?? session.accessToken}`,
+                'Content-Type': 'application/json',
+                'If-Match': `"${serverVersionRef.current ?? 1}"`,
+                'X-Client-Mutation-Id': `migration-${Date.now()}`,
+              },
+              body: JSON.stringify(guest),
+            });
+            if (!response.ok) return;
+            try {
+              localStorage.removeItem('guest_settings_migrated');
+            } catch {
+              /* storage unavailable */
+            }
+            const saved = await response.json();
+            serverVersionRef.current = typeof saved.version === 'number' ? saved.version : 2;
+            body = {
+              data: saved.data ?? guest,
+              version: saved.version,
+              updatedAt: saved.updatedAt ?? new Date().toISOString(),
+            };
+          }
+          const merged = parseStoredSettings(body.data);
+          const cacheEntry = readCacheEntry();
+          const lastWrite = Math.max(lastLocalWriteAt, cacheEntry?.updatedAt ?? 0);
+          if (lastWrite && Date.now() - lastWrite < LOCAL_WRITE_GRACE_MS) {
+            // A local write happened moments ago in this session (possibly in
+            // another component instance or before a reload); the server copy
+            // may predate it. Keep local authoritative — the debounced or
+            // unmount-time PATCH converges the server to it.
+            const local = cacheEntry?.data ?? dataRef.current;
+            lastSyncedRef.current = local;
+            dataRef.current = local;
+            setData(local);
+            return;
+          }
+          lastSyncedRef.current = merged;
+          dataRef.current = merged;
+          setData(merged);
+          writeCache(merged);
+        },
+      )
       .catch(() => {
         // Offline or unconfigured backend: the local cache stays authoritative.
       })
@@ -363,7 +293,8 @@ export function useSettings(): UseSettingsResult {
     const version = mutationVersionRef.current;
     const session = await validSession();
     if (!session) {
-      if (readSupabaseSession()) toast.error('Your session expired. Sign in again to sync settings.');
+      if (readSupabaseSession())
+        toast.error('Your session expired. Sign in again to sync settings.');
       return;
     }
     const snapshot = dataRef.current;
@@ -377,7 +308,9 @@ export function useSettings(): UseSettingsResult {
         headers: {
           Authorization: `Bearer ${session.accessToken}`,
           'Content-Type': 'application/json',
-          ...(serverVersionRef.current === null ? {} : { 'If-Match': `"${serverVersionRef.current}"` }),
+          ...(serverVersionRef.current === null
+            ? {}
+            : { 'If-Match': `"${serverVersionRef.current}"` }),
           'X-Client-Mutation-Id': String(version),
         },
         body: JSON.stringify(snapshot),
@@ -385,7 +318,8 @@ export function useSettings(): UseSettingsResult {
       if (!response.ok) throw new Error(`Settings save failed (${response.status}).`);
       const body = (await response.json()) as { data?: unknown; version?: number };
       if (typeof body.version === 'number') serverVersionRef.current = body.version;
-      if (version === mutationVersionRef.current) lastSyncedRef.current = body?.data ? parseStoredSettings(body.data) : snapshot;
+      if (version === mutationVersionRef.current)
+        lastSyncedRef.current = body?.data ? parseStoredSettings(body.data) : snapshot;
     } catch {
       if (version !== mutationVersionRef.current) return;
       const synced = lastSyncedRef.current ?? readCache() ?? DEFAULT_SETTINGS;
@@ -415,12 +349,15 @@ export function useSettings(): UseSettingsResult {
     [flush],
   );
 
-  useEffect(() => () => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      void flush();
-    }
-  }, [flush]);
+  useEffect(
+    () => () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        void flush();
+      }
+    },
+    [flush],
+  );
 
   const refreshUser = useCallback(() => {
     modifiedRef.current = false;

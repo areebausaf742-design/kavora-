@@ -12,12 +12,15 @@ const CANARY_SERVICE_ROLE_KEY = 'canary-supabase-service-role-secret-key-xyz987'
 const CANARY_SUPABASE_URL = 'https://canary-internal-db-ref.supabase.co';
 const CANARY_UPSTASH_URL = 'https://canary-internal-redis.upstash.io';
 const CANARY_UPSTASH_TOKEN = 'canary-upstash-redis-secret-token-abc123';
+/** Publishable Supabase anon key: safe in the browser, never a real secret. */
+const CANARY_ANON_KEY = 'canary-public-anon-key-not-a-secret';
 
 function validProductionEnv(overrides: Partial<NodeJS.ProcessEnv> = {}): NodeJS.ProcessEnv {
   return {
     NODE_ENV: 'production',
     KAVORA_OWNER_SECRET: CANARY_OWNER_SECRET,
     NEXT_PUBLIC_SUPABASE_URL: CANARY_SUPABASE_URL,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: CANARY_ANON_KEY,
     SUPABASE_SERVICE_ROLE_KEY: CANARY_SERVICE_ROLE_KEY,
     UPSTASH_REDIS_REST_URL: CANARY_UPSTASH_URL,
     UPSTASH_REDIS_REST_TOKEN: CANARY_UPSTASH_TOKEN,
@@ -58,6 +61,7 @@ describe('evaluateProductionReadiness', () => {
       subsystems: {
         ownerIdentity: true,
         persistence: true,
+        verifiedAccounts: true,
         distributedRateLimit: true,
         ragServerSync: true,
         secretHygiene: true,
@@ -212,6 +216,7 @@ describe('evaluateProductionReadiness', () => {
 
     const ragAlignedAndReady = evaluateProductionReadiness(
       validProductionEnv({
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: CANARY_ANON_KEY,
         KAVORA_MEMORY_SERVER_SYNC: 'on',
         NEXT_PUBLIC_KAVORA_MEMORY_SERVER_SYNC: 'on',
       }),
@@ -232,6 +237,22 @@ describe('evaluateProductionReadiness', () => {
     expect(withoutUpstash.ready).toBe(true);
     expect(withoutUpstash.subsystems.distributedRateLimit).toBe(false);
     expect(withoutUpstash.warnings).toContain('RATE_LIMIT_IN_MEMORY_FALLBACK');
+  });
+
+  it('reports verified-account readiness without making it a hard production requirement', () => {
+    const withoutAnonKey = evaluateProductionReadiness(
+      validProductionEnv({ NEXT_PUBLIC_SUPABASE_ANON_KEY: undefined }),
+    );
+    expect(withoutAnonKey.ready).toBe(true);
+    expect(withoutAnonKey.subsystems.verifiedAccounts).toBe(false);
+    expect(withoutAnonKey.subsystems.persistence).toBe(true);
+    expect(withoutAnonKey.warnings).toContain('SUPABASE_AUTH_ANON_KEY_MISSING');
+    expect(withoutAnonKey.warnings).toContain('SUPABASE_AUTH_UNCONFIGURED');
+    expect(withoutAnonKey.issues).toEqual([]);
+
+    const withAnonKey = evaluateProductionReadiness(validProductionEnv());
+    expect(withAnonKey.subsystems.verifiedAccounts).toBe(true);
+    expect(JSON.stringify(withAnonKey)).not.toContain(CANARY_ANON_KEY);
   });
 
   it('allows optional services to be unconfigured in development and test environments', () => {
@@ -278,6 +299,7 @@ describe('GET /api/health', () => {
     expect(payload.subsystems).toEqual({
       ownerIdentity: true,
       persistence: true,
+      verifiedAccounts: true,
       distributedRateLimit: true,
       ragServerSync: true,
       secretHygiene: true,
