@@ -36,7 +36,7 @@ import {
   attachmentContext,
   VISUAL_ACCURACY_INSTRUCTIONS,
 } from '@/server/attachments/process';
-import type { PreparedAttachment } from '@/features/attachments/contracts';
+import { mimeTypeFromDataUrl, type PreparedAttachment } from '@/features/attachments/contracts';
 import { PlainTextSanitizer, sanitizePlainText } from '@/lib/ai/plain-text';
 import { WEB_SEARCH_ERROR_MESSAGES, type WebSearchErrorCode } from '@/types/web-search';
 import {
@@ -354,10 +354,17 @@ function attachAttachmentsToTurn(
   if (images.length) {
     const maxImages = Math.max(1, Math.floor((options.inputBudgetTokens * 0.6) / 3400));
     const included = images.slice(-maxImages);
-    latest.images = included.map((item) => ({
-      mimeType: 'image/jpeg',
-      data: item.imageDataUrl!.slice(item.imageDataUrl!.indexOf(',') + 1),
-    }));
+    // Prefer the data-URL MIME: vision normally re-encodes to JPEG, but the
+    // decode fallback can keep original PNG/WebP bytes. Hardcoding jpeg then
+    // made providers reject (or misread) those payloads after the multimodal merge.
+    latest.images = included.map((item) => {
+      const dataUrl = item.imageDataUrl!;
+      const comma = dataUrl.indexOf(',');
+      return {
+        mimeType: mimeTypeFromDataUrl(dataUrl) ?? (item.mimeType.startsWith('image/') ? item.mimeType : 'image/jpeg'),
+        data: comma === -1 ? dataUrl : dataUrl.slice(comma + 1),
+      };
+    });
     estimatedTokens += included.length * 3400;
     const omitted = images.length - included.length;
     if (omitted > 0) {

@@ -212,7 +212,7 @@ export function extractEpub(buffer: Buffer): ExtractResult {
     }
   }
   if (!chapters.length) {
-    for (const [name, entry] of entries) {
+    for (const [name] of entries) {
       if (!/\.(xhtml|html|htm)$/i.test(name)) continue;
       const text = htmlToText(readTextPart(buffer, entries, name));
       if (!text) continue;

@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_ATTACHMENT_BYTES, isSafeZipEntry, validateAttachment, validateAttachmentBatch } from '@/features/attachments/contracts';
+import {
+  MAX_ATTACHMENT_BYTES,
+  MAX_TOTAL_EXTRACTED_TEXT_CHARS,
+  isSafeZipEntry,
+  mimeTypeFromDataUrl,
+  validateAttachment,
+  validateAttachmentBatch,
+} from '@/features/attachments/contracts';
 import { attachmentContext, processAttachments, VISUAL_ACCURACY_INSTRUCTIONS } from '@/server/attachments/process';
 
-function payload(name: string, mimeType: string, text: string) {
+function payload(name: string, mimeType: string, text: string, id = 'file-1') {
   const bytes = Buffer.from(text);
-  return { id: 'file-1', name, mimeType, size: bytes.length, kind: 'text', dataUrl: `data:${mimeType};base64,${bytes.toString('base64')}` };
+  return { id, name, mimeType, size: bytes.length, kind: 'text', dataUrl: `data:${mimeType};base64,${bytes.toString('base64')}` };
 }
 
 describe('multimodal attachment foundation', () => {
@@ -35,5 +42,22 @@ describe('multimodal attachment foundation', () => {
   it('defines evidence-first visual analysis guidance', () => {
     expect(VISUAL_ACCURACY_INSTRUCTIONS).toContain('inspect the entire frame');
     expect(VISUAL_ACCURACY_INSTRUCTIONS).toContain('never invent unreadable text');
+  });
+  it('reads the MIME type embedded in a vision data URL', () => {
+    expect(mimeTypeFromDataUrl('data:image/png;base64,aaaa')).toBe('image/png');
+    expect(mimeTypeFromDataUrl('data:image/webp;base64,aaaa')).toBe('image/webp');
+    expect(mimeTypeFromDataUrl('data:image/jpeg;base64,aaaa')).toBe('image/jpeg');
+    expect(mimeTypeFromDataUrl('not-a-data-url')).toBeUndefined();
+  });
+  it('enforces the shared extracted-text budget across multiple documents', async () => {
+    const chunk = 'x'.repeat(200_000);
+    const results = await processAttachments([
+      payload('a.txt', 'text/plain', chunk, 'doc-a'),
+      payload('b.txt', 'text/plain', chunk, 'doc-b'),
+      payload('c.txt', 'text/plain', chunk, 'doc-c'),
+    ]);
+    const totalChars = results.reduce((sum, item) => sum + (item.content?.length ?? 0), 0);
+    expect(totalChars).toBeLessThanOrEqual(MAX_TOTAL_EXTRACTED_TEXT_CHARS + 240);
+    expect(results.some((item) => item.truncated || item.content?.includes('text budget was already used'))).toBe(true);
   });
 });

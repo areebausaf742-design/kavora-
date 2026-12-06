@@ -308,6 +308,51 @@ describe('POST /api/chat accepts the attachment body limit it advertises', () =>
     expect(JSON.stringify(last.content)).toContain('data:image/jpeg;base64');
   });
 
+  it('sends the data-URL MIME to the provider when vision kept PNG bytes', async () => {
+    const pngAttachment: ProcessedAttachment = {
+      ...IMAGE_FILE,
+      id: 'a1b2c3d4-0000-4000-8000-000000000099',
+      mimeType: 'image/png',
+      imageDataUrl: `data:image/png;base64,${Buffer.alloc(512, 9).toString('base64')}`,
+    };
+    const upstream = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: 'PNG received.' } }] })}\n\ndata: [DONE]\n\n`),
+    );
+    vi.stubGlobal('fetch', upstream);
+
+    const response = await POST(
+      new Request('http://localhost/api/chat', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': 'attach-png-mime',
+          [ATTACHMENT_BODY_HEADER]: '1',
+        },
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: 'Describe this PNG' }],
+          modelId: 'kavora',
+          extendedThinking: false,
+          attachments: [pngAttachment],
+          providerConfig: {
+            provider: 'openai',
+            apiKey: 'sk-test-openai-key-1234',
+            upstreamModel: 'gpt-4o-mini',
+          },
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    await response.body?.cancel();
+
+    const upstreamCall = upstream.mock.calls[0] as unknown as [string, RequestInit];
+    const upstreamBody = JSON.parse(String(upstreamCall[1].body)) as {
+      messages: Array<{ content: string | Array<{ type: string; image_url?: { url: string } }> }>;
+    };
+    const last = upstreamBody.messages.at(-1)!;
+    expect(JSON.stringify(last.content)).toContain('data:image/png;base64');
+    expect(JSON.stringify(last.content)).not.toContain('data:image/jpeg;base64');
+  });
+
   it('still rejects a body that claims the header but is over the attachment cap', async () => {
     const oversized = JSON.stringify({
       messages: [{ role: 'user', content: 'y'.repeat(1024) }],
