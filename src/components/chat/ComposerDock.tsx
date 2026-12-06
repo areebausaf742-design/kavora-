@@ -86,7 +86,7 @@ const CommandMenu = memo(function CommandMenu({
       role="menu"
       aria-label="Composer options"
       data-testid="command-popover"
-      className="kv-composer-menu"
+      className="kv-composer-menu kv-plugins-command-menu"
     >
       <button
         type="button"

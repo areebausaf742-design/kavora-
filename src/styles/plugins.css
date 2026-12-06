@@ -439,6 +439,26 @@
   display: none;
 }
 
+/* The mobile composer rail scroll container clips upward menus; disable that only while a plugin popup is open. */
+.kv-shell .kv-composer-rail-group:first-child:has(.kv-plugins-command-menu),
+.kv-shell .kv-composer-rail-group:first-child:has(.kv-plugin-picker) {
+  overflow: visible;
+}
+
+/* Keep the composer menu and picker above the empty-state greeting stacking layer. */
+.kv-welcome:has(.kv-plugins-command-menu),
+.kv-welcome:has(.kv-plugin-picker),
+.kv-dock:has(.kv-plugins-command-menu),
+.kv-dock:has(.kv-plugin-picker) {
+  z-index: var(--z-menu);
+}
+
+.kv-welcome:has(.kv-plugins-command-menu) .kv-welcome-inner > :nth-child(2),
+.kv-welcome:has(.kv-plugin-picker) .kv-welcome-inner > :nth-child(2) {
+  position: relative;
+  z-index: var(--z-menu);
+}
+
 /* Composer's compact, 320px plugin picker. */
 .kv-composer-more {
   position: relative;
@@ -447,7 +467,7 @@
 .kv-plugin-picker {
   position: absolute;
   z-index: var(--z-menu);
-  bottom: calc(100% + var(--space-2));
+  bottom: calc(100% + var(--space-16));
   left: 0;
   width: min(var(--tooltip-max-width), calc(100vw - var(--space-8)));
   padding: var(--space-4);
@@ -589,5 +609,15 @@
   .kv-plugin-skeleton {
     animation: none;
     transition: none;
+  }
+}
+
+@media (max-width: 479px) {
+  .kv-composer-menu.kv-plugins-command-menu {
+    left: 0;
+  }
+
+  .kv-plugin-picker {
+    width: min(var(--tooltip-max-width), calc(100vw - var(--space-12)));
   }
 }

@@ -45,7 +45,8 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       // The Studios section and every studio route link are gone.
       expect(within(nav).queryByRole('region', { name: 'Studios' })).toBeNull();
       expect(within(nav).queryByText('Studios')).toBeNull();
-      expect(within(nav).queryAllByRole('link')).toHaveLength(0);
+      expect(within(nav).getAllByRole('link')).toHaveLength(1);
+      expect(within(nav).getByRole('link', { name: 'Plugins' })).toHaveAttribute('href', '/plugins');
 
       // Core chrome stays: header, 2 action rows, scroll area, footer.
       expect(container.querySelector('nav.sidebar > .sidebar-header')).toBeTruthy();
@@ -513,7 +514,11 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       expect(container.querySelector('nav.sidebar > .sidebar-header')).toBeTruthy();
       expect(container.querySelector('nav.sidebar > .footer')).toBeTruthy();
       expect(within(nav).getByRole('button', { name: 'Expand sidebar', hidden: true })).toBeTruthy();
-      expect(within(nav).queryAllByRole('link', { hidden: true })).toHaveLength(0);
+      expect(within(nav).getAllByRole('link', { hidden: true })).toHaveLength(1);
+      expect(within(nav).getByRole('link', { name: 'Plugins', hidden: true })).toHaveAttribute(
+        'href',
+        '/plugins',
+      );
     });
   });
 
