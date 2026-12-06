@@ -1,35 +1,135 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PluginsMarketplace } from '@/components/plugins/PluginsMarketplace';
 import { PluginTurnPicker } from '@/components/plugins/PluginTurnPicker';
 import { ComposerDock } from '@/components/chat/ComposerDock';
-import { beginPluginConnection, loadPluginConnections } from '@/features/plugins/ui/api';
+import {
+  beginPluginConnection,
+  disconnectPluginConnection,
+  loadPluginConnections,
+  refreshPluginConnection,
+  type PluginConnectionsSnapshot,
+} from '@/features/plugins/ui/api';
+
+const readySnapshot = {
+  ok: true as const,
+  action: 'plugin.connections.list' as const,
+  readiness: {
+    authConfigured: true,
+    persistenceConfigured: true,
+    encryptionConfigured: true,
+    serverProvidersEnabled: true,
+  },
+  providers: ['github', 'supabase', 'vercel', 'linear', 'figma'].map((id) => ({
+    id,
+    displayName: id,
+    configured: true,
+    defaultScopes: [],
+    notes: '',
+  })) as PluginConnectionsSnapshot['providers'],
+  connections: [],
+};
 
 vi.mock('@/features/plugins/ui/api', () => ({
   beginPluginConnection: vi.fn(),
+  disconnectPluginConnection: vi.fn(),
   loadPluginConnections: vi.fn(),
+  refreshPluginConnection: vi.fn(),
 }));
 
 describe('Plugins marketplace', () => {
   beforeEach(() => {
-    vi.mocked(loadPluginConnections).mockRejectedValue(
-      new Error('Provider connection service is unavailable.'),
-    );
+    vi.mocked(loadPluginConnections).mockResolvedValue(readySnapshot);
     vi.mocked(beginPluginConnection).mockRejectedValue(
       new Error('Connecting providers is unavailable.'),
     );
+    vi.mocked(disconnectPluginConnection).mockResolvedValue(undefined);
+    vi.mocked(refreshPluginConnection).mockResolvedValue({
+      id: 'connection-1',
+      provider: 'github',
+      status: 'connected',
+      account: { id: 'gh-user', label: 'octo-dev', email: null, metadata: {} },
+      scopes: ['repo'],
+      expiresAt: null,
+      canRefresh: true,
+      requiresReauth: false,
+      lastErrorCode: null,
+      connectedAt: '2026-12-06T00:00:00.000Z',
+      updatedAt: '2026-12-06T00:00:00.000Z',
+    });
   });
 
-  it('lists the provider catalog without implying any provider is connected', async () => {
+  it('shows honest per-provider state and never implies an unconnected account is connected', async () => {
     render(<PluginsMarketplace />);
 
     expect(await screen.findByRole('heading', { name: 'Plugins' })).toBeInTheDocument();
-    expect(await screen.findByRole('status')).toHaveTextContent('Connection status unavailable');
     for (const provider of ['GitHub', 'Supabase', 'Vercel', 'Linear', 'Figma']) {
       expect(screen.getByRole('heading', { name: provider })).toBeInTheDocument();
     }
-    expect(screen.getAllByText('Status unavailable')).toHaveLength(5);
+    expect(screen.getAllByText('Not connected')).toHaveLength(5);
     expect(screen.queryByText('Connected')).not.toBeInTheDocument();
+  });
+
+  it('explains deployment setup and blocks OAuth start when provider credentials are missing', async () => {
+    vi.mocked(loadPluginConnections).mockResolvedValue({
+      ...readySnapshot,
+      providers: readySnapshot.providers.map((provider) => ({
+        ...provider,
+        configured: provider.id !== 'github',
+      })),
+    });
+    render(<PluginsMarketplace />);
+
+    expect(
+      await screen.findByText(
+        'OAuth credentials for github are not configured on this deployment.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Connect' })[0]).toBeDisabled();
+    expect(beginPluginConnection).not.toHaveBeenCalled();
+  });
+
+  it('refreshes and safely disconnects an established provider account', async () => {
+    vi.mocked(loadPluginConnections).mockResolvedValue({
+      ...readySnapshot,
+      connections: [
+        {
+          id: 'connection-1',
+          provider: 'github',
+          status: 'connected',
+          account: { id: 'gh-user', label: 'octo-dev', email: null, metadata: {} },
+          scopes: ['repo'],
+          expiresAt: null,
+          canRefresh: true,
+          requiresReauth: false,
+          lastErrorCode: null,
+          connectedAt: '2026-12-06T00:00:00.000Z',
+          updatedAt: '2026-12-06T00:00:00.000Z',
+        },
+      ],
+    });
+    render(<PluginsMarketplace />);
+
+    expect(await screen.findByText('octo-dev')).toBeInTheDocument();
+    expect(screen.getByText('Connected')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('GitHub connection refreshed.');
+    expect(refreshPluginConnection).toHaveBeenCalledWith('github', 'connection-1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(disconnectPluginConnection).toHaveBeenCalledWith('github', 'connection-1');
+    await waitFor(() => expect(screen.getAllByText('Not connected')).toHaveLength(5));
+  });
+
+  it('reports connection status errors with a retry action', async () => {
+    vi.mocked(loadPluginConnections).mockRejectedValue(new Error('Sign in to a verified account.'));
+    render(<PluginsMarketplace />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load connection status');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    for (const button of screen.getAllByRole('button', { name: 'Connect' })) {
+      expect(button).toBeDisabled();
+    }
   });
 
   it('filters providers by search and reports an accessible empty state', async () => {
@@ -50,7 +150,9 @@ describe('Plugins marketplace', () => {
     const connectActions = await screen.findAllByRole('button', { name: 'Connect' });
     fireEvent.click(connectActions[0]);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Connecting providers is unavailable.');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Connecting providers is unavailable.',
+    );
     expect(beginPluginConnection).toHaveBeenCalledWith('github');
   });
 
@@ -58,9 +160,12 @@ describe('Plugins marketplace', () => {
     render(<PluginTurnPicker />);
 
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'No plugin has been selected for this turn.',
+      'No connected plugins are available to select.',
     );
-    expect(screen.getByRole('link', { name: 'Manage Plugins' })).toHaveAttribute('href', '/plugins');
+    expect(screen.getByRole('link', { name: 'Manage Plugins' })).toHaveAttribute(
+      'href',
+      '/plugins',
+    );
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   });
 
@@ -78,7 +183,12 @@ describe('Plugins marketplace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More options' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Plugins' }));
 
-    expect(await screen.findByRole('heading', { name: 'Plugins for this turn' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Manage Plugins' })).toHaveAttribute('href', '/plugins');
+    expect(
+      await screen.findByRole('heading', { name: 'Plugins for this turn' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Manage Plugins' })).toHaveAttribute(
+      'href',
+      '/plugins',
+    );
   });
 });
