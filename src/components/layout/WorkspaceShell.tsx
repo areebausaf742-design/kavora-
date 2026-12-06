@@ -13,6 +13,7 @@ import { IntroShader } from '@/components/chat/IntroShader';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
 import { MessageList } from '@/components/chat/MessageList';
 import type { Message, Thread } from '@/types/workspace';
+import type { ProcessedAttachment } from '@/features/attachments/contracts';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { OfflineBanner } from './OfflineBanner';
@@ -95,9 +96,22 @@ export function WorkspaceShell() {
       sendExtended: boolean,
       sendWebSearch: boolean,
       sendDeepResearch = false,
+      attachments: ProcessedAttachment[] = [],
     ) => {
-      const hit = sendDeepResearch ? null : speculationRef.current.consume(content);
-      const sent = send(content, sendExtended, sendWebSearch, hit ?? undefined, sendDeepResearch);
+      // A turn with files is never speculated: the leading chunk would be
+      // generated without the image or document the user is asking about.
+      const hit =
+        sendDeepResearch || attachments.length
+          ? null
+          : speculationRef.current.consume(content);
+      const sent = send(
+        content,
+        sendExtended,
+        sendWebSearch,
+        hit ?? undefined,
+        sendDeepResearch,
+        attachments,
+      );
       if (sent) setHasEverSent(true);
       return sent;
     },

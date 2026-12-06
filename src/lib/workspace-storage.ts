@@ -1,10 +1,12 @@
 import type {
   Artifact,
   Message,
+  MessageAttachment,
   Thread,
   WorkspaceSettings,
   WorkspaceSnapshot,
 } from '@/types/workspace';
+import { sanitizeAttachmentName, type AttachmentKind } from '@/features/attachments/contracts';
 import { initialConversations, initialThreads } from '@/lib/mock-threads';
 import { sanitizeSearchState } from '@/lib/web-search-client';
 import { WEB_SEARCH_ERROR_MESSAGES, type SearchState } from '@/types/web-search';
@@ -177,6 +179,45 @@ function isArtifact(value: unknown): value is Artifact {
   const a = value as Artifact;
   return [a.id, a.title, a.language, a.code].every(text);
 }
+const ATTACHMENT_KINDS: readonly AttachmentKind[] = [
+  'image',
+  'pdf',
+  'document',
+  'spreadsheet',
+  'presentation',
+  'archive',
+  'text',
+];
+
+/**
+ * Keep only the display fields of a persisted attachment. Thumbnails are
+ * deliberately dropped: a processed image is a multi-megabyte data URL that
+ * would blow the localStorage quota, and it can always be re-derived by
+ * re-sending the file. A chip keeps the turn readable after a reload.
+ */
+function sanitizeMessageAttachments(value: unknown): MessageAttachment[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const attachments = value.slice(0, 24).flatMap((entry): MessageAttachment[] => {
+    if (!entry || typeof entry !== 'object') return [];
+    const item = entry as Record<string, unknown>;
+    if (typeof item.id !== 'string' || !item.id.trim() || item.id.length > 100) return [];
+    if (typeof item.name !== 'string') return [];
+    if (typeof item.size !== 'number' || !Number.isFinite(item.size) || item.size < 0) return [];
+    if (typeof item.mimeType !== 'string' || item.mimeType.length > 200) return [];
+    if (!ATTACHMENT_KINDS.includes(item.kind as AttachmentKind)) return [];
+    return [
+      {
+        id: item.id.slice(0, 100),
+        name: sanitizeAttachmentName(item.name),
+        kind: item.kind as AttachmentKind,
+        size: Math.round(item.size),
+        mimeType: item.mimeType.slice(0, 200),
+      },
+    ];
+  });
+  return attachments.length ? attachments : undefined;
+}
+
 function isMessage(value: unknown): value is Message {
   if (!value || typeof value !== 'object') return false;
   const m = value as Message;
@@ -184,6 +225,8 @@ function isMessage(value: unknown): value is Message {
     text(m.id) &&
     text(m.content) &&
     ['user', 'assistant'].includes(m.role) &&
+    (m.attachments === undefined ||
+      (Array.isArray(m.attachments) && m.attachments.every((a) => a && typeof a.id === 'string'))) &&
     (!m.artifact || isArtifact(m.artifact)) &&
     (!m.thoughts || (Array.isArray(m.thoughts) && m.thoughts.every(text))) &&
     (m.webSearch === undefined || typeof m.webSearch === 'boolean') &&
@@ -273,6 +316,11 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
           ...m,
           status: m.status === 'streaming' ? 'stopped' : m.status,
         };
+        if (m.attachments !== undefined) {
+          const attachments = sanitizeMessageAttachments(m.attachments);
+          if (attachments) restored.attachments = attachments;
+          else delete restored.attachments;
+        }
         if (m.search !== undefined) restored.search = restoreSearch(m.search);
         if (m.research !== undefined) {
           const restoredResearch = restoreResearch(m.research);

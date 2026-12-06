@@ -8,6 +8,7 @@ import {
   GitBranch,
   Globe,
   Microscope,
+  Paperclip,
   Pencil,
   RotateCcw,
 } from 'lucide-react';
@@ -156,9 +157,34 @@ export const MessageTurn = memo(function MessageTurn({
             >
               <Pencil aria-hidden="true" />
             </Button>
-            <p className="user-prompt kv-msg-user-bubble max-w-[80%] rounded-2xl bg-[var(--elevated)] px-4 py-2.5 text-[var(--text)]">
-              {message.content}
-            </p>
+            <div className="kv-msg-user-stack">
+              {message.attachments?.length ? (
+                <ul className="kv-msg-attachments" aria-label="Attached files">
+                  {message.attachments.map((file) => (
+                    <li key={file.id} className="kv-msg-attachment">
+                      {file.previewUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={file.previewUrl}
+                          alt={file.name}
+                          className="kv-msg-attachment-thumb"
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      ) : (
+                        <span className="kv-msg-attachment-chip">
+                          <Paperclip aria-hidden="true" />
+                          <span className="kv-msg-attachment-name">{file.name}</span>
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <p className="user-prompt kv-msg-user-bubble max-w-[80%] rounded-2xl bg-[var(--elevated)] px-4 py-2.5 text-[var(--text)]">
+                {message.content}
+              </p>
+            </div>
           </div>
         )}
       </article>

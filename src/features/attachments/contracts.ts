@@ -1,3 +1,10 @@
+/**
+ * Chat request header that tells `/api/chat` the body carries processed
+ * attachments, which raises its byte cap from the ordinary chat limit. Shared
+ * so the browser and the route can never disagree on the spelling.
+ */
+export const ATTACHMENT_BODY_HEADER = 'x-kavora-attachments';
+
 export const MAX_ATTACHMENT_BYTES = 45 * 1024 * 1024;
 export const MAX_ATTACHMENTS = 12;
 export const MAX_TOTAL_ATTACHMENT_BYTES = 180 * 1024 * 1024;
