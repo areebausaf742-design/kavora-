@@ -1,0 +1,263 @@
+/**
+ * Server-side policy: ownership, scope, risk and approval enforcement.
+ *
+ * Policy is the only thing that can turn a *proposed* step into an *executable*
+ * step. It is a pure function of:
+ *  - the authenticated owner,
+ *  - the connection's stored owner and granted scopes,
+ *  - the discovered tool descriptor,
+ *  - the user-supplied approval grants for this run.
+ *
+ * It reads nothing from the model and nothing from a tool result. There is no
+ * code path by which tool output or model output can create an approval.
+ */
+import type {
+  ApprovalGrant,
+  ApprovalRequirementDto,
+  CapabilityId,
+  PluginErrorCode,
+  PluginOwnerContext,
+  PluginProviderDto,
+  PluginToolRegistryView,
+  StructuredPluginError,
+  ToolRiskClass,
+} from '@/server/plugins/contracts';
+import { APPROVAL_GRANTOR } from '@/features/plugins/contracts';
+import { classifyRisk } from '@/server/plugins/registry/risk';
+
+/** Map a capability to the scope names that satisfy it. */
+const CAPABILITY_SCOPE_ALIASES: Readonly<Record<CapabilityId, readonly string[]>> = {
+  'repo.read': ['repo', 'repo:read', 'public_repo', 'contents:read'],
+  'repo.write': ['repo:write', 'contents:write'],
+  'code.search': ['repo', 'repo:read', 'code:read', 'search:read'],
+  'issues.read': ['issues:read', 'repo', 'repo:read'],
+  'issues.write': ['issues:write', 'repo:write'],
+  'pull-request.read': ['repo', 'repo:read', 'pull_requests:read'],
+  'pull-request.write': ['pull_requests:write', 'repo:write'],
+  'db.read': ['database:read', 'db:read'],
+  'db.write': ['database:write', 'db:write'],
+  'db.migrate': ['database:migrate', 'db:migrate'],
+  'deploy.read': ['deployments:read', 'deploy:read'],
+  'deploy.write': ['deployments:write', 'deploy:write'],
+  'docs.read': ['docs:read', 'read_content'],
+  'docs.write': ['docs:write', 'insert_content'],
+  'design.read': ['files:read', 'design:read'],
+  'chat.post': ['chat:write', 'chat.post'],
+};
+
+export function scopesForCapability(capability: CapabilityId): readonly string[] {
+  return CAPABILITY_SCOPE_ALIASES[capability] ?? [];
+}
+
+/** A capability is granted when any of its accepted scopes is present. */
+export function hasCapabilityScope(
+  grantedScopes: readonly string[],
+  capability: CapabilityId,
+): boolean {
+  const aliases = scopesForCapability(capability);
+  return aliases.some((alias) => grantedScopes.includes(alias));
+}
+
+export function materializeErrors(
+  code: PluginErrorCode,
+  message: string,
+  extra: Partial<StructuredPluginError> = {},
+): StructuredPluginError {
+  return { code, message, retryable: extra.retryable ?? false, ...extra };
+}
+
+export interface PolicyContext {
+  owner: PluginOwnerContext;
+  /** Granted scopes on the target connection. */
+  grantedScopes: readonly string[];
+  /** Connection owner, verified against the request owner before this runs. */
+  connectionOwnerId: string;
+  /** Approvals supplied by the authenticated user for this run. */
+  approvals: readonly ApprovalGrant[];
+}
+
+export interface PolicyTarget {
+  /** Id of the plan step this decision is about (the approval key). */
+  stepId: string;
+  connectionId: string;
+  providerId: string;
+  toolName: string;
+  tool: PluginToolRegistryView['tools'][number];
+}
+
+export type PolicyOutcome =
+  | {
+      allow: true;
+      riskClass: ToolRiskClass;
+      requiresApproval: boolean;
+      approved: boolean;
+      approval?: ApprovalGrant;
+      capabilities: readonly CapabilityId[];
+    }
+  | { allow: false; error: StructuredPluginError };
+
+/**
+ * Decide whether a step may run.
+ *
+ * Order matters: ownership first (never leak whether a foreign connection
+ * exists), then usability, then scopes, then risk, then approval.
+ */
+export function evaluateStepPolicy(context: PolicyContext, target: PolicyTarget): PolicyOutcome {
+  if (context.connectionOwnerId !== context.owner.ownerId) {
+    // Deliberately the same error whether the connection does not exist or
+    // belongs to someone else — the difference is itself information.
+    return {
+      allow: false,
+      error: materializeErrors(
+        'OWNER_MISMATCH',
+        'No usable connection for this request.',
+        { providerId: target.providerId as StructuredPluginError['providerId'] },
+      ),
+    };
+  }
+
+  const capabilities = target.tool.capabilities;
+  for (const capability of capabilities) {
+    if (!hasCapabilityScope(context.grantedScopes, capability)) {
+      return {
+        allow: false,
+        error: materializeErrors(
+          'INSUFFICIENT_SCOPE',
+          `Connection is not authorized for the "${capability}" capability.`,
+          {
+            providerId: target.providerId as StructuredPluginError['providerId'],
+            toolName: target.toolName,
+            details: { capability },
+          },
+        ),
+      };
+    }
+  }
+
+  const riskClass = classifyRisk({
+    toolName: target.toolName,
+    declaredRisk: target.tool.riskClass,
+    capabilities,
+    readOnly: target.tool.readOnly,
+  });
+  const requiresApproval = riskClass !== 'read';
+
+  if (!requiresApproval) {
+    // A grant attached to a read-only step is meaningless and is rejected: it
+    // cannot be used to imply that the user agreed to anything broader.
+    if (context.approvals.some((grant) => grant.stepId === target.stepId)) {
+      return {
+        allow: false,
+        error: materializeErrors('APPROVAL_INVALID', 'Malformed approval reference.', {
+          providerId: target.providerId as StructuredPluginError['providerId'],
+          toolName: target.toolName,
+        }),
+      };
+    }
+    return { allow: true, riskClass, requiresApproval: false, approved: false, capabilities };
+  }
+
+  const grant = context.approvals.find((candidate) => candidate.stepId === target.stepId);
+  if (!grant) {
+    return {
+      allow: false,
+      error: materializeErrors(
+        'APPROVAL_REQUIRED',
+        `User approval is required before running "${target.toolName}".`,
+        {
+          providerId: target.providerId as StructuredPluginError['providerId'],
+          toolName: target.toolName,
+          details: { riskClass },
+        },
+      ),
+    };
+  }
+  if (grant.grantedBy !== APPROVAL_GRANTOR) {
+    return {
+      allow: false,
+      error: materializeErrors('APPROVAL_INVALID', 'Approval must come from the authenticated user.', {
+        providerId: target.providerId as StructuredPluginError['providerId'],
+        toolName: target.toolName,
+      }),
+    };
+  }
+  if (grant.decision !== 'approve') {
+    return {
+      allow: false,
+      error: materializeErrors('APPROVAL_DENIED', 'The user denied this operation.', {
+        providerId: target.providerId as StructuredPluginError['providerId'],
+        toolName: target.toolName,
+      }),
+    };
+  }
+
+  return {
+    allow: true,
+    riskClass,
+    requiresApproval: true,
+    approved: true,
+    approval: grant,
+    capabilities,
+  };
+}
+
+/**
+ * Validate the shape of incoming approvals before they reach policy. Anything not
+ * shaped exactly like a user grant is dropped, not coerced.
+ */
+export function sanitizeApprovalGrants(value: unknown): ApprovalGrant[] {
+  if (!Array.isArray(value)) return [];
+  const grants: ApprovalGrant[] = [];
+  const seen = new Set<string>();
+  for (const entry of value.slice(0, 64)) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const stepId = record.stepId;
+    const decision = record.decision;
+    const grantedBy = record.grantedBy;
+    const grantedAt = record.grantedAt;
+    if (typeof stepId !== 'string' || !stepId.trim() || stepId.length > 128) continue;
+    if (decision !== 'approve' && decision !== 'deny') continue;
+    if (grantedBy !== APPROVAL_GRANTOR) continue;
+    if (typeof grantedAt !== 'string' || !grantedAt.trim()) continue;
+    if (seen.has(stepId)) continue;
+    seen.add(stepId);
+    grants.push({
+      stepId,
+      decision,
+      grantedBy: APPROVAL_GRANTOR,
+      grantedAt,
+      ...(typeof record.note === 'string' && record.note.length <= 500
+        ? { note: record.note }
+        : {}),
+    });
+  }
+  return grants;
+}
+
+/** Human summary of the concrete effect of a step, used in approval prompts. */
+export function describeApproval(input: {
+  stepId: string;
+  providerId: PluginProviderDto['providerId'];
+  providerDisplayName: string;
+  toolName: string;
+  toolLabel: string;
+  riskClass: Exclude<ToolRiskClass, 'read'>;
+  capabilities: readonly CapabilityId[];
+  accountLabel?: string;
+}): ApprovalRequirementDto {
+  const scope = input.accountLabel
+    ? `${input.providerDisplayName} (${input.accountLabel})`
+    : input.providerDisplayName;
+  return {
+    stepId: input.stepId,
+    providerId: input.providerId,
+    toolName: input.toolName,
+    label: input.toolLabel,
+    riskClass: input.riskClass,
+    capabilities: input.capabilities,
+    summary: `${input.toolLabel} — ${
+      input.riskClass === 'destructive' ? 'destructive action' : 'write'
+    } in ${scope}`,
+  };
+}
