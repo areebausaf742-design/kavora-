@@ -4,7 +4,13 @@ import { useEffect, useRef } from 'react';
 
 /** Semantic shortcut identifiers used across Kavora. */
 export type ShortcutId =
-  'command-palette' | 'toggle-sidebar' | 'shortcuts-dialog' | 'toggle-extended' | 'stop-generation';
+  | 'command-palette'
+  | 'toggle-sidebar'
+  | 'shortcuts-dialog'
+  | 'toggle-extended'
+  | 'stop-generation'
+  | 'previous-thread'
+  | 'next-thread';
 
 /** Structured registry entry for a help modal / settings page. */
 export interface ShortcutDefinition {
@@ -55,6 +61,24 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     keys: ['Mod', '/'],
     display: '⌘/',
     allowInInputs: true,
+    category: 'Navigation',
+  },
+  {
+    id: 'previous-thread',
+    title: 'Previous thread',
+    description: 'Switch to the previous conversation in the sidebar.',
+    keys: ['Alt', 'ArrowUp'],
+    display: '⌥↑',
+    allowInInputs: false,
+    category: 'Navigation',
+  },
+  {
+    id: 'next-thread',
+    title: 'Next thread',
+    description: 'Switch to the next conversation in the sidebar.',
+    keys: ['Alt', 'ArrowDown'],
+    display: '⌥↓',
+    allowInInputs: false,
     category: 'Navigation',
   },
   {
@@ -154,6 +178,10 @@ export function matchesShortcut(event: ShortcutEventLike, shortcutId: ShortcutId
       return hasMod && event.shiftKey && !event.altKey && key.toLowerCase() === 'e';
     case 'stop-generation':
       return hasMod && event.shiftKey && !event.altKey && key === 'Backspace';
+    case 'previous-thread':
+      return !hasMod && event.altKey && !event.shiftKey && key === 'ArrowUp';
+    case 'next-thread':
+      return !hasMod && event.altKey && !event.shiftKey && key === 'ArrowDown';
     default:
       return false;
   }
@@ -193,6 +221,7 @@ export function formatShortcutDisplay(definition: ShortcutDefinition, isMac: boo
   return definition.display
     .replaceAll('⌘', 'Ctrl+')
     .replaceAll('⇧', 'Shift+')
+    .replaceAll('⌥', 'Alt+')
     .replaceAll('⌫', 'Backspace');
 }
 

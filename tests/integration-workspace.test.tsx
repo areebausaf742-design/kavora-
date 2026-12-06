@@ -171,7 +171,7 @@ describe('workspace integration', () => {
     expect(shortcutsHeading).toBeInTheDocument();
     const shortcutsDialog = await screen.findByRole('dialog');
     // Only shortcuts a browser lets the page receive.
-    expect(within(shortcutsDialog).getAllByRole('listitem')).toHaveLength(5);
+    expect(within(shortcutsDialog).getAllByRole('listitem')).toHaveLength(7);
     fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
 
     // The prompt minimap is no longer part of the shell.

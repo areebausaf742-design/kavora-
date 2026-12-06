@@ -43,6 +43,8 @@ export const Sidebar = memo(function Sidebar({
   pin,
   rename,
   remove,
+  share,
+  exportThread,
   setTheme,
   openSettings,
 }: {
@@ -56,6 +58,10 @@ export const Sidebar = memo(function Sidebar({
   pin: (id: string) => void;
   rename: (thread: Thread) => void;
   remove: (id: string) => void;
+  /** Clip a read-only share link for the conversation to the clipboard. */
+  share?: (thread: Thread) => void;
+  /** Download the conversation as a Markdown file. */
+  exportThread?: (thread: Thread) => void;
   /** No longer rendered; kept optional so existing callers stay valid. */
   reset?: () => void;
   setTheme: (theme: ThemePreference) => void;
@@ -162,6 +168,10 @@ export const Sidebar = memo(function Sidebar({
                         {t.group === 'Pinned' ? 'Unpin' : 'Pin'}
                       </MenuItem>
                       <MenuItem onSelect={() => rename(t)}>Rename</MenuItem>
+                      {exportThread && (
+                        <MenuItem onSelect={() => exportThread(t)}>Export as Markdown</MenuItem>
+                      )}
+                      {share && <MenuItem onSelect={() => share(t)}>Copy share link</MenuItem>}
                       <MenuItem onSelect={() => remove(t.id)}>Delete</MenuItem>
                     </DropdownMenu>
                   </div>

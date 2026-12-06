@@ -8,6 +8,7 @@ import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
 import { isTabletViewport } from '@/lib/utils';
 import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { useShortcuts } from '@/hooks/use-shortcuts';
+import { copyShareLink, downloadThreadMarkdown } from '@/lib/share-actions';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { IntroShader } from '@/components/chat/IntroShader';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
@@ -179,6 +180,8 @@ export function WorkspaceShell() {
     'shortcuts-dialog': () => setShortcutsOpen(true),
     'toggle-extended': () => setExtended((v) => !v),
     'stop-generation': stop,
+    'previous-thread': () => navigateThread(-1),
+    'next-thread': () => navigateThread(1),
   });
 
   const select = useCallback(
@@ -191,6 +194,44 @@ export function WorkspaceShell() {
       setDrawer(false);
     },
     [setState],
+  );
+
+  const navigateThread = useCallback(
+    (delta: number) => {
+      if (!threads.length) return;
+      const index = threads.findIndex((t) => t.id === activeId);
+      const nextIndex =
+        index === -1
+          ? delta > 0
+            ? 0
+            : threads.length - 1
+          : (index + delta + threads.length) % threads.length;
+      select(threads[nextIndex].id);
+    },
+    [threads, activeId, select],
+  );
+
+  const handleShareThread = useCallback(
+    async (thread: Thread) => {
+      const result = await copyShareLink(thread, state.conversations[thread.id] ?? EMPTY_MESSAGES);
+      if (result.status === 'copied') toast.success('Share link copied');
+      else if (result.status === 'too-large') {
+        toast.error(
+          'This conversation is too large for a share link. Export it as Markdown instead.',
+        );
+      } else {
+        toast.error('Could not copy the share link');
+      }
+    },
+    [state.conversations],
+  );
+
+  const handleExportThread = useCallback(
+    (thread: Thread) => {
+      downloadThreadMarkdown(thread, state.conversations[thread.id] ?? EMPTY_MESSAGES);
+      toast.success('Markdown file downloaded');
+    },
+    [state.conversations],
   );
 
   const openSearchPalette = useCallback(() => {
@@ -269,6 +310,8 @@ export function WorkspaceShell() {
       pin={pinThread}
       rename={renameThread}
       remove={removeThread}
+      share={handleShareThread}
+      exportThread={handleExportThread}
       reset={resetThreads}
       setTheme={setThemePreference}
       openSettings={openSettings}
@@ -388,6 +431,10 @@ export function WorkspaceShell() {
             setTheme={setThemePreference}
             openSettings={openSettings}
             openShortcuts={openShortcuts}
+            exportActive={activeThread ? () => handleExportThread(activeThread) : undefined}
+            shareActive={activeThread ? () => void handleShareThread(activeThread) : undefined}
+            nextThread={() => navigateThread(1)}
+            previousThread={() => navigateThread(-1)}
           />
         </Suspense>
       )}

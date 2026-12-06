@@ -1800,3 +1800,73 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+/* ---------------------------------------------------------------------------
+   Shared conversation viewer (/share) — read-only document layout.
+   --------------------------------------------------------------------------- */
+.kv-share {
+  max-width: 72ch;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top, 0px) + 48px) 20px 64px;
+  color: var(--text);
+}
+
+.kv-share-brand {
+  color: var(--text);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.kv-share-meta {
+  margin: 20px 0 8px;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.kv-share-head h1 {
+  margin: 0 0 8px;
+  font-size: clamp(1.75rem, 1.2rem + 1.6vw, 2.5rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.kv-share-thread {
+  margin-top: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.kv-share-turn {
+  padding-top: 24px;
+  border-top: 1px solid var(--hairline);
+}
+
+.kv-share-role {
+  margin: 0 0 8px;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+}
+
+.kv-share-body {
+  overflow-wrap: anywhere;
+}
+
+.kv-share-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 40px;
+  padding-top: 20px;
+  border-top: 1px solid var(--hairline);
+}
+
+.kv-share-cta {
+  color: var(--accent);
+  text-decoration: underline;
+}

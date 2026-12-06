@@ -26,6 +26,10 @@ export function CommandPalette({
   setTheme,
   openSettings,
   openShortcuts,
+  exportActive,
+  shareActive,
+  nextThread,
+  previousThread,
 }: {
   open: boolean;
   close: () => void;
@@ -36,6 +40,14 @@ export function CommandPalette({
   setTheme: (theme: ThemePreference) => void;
   openSettings: () => void;
   openShortcuts: () => void;
+  /** Download the active conversation as Markdown. Omitted without one. */
+  exportActive?: () => void;
+  /** Clip a read-only share link for the active conversation. */
+  shareActive?: () => void;
+  /** Switch to the next conversation in sidebar order. */
+  nextThread?: () => void;
+  /** Switch to the previous conversation in sidebar order. */
+  previousThread?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
@@ -51,6 +63,50 @@ export function CommandPalette({
       shortcut: '⌘/',
       run: openShortcuts,
     },
+    ...(nextThread
+      ? [
+          {
+            id: 'next-thread',
+            title: 'Next thread',
+            section: 'Actions' as const,
+            shortcut: '⌥↓',
+            run: nextThread,
+          },
+        ]
+      : []),
+    ...(previousThread
+      ? [
+          {
+            id: 'previous-thread',
+            title: 'Previous thread',
+            section: 'Actions' as const,
+            shortcut: '⌥↑',
+            run: previousThread,
+          },
+        ]
+      : []),
+    ...(exportActive
+      ? [
+          {
+            id: 'export-thread',
+            title: 'Export thread as Markdown',
+            section: 'Actions' as const,
+            keywords: 'download md file',
+            run: exportActive,
+          },
+        ]
+      : []),
+    ...(shareActive
+      ? [
+          {
+            id: 'share-thread',
+            title: 'Copy share link',
+            section: 'Actions' as const,
+            keywords: 'share url public link',
+            run: shareActive,
+          },
+        ]
+      : []),
     ...THEME_OPTIONS.map((option) => ({
       id: option.value,
       title: `Switch to ${option.label} theme`,

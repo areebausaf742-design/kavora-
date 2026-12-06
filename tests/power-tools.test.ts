@@ -327,9 +327,9 @@ describe('session export', () => {
 
 describe('keyboard shortcuts', () => {
   it('exposes a complete registry for the help modal', () => {
-    expect(SHORTCUT_REGISTRY).toHaveLength(5);
+    expect(SHORTCUT_REGISTRY).toHaveLength(7);
     const ids = SHORTCUT_REGISTRY.map((entry) => entry.id);
-    expect(new Set(ids).size).toBe(5);
+    expect(new Set(ids).size).toBe(7);
     for (const entry of SHORTCUT_REGISTRY) {
       expect(entry.title.length).toBeGreaterThan(0);
       expect(entry.description.length).toBeGreaterThan(0);
@@ -343,6 +343,8 @@ describe('keyboard shortcuts', () => {
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+/');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+Shift+E');
     expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Mod+Shift+Backspace');
+    expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Alt+ArrowUp');
+    expect(SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'))).toContain('Alt+ArrowDown');
     // Browsers reserve these for themselves, so the page never receives them:
     // listing them would be a shortcut that cannot fire.
     const combos = SHORTCUT_REGISTRY.map((entry) => entry.keys.join('+'));

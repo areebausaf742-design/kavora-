@@ -38,7 +38,7 @@ export const metadata: Metadata = {
     url: '/',
   },
   twitter: {
-    card: 'summary',
+    card: 'summary_large_image',
     title: 'Kavora',
     description:
       'A focused workspace for live chat and web search with your choice of provider.',
