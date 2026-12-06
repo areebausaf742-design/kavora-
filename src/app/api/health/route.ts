@@ -127,6 +127,7 @@ function buildHealthResponse(rate: RateLimitResult): Response {
       subsystems: {
         ownerIdentity: Boolean(readiness.subsystems.ownerIdentity),
         persistence: Boolean(readiness.subsystems.persistence),
+        verifiedAccounts: Boolean(readiness.subsystems.verifiedAccounts),
         distributedRateLimit: Boolean(readiness.subsystems.distributedRateLimit),
         ragServerSync: Boolean(readiness.subsystems.ragServerSync),
         secretHygiene: Boolean(readiness.subsystems.secretHygiene),

@@ -104,8 +104,15 @@ Edits and retries keep the Web Search mode the turn was sent with.
 Deep Research has its own route configuration and execution budget; see
 [Deep Research execution budget](#deep-research-execution-budget).
 
-Authentication: Kavora has no user-login layer. Web search uses the same access rules as
-`/api/chat` (anonymous, rate-limited per client key).
+Authentication: chat and web search are anonymous (rate-limited per client key) and use
+the signed `kavora_owner` guest cookie only for workspace storage scoping. That cookie is
+never a verified identity. Features that store third-party credentials — plugin
+connections (`/api/tools` plugin actions) and cross-device settings sync — require a
+verified Supabase Auth account: the account screen at `/sign-in` performs sign-in, sign-up,
+and sign-out over REST with the public anon key, and sends the access token as
+`Authorization: Bearer …`, which `getAuthedUser` verifies server-side against
+`/auth/v1/user` with the service-role key. See
+[docs/plugins/CONNECTIONS.md](plugins/CONNECTIONS.md#6-using-a-connection-from-server-code).
 
 ## Deep Research execution budget
 

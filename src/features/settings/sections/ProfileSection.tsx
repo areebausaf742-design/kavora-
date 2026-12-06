@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import Link from 'next/link';
 import { LogOut } from 'lucide-react';
 import { toast } from 'sonner';
 import { SettingsCard } from '../SettingsCard';
@@ -112,8 +113,8 @@ export function ProfileSection() {
             </SettingsCard>
             <form className="kv-settings-field" onSubmit={(event) => void signIn(event)}>
               <p className="kv-settings-copy">
-                Sign in to sync your settings across devices. Without an account, settings are stored
-                on this device only.
+                Sign in to sync your settings across devices. Without an account, settings are
+                stored on this device only.
               </p>
               <label className="kv-settings-field-label" htmlFor="sign-in-email">
                 Email
@@ -142,6 +143,10 @@ export function ProfileSection() {
               <button type="submit" className="kv-settings-submit" disabled={busy}>
                 {busy ? 'Signing in…' : 'Sign in'}
               </button>
+              <p className="kv-settings-copy">
+                No account yet? <Link href="/sign-in?next=%2Fsettings%2Fprofile">Create one</Link>{' '}
+                to sync settings and connect plugins.
+              </p>
             </form>
           </div>
         )}

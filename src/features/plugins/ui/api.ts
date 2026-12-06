@@ -1,5 +1,7 @@
 'use client';
 
+import { getValidAccessToken } from '@/features/auth/supabase-session';
+
 export type PluginProviderId = 'github' | 'supabase' | 'vercel' | 'linear' | 'figma';
 export type PluginConnectionState =
   'connected' | 'expired' | 'needs_reauth' | 'revoked' | 'disconnected' | 'error';
@@ -44,66 +46,31 @@ export interface PluginConnectionsSnapshot {
   connections: PluginConnection[];
 }
 
-interface StoredAuthSession {
-  access_token?: unknown;
-  refresh_token?: unknown;
-  expires_at?: unknown;
-  user?: { id?: unknown };
-}
+/**
+ * Typed plugin API failure. `code` mirrors the server's
+ * `error.code` (e.g. `UNAUTHENTICATED`, `AUTH_UNAVAILABLE`) so the UI can
+ * branch on auth state without parsing message text. `status` is the HTTP
+ * status. Messages are always safe, server-provided strings.
+ */
+export class PluginApiError extends Error {
+  readonly code: string | null;
+  readonly status: number;
 
-async function readAccessToken(): Promise<string | null> {
-  if (typeof window === 'undefined') return null;
-  try {
-    for (let index = 0; index < window.localStorage.length; index += 1) {
-      const key = window.localStorage.key(index);
-      if (!key || !/^sb-.+-auth-token$/.test(key)) continue;
-      const raw = window.localStorage.getItem(key);
-      if (!raw) continue;
-      const session = JSON.parse(raw) as StoredAuthSession;
-      if (
-        typeof session.access_token !== 'string' ||
-        !session.access_token ||
-        typeof session.user?.id !== 'string'
-      )
-        continue;
-      if (
-        typeof session.expires_at !== 'number' ||
-        session.expires_at > Date.now() / 1000 + 60 ||
-        typeof session.refresh_token !== 'string'
-      ) {
-        return session.access_token;
-      }
-      const url = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
-      const anonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '').trim();
-      if (!url || !anonKey) return session.access_token;
-      try {
-        const refreshed = await fetch(`${url}/auth/v1/token?grant_type=refresh_token`, {
-          method: 'POST',
-          headers: { apikey: anonKey, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: session.refresh_token }),
-          signal: AbortSignal.timeout(10_000),
-        });
-        if (!refreshed.ok) return null;
-        const nextSession = (await refreshed.json()) as StoredAuthSession;
-        if (
-          typeof nextSession.access_token !== 'string' ||
-          typeof nextSession.user?.id !== 'string'
-        )
-          return null;
-        window.localStorage.setItem(key, JSON.stringify(nextSession));
-        return nextSession.access_token;
-      } catch {
-        return null;
-      }
-    }
-  } catch {
-    return null;
+  constructor(message: string, options: { code?: string | null; status: number }) {
+    super(message);
+    this.name = 'PluginApiError';
+    this.code = options.code ?? null;
+    this.status = options.status;
   }
-  return null;
 }
 
+/**
+ * Attach the verified Supabase Auth session (shared with settings sync).
+ * Guests send no Authorization header and are rejected server-side with
+ * 401; expired sessions are refreshed first and never sent stale.
+ */
 async function authHeaders(): Promise<HeadersInit> {
-  const token = await readAccessToken();
+  const token = await getValidAccessToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -112,7 +79,10 @@ async function parseResponse<T>(response: Response): Promise<T> {
   try {
     payload = await response.json();
   } catch {
-    throw new Error('The plugin service returned an unreadable response. Please try again.');
+    throw new PluginApiError(
+      'The plugin service returned an unreadable response. Please try again.',
+      { status: response.status },
+    );
   }
 
   if (!response.ok) {
@@ -125,7 +95,8 @@ async function parseResponse<T>(response: Response): Promise<T> {
         : response.status === 401
           ? 'Sign in to a verified Kavora account before connecting providers.'
           : 'The plugin service could not complete this request. Please try again.';
-    throw new Error(message);
+    const code = typeof error.code === 'string' ? error.code : null;
+    throw new PluginApiError(message, { code, status: response.status });
   }
 
   return payload as T;
