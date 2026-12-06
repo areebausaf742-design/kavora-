@@ -1,9 +1,11 @@
 'use client';
 import { memo } from 'react';
+import Link from 'next/link';
 import {
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
+  Plug,
   Plus,
   Search,
   Settings,
@@ -47,6 +49,7 @@ export const Sidebar = memo(function Sidebar({
   exportThread,
   setTheme,
   openSettings,
+  pluginsActive = false,
 }: {
   threads: Thread[];
   activeId: string | null;
@@ -66,6 +69,7 @@ export const Sidebar = memo(function Sidebar({
   reset?: () => void;
   setTheme: (theme: ThemePreference) => void;
   openSettings: () => void;
+  pluginsActive?: boolean;
   /** Shortcuts stay reachable via the palette and the global shortcut. */
   openShortcuts: () => void;
 }) {
@@ -122,6 +126,16 @@ export const Sidebar = memo(function Sidebar({
         <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span className={collapsed ? 'sr-only' : 'truncate'}>New chat</span>
       </Button>
+      <Link
+        className={`action sidebar-plugin-link flex items-center ${pluginsActive ? 'active' : ''}`}
+        href="/plugins"
+        aria-label="Plugins"
+        aria-current={pluginsActive ? 'page' : undefined}
+        title={collapsed ? 'Plugins' : undefined}
+      >
+        <Plug className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className={collapsed ? 'sr-only' : 'truncate'}>Plugins</span>
+      </Link>
       <Button
         className="action quiet flex items-center"
         aria-label="Search threads"

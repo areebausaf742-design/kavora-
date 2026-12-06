@@ -10,6 +10,7 @@ import {
   Lightbulb,
   Microscope,
   Paperclip,
+  Plug,
   Plus,
   Square,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import { models } from '@/config/models';
 import { VoiceButton } from './VoiceButton';
 import { DictationButton } from './DictationButton';
 import { DictationBar } from './DictationBar';
+import { PluginTurnPicker } from '@/components/plugins/PluginTurnPicker';
 import type { LiveTranscript } from '@/features/voice/live-protocol';
 import type { ComposerColorMode } from './ComposerColorToolbar';
 import { useDictation } from '@/features/voice/dictation/use-dictation';
@@ -67,6 +69,7 @@ const CommandMenu = memo(function CommandMenu({
   onToggleExtended,
   onToggleWebSearch,
   onToggleDeepResearch,
+  onPlugins,
 }: {
   extended: boolean;
   webSearch: boolean;
@@ -76,13 +79,14 @@ const CommandMenu = memo(function CommandMenu({
   onToggleExtended: () => void;
   onToggleWebSearch: () => void;
   onToggleDeepResearch: () => void;
+  onPlugins: () => void;
 }) {
   return (
     <div
       role="menu"
       aria-label="Composer options"
       data-testid="command-popover"
-      className="kv-composer-menu"
+      className="kv-composer-menu kv-plugins-command-menu"
     >
       <button
         type="button"
@@ -98,6 +102,21 @@ const CommandMenu = memo(function CommandMenu({
           focusable="false"
         />
         <span>Attach file</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        data-testid="popover-plugins"
+        disabled={disabled}
+        onClick={onPlugins}
+        className="kv-composer-menu-item"
+      >
+        <Plug
+          className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+          aria-hidden="true"
+          focusable="false"
+        />
+        <span>Plugins</span>
       </button>
       <button
         type="button"
@@ -213,6 +232,7 @@ export const ComposerDock = memo(function ComposerDock({
   const [attachmentReset, setAttachmentReset] = useState(0);
   const [attachSignal, setAttachSignal] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [pluginPickerOpen, setPluginPickerOpen] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
@@ -269,13 +289,14 @@ export const ComposerDock = memo(function ComposerDock({
 
   const closeMenu = useCallback((returnFocus = false) => {
     setMenuOpen(false);
+    setPluginPickerOpen(false);
     if (returnFocus) {
       requestAnimationFrame(() => moreTriggerRef.current?.focus());
     }
   }, []);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen && !pluginPickerOpen) return;
     const onPointerDown = (event: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
         setMenuOpen(false);
@@ -292,7 +313,7 @@ export const ComposerDock = memo(function ComposerDock({
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [menuOpen, closeMenu]);
+  }, [menuOpen, pluginPickerOpen, closeMenu]);
 
   /* ---------------------------- dictation session --------------------------- */
   // One session for the whole composer: the button, the live bar, and the
@@ -503,6 +524,7 @@ export const ComposerDock = memo(function ComposerDock({
                 data-testid="command-menu-trigger"
                 disabled={streaming}
                 onClick={() => {
+                  setPluginPickerOpen(false);
                   setMenuOpen((open) => !open);
                 }}
                 className="kv-composer-icon-btn"
@@ -528,8 +550,13 @@ export const ComposerDock = memo(function ComposerDock({
                     handleToggleDeepResearch();
                     closeMenu(true);
                   }}
+                  onPlugins={() => {
+                    setMenuOpen(false);
+                    setPluginPickerOpen(true);
+                  }}
                 />
               )}
+              {pluginPickerOpen && <PluginTurnPicker />}
             </span>
             <button
               type="button"

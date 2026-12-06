@@ -1,0 +1,623 @@
+/* Plugins marketplace and turn picker. Colours and measurements use Kavora tokens. */
+.kv-plugins-shell {
+  display: flex;
+  width: 100%;
+  height: var(--kavora-vvh, 100dvh);
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.kv-plugins-sidebar {
+  display: flex;
+  width: var(--sidebar-width);
+  flex: 0 0 var(--sidebar-width);
+  overflow: hidden;
+}
+
+.kv-sidebar .sidebar-plugin-link {
+  text-decoration: none;
+  color: var(--text-muted);
+}
+
+.kv-sidebar .sidebar-plugin-link:hover,
+.kv-sidebar .sidebar-plugin-link.active {
+  background: var(--active);
+  color: var(--text);
+}
+
+.kv-plugins-stage {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.kv-plugins-topbar {
+  display: flex;
+  height: var(--header-height);
+  min-height: var(--header-height);
+  align-items: center;
+  gap: var(--space-3);
+  padding-inline: var(--space-3);
+  border-bottom: var(--space-hairline) solid var(--hairline);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.kv-plugins-nav-trigger,
+.kv-plugins-mobile-close {
+  display: none;
+  width: var(--control-target);
+  height: var(--control-target);
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.kv-plugins-main {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: var(--space-8);
+}
+
+.kv-plugins-inner {
+  width: 100%;
+  max-width: var(--page-max-width);
+  margin-inline: auto;
+}
+
+.kv-plugins-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin: 0 0 var(--space-6);
+}
+
+.kv-plugins-heading h1 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-3xl);
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: var(--letter-spacing-tight);
+}
+
+.kv-plugins-eyebrow {
+  margin: 0 0 var(--space-2);
+  color: var(--text-faint);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-body);
+  font-weight: 600;
+  letter-spacing: var(--tracking-wide);
+}
+
+.kv-plugins-intro {
+  max-width: 44rem;
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  line-height: 1.55;
+}
+
+.kv-plugins-notice,
+.kv-plugins-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  border: var(--space-hairline) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+}
+
+.kv-plugins-notice strong {
+  display: block;
+  color: var(--text);
+  font-weight: 550;
+}
+
+.kv-plugins-notice p {
+  margin: var(--space-1) 0 0;
+}
+
+.kv-plugins-status-dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  flex: 0 0 var(--space-2);
+  margin-top: var(--space-1);
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.kv-plugins-error {
+  align-items: center;
+  justify-content: space-between;
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+  color: var(--text);
+}
+
+.kv-plugins-error button,
+.kv-plugins-search button {
+  display: inline-flex;
+  width: var(--control-target);
+  height: var(--control-target);
+  flex: 0 0 var(--control-target);
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.kv-plugins-error svg,
+.kv-plugins-search svg {
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+.kv-plugins-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.kv-plugins-search {
+  display: flex;
+  width: min(100%, 25rem);
+  height: var(--space-11);
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  border: var(--space-hairline) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-faint);
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+
+.kv-plugins-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.kv-plugins-search > svg {
+  width: var(--space-4);
+  height: var(--space-4);
+  flex: 0 0 var(--space-4);
+}
+
+.kv-plugins-search input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  box-shadow: none;
+}
+
+.kv-plugins-search input::placeholder {
+  color: var(--text-faint);
+}
+
+.kv-plugins-search input:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+
+.kv-plugins-search button {
+  width: var(--space-8);
+  height: var(--space-8);
+  flex-basis: var(--space-8);
+}
+
+.kv-plugins-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.kv-plugins-filters button {
+  min-height: var(--space-8);
+  padding: 0 var(--space-3);
+  border: var(--space-hairline) solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  line-height: 1.3;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+
+.kv-plugins-filters button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.kv-plugins-filters button[aria-pressed='true'] {
+  border-color: var(--border);
+  background: var(--elevated);
+  color: var(--text);
+}
+
+.kv-plugins-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.kv-plugin-card {
+  display: flex;
+  min-width: 0;
+  min-height: 19rem;
+  flex-direction: column;
+  padding: var(--space-5);
+  border: var(--space-hairline) solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+
+.kv-plugin-card:hover {
+  border-color: color-mix(in srgb, var(--text-muted) 38%, var(--border));
+  background: var(--elevated);
+}
+
+.kv-plugin-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.kv-provider-mark {
+  display: inline-flex;
+  width: var(--space-10);
+  height: var(--space-10);
+  align-items: center;
+  justify-content: center;
+  border: var(--space-hairline) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--elevated);
+  color: var(--text);
+}
+
+.kv-provider-mark svg {
+  width: var(--space-5);
+  height: var(--space-5);
+}
+
+.kv-plugin-category {
+  max-width: 50%;
+  overflow: hidden;
+  padding: var(--space-1) var(--space-2);
+  border: var(--space-hairline) solid var(--hairline);
+  border-radius: 999px;
+  color: var(--text-faint);
+  font-size: var(--font-size-xs);
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-plugin-card h2 {
+  margin: var(--space-4) 0 var(--space-1);
+  color: var(--text);
+  font-size: var(--font-size-lg);
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.kv-plugin-description {
+  min-height: 3.25rem;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+
+.kv-plugin-permissions {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: var(--space-hairline) solid var(--hairline);
+}
+
+.kv-plugin-permissions > span {
+  color: var(--text-faint);
+  font-size: 0.625rem;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+.kv-plugin-permissions p {
+  margin: var(--space-1) 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+}
+
+.kv-plugin-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-4);
+}
+
+.kv-connection-state {
+  color: var(--text-faint);
+  font-size: var(--font-size-xs);
+  line-height: 1.35;
+}
+
+.kv-plugin-action {
+  min-height: var(--kv-row-height);
+  padding: 0 var(--space-4);
+  border: var(--space-hairline) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--elevated);
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  line-height: 1.25;
+  font-weight: 550;
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+}
+
+.kv-plugin-action:hover {
+  border-color: var(--text-muted);
+  background: var(--hover);
+}
+
+.kv-plugin-skeleton {
+  min-height: 19rem;
+  border: var(--space-hairline) solid var(--border);
+  border-radius: var(--radius-card);
+  background: linear-gradient(100deg, var(--surface) 35%, var(--elevated) 50%, var(--surface) 65%);
+  background-size: 200% 100%;
+  animation: kv-plugin-skeleton var(--duration-skeleton) var(--ease-standard) infinite;
+}
+
+@keyframes kv-plugin-skeleton {
+  to { background-position-x: -200%; }
+}
+
+.kv-plugins-empty {
+  display: grid;
+  min-height: 16rem;
+  place-content: center;
+  justify-items: center;
+  padding: var(--space-6);
+  border: var(--space-hairline) dashed var(--border);
+  border-radius: var(--radius-md);
+  text-align: center;
+}
+
+.kv-plugins-empty strong {
+  color: var(--text);
+  font-size: var(--font-size-base);
+}
+
+.kv-plugins-empty p {
+  margin: var(--space-1) 0 var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.kv-plugins-empty button {
+  min-height: var(--control-target);
+  padding-inline: var(--space-3);
+  border: var(--space-hairline) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.kv-plugins-mobile-sidebar,
+.kv-plugins-scrim {
+  display: none;
+}
+
+/* The mobile composer rail scroll container clips upward menus; disable that only while a plugin popup is open. */
+.kv-shell .kv-composer-rail-group:first-child:has(.kv-plugins-command-menu),
+.kv-shell .kv-composer-rail-group:first-child:has(.kv-plugin-picker) {
+  overflow: visible;
+}
+
+/* Keep the composer menu and picker above the empty-state greeting stacking layer. */
+.kv-welcome:has(.kv-plugins-command-menu),
+.kv-welcome:has(.kv-plugin-picker),
+.kv-dock:has(.kv-plugins-command-menu),
+.kv-dock:has(.kv-plugin-picker) {
+  z-index: var(--z-menu);
+}
+
+.kv-welcome:has(.kv-plugins-command-menu) .kv-welcome-inner > :nth-child(2),
+.kv-welcome:has(.kv-plugin-picker) .kv-welcome-inner > :nth-child(2) {
+  position: relative;
+  z-index: var(--z-menu);
+}
+
+/* Composer's compact, 320px plugin picker. */
+.kv-composer-more {
+  position: relative;
+}
+
+.kv-plugin-picker {
+  position: absolute;
+  z-index: var(--z-menu);
+  bottom: calc(100% + var(--space-16));
+  left: 0;
+  width: min(var(--tooltip-max-width), calc(100vw - var(--space-8)));
+  padding: var(--space-4);
+  border: var(--space-hairline) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--elevated);
+  box-shadow: var(--shadow-menu);
+  color: var(--text);
+}
+
+.kv-plugin-picker h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.kv-plugin-picker p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+.kv-plugin-picker .kv-plugin-picker-note {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: var(--space-hairline) solid var(--hairline);
+  color: var(--text-faint);
+}
+
+.kv-plugin-picker-manage {
+  display: flex;
+  min-height: var(--control-target);
+  align-items: center;
+  margin-top: var(--space-2);
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.kv-plugin-picker-manage:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 1100px) {
+  .kv-plugins-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .kv-plugins-sidebar {
+    display: none;
+  }
+
+  .kv-plugins-nav-trigger {
+    display: inline-flex;
+  }
+
+  .kv-plugins-main {
+    padding: var(--space-4);
+  }
+
+  .kv-plugins-mobile-sidebar {
+    position: fixed;
+    z-index: var(--z-dialog);
+    inset: 0 auto 0 0;
+    display: flex;
+    width: min(var(--sidebar-width), 88vw);
+    height: var(--kavora-vvh, 100dvh);
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+  }
+
+  .kv-plugins-mobile-sidebar .kv-sidebar {
+    width: 100%;
+    border-right: 0;
+  }
+
+  .kv-plugins-scrim {
+    position: fixed;
+    z-index: var(--z-scrim);
+    inset: 0;
+    display: block;
+    border: 0;
+    background: var(--overlay);
+  }
+
+  .kv-plugins-mobile-close {
+    position: absolute;
+    z-index: calc(var(--z-dialog) + 1);
+    top: var(--space-2);
+    right: var(--space-2);
+    display: inline-flex;
+  }
+
+  .kv-plugins-heading {
+    margin-bottom: var(--space-4);
+  }
+
+  .kv-plugins-intro {
+    max-width: 36rem;
+  }
+
+  .kv-plugins-controls {
+    align-items: stretch;
+  }
+
+  .kv-plugins-search {
+    width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .kv-plugins-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kv-plugin-card {
+    min-height: 0;
+  }
+
+  .kv-plugin-description {
+    min-height: 0;
+  }
+
+  .kv-plugin-action {
+    min-height: var(--control-target);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-plugin-card,
+  .kv-plugin-action,
+  .kv-plugins-search,
+  .kv-plugins-filters button,
+  .kv-plugin-skeleton {
+    animation: none;
+    transition: none;
+  }
+}
+
+@media (max-width: 479px) {
+  .kv-composer-menu.kv-plugins-command-menu {
+    left: 0;
+  }
+
+  .kv-plugin-picker {
+    width: min(var(--tooltip-max-width), calc(100vw - var(--space-12)));
+  }
+}
