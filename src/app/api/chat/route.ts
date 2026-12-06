@@ -9,6 +9,7 @@ import {
   type ResolvedVisual,
 } from '@/lib/ai/answer-enhancer';
 import { createChatStream, isDefaultLiveEnabled } from '@/lib/ai/engine';
+import { ATTACHMENT_BODY_HEADER } from '@/features/attachments/contracts';
 import { providers, resolveBuiltInLiveModel } from '@/lib/ai/provider-client';
 import {
   chatRateLimiter,
@@ -46,7 +47,8 @@ export const CHAT_MAX_BODY_BYTES = 512_000;
  * opts in with `x-kavora-attachments: 1`; ordinary chat keeps the 512 KB cap.
  */
 export const CHAT_MAX_ATTACHMENT_BODY_BYTES = 80_000_000;
-export const ATTACHMENT_BODY_HEADER = 'x-kavora-attachments';
+// One definition, shared with the client that has to send the header.
+export { ATTACHMENT_BODY_HEADER };
 
 function jsonError(message: string, errors?: ValidationIssue[]): Response {
   return Response.json(

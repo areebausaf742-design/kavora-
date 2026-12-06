@@ -1,5 +1,21 @@
 import type { SearchState } from '@/types/web-search';
 import type { ResearchState, VerifiedClaim } from '@/types/deep-research';
+import type { AttachmentKind } from '@/features/attachments/contracts';
+
+/**
+ * Display metadata for a file sent with a user turn. This is the renderable
+ * summary, never the processed payload: original bytes and extracted text stay
+ * in the request that already reached the server.
+ */
+export type MessageAttachment = {
+  id: string;
+  name: string;
+  kind: AttachmentKind;
+  size: number;
+  mimeType: string;
+  /** In-memory thumbnail for images (vision-normalized JPEG). Never persisted. */
+  previewUrl?: string;
+};
 
 export type Thread = {
   id: string;
@@ -34,6 +50,8 @@ export type Message = {
   webSearch?: boolean;
   /** User turns: the Deep Research mode the turn was sent with (restored on edit/retry). */
   deepResearch?: boolean;
+  /** User turns: files sent with this turn (thumbnails + chips in the bubble). */
+  attachments?: MessageAttachment[];
   /** Assistant turns: web-search progress, retrieved sources, and any failure. */
   search?: SearchState;
   /** Assistant turns: deep-research progress + persisted run summary (badges survive reloads). */

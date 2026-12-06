@@ -162,6 +162,78 @@
   background: var(--surface);
 }
 
+/* User prompt + its files: one right-aligned column, so a thumbnail sits
+   directly above the text it was sent with rather than beside the bubble. */
+.kv-msg-user-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 80%;
+}
+
+.kv-msg-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kv-msg-attachment {
+  min-width: 0;
+  margin: 0;
+}
+
+.kv-msg-attachment-thumb {
+  display: block;
+  width: var(--space-16);
+  height: var(--space-16);
+  max-width: 100%;
+  object-fit: cover;
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: var(--radius-media);
+  background: var(--elevated);
+}
+
+.kv-msg-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--elevated);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  line-height: var(--space-5);
+}
+
+.kv-msg-attachment-chip svg {
+  width: var(--space-4);
+  height: var(--space-4);
+  flex-shrink: 0;
+  stroke-width: 1.5;
+}
+
+.kv-msg-attachment-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.light .kv-msg-attachment-thumb,
+[data-theme='light'] .kv-msg-attachment-thumb,
+.light .kv-msg-attachment-chip,
+[data-theme='light'] .kv-msg-attachment-chip {
+  background: var(--surface);
+}
+
 /* Edit trigger sits on the prompt's first line and only materialises on
    hover or keyboard focus, so a stacked thread stays quiet. */
 .user-row .edit-trigger.kv-msg-edit-trigger {
@@ -216,6 +288,10 @@
   }
 
   .user-prompt.kv-msg-user-bubble {
+    max-width: 88%;
+  }
+
+  .kv-msg-user-stack {
     max-width: 88%;
   }
 }

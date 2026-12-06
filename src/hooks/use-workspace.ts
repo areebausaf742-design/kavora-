@@ -18,6 +18,12 @@ import {
 } from '@/lib/workspace-storage';
 import type { ChatMessage, ChatStreamEvent } from '@/lib/ai/types';
 import {
+  ATTACHMENT_BODY_HEADER,
+  MAX_ATTACHMENTS,
+  sanitizeAttachmentName,
+  type ProcessedAttachment,
+} from '@/features/attachments/contracts';
+import {
   createSpeculativePrefixFilter,
   speculationHeaders,
   type SpeculationHit,
@@ -37,6 +43,7 @@ import { steerResearchRun } from '@/lib/deep-research-client';
 import type {
   Artifact,
   Message,
+  MessageAttachment,
   StreamTelemetry,
   WorkspaceSettings,
   WorkspaceSnapshot,
@@ -80,6 +87,8 @@ interface StartGenerationArgs {
   webSearch?: boolean;
   /** Answer from a Multi-Hop Deep Research run. Always uses the deep-research SSE stream. */
   deepResearch?: boolean;
+  /** Server-processed files for this turn: text for the model, images for vision. */
+  attachments?: ProcessedAttachment[];
   /**
    * Leading text pre-computed while the user was typing. It is rendered at once
    * and stripped from the live stream; if the model's answer diverges from it,
@@ -279,6 +288,39 @@ function shouldUseSse(transport: StreamTransport): boolean {
   return true;
 }
 
+/** How many file-bearing turns keep their processed payload available to Retry. */
+const ATTACHMENT_REPLAY_TURNS = 8;
+/** Rough ceiling on retained processed payloads (images dominate this). */
+const ATTACHMENT_REPLAY_BYTES = 64 * 1024 * 1024;
+
+/**
+ * The snapshot that is safe to persist. Live turns carry in-memory thumbnails
+ * (a vision-normalized JPEG can be several megabytes); writing those into
+ * localStorage both threatens the ~5 MB quota and would freeze stale images
+ * into every later reload. Display metadata is kept, the bytes are not.
+ */
+function persistableSnapshot(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
+  let stripped = false;
+  const conversations: Record<string, Message[]> = {};
+  for (const [threadId, messages] of Object.entries(snapshot.conversations)) {
+    conversations[threadId] = messages.map((message) => {
+      if (!message.attachments?.some((attachment) => attachment.previewUrl)) return message;
+      stripped = true;
+      return {
+        ...message,
+        attachments: message.attachments.map((attachment) => ({
+          id: attachment.id,
+          name: attachment.name,
+          kind: attachment.kind,
+          size: attachment.size,
+          mimeType: attachment.mimeType,
+        })),
+      };
+    });
+  }
+  return stripped ? { ...snapshot, conversations } : snapshot;
+}
+
 function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
     return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
@@ -476,6 +518,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   // The running job's speculative prefix, so Stop can drop it if the server never confirmed it.
   const speculativeJobRef = useRef<SpeculativeJob | null>(null);
   const job = useRef<{ threadId: string; messageId: string } | null>(null);
+  /**
+   * Processed attachment payloads for the turns sent in this session, keyed by
+   * the user message id. Storage only keeps display metadata (a thumbnail can
+   * be megabytes), so Retry/Edit re-reads the model payload from here instead.
+   */
+  const attachmentPayloads = useRef(new Map<string, ProcessedAttachment[]>());
   const generationRef = useRef(0);
   const dirtyRef = useRef(false);
   const syncEnabled = options.sync ?? !isUnitTestEnvironment();
@@ -697,7 +745,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     if (!ready) return;
     const persistNow = () => {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(stateRef.current));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(persistableSnapshot(stateRef.current)));
         persistedNavigationRef.current = navigationRef.current;
         dirtyRef.current = false;
       } catch {
@@ -726,7 +774,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     dirtyRef.current = true;
     const save = setTimeout(() => {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(stateRef.current));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(persistableSnapshot(stateRef.current)));
         persistedNavigationRef.current = navigationRef.current;
         dirtyRef.current = false;
         queueSync();
@@ -987,6 +1035,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       systemInstructions,
       webSearch = false,
       deepResearch = false,
+      attachments = [],
       speculativeHit,
     }: StartGenerationArgs) => {
       const gen = ++generationRef.current;
@@ -1299,6 +1348,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       if (speculativeHit) {
         Object.assign(requestHeaders, speculationHeaders(speculativeHit));
       }
+      // Processed attachments (bounded image data URLs) exceed the ordinary chat
+      // body cap; the route only raises it when this header asks for it.
+      if (attachments.length) requestHeaders[ATTACHMENT_BODY_HEADER] = '1';
       let preference = parseStoredSettings({});
       try {
         const cached = localStorage.getItem(SETTINGS_CACHE_KEY);
@@ -1331,6 +1383,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               ...(combinedSystemInstructions
                 ? { systemInstructions: combinedSystemInstructions }
                 : {}),
+              // The chat boundary re-validates every field; images become
+              // provider-native vision parts and documents become context.
+              ...(attachments.length ? { attachments } : {}),
             };
         const chatInit: RequestInit = {
           method: 'POST',
@@ -1840,19 +1895,57 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       webSearch = false,
       speculativeHit?: SpeculationHit,
       deepResearch = false,
+      attachments: ProcessedAttachment[] = [],
     ) => {
       if (!content.trim() || job.current || content.length > 20000) return false;
       const current = stateRef.current;
       const prompt = content.trim();
       const threadId = current.activeId ?? crypto.randomUUID();
+      // Display metadata only. Thumbnails live in memory for this session and
+      // are stripped before the snapshot is persisted (see workspace-storage).
+      const sentAttachments: MessageAttachment[] = attachments
+        .slice(0, MAX_ATTACHMENTS)
+        .map((attachment) => ({
+          id: attachment.id,
+          name: sanitizeAttachmentName(attachment.name),
+          kind: attachment.kind,
+          size: attachment.size,
+          mimeType: attachment.mimeType,
+          ...(attachment.imageDataUrl ? { previewUrl: attachment.imageDataUrl } : {}),
+        }));
+      const userMessageId = crypto.randomUUID();
+      if (attachments.length) {
+        // Oldest turns are dropped first: this only backs Retry, and the most
+        // recent turns are the ones anyone retries.
+        const retained = attachmentPayloads.current;
+        retained.delete(userMessageId);
+        retained.set(
+          userMessageId,
+          attachments.map((attachment) => ({ ...attachment })),
+        );
+        let bytes = 0;
+        for (const [id, kept] of retained) {
+          bytes += kept.reduce(
+            (sum, attachment) => sum + (attachment.imageDataUrl?.length ?? attachment.content?.length ?? 0),
+            0,
+          );
+          if (bytes > ATTACHMENT_REPLAY_BYTES) retained.delete(id);
+        }
+        while (retained.size > ATTACHMENT_REPLAY_TURNS) {
+          const oldest = retained.keys().next().value;
+          if (oldest === undefined) break;
+          retained.delete(oldest);
+        }
+      }
       const base = [
         ...(current.conversations[threadId] ?? []),
         {
-          id: crypto.randomUUID(),
+          id: userMessageId,
           role: 'user' as const,
           content: prompt,
           ...(webSearch ? { webSearch: true } : {}),
           ...(deepResearch ? { deepResearch: true } : {}),
+          ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
         },
       ];
       setState((s) => ({
@@ -1891,6 +1984,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         systemInstructions: current.settings.systemInstructions,
         webSearch,
         deepResearch,
+        ...(attachments.length ? { attachments } : {}),
         speculativeHit,
       });
       return true;
@@ -1906,6 +2000,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       const index = messages.findIndex((m) => m.id === messageId);
       const userIndex = messages[index]?.role === 'user' ? index : index - 1;
       if (userIndex < 0 || messages[userIndex]?.role !== 'user') return;
+      // A retried or edited turn keeps its files. Processed payloads live only
+      // in memory (never in storage), so a recent turn from this session can be
+      // replayed. After a reload, or once a turn ages out of the small retained
+      // window, the retry goes out as text only — never as invented file data.
+      const replayAttachments = attachmentPayloads.current.get(messages[userIndex]!.id) ?? [];
       const base = messages.slice(0, userIndex + 1);
       if (content !== undefined) base[userIndex] = { ...base[userIndex]!, content };
       startGeneration({
@@ -1918,6 +2017,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         // Edits and retries keep the mode the turn was originally sent with.
         webSearch: base[userIndex]!.webSearch === true,
         deepResearch: base[userIndex]!.deepResearch === true,
+        ...(replayAttachments.length ? { attachments: replayAttachments } : {}),
       });
     },
     [startGeneration],
