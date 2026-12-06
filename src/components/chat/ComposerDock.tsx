@@ -60,22 +60,14 @@ function isMobileInputContext(): boolean {
 
 const CommandMenu = memo(function CommandMenu({
   extended,
-  webSearch,
-  deepResearch,
   disabled,
   onAttach,
   onToggleExtended,
-  onToggleWebSearch,
-  onToggleDeepResearch,
 }: {
   extended: boolean;
-  webSearch: boolean;
-  deepResearch: boolean;
   disabled: boolean;
   onAttach: () => void;
   onToggleExtended: () => void;
-  onToggleWebSearch: () => void;
-  onToggleDeepResearch: () => void;
 }) {
   return (
     <div
@@ -98,44 +90,6 @@ const CommandMenu = memo(function CommandMenu({
           focusable="false"
         />
         <span>Attach file</span>
-      </button>
-      <button
-        type="button"
-        role="menuitemcheckbox"
-        aria-checked={webSearch}
-        data-testid="popover-web-search"
-        disabled={disabled}
-        onClick={onToggleWebSearch}
-        className="kv-composer-menu-item kv-composer-overflow-tool"
-      >
-        <Globe
-          className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
-          aria-hidden="true"
-          focusable="false"
-        />
-        <span>Web Search</span>
-        {webSearch && (
-          <Check className="kv-composer-menu-check h-4 w-4" aria-hidden="true" focusable="false" />
-        )}
-      </button>
-      <button
-        type="button"
-        role="menuitemcheckbox"
-        aria-checked={deepResearch}
-        data-testid="popover-deep-research"
-        disabled={disabled}
-        onClick={onToggleDeepResearch}
-        className="kv-composer-menu-item kv-composer-overflow-tool"
-      >
-        <Microscope
-          className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
-          aria-hidden="true"
-          focusable="false"
-        />
-        <span>Deep Research</span>
-        {deepResearch && (
-          <Check className="kv-composer-menu-check h-4 w-4" aria-hidden="true" focusable="false" />
-        )}
       </button>
       <button
         type="button"
@@ -490,6 +444,61 @@ export const ComposerDock = memo(function ComposerDock({
             disabled={streaming}
           />
         </div>
+        <div
+          className="kv-composer-modes"
+          role="group"
+          aria-label="Response modes"
+          data-testid="composer-modes"
+        >
+          <button
+            type="button"
+            aria-label="Web Search"
+            aria-pressed={webSearch}
+            aria-describedby={WEB_SEARCH_HINT_ID}
+            data-testid="web-search-toggle"
+            disabled={streaming}
+            onClick={handleToggleWebSearch}
+            className="kv-composer-pill kv-composer-pill-web"
+          >
+            <Globe strokeWidth={1.75} aria-hidden="true" focusable="false" />
+            <span className="kv-composer-pill-label">Search</span>
+          </button>
+          <span id={WEB_SEARCH_HINT_ID} className="sr-only">
+            {webSearch
+              ? 'Web search is on. Your next message will retrieve current web sources and cite them.'
+              : 'Web search is off. Turn it on to retrieve current web sources for your next message.'}
+          </span>
+          <button
+            type="button"
+            aria-label="Deep Research"
+            aria-pressed={deepResearch}
+            aria-describedby={DEEP_RESEARCH_HINT_ID}
+            data-testid="deep-research-toggle"
+            disabled={streaming}
+            onClick={handleToggleDeepResearch}
+            className="kv-composer-pill kv-composer-pill-deep"
+          >
+            <Microscope strokeWidth={1.75} aria-hidden="true" focusable="false" />
+            <span className="kv-composer-pill-label">Deep Research</span>
+          </button>
+          <span id={DEEP_RESEARCH_HINT_ID} className="sr-only">
+            {deepResearch
+              ? 'Deep Research is on. Your next message will run a multi-hop investigation with full-page reads, adversarial verification and claim-level citations.'
+              : 'Deep Research is off. Turn it on for a thorough, source-checked investigation of your next message.'}
+          </span>
+          <button
+            type="button"
+            aria-label="Think"
+            aria-pressed={extended}
+            data-testid="think-toggle"
+            disabled={streaming}
+            onClick={handleToggleExtended}
+            className="kv-composer-pill kv-composer-pill-think"
+          >
+            <Lightbulb strokeWidth={1.75} aria-hidden="true" focusable="false" />
+            <span className="kv-composer-pill-label">Think</span>
+          </button>
+        </div>
         <div className="kv-composer-rail" data-testid="composer-rail">
           <div className="kv-composer-rail-group">
             <span className="kv-composer-more">
@@ -512,73 +521,15 @@ export const ComposerDock = memo(function ComposerDock({
               {menuOpen && (
                 <CommandMenu
                   extended={extended}
-                  webSearch={webSearch}
-                  deepResearch={deepResearch}
                   disabled={streaming}
                   onAttach={requestAttach}
                   onToggleExtended={() => {
                     handleToggleExtended();
                     closeMenu(true);
                   }}
-                  onToggleWebSearch={() => {
-                    handleToggleWebSearch();
-                    closeMenu(true);
-                  }}
-                  onToggleDeepResearch={() => {
-                    handleToggleDeepResearch();
-                    closeMenu(true);
-                  }}
                 />
               )}
             </span>
-            <button
-              type="button"
-              aria-label="Web Search"
-              aria-pressed={webSearch}
-              aria-describedby={WEB_SEARCH_HINT_ID}
-              data-testid="web-search-toggle"
-              disabled={streaming}
-              onClick={handleToggleWebSearch}
-              className="kv-composer-pill kv-composer-pill-web kv-composer-secondary-tool"
-            >
-              <Globe strokeWidth={1.75} aria-hidden="true" focusable="false" />
-              <span className="kv-composer-pill-label">Search</span>
-            </button>
-            <span id={WEB_SEARCH_HINT_ID} className="sr-only">
-              {webSearch
-                ? 'Web search is on. Your next message will retrieve current web sources and cite them.'
-                : 'Web search is off. Turn it on to retrieve current web sources for your next message.'}
-            </span>
-            <button
-              type="button"
-              aria-label="Deep Research"
-              aria-pressed={deepResearch}
-              aria-describedby={DEEP_RESEARCH_HINT_ID}
-              data-testid="deep-research-toggle"
-              disabled={streaming}
-              onClick={handleToggleDeepResearch}
-              className="kv-composer-pill kv-composer-pill-deep kv-composer-secondary-tool"
-            >
-              <Microscope strokeWidth={1.75} aria-hidden="true" focusable="false" />
-              <span className="kv-composer-pill-label">Deep Research</span>
-            </button>
-            <span id={DEEP_RESEARCH_HINT_ID} className="sr-only">
-              {deepResearch
-                ? 'Deep Research is on. Your next message will run a multi-hop investigation with full-page reads, adversarial verification and claim-level citations.'
-                : 'Deep Research is off. Turn it on for a thorough, source-checked investigation of your next message.'}
-            </span>
-            <button
-              type="button"
-              aria-label="Think"
-              aria-pressed={extended}
-              data-testid="think-toggle"
-              disabled={streaming}
-              onClick={handleToggleExtended}
-              className="kv-composer-pill kv-composer-pill-think kv-composer-secondary-tool"
-            >
-              <Lightbulb strokeWidth={1.75} aria-hidden="true" focusable="false" />
-              <span className="kv-composer-pill-label">Think</span>
-            </button>
           </div>
           <div className="kv-composer-rail-group">
             <DictationButton

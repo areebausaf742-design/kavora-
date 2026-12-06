@@ -185,6 +185,20 @@
   background: var(--hover);
 }
 
+/* ---------------------------------------------------------------------------
+   Mode rail: Web Search, Deep Research, Think. First-class controls that stay
+   visible at every width. On wide layouts they sit on their own row above the
+   utility rail; on phones they become a horizontally scrollable 44px-target
+   row so all three are always reachable without an overflow menu.
+--------------------------------------------------------------------------- */
+.kv-composer-modes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  min-height: var(--control-target);
+}
+
 .kv-composer-rail {
   margin-top: 8px;
   min-height: var(--control-target);
@@ -494,24 +508,6 @@
   color: var(--accent);
 }
 
-.kv-composer-secondary-tool {
-  display: inline-flex;
-}
-
-.kv-composer-overflow-tool {
-  display: none;
-}
-
-@container (max-width: 580px) {
-  .kv-composer-secondary-tool {
-    display: none;
-  }
-
-  .kv-composer-overflow-tool {
-    display: flex;
-  }
-}
-
 @media (max-width: 767px) {
   .kv-composer-box {
     min-height: 112px;
@@ -524,12 +520,21 @@
     max-height: 120px;
   }
 
-  .kv-composer-secondary-tool {
+  /* Keep all three modes reachable: scroll the rail instead of hiding pills. */
+  .kv-composer-modes {
+    margin-top: 8px;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .kv-composer-modes::-webkit-scrollbar {
     display: none;
   }
 
-  .kv-composer-overflow-tool {
-    display: flex;
+  .kv-composer-modes .kv-composer-pill {
+    flex-shrink: 0;
   }
 
   .kv-composer-model-btn {
@@ -548,11 +553,19 @@
     right: 0;
   }
 
-  .kv-composer-pill-label {
+  /* Compact the two longer labels but keep Search labelled, and keep every
+     pill tappable at 44px. No mode is ever hidden. */
+  .kv-composer-pill-deep .kv-composer-pill-label,
+  .kv-composer-pill-think .kv-composer-pill-label {
     display: none;
   }
 
-  .kv-composer-pill {
+  .kv-composer-pill-label {
+    display: inline;
+  }
+
+  .kv-composer-pill-deep,
+  .kv-composer-pill-think {
     padding: 0;
   }
 
