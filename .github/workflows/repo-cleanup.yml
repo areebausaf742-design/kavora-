@@ -1,0 +1,66 @@
+name: Repo cleanup
+
+# Run manually: Actions -> Repo cleanup -> Run workflow.
+# Start with dry_run=true to see what would be removed, then run again with dry_run=false.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only list what would be closed/deleted'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: repo-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      # Stale / superseded PRs (work already landed on main through later commits).
+      STALE_PRS: '179 176 173 172 168 165 118 115 114 47'
+      # Generated branch prefixes that are safe to delete.
+      BRANCH_PATTERN: '^(arena/|copilot/|agent-[0-9]+/|areebausaf742-design-kavora-|fix/complete-file-understanding$)'
+      # Never touch these.
+      PROTECTED: '^(main|chore/repo-cleanup)$'
+    steps:
+      - name: Close stale pull requests
+        run: |
+          for pr in $STALE_PRS; do
+            state=$(gh pr view "$pr" -R "$REPO" --json state -q .state 2>/dev/null || echo MISSING)
+            if [ "$state" != "OPEN" ]; then echo "skip #$pr ($state)"; continue; fi
+            if [ "$DRY_RUN" = "true" ]; then echo "would close #$pr"; continue; fi
+            gh pr close "$pr" -R "$REPO" --comment "Closed during repo cleanup: superseded by later work merged into main."
+            echo "closed #$pr"
+          done
+
+      - name: Delete generated branches
+        run: |
+          gh api --paginate "repos/$REPO/branches?per_page=100" -q '.[].name' > branches.txt
+          total=$(wc -l < branches.txt)
+          echo "Total branches: $total"
+          count=0
+          while IFS= read -r b; do
+            if echo "$b" | grep -Eq "$PROTECTED"; then continue; fi
+            if ! echo "$b" | grep -Eq "$BRANCH_PATTERN"; then echo "keep  $b"; continue; fi
+            count=$((count+1))
+            if [ "$DRY_RUN" = "true" ]; then echo "would delete $b"; continue; fi
+            enc=$(printf '%s' "$b" | jq -sRr @uri)
+            gh api -X DELETE "repos/$REPO/git/refs/heads/$enc" && echo "deleted $b" || echo "failed $b"
+          done < branches.txt
+          echo "Matched for deletion: $count"
+
+      - name: Summary
+        run: |
+          echo "### Repo cleanup (dry_run=$DRY_RUN)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Remaining branches:" >> "$GITHUB_STEP_SUMMARY"
+          gh api --paginate "repos/$REPO/branches?per_page=100" -q '.[].name' | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
