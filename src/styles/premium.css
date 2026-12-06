@@ -167,27 +167,50 @@
   font-size: 16px;
   line-height: 24px;
 }
+
+/* Mode rail: a quiet segmented track. Inactive modes read as calm labelled
+   choices; the active one takes a restrained tint of its own mode colour. */
+.kv-shell .kv-composer-modes {
+  align-self: flex-start;
+  gap: 2px;
+  margin-top: 10px;
+  margin-left: -6px;
+  padding: 3px;
+  min-height: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  max-width: calc(100% + 6px);
+}
 .kv-shell .kv-composer-rail {
-  height: 32px;
   margin-top: 8px;
   margin-left: -6px;
 }
 .kv-shell .kv-composer-pill {
-  height: 30px;
-  gap: 5px;
-  padding: 0 10px 0 8px;
+  height: 34px;
+  min-height: 34px;
+  gap: 6px;
+  padding: 0 12px 0 10px;
+  border-radius: 999px;
+  color: var(--text-muted);
   font-size: 13px;
   font-weight: 500;
+  letter-spacing: -0.005em;
 }
 .kv-shell .kv-composer-pill svg {
   width: 15px;
   height: 15px;
 }
+.kv-shell .kv-composer-pill:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
 .kv-shell .kv-composer-pill[aria-pressed='true'] {
   --kv-mode: var(--accent);
   color: var(--kv-mode);
-  background: color-mix(in srgb, var(--kv-mode) 11%, transparent);
-  border-color: color-mix(in srgb, var(--kv-mode) 24%, transparent);
+  background: color-mix(in srgb, var(--kv-mode) 12%, var(--elevated));
+  border-color: color-mix(in srgb, var(--kv-mode) 28%, transparent);
+  box-shadow: var(--shadow-sm);
 }
 .kv-shell .kv-composer-pill-web[aria-pressed='true'] {
   --kv-mode: var(--kv-web);
@@ -205,13 +228,13 @@
    pointer rests on an active pill. Re-assert the tint on hover only. */
 .kv-shell .kv-composer-pill[aria-pressed='true']:hover:not(:disabled) {
   color: var(--kv-mode);
-  background: color-mix(in srgb, var(--kv-mode) 11%, transparent);
-  border-color: color-mix(in srgb, var(--kv-mode) 24%, transparent);
+  background: color-mix(in srgb, var(--kv-mode) 16%, var(--elevated));
+  border-color: color-mix(in srgb, var(--kv-mode) 34%, transparent);
 }
 
 .kv-shell .kv-composer-send {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 999px;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.14),
@@ -389,15 +412,27 @@
   .kv-shell .kv-composer-input {
     min-height: 24px;
   }
-  .kv-shell .kv-composer-rail {
-    height: 36px;
-    min-height: 36px;
-    margin-top: 6px;
-    flex-wrap: nowrap;
+  /* Full-width mode track on phones: three equal 44px targets, all labelled
+     icons, never moved into the + menu. */
+  .kv-shell .kv-composer-modes {
+    align-self: stretch;
+    margin-left: -4px;
+    margin-right: 2px;
+    max-width: none;
   }
-  .kv-shell .kv-composer-rail-group:first-child {
-    flex: 1 1 auto;
-    overflow-x: auto;
+  .kv-shell .kv-composer-modes .kv-composer-pill {
+    flex: 1 1 0;
+    min-width: 0;
+    height: var(--control-target);
+    min-height: var(--control-target);
+    padding: 0 10px;
+  }
+  .kv-shell .kv-composer-rail {
+    height: auto;
+    min-height: var(--control-target);
+    margin-top: 6px;
+    margin-left: -4px;
+    flex-wrap: nowrap;
   }
   .kv-shell .kv-composer-rail-group:last-child {
     width: auto;
@@ -405,30 +440,14 @@
   }
   .kv-shell .kv-composer-icon-btn,
   .kv-shell .kv-composer-send {
-    width: 36px;
-    min-width: 36px;
-    height: 36px;
-    min-height: 36px;
-  }
-  .kv-shell .kv-composer-pill {
-    height: 34px;
-    min-height: 34px;
+    width: var(--control-target);
+    min-width: var(--control-target);
+    height: var(--control-target);
+    min-height: var(--control-target);
   }
 
   .kv-shell .kv-dock {
     padding: 6px 10px max(10px, env(safe-area-inset-bottom));
-  }
-}
-
-@media (max-width: 400px) {
-  .kv-shell .kv-composer-pill:not([aria-pressed='true']) {
-    width: 34px;
-    min-width: 34px;
-    padding: 0;
-    justify-content: center;
-  }
-  .kv-shell .kv-composer-pill:not([aria-pressed='true']) .kv-composer-pill-label {
-    display: none;
   }
 }
 
@@ -469,33 +488,4 @@
   flex: 1;
   flex-direction: column;
   justify-content: center;
-}
-.kv-shell .kv-composer-root {
-  max-width: 560px;
-}
-.kv-shell .kv-composer-box,
-.kv-shell .kv-composer-box:hover {
-  min-height: 64px;
-  padding: 8px 8px 8px 20px;
-  border: 1px solid var(--border);
-  border-radius: 32px;
-  background: var(--bg);
-  box-shadow: 0 14px 20px -6px rgb(0 0 0 / 0.3);
-}
-.kv-shell .kv-composer-box:focus-within {
-  border-color: var(--text-muted);
-}
-.kv-shell .kv-composer-input {
-  min-height: 24px;
-  padding: 0;
-}
-.kv-shell .kv-composer-icon-btn,
-.kv-shell .kv-composer-send {
-  width: 40px;
-  min-width: 40px;
-  height: 40px;
-  min-height: 40px;
-  border-radius: 50%;
-  background: var(--elevated);
-  color: var(--text-muted);
 }
