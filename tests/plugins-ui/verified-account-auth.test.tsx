@@ -220,6 +220,104 @@ describe('verified-account plugin authentication', () => {
       expect(replace).not.toHaveBeenCalledWith('//attacker.example');
     });
 
+    it('surfaces a confirmation notice, not an error, when Supabase creates the user without a session', async () => {
+      // Project has "Confirm Email" enabled. The GoTrue REST response is the
+      // created user object with `session: null` — the user's fields are at the
+      // top level (there is no `user` key). The account genuinely was created,
+      // so this must never surface the "Could not create your account" error.
+      // A fresh Response per call: bodies are single-read, and both the helper
+      // and the form below exercise the same mock.
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockImplementation(() =>
+          Promise.resolve(
+            jsonResponse({
+              id: 'user-d',
+              email: 'dana@example.com',
+              user_metadata: {},
+              created_at: '2026-12-07T00:00:00Z',
+              session: null,
+            }),
+          ),
+        ),
+      );
+
+      const result = await signUpWithPassword('dana@example.com', 'correct-horse');
+
+      // No throw, and the caller is told to confirm before signing in.
+      expect(result.needsConfirmation).toBe(true);
+      expect(result.user).toMatchObject({ id: 'user-d', email: 'dana@example.com' });
+      // Nothing is stored, so the unconfirmed account is never treated as signed in.
+      expect(localStorage.getItem('sb-testref-auth-token')).toBeNull();
+      expect(await getValidAccessToken()).toBeNull();
+
+      render(<AuthForm next="/plugins" />);
+      fireEvent.click(screen.getByRole('tab', { name: 'Create account' }));
+      fireEvent.change(screen.getByLabelText('Email'), {
+        target: { value: 'dana@example.com' },
+      });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'correct-horse' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+      expect(
+        await screen.findByText(
+          'Account created! Please check your email to confirm your account before signing in.',
+        ),
+      ).toBeInTheDocument();
+      // The generic failure message is reserved for real Supabase errors.
+      expect(screen.queryByText(/could not create your account/i)).not.toBeInTheDocument();
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it('only shows the account-creation error when Supabase returns an error object', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockImplementation(() =>
+            Promise.resolve(
+              jsonResponse({ code: 'user_already_exists', msg: 'User already registered' }, 422),
+            ),
+          ),
+      );
+
+      const failure = await signUpWithPassword('dana@example.com', 'correct-horse').catch(
+        (error: unknown) => error,
+      );
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toBe('User already registered');
+
+      render(<AuthForm next="/plugins" />);
+      fireEvent.click(screen.getByRole('tab', { name: 'Create account' }));
+      fireEvent.change(screen.getByLabelText('Email'), {
+        target: { value: 'dana@example.com' },
+      });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'correct-horse' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('User already registered');
+      expect(screen.queryByText(/Account created!/)).not.toBeInTheDocument();
+
+      // An error object is a failure even on an unexpected 2xx status; a
+      // created user is never classified as an error.
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockImplementation(() =>
+            Promise.resolve(
+              jsonResponse(
+                { code: 'signup_disabled', msg: 'Signups not allowed for this instance' },
+                200,
+              ),
+            ),
+          ),
+      );
+      await expect(signUpWithPassword('dana@example.com', 'correct-horse')).rejects.toThrow(
+        'Signups not allowed for this instance',
+      );
+    });
+
     it('does not treat a sign-up awaiting email confirmation as signed in', async () => {
       vi.stubGlobal(
         'fetch',

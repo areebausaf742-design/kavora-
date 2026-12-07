@@ -66,8 +66,10 @@ export function AuthForm({ next }: AuthFormProps) {
       }
       const result = await signUpWithPassword(email.trim(), password);
       if (result.needsConfirmation) {
+        // Supabase created the account but returned no session because
+        // "Confirm Email" is enabled. That is a success, not a failure.
         setNotice(
-          `Check ${result.user.email ?? 'your inbox'} for a confirmation link, then sign in.`,
+          'Account created! Please check your email to confirm your account before signing in.',
         );
         setMode('sign-in');
         setPassword('');
