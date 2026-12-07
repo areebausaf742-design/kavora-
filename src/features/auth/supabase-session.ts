@@ -295,6 +295,21 @@ function extractAuthErrorMessage(body: unknown): string | null {
   return null;
 }
 
+/**
+ * True when GoTrue answered with an error object rather than a user or
+ * session. Error payloads carry `code` / `error` / `error_code` plus a
+ * message; a successful signup carries the user's `id`. The `id` check keeps
+ * a created user from ever being classified as an error.
+ */
+function isAuthErrorBody(body: unknown): boolean {
+  if (!body || typeof body !== 'object') return false;
+  const record = body as Record<string, unknown>;
+  if (typeof record.id === 'string' && record.id) return false;
+  const hasCode = typeof record.code === 'string' || typeof record.error_code === 'string';
+  const hasError = typeof record.error === 'string';
+  return hasCode || hasError;
+}
+
 /** Sign in with email + password against Supabase Auth (REST, no SDK). */
 export async function signInWithPassword(email: string, password: string): Promise<SupabaseUser> {
   const config = supabasePublicConfig();
@@ -322,10 +337,19 @@ export interface SignUpResult {
 
 /**
  * Create a Supabase Auth account with email + password (REST, no SDK).
- * When the project has email confirmation disabled, the response carries a
- * session and the user is signed in immediately. When confirmation is
- * required, no session is stored and `needsConfirmation` is true — the
- * caller must not treat the user as signed in.
+ *
+ * Response shapes seen from GoTrue `/auth/v1/signup`:
+ * - Email confirmation disabled: `{ user, session }` with a live session, so
+ *   the account can be signed in immediately.
+ * - Email confirmation enabled: the created user object with
+ *   `session: null` — the user's fields (`id`, `email`, …) sit at the *top
+ *   level*, there is no `user` key and no `session` value.
+ * - `{ user, session: null }`, which some SDK versions return.
+ *
+ * A successful signup that only awaits confirmation is still a success: the
+ * account exists. It is reported as `needsConfirmation` with no stored
+ * session, never as an error, and the caller must not treat the user as
+ * signed in.
  */
 export async function signUpWithPassword(email: string, password: string): Promise<SignUpResult> {
   const config = supabasePublicConfig();
@@ -336,7 +360,11 @@ export async function signUpWithPassword(email: string, password: string): Promi
     body: JSON.stringify({ email: email.trim(), password }),
   });
   const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!response.ok) {
+
+  // Only a real Supabase error object fails the signup. GoTrue reports
+  // failures with `{ code, msg }` / `{ error, error_description }` alongside a
+  // non-2xx status, so the status alone is not sufficient.
+  if (!response.ok || isAuthErrorBody(body)) {
     throw new Error(
       extractAuthErrorMessage(body) ?? 'Could not create your account. Please try again.',
     );
@@ -344,15 +372,17 @@ export async function signUpWithPassword(email: string, password: string): Promi
   if (!body || typeof body !== 'object') {
     throw new Error('Could not create your account. Please try again.');
   }
-  // Password grant returns session fields at the top level; signup returns
-  // `{ user, session }`. Accept both shapes defensively.
+
+  // The nested `session` shape is what supabase-js surfaces; the flattened
+  // fallback accepts both that and GoTrue's top-level user response.
   const nestedSession =
     body.session && typeof body.session === 'object'
       ? (body.session as Record<string, unknown>)
       : null;
   const sessionPayload: Record<string, unknown> = nestedSession ?? body;
-  const user = toSupabaseUser(body.user ?? sessionPayload.user);
+  const user = toSupabaseUser(body.user ?? sessionPayload.user ?? body);
   if (!user) throw new Error('Could not create your account. Please try again.');
+
   if (typeof sessionPayload.access_token === 'string' && sessionPayload.access_token) {
     const payloadToStore = sessionPayload.user
       ? sessionPayload
@@ -361,6 +391,9 @@ export async function signUpWithPassword(email: string, password: string): Promi
     persistSession(config, payloadToStore);
     return { user, needsConfirmation: false };
   }
+
+  // Created successfully, but the account cannot sign in until the emailed
+  // confirmation link is used. Not an error.
   return { user, needsConfirmation: true };
 }
 
