@@ -59,16 +59,16 @@ export const PROVIDER_CATALOG: readonly ProviderCatalogEntry[] = [
       'pull-request.read',
       'pull-request.write',
     ],
-    defaultScopes: ['repo:read', 'issues:read'],
+    defaultScopes: ['offline_access'],
   },
   {
     providerId: 'supabase',
     displayName: 'Supabase',
     category: 'database',
     transport: 'direct-api',
-    authKind: 'api-token',
+    authKind: 'oauth',
     capabilities: ['db.read', 'db.write', 'db.migrate'],
-    defaultScopes: ['database:read'],
+    defaultScopes: [],
   },
   {
     providerId: 'linear',
@@ -77,43 +77,25 @@ export const PROVIDER_CATALOG: readonly ProviderCatalogEntry[] = [
     transport: 'direct-api',
     authKind: 'oauth',
     capabilities: ['issues.read', 'issues.write'],
-    defaultScopes: ['issues:read'],
-  },
-  {
-    providerId: 'notion',
-    displayName: 'Notion',
-    category: 'docs',
-    transport: 'direct-api',
-    authKind: 'oauth',
-    capabilities: ['docs.read', 'docs.write'],
-    defaultScopes: ['docs:read'],
+    defaultScopes: ['read'],
   },
   {
     providerId: 'vercel',
     displayName: 'Vercel',
     category: 'deploy',
     transport: 'direct-api',
-    authKind: 'api-token',
+    authKind: 'oauth',
     capabilities: ['deploy.read', 'deploy.write'],
-    defaultScopes: ['deployments:read'],
+    defaultScopes: ['openid', 'profile', 'email', 'offline_access'],
   },
   {
     providerId: 'figma',
     displayName: 'Figma',
     category: 'design',
     transport: 'direct-api',
-    authKind: 'api-token',
-    capabilities: ['design.read'],
-    defaultScopes: ['files:read'],
-  },
-  {
-    providerId: 'slack',
-    displayName: 'Slack',
-    category: 'chat',
-    transport: 'direct-api',
     authKind: 'oauth',
-    capabilities: ['chat.post'],
-    defaultScopes: ['chat:write'],
+    capabilities: ['design.read'],
+    defaultScopes: ['current_user:read', 'file_metadata:read', 'file_content:read'],
   },
   {
     providerId: 'generic-mcp',
@@ -162,13 +144,9 @@ export interface RegistryDiscoveryInput {
 }
 
 export type RegistryDiscoveryResult =
-  | { ok: true; view: PluginToolRegistryView }
-  | { ok: false; error: StructuredPluginError };
+  { ok: true; view: PluginToolRegistryView } | { ok: false; error: StructuredPluginError };
 
-function normalizeTool(
-  providerId: ProviderId,
-  tool: PluginAdapterTool,
-): PluginAdapterTool {
+function normalizeTool(providerId: ProviderId, tool: PluginAdapterTool): PluginAdapterTool {
   const capabilities = [...new Set(tool.capabilities)];
   const riskClass = classifyRisk({
     toolName: tool.toolName,

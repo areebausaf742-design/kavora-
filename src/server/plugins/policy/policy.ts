@@ -50,11 +50,36 @@ export function scopesForCapability(capability: CapabilityId): readonly string[]
 }
 
 /** A capability is granted when any of its accepted scopes is present. */
+const PROVIDER_SCOPE_ALIASES: Readonly<
+  Partial<Record<string, Partial<Record<CapabilityId, readonly string[]>>>>
+> = {
+  // GitHub App permissions are configured on the App itself; OAuth grants only
+  // offline_access. GitHub still enforces each selected App permission at its API.
+  github: {
+    'repo.read': ['offline_access'],
+    'code.search': ['offline_access'],
+    'issues.read': ['offline_access'],
+    'pull-request.read': ['offline_access'],
+  },
+  // Linear uses the single `read` OAuth scope rather than capability-specific scopes.
+  linear: { 'issues.read': ['read'] },
+  supabase: { 'db.read': ['database:read', 'organizations:read', 'projects:read'] },
+  // These providers configure resource permissions on the OAuth App. The API
+  // remains the final permission boundary; accept the provider's identity scope
+  // so a connected account can discover its safe read-only tools.
+  vercel: { 'deploy.read': ['openid'] },
+  figma: { 'design.read': ['file_content:read', 'file_metadata:read'] },
+};
+
 export function hasCapabilityScope(
   grantedScopes: readonly string[],
   capability: CapabilityId,
+  providerId?: string,
 ): boolean {
-  const aliases = scopesForCapability(capability);
+  const aliases = [
+    ...scopesForCapability(capability),
+    ...(providerId ? (PROVIDER_SCOPE_ALIASES[providerId]?.[capability] ?? []) : []),
+  ];
   return aliases.some((alias) => grantedScopes.includes(alias));
 }
 
@@ -108,17 +133,15 @@ export function evaluateStepPolicy(context: PolicyContext, target: PolicyTarget)
     // belongs to someone else — the difference is itself information.
     return {
       allow: false,
-      error: materializeErrors(
-        'OWNER_MISMATCH',
-        'No usable connection for this request.',
-        { providerId: target.providerId as StructuredPluginError['providerId'] },
-      ),
+      error: materializeErrors('OWNER_MISMATCH', 'No usable connection for this request.', {
+        providerId: target.providerId as StructuredPluginError['providerId'],
+      }),
     };
   }
 
   const capabilities = target.tool.capabilities;
   for (const capability of capabilities) {
-    if (!hasCapabilityScope(context.grantedScopes, capability)) {
+    if (!hasCapabilityScope(context.grantedScopes, capability, target.providerId)) {
       return {
         allow: false,
         error: materializeErrors(
@@ -175,10 +198,14 @@ export function evaluateStepPolicy(context: PolicyContext, target: PolicyTarget)
   if (grant.grantedBy !== APPROVAL_GRANTOR) {
     return {
       allow: false,
-      error: materializeErrors('APPROVAL_INVALID', 'Approval must come from the authenticated user.', {
-        providerId: target.providerId as StructuredPluginError['providerId'],
-        toolName: target.toolName,
-      }),
+      error: materializeErrors(
+        'APPROVAL_INVALID',
+        'Approval must come from the authenticated user.',
+        {
+          providerId: target.providerId as StructuredPluginError['providerId'],
+          toolName: target.toolName,
+        },
+      ),
     };
   }
   if (grant.decision !== 'approve') {

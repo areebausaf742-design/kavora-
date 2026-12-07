@@ -157,7 +157,13 @@ describe('approval enforcement', () => {
           { stepId: 's1', decision: 'approve', grantedBy: 'model' as never, grantedAt: 'now' },
         ],
       },
-      { stepId: 's1', connectionId: 'c1', providerId: 'github', toolName: 'issues.create', tool: writeTool },
+      {
+        stepId: 's1',
+        connectionId: 'c1',
+        providerId: 'github',
+        toolName: 'issues.create',
+        tool: writeTool,
+      },
     );
     expect(outcome.allow).toBe(false);
     if (!outcome.allow) expect(outcome.error.code).toBe('APPROVAL_INVALID');
@@ -169,7 +175,13 @@ describe('approval enforcement', () => {
         ...basePolicy,
         approvals: [{ stepId: 's1', decision: 'deny', grantedBy: 'user', grantedAt: 'now' }],
       },
-      { stepId: 's1', connectionId: 'c1', providerId: 'github', toolName: 'issues.create', tool: writeTool },
+      {
+        stepId: 's1',
+        connectionId: 'c1',
+        providerId: 'github',
+        toolName: 'issues.create',
+        tool: writeTool,
+      },
     );
     expect(outcome.allow).toBe(false);
     if (!outcome.allow) expect(outcome.error.code).toBe('APPROVAL_DENIED');
@@ -181,19 +193,35 @@ describe('approval enforcement', () => {
         ...basePolicy,
         approvals: [{ stepId: 's1', decision: 'approve', grantedBy: 'user', grantedAt: 'now' }],
       },
-      { stepId: 's2', connectionId: 'c1', providerId: 'github', toolName: 'issues.create', tool: writeTool },
+      {
+        stepId: 's2',
+        connectionId: 'c1',
+        providerId: 'github',
+        toolName: 'issues.create',
+        tool: writeTool,
+      },
     );
     expect(outcome.allow).toBe(false);
   });
 
   it('rejects a grant attached to a read-only step', () => {
-    const readTool = tool({ toolName: 'repos.get', riskClass: 'read', capabilities: ['repo.read'] });
+    const readTool = tool({
+      toolName: 'repos.get',
+      riskClass: 'read',
+      capabilities: ['repo.read'],
+    });
     const outcome = evaluateStepPolicy(
       {
         ...basePolicy,
         approvals: [{ stepId: 's1', decision: 'approve', grantedBy: 'user', grantedAt: 'now' }],
       },
-      { stepId: 's1', connectionId: 'c1', providerId: 'github', toolName: 'repos.get', tool: readTool },
+      {
+        stepId: 's1',
+        connectionId: 'c1',
+        providerId: 'github',
+        toolName: 'repos.get',
+        tool: readTool,
+      },
     );
     expect(outcome.allow).toBe(false);
     if (!outcome.allow) expect(outcome.error.code).toBe('APPROVAL_INVALID');
@@ -267,6 +295,9 @@ describe('ownership and scopes', () => {
     expect(hasCapabilityScope(['repo:read'], 'code.search')).toBe(true);
     expect(hasCapabilityScope(['repo:read'], 'db.write')).toBe(false);
     expect(hasCapabilityScope(['database:write'], 'db.write')).toBe(true);
+    expect(hasCapabilityScope(['read'], 'issues.read', 'linear')).toBe(true);
+    expect(hasCapabilityScope(['offline_access'], 'repo.read', 'github')).toBe(true);
+    expect(hasCapabilityScope(['read'], 'issues.read', 'github')).toBe(false);
   });
 });
 
@@ -317,7 +348,13 @@ describe('finding verification', () => {
     };
     const deduped = dedupeFindings([
       { ...base, id: 'F1', url: 'https://github.com/acme/api/issues/1', severity: 'medium' },
-      { ...base, id: 'F2', url: 'https://github.com/acme/api/issues/1', severity: 'critical', evidenceIds: ['E2'] },
+      {
+        ...base,
+        id: 'F2',
+        url: 'https://github.com/acme/api/issues/1',
+        severity: 'critical',
+        evidenceIds: ['E2'],
+      },
     ]);
     expect(deduped.removed).toBe(1);
     expect(deduped.findings).toHaveLength(1);
