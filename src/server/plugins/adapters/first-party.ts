@@ -1,0 +1,567 @@
+import type {
+  AdapterCredential,
+  AdapterInvokeInput,
+  PluginAdapterTool,
+  PluginProviderAdapter,
+  PluginToolInputSchema,
+  ProviderId,
+  ServerConnectionIdentity,
+  StructuredPluginError,
+} from '@/server/plugins/contracts';
+import { getPluginConnectionService } from '@/server/plugins/connections/service';
+import {
+  isPluginEncryptionConfigured,
+  isPluginPersistenceConfigured,
+} from '@/server/plugins/connections';
+import { isPluginProviderConfigured } from '@/server/plugins/providers/registry';
+import { isVerifiedAuthConfigured } from '@/server/plugins/connections/auth';
+import { isServerProvidersEnabled } from '@/lib/ai/rate-limit';
+import { registerAdapters } from '@/server/plugins/registry/adapters';
+
+const OWNER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_RESPONSE_BYTES = 256_000;
+const API_BASES = {
+  github: 'https://api.github.com',
+  supabase: 'https://api.supabase.com',
+  linear: 'https://api.linear.app',
+  vercel: 'https://api.vercel.com',
+  figma: 'https://api.figma.com',
+} as const;
+
+type FirstPartyProviderId = keyof typeof API_BASES;
+
+const objectSchema = (
+  properties: PluginToolInputSchema['properties'],
+  required: readonly string[] = [],
+): PluginToolInputSchema => ({
+  type: 'object',
+  properties,
+  required,
+  additionalProperties: false,
+});
+const string = (description: string, maxLength = 200) => ({
+  type: 'string' as const,
+  description,
+  minLength: 1,
+  maxLength,
+});
+
+function tool(
+  providerId: FirstPartyProviderId,
+  toolName: string,
+  label: string,
+  description: string,
+  capabilities: PluginAdapterTool['capabilities'],
+  inputSchema: PluginToolInputSchema,
+): PluginAdapterTool {
+  return {
+    providerId,
+    toolName,
+    label,
+    description,
+    riskClass: 'read',
+    requiresApproval: false,
+    readOnly: true,
+    capabilities,
+    inputSchema,
+  };
+}
+
+const TOOL_CATALOG: Readonly<Record<FirstPartyProviderId, readonly PluginAdapterTool[]>> = {
+  github: [
+    tool(
+      'github',
+      'repos.get',
+      'Get repository',
+      'Read repository metadata and its default branch.',
+      ['repo.read'],
+      objectSchema({ owner: string('Repository owner'), repo: string('Repository name') }, [
+        'owner',
+        'repo',
+      ]),
+    ),
+    tool(
+      'github',
+      'issues.list',
+      'List issues',
+      'List open issues in a repository.',
+      ['issues.read'],
+      objectSchema(
+        {
+          owner: string('Repository owner'),
+          repo: string('Repository name'),
+          perPage: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
+        },
+        ['owner', 'repo'],
+      ),
+    ),
+    tool(
+      'github',
+      'code.search',
+      'Search code',
+      'Search code within a repository.',
+      ['code.search'],
+      objectSchema(
+        {
+          owner: string('Repository owner'),
+          repo: string('Repository name'),
+          query: string('Code search query', 200),
+        },
+        ['owner', 'repo', 'query'],
+      ),
+    ),
+  ],
+  supabase: [
+    tool(
+      'supabase',
+      'organizations.list',
+      'List organizations',
+      'List organizations visible to this Supabase account.',
+      ['db.read'],
+      objectSchema({}),
+    ),
+    tool(
+      'supabase',
+      'projects.list',
+      'List projects',
+      'List projects visible to this Supabase account.',
+      ['db.read'],
+      objectSchema({ organizationSlug: string('Optional organization slug') }),
+    ),
+  ],
+  linear: [
+    tool(
+      'linear',
+      'issues.search',
+      'Search issues',
+      'Search Linear issues by text.',
+      ['issues.read'],
+      objectSchema(
+        {
+          query: string('Search query', 200),
+          limit: { type: 'integer', minimum: 1, maximum: 25, default: 10 },
+        },
+        ['query'],
+      ),
+    ),
+  ],
+  vercel: [
+    tool(
+      'vercel',
+      'deployments.list',
+      'List deployments',
+      'List recent deployments for the connected Vercel account.',
+      ['deploy.read'],
+      objectSchema({
+        projectId: string('Optional project identifier'),
+        limit: { type: 'integer', minimum: 1, maximum: 20, default: 10 },
+      }),
+    ),
+  ],
+  figma: [
+    tool(
+      'figma',
+      'files.get',
+      'Get Figma file',
+      'Read a Figma file summary and its top-level document structure.',
+      ['design.read'],
+      objectSchema({ fileKey: string('Figma file key') }, ['fileKey']),
+    ),
+  ],
+};
+
+function safeError(
+  providerId: ProviderId,
+  code: StructuredPluginError['code'],
+  message: string,
+  retryable = false,
+): { ok: false; error: StructuredPluginError } {
+  return { ok: false, error: { code, message, providerId, retryable } };
+}
+
+function argumentString(args: Readonly<Record<string, unknown>>, key: string): string {
+  const value = args[key];
+  if (typeof value !== 'string' || value.length === 0 || value.length > 200) {
+    throw new TypeError('Invalid tool argument.');
+  }
+  return value;
+}
+function optionalString(args: Readonly<Record<string, unknown>>, key: string): string | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  return argumentString(args, key);
+}
+function argumentInt(
+  args: Readonly<Record<string, unknown>>,
+  key: string,
+  fallback: number,
+  max: number,
+): number {
+  const value = args[key];
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max
+    ? value
+    : fallback;
+}
+
+function buildRequest(
+  input: AdapterInvokeInput,
+  providerId: FirstPartyProviderId,
+): { url: URL; method: 'GET' | 'POST'; body?: string; headers: Record<string, string> } {
+  const args = input.args;
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const token = input.credential.accessToken;
+  if (!token) throw new Error('Missing credential.');
+  let url: URL;
+  let method: 'GET' | 'POST' = 'GET';
+  let body: string | undefined;
+
+  switch (providerId) {
+    case 'github': {
+      headers.Authorization = `Bearer ${token}`;
+      headers['X-GitHub-Api-Version'] = '2022-11-28';
+      const owner = encodeURIComponent(argumentString(args, 'owner'));
+      const repo = encodeURIComponent(argumentString(args, 'repo'));
+      if (input.toolName === 'repos.get')
+        url = new URL(`/repos/${owner}/${repo}`, API_BASES.github);
+      else if (input.toolName === 'issues.list') {
+        url = new URL(`/repos/${owner}/${repo}/issues`, API_BASES.github);
+        url.searchParams.set('state', 'open');
+        url.searchParams.set('per_page', String(argumentInt(args, 'perPage', 20, 50)));
+      } else if (input.toolName === 'code.search') {
+        url = new URL('/search/code', API_BASES.github);
+        url.searchParams.set(
+          'q',
+          `${argumentString(args, 'query')} repo:${decodeURIComponent(owner)}/${decodeURIComponent(repo)}`,
+        );
+        url.searchParams.set('per_page', '10');
+      } else throw new Error('Unknown tool.');
+      break;
+    }
+    case 'supabase': {
+      headers.Authorization = `Bearer ${token}`;
+      if (input.toolName === 'organizations.list')
+        url = new URL('/v1/organizations', API_BASES.supabase);
+      else if (input.toolName === 'projects.list') {
+        url = new URL('/v1/projects', API_BASES.supabase);
+        const organizationSlug = optionalString(args, 'organizationSlug');
+        if (organizationSlug) url.searchParams.set('organization_slug', organizationSlug);
+      } else throw new Error('Unknown tool.');
+      break;
+    }
+    case 'linear': {
+      headers.Authorization = `Bearer ${token}`;
+      headers['Content-Type'] = 'application/json';
+      url = new URL('/graphql', API_BASES.linear);
+      method = 'POST';
+      body = JSON.stringify({
+        query:
+          'query KavoraIssueSearch($query: String!, $first: Int!) { issueSearch(query: $query, first: $first) { nodes { id identifier title description url state { name } assignee { name } } } }',
+        variables: {
+          query: argumentString(args, 'query'),
+          first: argumentInt(args, 'limit', 10, 25),
+        },
+      });
+      break;
+    }
+    case 'vercel': {
+      headers.Authorization = `Bearer ${token}`;
+      url = new URL('/v6/deployments', API_BASES.vercel);
+      url.searchParams.set('limit', String(argumentInt(args, 'limit', 10, 20)));
+      const projectId = optionalString(args, 'projectId');
+      if (projectId) url.searchParams.set('projectId', projectId);
+      break;
+    }
+    case 'figma': {
+      headers['X-Figma-Token'] = token;
+      const fileKey = encodeURIComponent(argumentString(args, 'fileKey'));
+      url = new URL(`/v1/files/${fileKey}`, API_BASES.figma);
+      url.searchParams.set('depth', '1');
+      break;
+    }
+  }
+  return { url, method, ...(body ? { body } : {}), headers };
+}
+
+async function readBoundedJson(response: Response): Promise<unknown> {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_RESPONSE_BYTES) {
+        await reader.cancel();
+        throw new RangeError('Provider response exceeded its size limit.');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const text = new TextDecoder().decode(Buffer.concat(chunks));
+  return text ? (JSON.parse(text) as unknown) : null;
+}
+
+class FirstPartyAdapter implements PluginProviderAdapter {
+  readonly providerId: FirstPartyProviderId;
+
+  constructor(providerId: FirstPartyProviderId) {
+    this.providerId = providerId;
+  }
+
+  isAvailable(): boolean {
+    return (
+      isServerProvidersEnabled() &&
+      isVerifiedAuthConfigured() &&
+      isPluginPersistenceConfigured() &&
+      isPluginEncryptionConfigured() &&
+      isPluginProviderConfigured(this.providerId)
+    );
+  }
+
+  async listConnections({
+    ownerId,
+    signal,
+  }: {
+    ownerId: string;
+    signal?: AbortSignal;
+  }): Promise<readonly ServerConnectionIdentity[]> {
+    if (!OWNER_UUID.test(ownerId) || !this.isAvailable()) return [];
+    try {
+      const result = await getPluginConnectionService().listConnections(ownerId, {
+        provider: this.providerId,
+        signal,
+      });
+      return result.connections
+        .filter((row) => row.provider === this.providerId)
+        .map((row) => ({
+          connectionId: row.id,
+          providerId: this.providerId,
+          ownerId,
+          state:
+            row.status === 'connected'
+              ? 'connected'
+              : row.status === 'expired'
+                ? 'expired'
+                : row.status === 'revoked'
+                  ? 'revoked'
+                  : row.status === 'disconnected'
+                    ? 'disconnected'
+                    : 'error',
+          credentialHandle: row.id,
+          grantedScopes: row.scopes,
+          ...(row.account.label ? { accountLabel: row.account.label } : {}),
+          ...(row.expiresAt ? { expiresAt: row.expiresAt } : {}),
+          createdAt: row.connectedAt,
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  async verifyConnection({
+    connection,
+    signal,
+  }: {
+    connection: ServerConnectionIdentity;
+    credential: AdapterCredential;
+    signal?: AbortSignal;
+  }): Promise<
+    { ok: true; grantedScopes: readonly string[] } | { ok: false; error: StructuredPluginError }
+  > {
+    if (connection.providerId !== this.providerId) {
+      return {
+        ok: false,
+        error: {
+          code: 'OWNER_MISMATCH',
+          message: 'Connection is not available for this provider.',
+          providerId: this.providerId,
+          retryable: false,
+        },
+      };
+    }
+    const resolved = await resolveCredential(connection, signal);
+    return resolved.ok
+      ? { ok: true, grantedScopes: connection.grantedScopes }
+      : { ok: false, error: resolved.error };
+  }
+
+  async discoverTools({
+    connection,
+  }: {
+    connection: ServerConnectionIdentity;
+  }): Promise<readonly PluginAdapterTool[]> {
+    return connection.providerId === this.providerId ? TOOL_CATALOG[this.providerId] : [];
+  }
+
+  async invoke(
+    input: AdapterInvokeInput,
+  ): Promise<
+    | { ok: true; output: { data: unknown; byteLength?: number } }
+    | { ok: false; error: StructuredPluginError }
+  > {
+    if (input.connection.ownerId.length === 0 || input.connection.providerId !== this.providerId) {
+      return safeError(
+        this.providerId,
+        'OWNER_MISMATCH',
+        'Connection is not available for this provider.',
+      );
+    }
+    let request: ReturnType<typeof buildRequest>;
+    try {
+      request = buildRequest(input, this.providerId);
+    } catch {
+      return safeError(this.providerId, 'INVALID_TOOL_ARGUMENTS', 'Tool arguments are invalid.');
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(
+      () => controller.abort(new DOMException('Timeout', 'TimeoutError')),
+      10_000,
+    );
+    const signal = input.signal
+      ? AbortSignal.any([input.signal, controller.signal])
+      : controller.signal;
+    try {
+      const response = await fetch(request.url, {
+        method: request.method,
+        headers: request.headers,
+        ...(request.body ? { body: request.body } : {}),
+        signal,
+        cache: 'no-store',
+        redirect: 'error',
+      });
+      if (!response.ok) {
+        return safeError(
+          this.providerId,
+          response.status === 401
+            ? 'PROVIDER_AUTH'
+            : response.status === 429
+              ? 'RATE_LIMITED'
+              : 'PROVIDER_UNAVAILABLE',
+          'The provider could not complete this read request.',
+          response.status === 429 || response.status >= 500,
+        );
+      }
+      const data = await readBoundedJson(response);
+      return {
+        ok: true,
+        output: { data, byteLength: Buffer.byteLength(JSON.stringify(data ?? null)) },
+      };
+    } catch (error) {
+      if (input.signal?.aborted)
+        return safeError(this.providerId, 'CANCELLED', 'Provider request was cancelled.');
+      if (controller.signal.aborted)
+        return safeError(this.providerId, 'TIMEOUT', 'Provider request timed out.', true);
+      if (error instanceof RangeError)
+        return safeError(
+          this.providerId,
+          'OUTPUT_TOO_LARGE',
+          'Provider response exceeded the allowed size.',
+        );
+      return safeError(
+        this.providerId,
+        'PROVIDER_UNAVAILABLE',
+        'The provider could not be reached.',
+        true,
+      );
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async resolveCredential(
+    connection: ServerConnectionIdentity,
+    signal?: AbortSignal,
+  ): Promise<
+    { ok: true; credential: AdapterCredential } | { ok: false; error: StructuredPluginError }
+  > {
+    if (connection.providerId !== this.providerId) {
+      return safeError(
+        this.providerId,
+        'OWNER_MISMATCH',
+        'Connection is not available for this provider.',
+      );
+    }
+    return resolveCredential(connection, signal);
+  }
+}
+
+async function resolveCredential(
+  connection: ServerConnectionIdentity,
+  signal?: AbortSignal,
+): Promise<
+  { ok: true; credential: AdapterCredential } | { ok: false; error: StructuredPluginError }
+> {
+  if (!OWNER_UUID.test(connection.ownerId))
+    return safeError(
+      connection.providerId,
+      'OWNER_MISMATCH',
+      'Connection is not available for this owner.',
+    );
+  try {
+    const usable = await getPluginConnectionService().getUsableProviderCredential({
+      ownerId: connection.ownerId,
+      provider: connection.providerId as FirstPartyProviderId,
+      connectionId: connection.connectionId,
+      signal,
+    });
+    return {
+      ok: true,
+      credential: { credentialHandle: usable.connectionId, accessToken: usable.accessToken },
+    };
+  } catch {
+    return safeError(
+      connection.providerId,
+      'PROVIDER_AUTH',
+      'Connected provider credentials are unavailable.',
+    );
+  }
+}
+
+export class GitHubAdapter extends FirstPartyAdapter {
+  constructor() {
+    super('github');
+  }
+}
+export class SupabaseAdapter extends FirstPartyAdapter {
+  constructor() {
+    super('supabase');
+  }
+}
+export class LinearAdapter extends FirstPartyAdapter {
+  constructor() {
+    super('linear');
+  }
+}
+export class VercelAdapter extends FirstPartyAdapter {
+  constructor() {
+    super('vercel');
+  }
+}
+export class FigmaAdapter extends FirstPartyAdapter {
+  constructor() {
+    super('figma');
+  }
+}
+
+const FIRST_PARTY_ADAPTERS: readonly PluginProviderAdapter[] = [
+  new GitHubAdapter(),
+  new SupabaseAdapter(),
+  new LinearAdapter(),
+  new VercelAdapter(),
+  new FigmaAdapter(),
+];
+
+export function registerFirstPartyAdapters(): void {
+  registerAdapters(FIRST_PARTY_ADAPTERS);
+}
+
+/** Test-only helper: immutable read-only descriptors for assertions and docs. */
+export function firstPartyToolCatalog(
+  providerId: FirstPartyProviderId,
+): readonly PluginAdapterTool[] {
+  return TOOL_CATALOG[providerId];
+}
