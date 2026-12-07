@@ -4,5 +4,3 @@ import { registerFirstPartyAdapters } from './first-party';
 export function bootstrapPluginAdapters(): void {
   registerFirstPartyAdapters();
 }
-
-bootstrapPluginAdapters();

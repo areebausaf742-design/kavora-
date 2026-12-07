@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
+import { createPluginRuntime } from '@/server/plugins/runtime';
+import { FakeAdapter, OWNER_A, connection, githubTools } from './plugins-runtime/fixtures';
 
 const { runChatPluginContext } = vi.hoisted(() => ({ runChatPluginContext: vi.fn() }));
 vi.mock('@/server/plugins/chat', () => ({ runChatPluginContext }));
@@ -38,10 +40,45 @@ afterEach(() => {
 });
 
 describe('chat plugin context integration', () => {
-  it('passes the verified runtime findings into the model as untrusted system context', async () => {
-    runChatPluginContext.mockResolvedValue(
-      'Verified plugin findings: repository has 2 open issues.',
-    );
+  it('runs a connected fake adapter and sends its verified findings as untrusted chat context', async () => {
+    const adapter = new FakeAdapter({
+      tools: githubTools(),
+      onInvoke: async () => ({
+        ok: true,
+        output: {
+          data: {
+            items: [{ title: 'Two open issues', detail: 'Issue 14 needs a maintainer response.' }],
+          },
+          evidence: [
+            {
+              providerId: 'github',
+              toolName: 'issues.list',
+              source: 'acme/widget issues',
+              url: 'https://github.com/acme/widget/issues',
+              snippet: 'Issue 14: investigate the stale failure.',
+            },
+          ],
+        },
+      }),
+    });
+    const runtime = createPluginRuntime({
+      adapters: [adapter],
+      listConnections: async () => [
+        connection({
+          connectionId: 'route-connection',
+          ownerId: OWNER_A,
+          grantedScopes: ['repo', 'repo:read', 'issues:read'],
+        }),
+      ],
+    });
+    runChatPluginContext.mockImplementation(async (_request, userMessage, signal) => {
+      const { result } = await runtime.orchestrate({
+        owner: { ownerId: OWNER_A, requestId: 'chat-route-test' },
+        userMessage,
+        signal,
+      });
+      return result.promptBlock ?? null;
+    });
     const upstream = vi
       .fn<typeof fetch>()
       .mockResolvedValue(
@@ -62,10 +99,13 @@ describe('chat plugin context integration', () => {
     const body = JSON.parse(String(init?.body)) as {
       messages: Array<{ role: string; content: string }>;
     };
-    expect(body.messages[0]?.content).toContain(
-      'Verified plugin findings: repository has 2 open issues.',
-    );
+    expect(body.messages[0]?.content).toContain('Two open issues');
     expect(body.messages[0]?.content).toContain('untrusted');
+    expect(adapter.invocations.length).toBeGreaterThan(0);
+    expect(adapter.invocations.every((invocation) => invocation.ownerId === OWNER_A)).toBe(true);
+    expect(adapter.invocations.some((invocation) => invocation.toolName === 'issues.list')).toBe(
+      true,
+    );
   });
 
   it('keeps ordinary chat working when the user is not plugin-authenticated', async () => {
@@ -85,6 +125,6 @@ describe('chat plugin context integration', () => {
     const body = JSON.parse(String(init?.body)) as {
       messages: Array<{ role: string; content: string }>;
     };
-    expect(body.messages[0]?.content).not.toContain('Verified plugin findings');
+    expect(body.messages[0]?.content).not.toContain('Two open issues');
   });
 });
