@@ -68,6 +68,10 @@ describe('Plugins marketplace', () => {
     }
     expect(screen.getAllByText('Not connected')).toHaveLength(5);
     expect(screen.queryByText('Connected')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    for (const button of screen.getAllByRole('button', { name: 'Connect' })) {
+      expect(button).toBeEnabled();
+    }
   });
 
   it('explains deployment setup and blocks OAuth start when provider credentials are missing', async () => {

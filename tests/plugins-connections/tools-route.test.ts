@@ -109,6 +109,32 @@ describe('/api/tools plugin connection actions (no new routes, fail-closed auth,
     });
   });
 
+  it('returns a successful empty connection array for an authenticated owner with no connections', async () => {
+    setPluginConnectionServiceForTests(createPluginConnectionService({ store, env }));
+    vi.spyOn(supabaseUser, 'getAuthedUser').mockResolvedValue({
+      id: USER_A_ID,
+      email: 'alice@example.com',
+      userMetadata: {},
+    });
+
+    const response = await getTools(
+      new Request(`${TEST_ORIGIN}/api/tools?action=plugin.connections.list`, {
+        headers: {
+          authorization: 'Bearer synthetic-jwt-a',
+          'x-real-ip': TEST_IP,
+        },
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      ok: true,
+      action: 'plugin.connections.list',
+      connections: [],
+      providers: expect.arrayContaining([expect.objectContaining({ id: 'github' })]),
+    });
+  });
+
   it('rejects anonymous guest kavora_owner cookies with 401 UNAUTHENTICATED (never mistakes guest for verified user)', async () => {
     vi.spyOn(supabaseUser, 'getAuthedUser').mockResolvedValue(null);
     const guest = await getOwner(new Request(`${TEST_ORIGIN}/api/tools`));

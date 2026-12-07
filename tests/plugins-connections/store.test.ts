@@ -77,6 +77,50 @@ describe('PostgrestPluginConnectionStore hardening', () => {
     expect(rows[0]!.hasRefreshTokenHint).toBe(true);
   });
 
+  it('returns an empty list when the verified owner has no stored connections', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      expect(url.pathname).toBe('/rest/v1/kavora_plugin_connections');
+      expect(url.searchParams.get('owner_id')).toBe(`eq.${USER_A_ID}`);
+      return new Response('[]', {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    const store = new PostgrestPluginConnectionStore({ env: BASE_ENV, fetchImpl: fetchMock });
+
+    await expect(store.listConnectionsByOwner(USER_A_ID)).resolves.toEqual([]);
+  });
+
+  it('logs missing plugin schema without leaking raw PostgREST details and returns an actionable safe error', async () => {
+    const rawDatabaseMessage = 'INTERNAL_DATABASE_DETAILS_SHOULD_NOT_LEAK';
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ code: 'PGRST205', message: rawDatabaseMessage }), {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
+    const store = new PostgrestPluginConnectionStore({ env: BASE_ENV, fetchImpl: fetchMock });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      await expect(store.listConnectionsByOwner(USER_A_ID)).rejects.toMatchObject({
+        code: 'PERSISTENCE_UNAVAILABLE',
+        status: 503,
+        message: expect.stringContaining('20261206120000_plugin_connections.sql'),
+      });
+      expect(log).toHaveBeenCalledWith('[plugins.persistence] postgrest_request_failed', {
+        operation: 'list_connections',
+        httpStatus: 404,
+        databaseCode: 'PGRST205',
+      });
+      expect(JSON.stringify(log.mock.calls)).not.toContain(rawDatabaseMessage);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('rejects any returned row whose owner_id does not match the requested verified owner', async () => {
     const fetchMock = vi.fn(async () =>
       new Response(JSON.stringify([sampleDbRow({ owner_id: USER_B_ID })]), {

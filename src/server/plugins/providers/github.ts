@@ -66,21 +66,23 @@ function resolveAppType(env: EnvSource): GitHubAppType {
   return raw === 'oauth_app' ? 'oauth_app' : 'github_app';
 }
 
+function getGithubClientId(env: EnvSource): string | undefined {
+  return env.KAVORA_PLUGIN_GITHUB_CLIENT_ID?.trim() || env.GITHUB_CLIENT_ID?.trim();
+}
+
+function getGithubClientSecret(env: EnvSource): string | undefined {
+  return env.KAVORA_PLUGIN_GITHUB_CLIENT_SECRET?.trim() || env.GITHUB_CLIENT_SECRET?.trim();
+}
+
 function getCredentials(env: EnvSource): { clientId: string; clientSecret: string } {
-  return requireClientCredentials(
-    'github',
-    env.KAVORA_PLUGIN_GITHUB_CLIENT_ID,
-    env.KAVORA_PLUGIN_GITHUB_CLIENT_SECRET,
-  );
+  return requireClientCredentials('github', getGithubClientId(env), getGithubClientSecret(env));
 }
 
 export const githubProvider: PluginOAuthProvider = {
   id: 'github',
 
   isConfigured(env: EnvSource): boolean {
-    return Boolean(
-      env.KAVORA_PLUGIN_GITHUB_CLIENT_ID?.trim() && env.KAVORA_PLUGIN_GITHUB_CLIENT_SECRET?.trim(),
-    );
+    return Boolean(getGithubClientId(env) && getGithubClientSecret(env));
   },
 
   describe(env: EnvSource): PluginProviderDescriptor {

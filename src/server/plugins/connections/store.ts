@@ -84,6 +84,43 @@ function asRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
 
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error;
+}
+
+function logPersistenceFailure(
+  event: string,
+  fields: Record<string, string | number | boolean | null>,
+): void {
+  // Keep logs useful for operators while never logging request URLs, owner IDs,
+  // raw PostgREST messages, credentials, tokens, OAuth codes, or cookies.
+  console.error(`[plugins.persistence] ${event}`, fields);
+}
+
+async function parseJsonOrNull(response: Response, operation: string): Promise<unknown | null> {
+  try {
+    return await response.json();
+  } catch (error) {
+    logPersistenceFailure('invalid_json_response', {
+      operation,
+      httpStatus: response.status,
+      errorName: errorName(error),
+    });
+    return null;
+  }
+}
+
+async function logPostgrestFailure(operation: string, response: Response): Promise<string | null> {
+  const payload = await parseJsonOrNull(response.clone(), `${operation}.error`);
+  const code = isRecord(payload) && typeof payload.code === 'string' ? payload.code : null;
+  logPersistenceFailure('postgrest_request_failed', {
+    operation,
+    httpStatus: response.status,
+    databaseCode: code ?? 'UNKNOWN',
+  });
+  return code;
+}
+
 function mapConnectionRow(
   raw: unknown,
   expectedOwnerId: string,
@@ -216,16 +253,8 @@ function buildSignal(parent?: AbortSignal): AbortSignal {
   return parent ? AbortSignal.any([parent, timeout]) : timeout;
 }
 
-async function readSqlState(response: Response): Promise<string | null> {
-  try {
-    const parsed: unknown = await response.clone().json();
-    if (isRecord(parsed) && typeof parsed.code === 'string') {
-      return parsed.code;
-    }
-  } catch {
-    /* ignore unparseable error payloads */
-  }
-  return null;
+async function readSqlState(response: Response, operation: string): Promise<string | null> {
+  return logPostgrestFailure(operation, response);
 }
 
 export class PostgrestPluginConnectionStore implements PluginConnectionStore {
@@ -267,7 +296,13 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
           status: 499,
         });
       }
-      if (isAbortError(error)) {
+      const timedOut = isAbortError(error);
+      logPersistenceFailure('request_failed', {
+        resource: new URL(url).pathname,
+        errorName: errorName(error),
+        timedOut,
+      });
+      if (timedOut) {
         throw new PluginConnectionError(
           'PERSISTENCE_UNAVAILABLE',
           'Plugin connection storage request timed out.',
@@ -331,7 +366,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
     );
 
     if (!res.ok) {
-      const sqlState = await readSqlState(res);
+      const sqlState = await readSqlState(res, 'create_oauth_state');
       if (sqlState === '54000') {
         throw new PluginConnectionError(
           'OAUTH_STATE_QUOTA_EXCEEDED',
@@ -346,7 +381,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
       );
     }
 
-    const id: unknown = await res.json().catch(() => null);
+    const id: unknown = await parseJsonOrNull(res, 'create_oauth_state');
     if (typeof id !== 'string' || !id) {
       throw new PluginConnectionError(
         'PERSISTENCE_UNAVAILABLE',
@@ -372,6 +407,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
     );
 
     if (!res.ok) {
+      await logPostgrestFailure('consume_oauth_state', res);
       throw new PluginConnectionError(
         'PERSISTENCE_UNAVAILABLE',
         'Could not validate OAuth authorization state.',
@@ -379,7 +415,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
       );
     }
 
-    const body: unknown = await res.json().catch(() => null);
+    const body: unknown = await parseJsonOrNull(res, 'consume_oauth_state');
     if (!isRecord(body) || typeof body.outcome !== 'string') {
       throw new PluginConnectionError(
         'PERSISTENCE_UNAVAILABLE',
@@ -461,14 +497,19 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
     );
 
     if (!res.ok) {
+      const databaseCode = await logPostgrestFailure('list_connections', res);
+      const schemaCodes = new Set(['PGRST204', 'PGRST205', '42P01', '42703']);
+      const schemaUnavailable = databaseCode !== null && schemaCodes.has(databaseCode);
       throw new PluginConnectionError(
         'PERSISTENCE_UNAVAILABLE',
-        'Could not load plugin connections.',
+        schemaUnavailable
+          ? 'Plugin connection schema is missing or out of date. Apply supabase/migrations/20261206120000_plugin_connections.sql in Supabase.'
+          : 'Could not load plugin connections. Verify Supabase connectivity and the plugin connection migration.',
         { status: 503 },
       );
     }
 
-    const rows: unknown = await res.json().catch(() => null);
+    const rows: unknown = await parseJsonOrNull(res, 'list_connections');
     if (!Array.isArray(rows)) {
       throw new PluginConnectionError(
         'PERSISTENCE_UNAVAILABLE',
@@ -536,6 +577,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
     );
 
     if (!res.ok) {
+      await logPostgrestFailure('get_connection', res);
       throw new PluginConnectionError(
         'PERSISTENCE_UNAVAILABLE',
         'Could not load plugin connection.',
@@ -543,7 +585,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
       );
     }
 
-    const rows: unknown = await res.json().catch(() => null);
+    const rows: unknown = await parseJsonOrNull(res, 'get_connection');
     if (!Array.isArray(rows) || rows.length > 1) {
       throw new PluginConnectionError(
         'PERSISTENCE_UNAVAILABLE',
@@ -579,6 +621,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
     );
 
     if (!res.ok) {
+      await logPostgrestFailure('upsert_connection', res);
       throw new PluginConnectionError(
         'PERSISTENCE_UNAVAILABLE',
         'Could not save the authorized plugin connection.',
@@ -586,7 +629,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
       );
     }
 
-    const row: unknown = await res.json().catch(() => null);
+    const row: unknown = await parseJsonOrNull(res, 'upsert_connection');
     return mapConnectionRow(row, input.ownerId, false);
   }
 
@@ -616,7 +659,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
     );
 
     if (!res.ok) {
-      const sqlState = await readSqlState(res);
+      const sqlState = await readSqlState(res, 'rotate_plugin_tokens');
       if (res.status === 409 || sqlState === '40001') {
         return { status: 'conflict' };
       }
@@ -627,7 +670,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
       );
     }
 
-    const row: unknown = await res.json().catch(() => null);
+    const row: unknown = await parseJsonOrNull(res, 'rotate_plugin_tokens');
     if (row === null) return { status: 'not_found' };
     return { status: 'updated', connection: mapConnectionRow(row, input.ownerId, false) };
   }
@@ -652,6 +695,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
     );
 
     if (!res.ok) {
+      await logPostgrestFailure('transition_connection_status', res);
       throw new PluginConnectionError(
         'PERSISTENCE_UNAVAILABLE',
         'Could not update plugin connection status.',
@@ -659,7 +703,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
       );
     }
 
-    const row: unknown = await res.json().catch(() => null);
+    const row: unknown = await parseJsonOrNull(res, 'transition_connection_status');
     if (row === null) return null;
     return mapConnectionRow(row, input.ownerId, false);
   }
@@ -681,6 +725,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
     );
 
     if (!res.ok) {
+      await logPostgrestFailure('delete_connection', res);
       throw new PluginConnectionError(
         'PERSISTENCE_UNAVAILABLE',
         'Could not delete plugin connection.',
@@ -688,7 +733,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
       );
     }
 
-    const body: unknown = await res.json().catch(() => null);
+    const body: unknown = await parseJsonOrNull(res, 'delete_connection');
     if (!isRecord(body) || typeof body.deleted !== 'boolean') {
       throw new PluginConnectionError(
         'PERSISTENCE_UNAVAILABLE',
@@ -708,7 +753,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
     const settings = getSupabaseSettings(this.env);
     if (!settings) return;
     try {
-      await this.request(
+      const response = await this.request(
         `${settings.url}/rest/v1/${EVENTS_TABLE}`,
         {
           method: 'POST',
@@ -729,8 +774,13 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
         },
         options?.signal,
       );
-    } catch {
-      /* Best-effort audit insert: must not mask the original OAuth failure. */
+      if (!response.ok) await logPostgrestFailure('record_oauth_failure', response);
+    } catch (error) {
+      logPersistenceFailure('audit_event_insert_failed', {
+        operation: 'record_oauth_failure',
+        errorName: errorName(error),
+      });
+      // The audit insert is best-effort and must not mask the original OAuth failure.
     }
   }
 }

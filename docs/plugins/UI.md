@@ -4,9 +4,9 @@
 
 `/plugins` is a workspace destination for GitHub, Supabase, Vercel, Linear, and Figma. The catalog supports search and category filters, responsive cards, permission-preview copy, loading/empty/error states, and a compact mobile navigation drawer. Provider marks use restrained monochrome treatments.
 
-The marketplace must not derive connection state from the catalog. In this checkout, the frozen provider-connection API and shared frontend-safe plugin contract are not present. `src/features/plugins/ui/api.ts` therefore fails closed and surfaces an honest unavailable state; Connect never reports success, and the composer does not expose unverified accounts as selectable. No provider permissions are granted by the UI.
+The marketplace does not derive connection state from the provider catalog. It loads the authenticated user's snapshot from `GET /api/tools?action=plugin.connections.list`; a successful response with `connections: []` is a normal disconnected state and renders **Not connected** plus an enabled **Connect** button for configured providers. Authentication and storage failures remain visible and retryable instead of being confused with an empty list.
 
-When the frozen API contract is available, replace the unavailable gateway implementation in `src/features/plugins/ui/api.ts` with that contract's documented calls, then render its returned connection state in the cards and turn picker. Keep contract types in their shared owner module: do not copy them into this UI. A disconnect control must require an explicit confirmation, and turn selections must only include connections and permissions the API confirms as authorized.
+Connect posts `plugin.connection.start` to the existing hardened `/api/tools` route. The server constructs the provider authorization URL and exact callback URI; client code never constructs a callback or handles OAuth credentials. A disconnect control requires explicit confirmation, and turn selections include only connections and permissions the API confirms as authorized.
 
 ## Composer
 
@@ -14,4 +14,4 @@ The existing Plus menu includes a Plugins entry. Its compact picker links to Man
 
 ## Verification
 
-The behavior-focused UI tests are in `tests/plugins-ui/marketplace.test.tsx`. They verify provider discovery, search empty states, honest connection failures, and no selectable accounts when connection state is unknown.
+The behavior-focused UI tests are in `tests/plugins-ui/marketplace.test.tsx`. They verify provider discovery, search empty states, empty-list disconnected states, honest connection failures, and no selectable accounts when connection state is unknown. For browser verification, start the app with `npm run dev`, then run `npm run test:plugins:e2e`; the script intercepts API/GitHub requests, verifies the exact callback URI, and writes an ignored screenshot under `artifacts/plugins-playwright/`.
