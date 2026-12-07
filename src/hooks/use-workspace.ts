@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SETTINGS_CACHE_KEY, parseStoredSettings } from '@/features/settings/settings-schema';
-import { getValidAccessToken } from '@/features/auth/supabase-session';
+import { getValidAccessToken, readStoredSession } from '@/features/auth/supabase-session';
 import type { SetStateAction } from 'react';
 import { createWorkspaceApiSync } from './workspace-api-sync';
 import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
@@ -1355,11 +1355,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // The plugin runtime only binds credentials to a verified Supabase user.
       // Guest turns remain anonymous; expired sessions are refreshed by the
       // shared helper before attaching their bearer token.
-      try {
-        const accessToken = await getValidAccessToken();
-        if (accessToken) requestHeaders.Authorization = `Bearer ${accessToken}`;
-      } catch {
-        // Authentication is optional for normal chat and never blocks a guest turn.
+      if (readStoredSession()) {
+        try {
+          const accessToken = await getValidAccessToken();
+          if (accessToken) requestHeaders.Authorization = `Bearer ${accessToken}`;
+        } catch {
+          // Authentication is optional for normal chat and never blocks a guest turn.
+        }
       }
       let preference = parseStoredSettings({});
       try {
