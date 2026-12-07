@@ -102,6 +102,37 @@ describe('PluginConnectionService security, OAuth state integrity, token lifecyc
     assertNoSecretLeakage(listed, [tokenCanary, refreshCanary, encKey]);
   });
 
+  it('builds the registered GitHub callback from KAVORA_PLUGIN_OAUTH_BASE_URL and accepts server-only GitHub env aliases', async () => {
+    const env = {
+      ...fullProviderTestEnv(makeTestEncryptionKeyHex()),
+      KAVORA_PLUGIN_OAUTH_BASE_URL: 'https://kavora-lyart.vercel.app',
+      KAVORA_PLUGIN_GITHUB_CLIENT_ID: '',
+      KAVORA_PLUGIN_GITHUB_CLIENT_SECRET: '',
+      GITHUB_CLIENT_ID: 'github-alias-client-id',
+      GITHUB_CLIENT_SECRET: 'github-alias-client-secret',
+    };
+    const service = createPluginConnectionService({
+      store: new InMemoryPluginConnectionStore(),
+      env,
+    });
+
+    const started = await service.startConnection(
+      USER_A_ID,
+      { action: 'plugin.connection.start', provider: 'github' },
+      makeStartRequest(),
+    );
+    const authorizationUrl = new URL(started.payload.authorizationUrl);
+
+    expect(authorizationUrl.origin + authorizationUrl.pathname).toBe(
+      'https://github.com/login/oauth/authorize',
+    );
+    expect(authorizationUrl.searchParams.get('client_id')).toBe('github-alias-client-id');
+    expect(authorizationUrl.searchParams.get('redirect_uri')).toBe(
+      'https://kavora-lyart.vercel.app/api/tools?action=plugin.connection.callback&provider=github',
+    );
+    expect(started.payload.authorizationUrl).not.toContain('github-alias-client-secret');
+  });
+
   it('rejects invalid state, missing/wrong browser binding cookie, expired state, and replayed/concurrent callbacks', async () => {
     let nowMs = Date.parse('2026-12-06T12:00:00.000Z');
     const encKey = makeTestEncryptionKeyHex();

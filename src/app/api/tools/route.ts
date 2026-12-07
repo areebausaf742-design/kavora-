@@ -57,6 +57,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error;
+}
+
+/**
+ * Log operational failures without logging request bodies, credentials, OAuth
+ * codes, cookies, user IDs, or raw upstream/PostgREST error messages.
+ */
+function logToolsFailure(scope: string, error: unknown): void {
+  if (error instanceof PluginConnectionError && error.status < 500) return;
+
+  console.error('[tools] request failed', {
+    scope,
+    errorName: errorName(error),
+    ...(error instanceof PluginConnectionError
+      ? {
+          code: error.code,
+          status: error.status,
+          ...(error.provider ? { provider: error.provider } : {}),
+        }
+      : { code: 'UNEXPECTED', status: 500 }),
+  });
+}
+
 function listToolsResponse(): Response {
   const tools = listServerTools();
   return Response.json(
@@ -69,10 +93,17 @@ async function checkLimiterSafely(
   limiter: RateLimiter,
   key: string,
   fallbackLimit: number,
+  scope: string,
 ): Promise<RateLimitResult> {
   try {
     return await limiter.checkAsync(key);
-  } catch {
+  } catch (error) {
+    // Fail closed, but make the backend failure visible to operators without
+    // exposing the caller key or a Redis URL/token in logs.
+    console.error('[rate-limit] limiter check failed', {
+      scope,
+      errorName: errorName(error),
+    });
     return {
       allowed: false,
       limit: fallbackLimit,
@@ -103,7 +134,12 @@ async function handlePluginListGet(request: Request, url: URL): Promise<Response
   const action = 'plugin.connections.list';
   try {
     const user = await requireVerifiedPluginUser(request);
-    const ownerLimit = await checkLimiterSafely(pluginConnectionsReadLimiter, user.id, 60);
+    const ownerLimit = await checkLimiterSafely(
+      pluginConnectionsReadLimiter,
+      user.id,
+      60,
+      'plugin.connections.list',
+    );
     if (!ownerLimit.allowed) {
       const response = rateLimitResponse(
         ownerLimit,
@@ -137,6 +173,7 @@ async function handlePluginListGet(request: Request, url: URL): Promise<Response
     withRateLimitHeaders(headers, ownerLimit);
     return Response.json(result, { status: 200, headers });
   } catch (error) {
+    logToolsFailure(action, error);
     return toPluginErrorResponse(action, error);
   }
 }
@@ -183,6 +220,7 @@ async function handlePluginOAuthCallbackGet(request: Request): Promise<Response>
     baseHeaders.set('Location', location);
     return new Response(null, { status: 302, headers: baseHeaders });
   } catch (error) {
+    logToolsFailure(action, error);
     if (wantsJson) {
       return toPluginErrorResponse(action, error, baseHeaders);
     }
@@ -198,7 +236,12 @@ async function handlePluginOAuthCallbackGet(request: Request): Promise<Response>
 }
 
 async function executeGet(request: Request): Promise<Response> {
-  const rateLimit = await checkLimiterSafely(toolsRateLimiter, getClientKey(request), 30);
+  const rateLimit = await checkLimiterSafely(
+    toolsRateLimiter,
+    getClientKey(request),
+    30,
+    'tools.get',
+  );
   if (!rateLimit.allowed) {
     const response = rateLimitResponse(
       rateLimit,
@@ -211,8 +254,12 @@ async function executeGet(request: Request): Promise<Response> {
   let url: URL;
   try {
     url = new URL(request.url);
-  } catch {
-    return listToolsResponse();
+  } catch (error) {
+    logToolsFailure('tools.get.url', error);
+    return Response.json(
+      { ok: false, error: { code: 'INVALID_REQUEST', message: 'Request URL is invalid.' } },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
   }
 
   const action = url.searchParams.get('action');
@@ -249,12 +296,13 @@ export function GET(): Response;
 export function GET(request: Request): Promise<Response>;
 export function GET(request?: Request): Response | Promise<Response> {
   if (!request) return listToolsResponse();
-  return executeGet(request).catch(() =>
-    Response.json(
+  return executeGet(request).catch((error) => {
+    logToolsFailure('tools.get.unhandled', error);
+    return Response.json(
       { ok: false, error: { code: 'EXECUTION_ERROR', message: 'Tool request failed.' } },
       { status: 500, headers: { 'Cache-Control': 'no-store' } },
-    ),
-  );
+    );
+  });
 }
 
 async function executePluginPostAction(
@@ -288,7 +336,7 @@ async function executePluginPostAction(
 
   try {
     const user = await requireVerifiedPluginUser(request);
-    const ownerLimit = await checkLimiterSafely(pluginConnectionsWriteLimiter, user.id, 20);
+    const ownerLimit = await checkLimiterSafely(pluginConnectionsWriteLimiter, user.id, 20, action);
     if (!ownerLimit.allowed) {
       const response = rateLimitResponse(
         ownerLimit,
@@ -360,6 +408,7 @@ async function executePluginPostAction(
     });
     return Response.json(result, { status: 200, headers });
   } catch (error) {
+    logToolsFailure(action, error);
     return toPluginErrorResponse(action, error);
   }
 }
@@ -371,7 +420,12 @@ async function executePost(request: Request): Promise<Response> {
     return payloadTooLargeResponse();
   }
 
-  const rateLimit = await checkLimiterSafely(toolsRateLimiter, getClientKey(request), 30);
+  const rateLimit = await checkLimiterSafely(
+    toolsRateLimiter,
+    getClientKey(request),
+    30,
+    'tools.post',
+  );
   if (!rateLimit.allowed) {
     const response = rateLimitResponse(
       rateLimit,
@@ -465,7 +519,8 @@ export async function POST(request: Request): Promise<Response> {
     const response = await executePost(request);
     response.headers.set('Cache-Control', 'no-store');
     return response;
-  } catch {
+  } catch (error) {
+    logToolsFailure('tools.post.unhandled', error);
     return Response.json(
       { ok: false, error: { code: 'EXECUTION_ERROR', message: 'Tool execution failed.' } },
       { status: 500, headers: { 'Cache-Control': 'no-store' } },

@@ -46,7 +46,9 @@ Production architecture, security model, provider OAuth setup, database schema, 
 
 ## 2. Database Migration (`supabase/migrations/20261206120000_plugin_connections.sql`)
 
-Strictly additive; does not alter existing tables or assume existing data. **Do not apply directly to production from a development sandbox without reviewing via your normal Supabase deployment pipeline.**
+Strictly additive; does not alter existing tables or assume existing data. If recovering a deployment through the Supabase SQL Editor, run the **entire** migration file shown in the heading, not only the connection table: OAuth persistence also requires the state/event tables and the atomic RPCs. Review it through your normal Supabase deployment pipeline before applying it to production.
+
+The route expects `public.kavora_plugin_connections` and uses `owner_id`, `access_token_encrypted`, `refresh_token_encrypted`, and `token_expires_at`—not a plaintext `plugin_connections` table. Do not store raw OAuth tokens or grant clients direct table access. A successful empty PostgREST result (`[]`) is a normal disconnected account; a missing/out-of-date schema remains a storage error and is logged with a safe PostgREST code.
 
 ### Tables
 
@@ -98,7 +100,7 @@ https://<your-domain>/api/tools?action=plugin.connection.callback&provider=<prov
 
 ## 4. Environment Variables
 
-> Note: `.env.example` and `src/server/config/prod-env-check.ts` are outside Agent 2's owned file scope and were not edited. Add the variables below to your deployment secrets manager (never prefix secrets with `NEXT_PUBLIC_`).
+> Add the variables below to the deployment secrets manager (never prefix secrets with `NEXT_PUBLIC_`). `.env.example` documents the production callback and server-only credential requirements.
 
 ### Required Core Variables
 
@@ -126,6 +128,8 @@ https://<your-domain>/api/tools?action=plugin.connection.callback&provider=<prov
 | Vercel   | `KAVORA_PLUGIN_VERCEL_CLIENT_ID`   | `KAVORA_PLUGIN_VERCEL_CLIENT_SECRET`   | `KAVORA_PLUGIN_VERCEL_REDIRECT_URI`   |
 | Linear   | `KAVORA_PLUGIN_LINEAR_CLIENT_ID`   | `KAVORA_PLUGIN_LINEAR_CLIENT_SECRET`   | `KAVORA_PLUGIN_LINEAR_REDIRECT_URI`   |
 | Figma    | `KAVORA_PLUGIN_FIGMA_CLIENT_ID`    | `KAVORA_PLUGIN_FIGMA_CLIENT_SECRET`    | `KAVORA_PLUGIN_FIGMA_REDIRECT_URI`    |
+
+For GitHub only, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are accepted as fallback aliases when the canonical `KAVORA_PLUGIN_GITHUB_*` values are blank. The prefixed names take precedence. Both secret variables are server-only. With `KAVORA_PLUGIN_OAUTH_BASE_URL=https://kavora-lyart.vercel.app`, the exact GitHub callback is `https://kavora-lyart.vercel.app/api/tools?action=plugin.connection.callback&provider=github`.
 
 ---
 
