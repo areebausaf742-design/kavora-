@@ -34,6 +34,65 @@ Plugin connections require a verified Supabase Auth account. OAuth uses PKCE and
 
 For the detailed design, see [Architecture](docs/ARCHITECTURE.md), [Plugin orchestration](docs/plugins/ORCHESTRATION.md), and [Secure plugin connections](docs/plugins/CONNECTIONS.md).
 
+## Production Environment & Deployment Security
+
+Production runs require the server-side secrets `KAVORA_OWNER_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, `UPSTASH_REDIS_REST_URL`, and `UPSTASH_REDIS_REST_TOKEN`, the search key `TAVILY_SEARCH_API_KEY`, and the switches `KAVORA_SERVER_PROVIDERS`, `KAVORA_MEMORY_SERVER_SYNC`, `NEXT_PUBLIC_KAVORA_MEMORY_SERVER_SYNC`, and `NEXT_PUBLIC_SUPABASE_URL`. Keep `.env.example` and this section in the same change whenever a variable is rotated or added so they never drift.
+
+Never expose server-only secrets under `NEXT_PUBLIC_*`. Persistence fails closed: when Supabase is unconfigured or unreachable, owner-scoped routes answer `503 PERSISTENCE_UNAVAILABLE` instead of falling back to shared storage. Distributed rate limits answer `503` (with `Retry-After`) when Upstash Redis is unavailable and the limiter is configured to fail closed.
+
+### Live Supabase RLS & Grants Verification SQL
+
+After applying migrations, run the following read-only verification query in the **Supabase SQL Editor** to confirm that Row Level Security is enabled and forced (`relrowsecurity = true` and `relforcerowsecurity = true`), that `anon` and `authenticated` hold **zero** table privileges on `public.kavora_rag_documents`, and that the `service_role` policy and `owner_id` check constraint are installed:
+
+```sql
+-- 1. Verify RLS is both ENABLED and FORCED on public.kavora_rag_documents
+SELECT
+  n.nspname AS schema_name,
+  c.relname AS table_name,
+  c.relrowsecurity AS rls_enabled,
+  c.relforcerowsecurity AS rls_forced
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public'
+  AND c.relname = 'kavora_rag_documents';
+-- Expected: rls_enabled = true, rls_forced = true
+
+-- 2. Verify anon and authenticated have ZERO privileges on kavora_rag_documents
+SELECT
+  grantee,
+  privilege_type
+FROM information_schema.role_table_grants
+WHERE table_schema = 'public'
+  AND table_name = 'kavora_rag_documents'
+  AND grantee IN ('PUBLIC', 'anon', 'authenticated');
+-- Expected: 0 rows returned
+```
+
+### Legacy Unowned RAG Rows (`owner_id IS NULL`) Runbook
+
+Rows written to `public.kavora_rag_documents` prior to per-owner RAG isolation have `owner_id IS NULL`. Application queries strictly scope reads and mutations by authenticated cookie `owner_id`, so `NULL`-owner rows are never returned or auto-claimed, and `20261129000100_rag_rls_and_grants.sql` blocks any new `NULL` or blank `owner_id` writes via `kavora_rag_documents_owner_id_required_chk` (`NOT VALID`).
+
+1. **Inspect legacy unowned rows** in the Supabase SQL Editor (or `psql`) and back up anything you need to retain:
+   ```sql
+   SELECT count(*) AS legacy_unowned_rows
+   FROM public.kavora_rag_documents
+   WHERE owner_id IS NULL OR length(btrim(owner_id)) = 0;
+   ```
+2. **Run the manual purge** only after the server enforcing `KAVORA_OWNER_SECRET` and per-owner RAG isolation is deployed across all production instances and any desired legacy documents have been exported or re-indexed. Run `supabase/migrations/20261128000200_rag_purge_legacy.sql` manually:
+   ```bash
+   psql "$DATABASE_URL" -f supabase/migrations/20261128000200_rag_purge_legacy.sql
+   ```
+3. **Validate the `CHECK` constraint**: Once `SELECT count(*) FROM public.kavora_rag_documents WHERE owner_id IS NULL;` returns `0`, promote `kavora_rag_documents_owner_id_required_chk` from `NOT VALID` to fully validated:
+   ```sql
+   ALTER TABLE public.kavora_rag_documents
+     VALIDATE CONSTRAINT kavora_rag_documents_owner_id_required_chk;
+
+   -- Confirm convalidated = true:
+   SELECT conname, convalidated
+   FROM pg_constraint
+   WHERE conname = 'kavora_rag_documents_owner_id_required_chk';
+   ```
+
 ## Local development
 
 ### Requirements
