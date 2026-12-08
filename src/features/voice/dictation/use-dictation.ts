@@ -35,6 +35,28 @@ import { processDictatedSegment, stripFillers, applyCustomDictionary } from './d
 /** Stable no-op subscription for external-store feature detection. */
 const emptySubscribe = () => () => {};
 
+/**
+ * True on phones/tablets (coarse pointer or the app's mobile viewport flag).
+ *
+ * The level meter opens its own getUserMedia stream, and on Android Chrome
+ * the page's stream and the system speech service compete for the single
+ * microphone input: the loser gets silence, not an error — recognition then
+ * never fires onresult while the UI claims to be listening (Chromium issue
+ * 40253332; same finding in every major Web Speech write-up). The waveform
+ * is decoration; recognition is the answer, so the meter stays off there.
+ */
+function isHandheldMicrophoneContext(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  if (document.documentElement.dataset.mobileViewport === 'true') return true;
+  try {
+    return (
+      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+    );
+  } catch {
+    return false;
+  }
+}
+
 export interface DictationCommitMeta {
   confidence: number;
   lowConfidence: boolean;
@@ -145,6 +167,9 @@ export function useDictation(options: UseDictationOptions): DictationState & Dic
   const startLevelMeter = useCallback(() => {
     if (meterRef.current || typeof navigator === 'undefined') return;
     if (!navigator.mediaDevices?.getUserMedia) return;
+    // Handheld devices: never open a second mic stream alongside the
+    // recognizer — on Android Chrome it starves recognition of audio.
+    if (isHandheldMicrophoneContext()) return;
     // Generation counter: a session that was stopped while getUserMedia was
     // pending must not start a meter for the dead session when it resolves.
     const generation = meterGenerationRef.current + 1;
@@ -168,7 +193,17 @@ export function useDictation(options: UseDictationOptions): DictationState & Dic
               (window as unknown as { webkitAudioContext?: typeof AudioContext })
                 .webkitAudioContext)
             : undefined;
-        if (!Ctor) return;
+        if (!Ctor) {
+          // No AudioContext: release the stream we just acquired.
+          for (const track of stream.getTracks()) {
+            try {
+              track.stop();
+            } catch {
+              // Ignore.
+            }
+          }
+          return;
+        }
         const context = new Ctor();
         const source = context.createMediaStreamSource(stream);
         const analyser = context.createAnalyser();
@@ -296,12 +331,16 @@ export function useDictation(options: UseDictationOptions): DictationState & Dic
         setErrorCode(code ?? null);
         if (next !== 'listening') {
           setInterim('');
+          // Release the meter's microphone the moment the session is not
+          // listening (stop, error, teardown) so a failed session never keeps
+          // holding the mic that the next attempt needs.
+          stopLevelMeter();
           if (next === 'error') onEndRef.current?.('error');
         }
       },
     });
     return engineRef.current;
-  }, [processFinal, processInterim]);
+  }, [processFinal, processInterim, stopLevelMeter]);
 
   // Teardown when the component owning the hook unmounts.
   useEffect(() => {
@@ -322,7 +361,9 @@ export function useDictation(options: UseDictationOptions): DictationState & Dic
     setErrorCode(null);
     setInterim('');
     engine.start();
-    startLevelMeter();
+    // Only open the meter when the session actually made it to "listening"
+    // (spawn can fail synchronously: unsupported, start() throwing).
+    if (engine.isListening()) startLevelMeter();
   }, [getEngine, startLevelMeter, status]);
 
   const stop = useCallback(() => {

@@ -72,9 +72,13 @@ interface Harness {
   finals: Array<{ text: string; confidence: number }>;
   statuses: Array<{ status: string; code?: string }>;
   runTimers: () => void;
+  /** Move the fake clock forward without running timers. */
+  advance: (ms: number) => void;
 }
 
-function createHarness(): Harness {
+function createHarness(
+  overrides: Partial<Parameters<typeof createDictationEngine>[0]> = {},
+): Harness {
   const instances: FakeRecognition[] = [];
   const interims: string[] = [];
   const finals: Array<{ text: string; confidence: number }> = [];
@@ -108,6 +112,7 @@ function createHarness(): Harness {
     onInterim: (text) => interims.push(text),
     onFinal: (text, confidence) => finals.push({ text, confidence }),
     onStatus: (status, code) => statuses.push({ status, code }),
+    ...overrides,
   });
 
   const runTimers = () => {
@@ -117,7 +122,11 @@ function createHarness(): Harness {
     for (const [, callback] of pending) callback();
   };
 
-  return { engine, instances, interims, finals, statuses, runTimers };
+  const advance = (ms: number) => {
+    clock += ms;
+  };
+
+  return { engine, instances, interims, finals, statuses, runTimers, advance };
 }
 
 const listeningStatuses = (statuses: Harness['statuses']) =>
@@ -211,6 +220,7 @@ describe('recognition mechanics', () => {
     expect(mapRecognitionError('not-allowed')).toBe('permission');
     expect(mapRecognitionError('audio-capture')).toBe('microphone');
     expect(mapRecognitionError('network')).toBe('network');
+    expect(mapRecognitionError('language-not-supported')).toBe('language');
     expect(mapRecognitionError('no-speech')).toBeNull();
     expect(mapRecognitionError('aborted')).toBeNull();
 
@@ -256,5 +266,60 @@ describe('recognition mechanics', () => {
     h.runTimers();
     expect(h.instances).toHaveLength(4);
     expect(h.engine.isListening()).toBe(true);
+  });
+
+  it('keeps the watchdog armed across watchdog restarts so silent death still errors', () => {
+    // Regression: the first watchdog restart used to leave watchdogActive
+    // stuck true, silently disarming the watchdog for every later session —
+    // the UI then sat in a fake "Listening" state forever after one silent
+    // death (the reported mobile bug). With the watchdog re-armed, repeated
+    // silent windows walk the restart budget and end in a typed error.
+    const h = createHarness();
+    h.engine.start();
+    for (let i = 0; i < 700 && h.statuses.at(-1)?.status !== 'error'; i += 1) {
+      h.runTimers(); // each tick advances the clock 100ms; a window is 15s
+    }
+    expect(h.instances).toHaveLength(4); // initial session + 3 watchdog restarts
+    expect(h.statuses.at(-1)).toEqual({ status: 'error', code: 'silent-session' });
+    expect(h.engine.isListening()).toBe(false);
+  });
+
+  it('gives up quickly when the recognizer ends immediately without hearing anything', () => {
+    // Chrome for Android's broken-session signature: onend fires right after
+    // start, no results, forever. Four of those must surface an error instead
+    // of looping through the much larger quiet budget while claiming to listen.
+    const h = createHarness({ maxQuietRestarts: 40 });
+    h.engine.start();
+    for (let i = 0; i < 4; i += 1) {
+      h.instances.at(-1)?.emitEnd();
+      h.runTimers();
+    }
+    expect(h.statuses.at(-1)).toEqual({ status: 'error', code: 'silent-session' });
+    expect(h.instances).toHaveLength(4);
+    expect(h.engine.isListening()).toBe(false);
+  });
+
+  it('does not give up on slow quiet endings (healthy silence is not a broken mic)', () => {
+    const h = createHarness({ maxQuietRestarts: 40 });
+    h.engine.start();
+    // Each cycle outlives the rapid-empty window, as Chrome does when it
+    // ends a session after a long stretch of silence.
+    for (let i = 0; i < 6; i += 1) {
+      h.advance(5_000);
+      h.instances.at(-1)?.emitEnd();
+      h.runTimers();
+    }
+    expect(h.engine.isListening()).toBe(true);
+    expect(h.statuses.at(-1)?.status).toBe('listening');
+  });
+
+  it('surfaces language-not-supported as a fatal error instead of looping', () => {
+    const h = createHarness();
+    h.engine.start();
+    h.instances[0].emitError('language-not-supported');
+    expect(h.statuses.at(-1)).toEqual({ status: 'error', code: 'language' });
+    h.runTimers();
+    expect(h.instances).toHaveLength(1);
+    expect(h.engine.isListening()).toBe(false);
   });
 });

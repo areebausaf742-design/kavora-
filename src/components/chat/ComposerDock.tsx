@@ -38,6 +38,8 @@ const DICTATION_ERROR_MESSAGES: Record<string, string> = {
     'Microphone permission denied. Allow mic access in your browser settings, then try again.',
   microphone: 'No microphone detected. Connect a mic and try again.',
   network: 'Dictation service unreachable. Check your connection and try again.',
+  language:
+    'This recognition language is not supported on this device. Pick another language in Voice settings.',
   'silent-session': 'Dictation went quiet. Press the mic button to restart the session.',
   'start-failed': 'Could not start dictation. Try again.',
   unsupported: 'Voice dictation is not supported in this browser.',

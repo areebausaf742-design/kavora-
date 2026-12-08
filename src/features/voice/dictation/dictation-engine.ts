@@ -23,7 +23,13 @@
 export type DictationStatus = 'idle' | 'listening' | 'error';
 
 export type DictationErrorCode =
-  'unsupported' | 'permission' | 'microphone' | 'network' | 'silent-session' | 'start-failed';
+  | 'unsupported'
+  | 'permission'
+  | 'microphone'
+  | 'network'
+  | 'language'
+  | 'silent-session'
+  | 'start-failed';
 
 export interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -93,12 +99,23 @@ export interface DictationEngineOptions extends DictationEngineEvents {
   /** Consecutive quiet restarts before the session is declared dead. */
   maxQuietRestarts?: number;
   maxWatchdogRestarts?: number;
+  /**
+   * A session that ends within this window without producing any speech is
+   * counted as "rapid-empty". Chrome for Android ends broken sessions almost
+   * immediately (documented: onend fires right after start), so the quiet
+   * budget alone would leave the UI faking "Listening" for minutes.
+   */
+  rapidEmptyMs?: number;
+  /** Consecutive rapid-empty sessions before the engine gives up. */
+  maxRapidEmptyRestarts?: number;
 }
 
 const DEFAULT_RESTART_DELAY_MS = 120;
 const DEFAULT_WATCHDOG_MS = 15_000;
 const DEFAULT_MAX_QUIET_RESTARTS = 40;
 const DEFAULT_MAX_WATCHDOG_RESTARTS = 3;
+const DEFAULT_RAPID_EMPTY_MS = 3_000;
+const DEFAULT_MAX_RAPID_EMPTY_RESTARTS = 4;
 
 /** Map recognizer error strings to stable Kavora error codes. */
 export function mapRecognitionError(error: string): DictationErrorCode | null {
@@ -110,10 +127,14 @@ export function mapRecognitionError(error: string): DictationErrorCode | null {
       return 'microphone';
     case 'network':
       return 'network';
+    case 'language-not-supported':
+      // Fatal: restarting with the same language can never succeed. Surface
+      // it instead of looping in a fake "listening" state (Android Chrome
+      // fires this for languages the device's speech service lacks).
+      return 'language';
     case 'no-speech':
     case 'aborted':
     case 'bad-grammar':
-    case 'language-not-supported':
       // Recoverable: the restart loop resumes the session.
       return null;
     default:
@@ -140,6 +161,8 @@ export function createDictationEngine(options: DictationEngineOptions): Dictatio
   const watchdogMs = options.watchdogMs ?? DEFAULT_WATCHDOG_MS;
   const maxQuietRestarts = options.maxQuietRestarts ?? DEFAULT_MAX_QUIET_RESTARTS;
   const maxWatchdogRestarts = options.maxWatchdogRestarts ?? DEFAULT_MAX_WATCHDOG_RESTARTS;
+  const rapidEmptyMs = options.rapidEmptyMs ?? DEFAULT_RAPID_EMPTY_MS;
+  const maxRapidEmptyRestarts = options.maxRapidEmptyRestarts ?? DEFAULT_MAX_RAPID_EMPTY_RESTARTS;
 
   let recognition: SpeechRecognitionLike | null = null;
   let stoppedByUser = false;
@@ -148,7 +171,9 @@ export function createDictationEngine(options: DictationEngineOptions): Dictatio
   let interims: string[] = [];
   let confidences: number[] = [];
   let lastEventAt = 0;
+  let sessionStartedAt = 0;
   let quietRestarts = 0;
+  let rapidEmptyRestarts = 0;
   let finalsSinceLastRestart = 0;
   let watchdogRestarts = 0;
   let restartHandle: unknown = null;
@@ -191,6 +216,7 @@ export function createDictationEngine(options: DictationEngineOptions): Dictatio
         if (watchdogRestarts > maxWatchdogRestarts) {
           teardownRecognition();
           stoppedByUser = true;
+          clearWatchdog();
           setStatus('error', 'silent-session');
           return;
         }
@@ -200,6 +226,11 @@ export function createDictationEngine(options: DictationEngineOptions): Dictatio
           // abort on a dead recognizer throws in some browsers; ignore.
         }
         recognition = null;
+        // Release the watchdog before respawning: spawn() re-arms it, and
+        // leaving watchdogActive true here would silently disarm the watchdog
+        // for every subsequent session (the UI then sits in a fake
+        // "Listening" state forever after the first silent death).
+        watchdogActive = false;
         setStatus('listening');
         spawn();
         return;
@@ -310,6 +341,21 @@ export function createDictationEngine(options: DictationEngineOptions): Dictatio
       // budget; a dead mic cannot loop forever.
       const producedSpeech = finalsSinceLastRestart > 0 || interims.some(Boolean);
       if (!producedSpeech) {
+        // Chrome for Android ends broken sessions almost immediately (onend
+        // right after start, no results). Four of those in a row means the
+        // recognizer cannot hear anything: give up now instead of looping
+        // through the much larger quiet budget while the UI says "Listening".
+        if (now() - sessionStartedAt < rapidEmptyMs) {
+          rapidEmptyRestarts += 1;
+          if (rapidEmptyRestarts >= maxRapidEmptyRestarts) {
+            stoppedByUser = true;
+            teardownRecognition();
+            setStatus('error', 'silent-session');
+            return;
+          }
+        } else {
+          rapidEmptyRestarts = 0;
+        }
         quietRestarts += 1;
         if (quietRestarts >= maxQuietRestarts) {
           stoppedByUser = true;
@@ -319,6 +365,7 @@ export function createDictationEngine(options: DictationEngineOptions): Dictatio
         }
       } else {
         quietRestarts = 0;
+        rapidEmptyRestarts = 0;
       }
       restartHandle = setTimer(() => {
         restartHandle = null;
@@ -339,6 +386,7 @@ export function createDictationEngine(options: DictationEngineOptions): Dictatio
       return;
     }
     lastEventAt = now();
+    sessionStartedAt = lastEventAt;
     armWatchdog();
   };
 
@@ -350,6 +398,7 @@ export function createDictationEngine(options: DictationEngineOptions): Dictatio
       interims = [];
       confidences = [];
       quietRestarts = 0;
+      rapidEmptyRestarts = 0;
       finalsSinceLastRestart = 0;
       watchdogRestarts = 0;
       setStatus('listening');
