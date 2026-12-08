@@ -75,7 +75,11 @@
   max-width: 720px;
   margin-left: auto;
   margin-right: auto;
-  padding: 24px 24px 8rem;
+  /* Mirrors the `pb-40` utility on the container: the tall tail pad (10rem)
+     is the clearance that keeps the last line of a long answer — and the
+     floating jump/scroll pills — above the composer dock instead of
+     underneath it. */
+  padding: 24px 24px 10rem;
   gap: 32px;
 }
 
@@ -121,7 +125,9 @@
 
 @media (max-width: 768px) {
   .message-list.kv-msg-list {
-    padding: 16px 16px 8rem;
+    /* Same 10rem composer clearance as desktop: on phones the dock is the
+       tallest chrome in the stack, so the tail pad matters even more. */
+    padding: 16px 16px 10rem;
     gap: 28px;
   }
 
@@ -1332,21 +1338,28 @@
 }
 
 /* --------------------------------------------------------------------------
-   Jump to latest
+   Jump to latest / Scroll to top
    -------------------------------------------------------------------------- */
-.jump-to-latest-anchor {
-  position: sticky;
-  bottom: 0;
+/* Positioning (absolute, `bottom-24` / `top-3`, z-20) is owned by the
+   component's utility classes; these rules keep the zero-height centered
+   line each pill hangs from. The anchors stay above the composer dock's
+   z-10 layer so neither control can be painted over by the input box. */
+.jump-to-latest-anchor,
+.scroll-to-top-anchor {
   height: 0;
   display: flex;
   justify-content: center;
-  z-index: var(--z-sticky);
+  z-index: 20;
   pointer-events: none;
 }
 
-.jump-to-latest {
+/* One pill, two ends of the thread: the jump sits 12px above its anchor
+   line at the tail, the scroll-to-top hangs 12px below its line at the
+   head. Both live outside .conversation-scroll so the fade mask never
+   touches them. */
+.jump-to-latest,
+.scroll-to-top {
   position: absolute;
-  bottom: 12px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1363,11 +1376,21 @@
   animation: kv-msg-dock-in 160ms var(--ease-standard) both;
 }
 
-.jump-to-latest:hover {
+.jump-to-latest {
+  bottom: 12px;
+}
+
+.scroll-to-top {
+  top: 12px;
+}
+
+.jump-to-latest:hover,
+.scroll-to-top:hover {
   background: color-mix(in srgb, var(--elevated) 92%, var(--text) 8%);
 }
 
-.jump-to-latest svg {
+.jump-to-latest svg,
+.scroll-to-top svg {
   width: 14px;
   height: 14px;
 }
@@ -1450,7 +1473,8 @@
     min-height: 56px;
   }
 
-  .jump-to-latest {
+  .jump-to-latest,
+  .scroll-to-top {
     height: 40px;
   }
 }
@@ -1486,7 +1510,8 @@
 
   .text-action,
   .search-error.kv-src-error .kv-src-retry,
-  .jump-to-latest {
+  .jump-to-latest,
+  .scroll-to-top {
     min-height: 44px;
   }
 
@@ -1679,7 +1704,8 @@
   .workbench,
   .response-actions,
   .message-turn,
-  .jump-to-latest {
+  .jump-to-latest,
+  .scroll-to-top {
     animation: none;
     transition: none;
   }
