@@ -26,7 +26,7 @@ vi.mock('@/lib/ai/engine', async (importOriginal) => {
   };
 });
 
-import { POST } from '@/app/api/chat/route';
+import { maxDuration, POST } from '@/app/api/chat/route';
 import { resolveProviderChain, resolveProviderConnection } from '@/lib/ai/engine';
 import { providers, streamProvider } from '@/lib/ai/provider-client';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
@@ -64,6 +64,7 @@ describe('NVIDIA NIM provider registry', () => {
     expect(providers.nvidia.env).toBe('NVIDIA_API_KEY');
     expect(providers.nvidia.base).toBe(NVIDIA_BASE);
     expect(providers.nvidia.models.length).toBeGreaterThanOrEqual(3);
+    expect(providers.nvidia.models[0]).toBe('meta/llama-3.1-8b-instruct');
     for (const model of providers.nvidia.models) {
       expect(model).toMatch(/^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*$/i);
     }
@@ -152,6 +153,10 @@ describe('NVIDIA NIM streaming wire format', () => {
 });
 
 describe('POST /api/chat stream resilience', () => {
+  it('allows enough Vercel execution time for provider fallback', () => {
+    expect(maxDuration).toBe(300);
+  });
+
   function chatRequest(): Request {
     return new Request('http://localhost/api/chat', {
       method: 'POST',

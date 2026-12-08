@@ -58,10 +58,11 @@ describe('/api/research route segment configuration', () => {
     expect(PLAN_SPECIFIC_DURATIONS_S).not.toContain(maxDuration);
   });
 
-  it('runs Deep Research longer than a single chat turn, which is why it needs its own limit', () => {
-    // Multi-hop research is strictly heavier than one chat completion; a route
-    // limit at or below the chat route's could not cover its own search stages.
-    expect(researchRoute.maxDuration).toBeGreaterThan(chatRoute.maxDuration);
+  it('keeps Deep Research and chat within the shared Vercel execution ceiling', () => {
+    // Both long-running streams use the platform maximum; Deep Research still
+    // enforces its own smaller internal budget to report a clean terminal event.
+    expect(chatRoute.maxDuration).toBe(VERCEL_MAX_SUPPORTED_DURATION_S);
+    expect(researchRoute.maxDuration).toBe(VERCEL_MAX_SUPPORTED_DURATION_S);
   });
 
   it('stops the pipeline inside its own budget, before the platform terminates it', () => {
