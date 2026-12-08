@@ -235,6 +235,7 @@ export const ComposerDock = memo(function ComposerDock({
   const [pluginPickerOpen, setPluginPickerOpen] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLSpanElement>(null);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const isComposingRef = useRef(false);
 
@@ -297,9 +298,10 @@ export const ComposerDock = memo(function ComposerDock({
 
   useEffect(() => {
     if (!menuOpen && !pluginPickerOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
-        setMenuOpen(false);
+    const onOutsidePress = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && menuRef.current && !menuRef.current.contains(target)) {
+        closeMenu();
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -307,10 +309,12 @@ export const ComposerDock = memo(function ComposerDock({
         closeMenu(true);
       }
     };
-    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('pointerdown', onOutsidePress);
+    document.addEventListener('mousedown', onOutsidePress);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('pointerdown', onOutsidePress);
+      document.removeEventListener('mousedown', onOutsidePress);
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [menuOpen, pluginPickerOpen, closeMenu]);
@@ -368,8 +372,7 @@ export const ComposerDock = memo(function ComposerDock({
     if (!code) lastDictationErrorRef.current = null;
   }, [dictation.errorCode]);
 
-  const canSend =
-    !attachmentsBusy && (draft.trim().length > 0 || attachments.length > 0);
+  const canSend = !attachmentsBusy && (draft.trim().length > 0 || attachments.length > 0);
 
   // Mode priority: deep research > web > think > chat. The shell enforces
   // mutual exclusivity between web and deep research.
@@ -513,13 +516,13 @@ export const ComposerDock = memo(function ComposerDock({
         </div>
         <div className="kv-composer-rail" data-testid="composer-rail">
           <div className="kv-composer-rail-group">
-            <span className="kv-composer-more">
+            <span ref={menuRef} className="kv-composer-more">
               <button
                 ref={moreTriggerRef}
                 type="button"
                 aria-label="More options"
                 title="More options"
-                aria-expanded={menuOpen}
+                aria-expanded={menuOpen || pluginPickerOpen}
                 aria-haspopup="menu"
                 data-testid="command-menu-trigger"
                 disabled={streaming}
@@ -645,10 +648,7 @@ export const ComposerDock = memo(function ComposerDock({
                       <small>{m.description}</small>
                     </span>
                     {m.id === modelId && (
-                      <Check
-                        className="kv-model-check h-4 w-4 shrink-0"
-                        aria-label="Selected"
-                      />
+                      <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
                     )}
                   </MenuItem>
                 ))}
@@ -662,11 +662,7 @@ export const ComposerDock = memo(function ComposerDock({
                 onClick={onStop}
                 className="kv-composer-send"
               >
-                <Square
-                  fill="currentColor"
-                  aria-hidden="true"
-                  focusable="false"
-                />
+                <Square fill="currentColor" aria-hidden="true" focusable="false" />
               </button>
             ) : (
               <button
