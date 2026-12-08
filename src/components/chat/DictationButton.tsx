@@ -7,8 +7,11 @@
  * never double-start.
  *
  * Precision features surfaced here:
- *   - listening state with a pulsing ring (the waveform lives in DictationBar),
- *   - distinct error styling for permission/microphone/network failures.
+ *   - listening state with a pulsing RED mic (never a crossed-out icon:
+ *     a slashed mic reads as "disabled" while the bar says "Listening"),
+ *   - distinct error styling for permission/microphone/network failures,
+ *   - a disabled, crossed-out mic with a tooltip when the browser lacks
+ *     the Web Speech API or the microphone is blocked.
  */
 
 import { memo } from 'react';
@@ -27,14 +30,21 @@ export interface DictationButtonProps {
   onToggle: () => void;
 }
 
+const UNSUPPORTED_TITLE = 'Voice input not supported or blocked.';
+
 const ERROR_TITLES: Partial<Record<DictationErrorCode, string>> = {
   permission: 'Microphone permission denied — allow mic access and try again',
   microphone: 'No microphone detected',
   network: 'Dictation service unreachable — check your connection',
+  language:
+    'Recognition language not supported on this device — pick another language in Voice settings',
   'silent-session': 'Dictation went quiet — press the mic to restart',
   'start-failed': 'Could not start dictation — try again',
-  unsupported: 'Voice dictation is not supported in this browser',
+  unsupported: UNSUPPORTED_TITLE,
 };
+
+/** Codes where retrying from this button cannot help until the user acts. */
+const BLOCKING_ERRORS: readonly DictationErrorCode[] = ['permission'];
 
 export const DictationButton = memo(function DictationButton({
   disabled = false,
@@ -43,9 +53,30 @@ export const DictationButton = memo(function DictationButton({
   errorCode = null,
   onToggle,
 }: DictationButtonProps) {
-  if (!supported) return null;
-
   const hasError = errorCode !== null && !listening;
+
+  // Fallback: no Web Speech API, or the mic is blocked — show a disabled,
+  // crossed-out mic with an explicit tooltip instead of vanishing.
+  if (!supported) {
+    return (
+      <button
+        type="button"
+        className="kv-composer-icon-btn"
+        aria-label={UNSUPPORTED_TITLE}
+        title={UNSUPPORTED_TITLE}
+        aria-disabled="true"
+        data-testid="dictation-button"
+        data-supported="false"
+        data-listening="false"
+        disabled
+        onClick={onToggle}
+      >
+        <MicOff className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" focusable="false" />
+      </button>
+    );
+  }
+
+  const blocked = hasError && errorCode !== null && BLOCKING_ERRORS.includes(errorCode);
   const title = listening
     ? 'Stop dictation'
     : hasError && errorCode
@@ -62,17 +93,28 @@ export const DictationButton = memo(function DictationButton({
       ]
         .filter(Boolean)
         .join(' ')}
-      aria-label={listening ? 'Stop voice dictation' : 'Start voice dictation'}
+      aria-label={
+        listening
+          ? 'Stop voice dictation'
+          : blocked
+            ? 'Voice input not supported or blocked.'
+            : 'Start voice dictation'
+      }
       title={title}
       aria-pressed={listening}
       data-testid="dictation-button"
+      data-supported="true"
       data-listening={listening ? 'true' : 'false'}
-      disabled={disabled}
+      disabled={disabled || blocked}
       onClick={onToggle}
     >
-      {listening ? (
+      {blocked ? (
+        // Mic blocked: crossed-out + disabled (see fallback above).
         <MicOff className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" focusable="false" />
       ) : (
+        // Listening = pulsing red mic. A crossed-out icon here reads as
+        // "disabled" while the bar says "Listening" — that mismatch was the
+        // reported bug, so the slash only appears in blocked states.
         <Mic className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" focusable="false" />
       )}
       {listening && <span className="kv-composer-dictation-ring" aria-hidden="true" />}

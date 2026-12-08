@@ -125,9 +125,13 @@ describe('DictationBar', () => {
 /* ------------------------------ DictationButton ------------------------------ */
 
 describe('DictationButton', () => {
-  it('renders nothing when the browser lacks the Web Speech API', () => {
+  it('renders a disabled, crossed-out mic with a fallback tooltip when STT is unsupported', () => {
     render(<DictationButton listening={false} supported={false} onToggle={() => {}} />);
-    expect(screen.queryByTestId('dictation-button')).not.toBeInTheDocument();
+    const button = screen.getByTestId('dictation-button');
+    expect(button).toBeInTheDocument();
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', 'Voice input not supported or blocked.');
+    expect(button.querySelector('.lucide-mic-off')).not.toBeNull();
   });
 
   it('reflects listening state and calls back on toggle', () => {
@@ -141,13 +145,23 @@ describe('DictationButton', () => {
     expect(onToggle).toHaveBeenCalledOnce();
   });
 
+  it('shows a plain (not crossed-out) mic while listening', () => {
+    render(<DictationButton supported listening onToggle={() => {}} />);
+    const button = screen.getByTestId('dictation-button');
+    expect(button.querySelector('.lucide-mic')).not.toBeNull();
+    expect(button.querySelector('.lucide-mic-off')).toBeNull();
+  });
+
   it('surfaces distinct error titles for permission failures', () => {
     render(
       <DictationButton supported listening={false} errorCode="permission" onToggle={() => {}} />,
     );
-    const title = screen.getByTestId('dictation-button').getAttribute('title') ?? '';
+    const button = screen.getByTestId('dictation-button');
+    const title = button.getAttribute('title') ?? '';
     expect(title).toMatch(/Microphone permission denied/);
     expect(title).toMatch(/allow mic access/);
+    // A blocked mic disables the button instead of pretending it can retry.
+    expect(button).toBeDisabled();
   });
 });
 
@@ -241,6 +255,57 @@ describe('ComposerDock dictation flow', () => {
     fireEvent.click(screen.getByTestId('dictation-stop'));
     await waitFor(() => expect(screen.queryByTestId('dictation-bar')).not.toBeInTheDocument());
     expect(recognition.stopped).toBeGreaterThan(0);
+  });
+
+  it('reverts to the default UI and surfaces an error when recognition fails', async () => {
+    render(<ComposerDock {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start voice dictation' }));
+    await waitFor(() => expect(FakeRecognition.instances).toHaveLength(1));
+
+    // Browser reports the mic is blocked while we are "listening".
+    (FakeRecognition.instances[0].onerror as (event: unknown) => void)({ error: 'not-allowed' });
+
+    // Bar gone, button back to the default (uncrossed) state with the
+    // permission tooltip — never stuck on a fake "Listening".
+    await waitFor(() => expect(screen.queryByTestId('dictation-bar')).not.toBeInTheDocument());
+    const button = screen.getByTestId('dictation-button');
+    expect(button).toHaveAttribute('data-listening', 'false');
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    expect(button.querySelector('.lucide-mic-off')).not.toBeNull();
+    expect(button.getAttribute('title') ?? '').toMatch(/Microphone permission denied/);
+    expect(button).toBeDisabled();
+  });
+
+  it('does not open a second microphone stream (level meter) on handheld devices', async () => {
+    const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => [] });
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: { getUserMedia },
+      configurable: true,
+    });
+    document.documentElement.dataset.mobileViewport = 'true';
+    try {
+      render(<ComposerDock {...props} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Start voice dictation' }));
+      await waitFor(() => expect(FakeRecognition.instances).toHaveLength(1));
+      // On Android Chrome the meter's getUserMedia and the recognizer compete
+      // for the one mic; the recognizer must get it exclusively.
+      expect(getUserMedia).not.toHaveBeenCalled();
+    } finally {
+      delete document.documentElement.dataset.mobileViewport;
+    }
+  });
+
+  it('runs the level meter alongside dictation on desktop', async () => {
+    const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => [] });
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: { getUserMedia },
+      configurable: true,
+    });
+    delete document.documentElement.dataset.mobileViewport;
+    render(<ComposerDock {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start voice dictation' }));
+    await waitFor(() => expect(FakeRecognition.instances).toHaveLength(1));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalled());
   });
 
   it('restarting with the button begins a fresh session', async () => {
