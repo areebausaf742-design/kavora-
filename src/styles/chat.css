@@ -139,11 +139,18 @@
   justify-content: flex-end;
   gap: 4px;
   padding-left: 48px;
+  min-width: 0;
 }
 
+/* A short prompt stays one line: `w-fit` + `inline-block` shrink the bubble to
+   its text, and the cap resolves against the full-width turn (the stack below
+   is 100% wide), never against the bubble itself — a percentage against a
+   shrink-to-fit box is cyclic, which is what collapsed "Hii bro" onto two
+   lines. Wrapping happens only past 85% of the reading column, and only at
+   real word boundaries. */
 .user-prompt.kv-msg-user-bubble {
   min-width: 0;
-  max-width: 80%;
+  max-width: 100%;
   margin: 0;
   padding: 10px 16px;
   border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
@@ -153,7 +160,9 @@
   font-size: 16px;
   line-height: 26px;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
+  text-align: left;
 }
 
 .light .user-prompt.kv-msg-user-bubble,
@@ -170,7 +179,10 @@
   align-items: flex-end;
   gap: var(--space-2);
   min-width: 0;
-  max-width: 80%;
+  /* Full width, so the bubble's `max-w-[85%]` is resolved against the turn
+     instead of this shrink-to-fit column. */
+  width: 100%;
+  max-width: 100%;
 }
 
 .kv-msg-attachments {
@@ -287,12 +299,10 @@
     padding-left: 0;
   }
 
+  /* Phones keep more of the column for the prompt while the edit trigger has
+     already vacated the inline start. */
   .user-prompt.kv-msg-user-bubble {
-    max-width: 88%;
-  }
-
-  .kv-msg-user-stack {
-    max-width: 88%;
+    max-width: 85%;
   }
 }
 
@@ -356,23 +366,33 @@
   min-width: 0;
   max-width: 100%;
   font-size: 16px;
+  /* 28px — the `leading-7` class carries the same value; the declaration keeps
+     the prose readable where the utility is missing (workbench preview). */
   line-height: 28px;
+  /* Long tokens (URLs, hashes) break inside a word, but prose keeps its word
+     boundaries instead of hyphen-less mid-word splits. */
   overflow-wrap: anywhere;
+  word-break: normal;
 }
 
-.editorial-prose.kv-msg-prose > :first-child {
-  margin-top: 0;
-}
-
-.editorial-prose.kv-msg-prose > :last-child {
-  margin-bottom: 0;
-}
-
+/* Vertical rhythm — one 16px gap between top-level blocks, never a doubled or
+   collapsed one. Paragraphs, lists, quotes and code sit flush (`margin: 0`)
+   and the *previous* sibling supplies the gap, so nothing is left dangling
+   after the last block. `space-y-4` on the wrapper asks for the same 16px as
+   a zero-specificity `:where()` margin, which collapses with these margins
+   instead of adding to them — and a surface that loads the renderer without
+   chat.css (share view, workbench preview) still gets its rhythm from here. */
 .editorial-prose.kv-msg-prose p {
-  margin: 0 0 16px;
+  margin: 0;
 }
 
-.editorial-prose.kv-msg-prose h1 {
+.editorial-prose.kv-msg-prose > * + * {
+  margin-top: 16px;
+}
+
+/* Headings breathe a little more than a paragraph break. The bottom margin is
+   small on purpose: it collapses with the next sibling's 16px top margin. */
+.editorial-prose.kv-msg-prose > h1 {
   font-size: 24px;
   line-height: 32px;
   font-weight: 600;
@@ -380,7 +400,7 @@
   margin: 32px 0 12px;
 }
 
-.editorial-prose.kv-msg-prose h2 {
+.editorial-prose.kv-msg-prose > h2 {
   font-size: 20px;
   line-height: 28px;
   font-weight: 600;
@@ -388,7 +408,7 @@
   margin: 28px 0 10px;
 }
 
-.editorial-prose.kv-msg-prose h3 {
+.editorial-prose.kv-msg-prose > h3 {
   font-size: 18px;
   line-height: 26px;
   font-weight: 600;
@@ -396,7 +416,7 @@
   margin: 24px 0 8px;
 }
 
-.editorial-prose.kv-msg-prose h4 {
+.editorial-prose.kv-msg-prose > h4 {
   font-size: 16px;
   line-height: 24px;
   font-weight: 600;
@@ -404,10 +424,12 @@
   margin: 20px 0 6px;
 }
 
+/* Lists keep a real list marker and a 20px gutter (`pl-5` on the renderer's
+   <ul>/<ol>); nested lists hang under their parent item. */
 .editorial-prose.kv-msg-prose ul,
 .editorial-prose.kv-msg-prose ol {
-  margin: 0 0 16px;
-  padding-left: 22px;
+  margin: 0;
+  padding-left: 20px;
 }
 
 .editorial-prose.kv-msg-prose ul {
@@ -422,13 +444,11 @@
   list-style: circle;
 }
 
+/* Item spacing comes from `space-y-2` on the list; the item itself carries no
+   bottom margin so a one-item list is exactly one line tall. */
 .editorial-prose.kv-msg-prose li {
-  margin: 0 0 8px;
+  margin: 0;
   padding-left: 4px;
-}
-
-.editorial-prose.kv-msg-prose li:last-child {
-  margin-bottom: 0;
 }
 
 .editorial-prose.kv-msg-prose li::marker {
@@ -445,7 +465,7 @@
 
 .editorial-prose.kv-msg-prose li > ul,
 .editorial-prose.kv-msg-prose li > ol {
-  margin: 6px 0 0;
+  margin: 8px 0 0;
 }
 
 .editorial-prose.kv-msg-prose strong {
@@ -475,7 +495,7 @@
 }
 
 .editorial-prose.kv-msg-prose blockquote {
-  margin: 0 0 16px;
+  margin: 0;
   padding: 0 0 0 16px;
   border-left: 2px solid var(--border);
   color: var(--text-muted);
@@ -488,7 +508,7 @@
 .editorial-prose.kv-msg-prose hr {
   border: 0;
   border-top: 1px solid var(--hairline);
-  margin: 24px 0;
+  margin: 0;
 }
 
 /* Tables stay inside the reading column and scroll themselves, never the page. */
@@ -827,7 +847,8 @@
 .response-actions.kv-msg-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  /* gap-2 between the icons (and between the prose above and the row). */
+  gap: 8px;
   margin: 12px 0 0;
   min-height: 32px;
   opacity: 0;
@@ -1218,7 +1239,7 @@
 }
 
 .editorial-prose.kv-msg-prose pre {
-  margin: 0 0 16px;
+  margin: 0;
   max-width: 100%;
   padding: 16px 20px;
   border: 1px solid var(--hairline);

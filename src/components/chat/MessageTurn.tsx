@@ -145,7 +145,7 @@ export const MessageTurn = memo(function MessageTurn({
             </div>
           </form>
         ) : (
-          <div className="user-row flex w-full items-start justify-end gap-2">
+          <div className="user-row flex w-full min-w-0 items-start justify-end gap-2">
             <Button
               className="icon edit-trigger kv-msg-edit-trigger"
               aria-label="Edit and resubmit message"
@@ -182,7 +182,10 @@ export const MessageTurn = memo(function MessageTurn({
                   ))}
                 </ul>
               ) : null}
-              <p className="user-prompt kv-msg-user-bubble max-w-[80%] rounded-2xl bg-[var(--elevated)] px-4 py-2.5 text-[var(--text)]">
+              {/* w-fit keeps a short prompt ("Hii bro") on one line; the
+                  percentage cap resolves against the full-width turn, so a
+                  long prompt wraps only at 85% of the reading column. */}
+              <p className="user-prompt kv-msg-user-bubble inline-block w-fit max-w-[85%] rounded-2xl bg-[var(--elevated)] px-4 py-2.5 text-[var(--text)]">
                 {message.content}
               </p>
             </div>
@@ -284,8 +287,10 @@ export const MessageTurn = memo(function MessageTurn({
           </div>
         </details>
       )}
+      {/* space-y-4 owns the rhythm between top-level blocks; each block drops
+          its own bottom margin (see chat.css) so the two never double up. */}
       <div
-        className="editorial-prose kv-msg-prose"
+        className="editorial-prose kv-msg-prose space-y-4 text-left leading-7"
         data-streaming-indicator={showProseStreaming && !showThinkingIndicator ? 'true' : undefined}
       >
         <MemoizedMarkdown
@@ -339,7 +344,7 @@ export const MessageTurn = memo(function MessageTurn({
           {sources.length > 0 && <SourceList messageId={message.id} sources={sources} />}
         </div>
       )}
-      <div className={`response-actions kv-msg-actions${isLatest ? ' is-latest' : ''}`}>
+      <div className={`response-actions kv-msg-actions gap-2${isLatest ? ' is-latest' : ''}`}>
         <Button
           className="icon kv-msg-action-btn"
           aria-label="Copy response"

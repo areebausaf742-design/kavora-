@@ -55,6 +55,37 @@ function createMarkdownComponents(
       void node;
       return <CopyablePre>{children}</CopyablePre>;
     },
+    // Every block carries its own type classes so the renderer stays legible
+    // even where chat.css is not the surface (share view, workbench preview).
+    // Rhythm: `space-y-4` on the wrapper plus `mt-4` on each block after the
+    // first express the same gap, so it never doubles, and the last block
+    // never leaves a margin below the message.
+    p: ({ node, ...rest }) => {
+      void node;
+      return <p {...rest} className="mt-4 break-words leading-7 first:mt-0" />;
+    },
+    ul: ({ node, ...rest }) => {
+      void node;
+      return (
+        <ul
+          {...rest}
+          className="mt-4 list-disc space-y-2 pl-5 leading-7 marker:text-[var(--text-muted)] first:mt-0"
+        />
+      );
+    },
+    ol: ({ node, ...rest }) => {
+      void node;
+      return (
+        <ol
+          {...rest}
+          className="mt-4 list-decimal space-y-2 pl-5 leading-7 marker:text-[var(--text-muted)] first:mt-0"
+        />
+      );
+    },
+    li: ({ node, ...rest }) => {
+      void node;
+      return <li {...rest} className="pl-1 leading-7" />;
+    },
     table: (props) => {
       const { node, ...rest } = props;
       void node;

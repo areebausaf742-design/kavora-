@@ -266,7 +266,10 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       const userTurn = container.querySelector('.user-turn');
       const userBubble = container.querySelector('.user-prompt');
       expect(userTurn?.className).toContain('items-end');
-      expect(userBubble?.className).toContain('max-w-[80%]');
+      // Shrink-to-fit bubble capped against the reading column (the old
+      // cyclic max-w-[80%] collapsed short prompts onto two lines).
+      expect(userBubble?.className).toContain('w-fit');
+      expect(userBubble?.className).toContain('max-w-[85%]');
       expect(userBubble?.className).toContain('rounded-2xl');
       expect(userBubble?.className).toContain('bg-[var(--elevated)]');
       expect(userBubble?.className).toContain('px-4');
