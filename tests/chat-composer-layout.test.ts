@@ -47,7 +47,8 @@ describe('chat composer layout', () => {
   });
 
   it('leaves enough scroll padding for the last message to clear the floating composer', () => {
-    expect(chat).toContain('padding: 24px 24px 8rem;');
-    expect(chat).toContain('padding: 16px 16px 8rem;');
+    // pb-40 (10rem) — the `pb-40` tail pad on the message list container.
+    expect(chat).toContain('padding: 24px 24px 10rem;');
+    expect(chat).toContain('padding: 16px 16px 10rem;');
   });
 });

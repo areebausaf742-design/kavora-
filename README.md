@@ -34,6 +34,106 @@ Plugin connections require a verified Supabase Auth account. OAuth uses PKCE and
 
 For the detailed design, see [Architecture](docs/ARCHITECTURE.md), [Plugin orchestration](docs/plugins/ORCHESTRATION.md), and [Secure plugin connections](docs/plugins/CONNECTIONS.md).
 
+## Production Environment & Deployment Security
+
+> **CRITICAL SECURITY WARNING**
+> Never expose `SUPABASE_SERVICE_ROLE_KEY`, `KAVORA_OWNER_SECRET`, `UPSTASH_REDIS_REST_TOKEN`, `TAVILY_SEARCH_API_KEY`, or any LLM `*_API_KEY` in `NEXT_PUBLIC_*` environment variables. Next.js inlines every `NEXT_PUBLIC_*` variable into client JavaScript bundles, which would leak full administrative database access (`service_role` bypasses non-forced RLS) or allow anyone to forge signed `kavora_owner` cookies for arbitrary workspace owners.
+
+### Required production environment variables
+
+| Variable                    | Scope         | Failure mode if missing / unset                                                                                                   |
+| --------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `KAVORA_OWNER_SECRET`       | Server-only   | `getOwner()` throws in production; owner-scoped endpoints (`/api/threads`, `/api/artifacts`, `/api/rag/*`, `/api/live-token`) fail closed with `503` instead of falling back to a shared owner. |
+| `NEXT_PUBLIC_SUPABASE_URL`  | Browser URL   | Durable persistence is treated as unconfigured: `/api/threads` and `/api/artifacts` fail closed with `503 PERSISTENCE_UNAVAILABLE` in production. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only   | PostgREST calls lack `service_role` credentials, so `/api/threads`, `/api/artifacts`, and `/api/rag/*` fail closed (`503 PERSISTENCE_UNAVAILABLE`). |
+| `UPSTASH_REDIS_REST_URL`    | Server-only   | Logs a one-time production warning and falls back to per-instance in-memory sliding-window rate limiting (limits are not shared across serverless instances). |
+| `UPSTASH_REDIS_REST_TOKEN`  | Server-only   | Same as above: disables distributed atomic Lua rate limiting and falls back to per-process memory rate limiting.                  |
+| `KAVORA_MEMORY_SERVER_SYNC` | Server-only   | Default `false`: server-side RAG memory sync is disabled and `/api/rag/*` routes are blocked (`403`) by the server kill switch; the local browser Memory Vault still works. |
+| `NEXT_PUBLIC_KAVORA_MEMORY_SERVER_SYNC` | Browser | Default `false`: client-side Memory Vault server sync stays disabled and memories remain in local browser storage.              |
+| `KAVORA_SERVER_PROVIDERS`   | Server-only   | Default `on`. Set to `'off'` to block all server-side LLM provider keys and disable `/api/live-token` (`503 LIVE_DISABLED`).      |
+| `TAVILY_SEARCH_API_KEY`     | Server-only   | The Web Search toggle reports `not configured` and refuses grounded search turns without affecting standard chat.                |
+
+Keep all secrets server-side: only intentionally public values (the Supabase project URL and publishable/anon key) belong in `NEXT_PUBLIC_*` configuration. `.env.example` documents every variable with placeholder values; generate strong random values (`openssl rand -hex 32`) rather than reusing examples.
+
+### Database migrations & Supabase deployment
+
+Apply tracked SQL migrations in lexical order before routing production traffic (note: `supabase/migrations/20261128000200_rag_purge_legacy.sql` is an intentional **manual** destructive runbook script — review the legacy row section below before running it):
+
+1. `supabase/migrations/20261128000000_kavora_threads_storage.sql` — Creates `kavora_threads`, `kavora_messages`, `kavora_artifacts`, `kavora_repository_versions`, and the `kavora_replace_thread_records` RPC; enables RLS and restricts access to `service_role`.
+2. `supabase/migrations/20261128000100_rag_owner_id.sql` — Adds `owner_id` and `kavora_rag_documents_owner_id_idx` to `public.kavora_rag_documents`.
+3. `supabase/migrations/20261129000100_rag_rls_and_grants.sql` — Enables and **forces** RLS on `public.kavora_rag_documents`, revokes all privileges from `PUBLIC`, `anon`, and `authenticated`, restricts the policy/grants to `service_role`, and adds the `NOT VALID` non-empty `owner_id` check constraint (`kavora_rag_documents_owner_id_required_chk`).
+4. `supabase/migrations/20261130000000_user_settings.sql` — Creates per-user settings storage with authenticated-user RLS policies and an `updated_at` trigger.
+
+### Live Supabase RLS & Grants Verification SQL
+
+After applying migrations, run the following read-only verification queries in the **Supabase SQL Editor** to confirm that Row Level Security is enabled and forced (`relrowsecurity = true` and `relforcerowsecurity = true`), that `anon` and `authenticated` hold **zero** table privileges on `public.kavora_rag_documents`, and that the `service_role` policy is installed:
+
+```sql
+-- 1. Verify RLS is both ENABLED and FORCED on public.kavora_rag_documents
+SELECT
+  n.nspname AS schema_name,
+  c.relname AS table_name,
+  c.relrowsecurity AS rls_enabled,
+  c.relforcerowsecurity AS rls_forced
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public'
+  AND c.relname = 'kavora_rag_documents';
+-- Expected: rls_enabled = true, rls_forced = true
+
+-- 2. Verify anon and authenticated have ZERO privileges on kavora_rag_documents
+SELECT
+  grantee,
+  privilege_type
+FROM information_schema.role_table_grants
+WHERE table_schema = 'public'
+  AND table_name = 'kavora_rag_documents'
+  AND grantee IN ('PUBLIC', 'anon', 'authenticated');
+-- Expected: 0 rows returned
+
+-- 3. Verify active RLS policies
+SELECT
+  pol.polname AS policy_name,
+  pol.polcmd AS command,
+  ARRAY(
+    SELECT rolname FROM pg_roles WHERE oid = ANY(pol.polroles)
+  ) AS allowed_roles
+FROM pg_policy pol
+JOIN pg_class c ON c.oid = pol.polrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public'
+  AND c.relname = 'kavora_rag_documents';
+-- Expected: kavora_rag_documents_service_role_only -> {service_role}
+```
+
+### Legacy Unowned RAG Rows (`owner_id IS NULL`) Runbook
+
+Rows written to `public.kavora_rag_documents` prior to per-owner RAG isolation have `owner_id IS NULL`. Application queries strictly scope reads and mutations by authenticated cookie `owner_id`, so `NULL`-owner rows are never returned or auto-claimed, and `20261129000100_rag_rls_and_grants.sql` blocks any new `NULL` or blank `owner_id` writes via `kavora_rag_documents_owner_id_required_chk` (`NOT VALID`).
+
+Follow these steps to inspect, purge, and finalize constraint validation once your deployment is live:
+
+1. **Inspect legacy unowned rows** in the Supabase SQL Editor (or `psql`) to see whether any historical rows exist and back up anything you need to retain:
+   ```sql
+   SELECT count(*) AS legacy_unowned_rows
+   FROM public.kavora_rag_documents
+   WHERE owner_id IS NULL OR length(btrim(owner_id)) = 0;
+   ```
+2. **When to run the manual purge**: only execute the purge **after** the updated Kavora server enforcing `KAVORA_OWNER_SECRET` and per-owner RAG isolation is deployed across all production instances and any desired legacy documents have been exported or re-indexed by their owners. Run `supabase/migrations/20261128000200_rag_purge_legacy.sql` manually:
+   ```bash
+   psql "$DATABASE_URL" -f supabase/migrations/20261128000200_rag_purge_legacy.sql
+   ```
+   _(Or run `DELETE FROM public.kavora_rag_documents WHERE owner_id IS NULL OR length(btrim(owner_id)) = 0;` directly in the Supabase SQL Editor.)_
+3. **Validate the `CHECK` constraint**: once `SELECT count(*) FROM public.kavora_rag_documents WHERE owner_id IS NULL;` returns `0`, promote `kavora_rag_documents_owner_id_required_chk` from `NOT VALID` to fully validated (`convalidated = true` without requiring a table rewrite):
+   ```sql
+   ALTER TABLE public.kavora_rag_documents
+     VALIDATE CONSTRAINT kavora_rag_documents_owner_id_required_chk;
+
+   -- Confirm convalidated = true:
+   SELECT conname, convalidated
+   FROM pg_constraint
+   WHERE conname = 'kavora_rag_documents_owner_id_required_chk';
+   ```
+
 ## Local development
 
 ### Requirements
