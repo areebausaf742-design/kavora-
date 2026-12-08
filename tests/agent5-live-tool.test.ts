@@ -142,6 +142,8 @@ describe('POST /api/live-tool', () => {
     expect(payload.query).toBe('solar cycle 25');
     expect(payload.sources.length).toBeGreaterThan(0);
     expect(payload.summary).toContain(payload.sources[0]!.title);
+    expect(payload.summary).toContain(payload.sources[0]!.url);
+    expect(payload.summary).not.toMatch(/\[\d+\]/);
 
     const tavilyCall = fetchMock.mock.calls.find(([url]) => String(url).startsWith(TAVILY_ENDPOINT));
     expect(tavilyCall).toBeTruthy();
