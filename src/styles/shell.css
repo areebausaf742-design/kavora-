@@ -1009,10 +1009,18 @@ html.light {
   }
 }
 
-/* Active conversation dock: 24px bottom gap + safe area on desktop */
+/* Active conversation dock: 24px bottom gap + safe area on desktop.
+   `sticky` + `margin-top: auto` + `flex-shrink: 0` (also set on the element
+   itself) anchor the composer to the bottom of the viewport however long the
+   thread gets — it can never drift to the middle of the screen. The z ladder
+   for the chat surface: message list (0) < composer (10) < the floating
+   jump/scroll pills (20). */
 .kv-dock {
-  position: relative;
-  z-index: 1;
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  margin-top: auto;
+  flex-shrink: 0;
   padding: 8px 32px calc(24px + env(safe-area-inset-bottom, 0px));
 }
 
