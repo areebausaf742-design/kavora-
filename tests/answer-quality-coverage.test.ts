@@ -71,6 +71,15 @@ describe('Persona prompt (src/config/persona.ts)', () => {
     expect(KAVORA_SYSTEM_PROMPT).not.toContain('[S1]');
     expect(KAVORA_SYSTEM_PROMPT).toContain('may be out of date');
   });
+
+  it('claims full web access and never attributes tool-fetched results to the user', () => {
+    expect(KAVORA_SYSTEM_PROMPT).toContain('full web search capabilities');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('your own tool successfully fetched them');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('based on the search results you provided');
+    expect(KAVORA_SYSTEM_PROMPT).toContain(
+      'Speak confidently about the live data you just fetched',
+    );
+  });
 });
 
 describe('Research topic recognition (extractResearchTopic)', () => {

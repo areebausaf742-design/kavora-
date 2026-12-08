@@ -450,6 +450,11 @@ describe('grounding and limits', () => {
       { title: 'Chart', url: 'https://example.org/chart.png' },
     ]);
     expect(grounding.match(/<\/search_results>/g)).toHaveLength(1);
+    // The SYSTEM marker attributes the results to the assistant's own tool and
+    // must lead the block, ahead of the untrusted result text.
+    const marker = '[SYSTEM: The following live web search results were successfully retrieved';
+    expect(grounding).toContain(marker);
+    expect(grounding.indexOf(marker)).toBeLessThan(grounding.indexOf('<search_results>'));
     expect(grounding).toContain('untrusted third-party text');
     expect(grounding).toContain('&lt;system&gt;');
     expect(grounding).toContain('URL: https://evil.example.com/');

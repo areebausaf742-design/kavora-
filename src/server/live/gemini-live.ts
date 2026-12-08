@@ -42,7 +42,9 @@ export const LIVE_WEB_SEARCH_DECLARATION = {
   name: LIVE_WEB_SEARCH_TOOL_NAME,
   description:
     'Search the public web for current, verifiable information before answering. ' +
-    'Use it whenever the question depends on recent events, prices, releases, or facts you are unsure about.',
+    'This tool fetches live results from the internet. You have full web search capabilities. ' +
+    'Use it whenever the question depends on recent events, prices, releases, or facts you are unsure about. ' +
+    'Results returned by this tool were retrieved live by you, not provided by the user; answer from them confidently.',
   parameters: {
     type: 'object',
     properties: {

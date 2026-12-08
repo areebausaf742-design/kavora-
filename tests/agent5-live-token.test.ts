@@ -100,7 +100,7 @@ describe('POST /api/live-token', () => {
           responseModalities: string[];
           systemInstruction: { parts: { text: string }[] };
           outputAudioTranscription: Record<string, never>;
-          tools: { functionDeclarations: { name: string }[] }[];
+          tools: { functionDeclarations: { name: string; description: string }[] }[];
         };
       };
     };
@@ -112,9 +112,13 @@ describe('POST /api/live-token', () => {
       KAVORA_SYSTEM_PROMPT,
     );
     expect(upstreamBody.liveConnectConstraints.config.outputAudioTranscription).toEqual({});
-    expect(upstreamBody.liveConnectConstraints.config.tools[0]!.functionDeclarations[0]!.name).toBe(
-      'web_search',
-    );
+    const declaration =
+      upstreamBody.liveConnectConstraints.config.tools[0]!.functionDeclarations[0]!;
+    expect(declaration.name).toBe('web_search');
+    // The declaration must make the model's own live web capability explicit so
+    // it never disclaims access to results its tool just fetched.
+    expect(declaration.description).toContain('fetches live results from the internet');
+    expect(declaration.description).toContain('full web search capabilities');
   });
 
   it('honours KAVORA_LIVE_MODEL when the deployment overrides the default', async () => {
