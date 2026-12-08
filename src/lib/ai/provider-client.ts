@@ -334,6 +334,12 @@ export interface BuiltInLiveModel {
   supportsHighEffort: boolean;
   /** True when the catalogue advertises image input for this model. */
   supportsVision: boolean;
+  /**
+   * True only when the catalogue explicitly advertises function calling
+   * (`tools` in `supported_parameters` or a tool-calling capability). A model
+   * that does not advertise it is never sent a `tools` array.
+   */
+  supportsTools: boolean;
 }
 
 function stringList(value: unknown): string[] | undefined {
@@ -402,6 +408,11 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
     supportsReasoningEffort,
     supportsHighEffort: reasoning && supportsDocumentedHighReasoningEffort(id),
     supportsVision,
+    supportsTools:
+      parameters?.includes('tools') === true ||
+      capabilities?.some((capability) =>
+        ['tool_calling', 'tools', 'function_calling'].includes(capability),
+      ) === true,
   };
 }
 
@@ -820,6 +831,8 @@ export async function* iterateCompletionStream(
   body: ReadableStream<Uint8Array>,
   onChunk?: () => void,
   onFinish?: (reason: 'length' | 'stop' | 'other') => void,
+  /** Receives every parsed JSON frame, for tool-call reassembly. */
+  onFrame?: (event: unknown) => void,
 ): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -858,6 +871,7 @@ export async function* iterateCompletionStream(
         }
         const finish = extractFinishReason('openai', parsed as Parameters<typeof extractFinishReason>[1]);
         if (finish) onFinish?.(finish);
+        onFrame?.(parsed);
         const text = extractStreamText(parsed);
         if (text) yield text;
       }
@@ -874,7 +888,9 @@ export async function* iterateCompletionStream(
           const payload = line.slice(5).trim();
           if (!payload || payload === '[DONE]') continue;
           try {
-            const text = extractStreamText(JSON.parse(payload));
+            const tailFrame: unknown = JSON.parse(payload);
+            onFrame?.(tailFrame);
+            const text = extractStreamText(tailFrame);
             if (text) yield text;
           } catch {
             /* Ignore malformed frames. */
@@ -891,9 +907,13 @@ export async function* iterateCompletionStream(
         // showing that notice to the user as if it were the answer.
         parsed = undefined;
       }
+      if (parsed === undefined) {
+        throw new Error('Built-in live provider returned an unsupported completion body.');
+      }
+      onFrame?.(parsed);
+      // A tool-call-only completion carries no text; the caller decides.
       const text = extractStreamText(parsed);
-      if (!text) throw new Error('Built-in live provider returned an unsupported completion body.');
-      yield text;
+      if (text) yield text;
       return;
     }
 
@@ -903,7 +923,9 @@ export async function* iterateCompletionStream(
       const payload = tail.slice(5).trim();
       if (payload && payload !== '[DONE]') {
         try {
-          const text = extractStreamText(JSON.parse(payload));
+          const finalFrame: unknown = JSON.parse(payload);
+          onFrame?.(finalFrame);
+          const text = extractStreamText(finalFrame);
           if (text) yield text;
         } catch {
           /* Ignore a truncated final frame. */
@@ -941,6 +963,10 @@ export async function* streamBuiltInFreeProvider(
     /** Select a catalogue model that advertises image input. */
     requireVision?: boolean;
     onFinish?: (reason: 'length' | 'stop' | 'other') => void;
+    /** Read-only functions the model may call. Sent only to a tool-capable model. */
+    tools?: readonly ProviderToolDefinition[];
+    /** Receives the tool calls a completed response asked for (never partial ones). */
+    onToolCall?: (calls: ProviderToolCall[]) => void;
   } = {},
 ): AsyncGenerator<string> {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
@@ -976,8 +1002,12 @@ export async function* streamBuiltInFreeProvider(
     STREAM_TOTAL_CEILING_MS,
     options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS,
   );
-  try {
-    const response = await fetchUpstreamWithRetry(
+  // Tools are only proposed to a model whose live catalogue entry advertises
+  // function calling; anything else keeps the previous tool-free request.
+  const tools =
+    options.tools?.length && discovered.supportsTools ? options.tools : undefined;
+  const send = (withTools: boolean): Promise<Response> =>
+    fetchUpstreamWithRetry(
       fetchImpl,
       BUILT_IN_LIVE_ENDPOINT,
       {
@@ -993,6 +1023,7 @@ export async function* streamBuiltInFreeProvider(
           ]),
           stream: true,
           ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+          ...(withTools && tools ? { tools: openAiTools(tools), tool_choice: 'auto' } : {}),
         }),
         signal: watchdog.signal,
         redirect: 'error',
@@ -1001,20 +1032,41 @@ export async function* streamBuiltInFreeProvider(
       },
       !options.noRetry,
     );
+  try {
+    let response = await send(true);
+    if (tools && !response.ok && isToolUnsupportedStatus(response.status)) {
+      // The upstream rejected the tools field: degrade to the tool-free request.
+      await response.body?.cancel().catch(() => undefined);
+      response = await send(false);
+    }
     if (!response.ok || !response.body) {
       await response.body?.cancel().catch(() => undefined);
       throw new Error(`Built-in live provider unavailable (HTTP ${response.status}).`);
     }
+    const toolCalls = new ProviderToolCallBuffer();
     let emitted = 0;
-    for await (const text of iterateCompletionStream(response.body, watchdog.poke, options.onFinish)) {
+    let truncated = false;
+    for await (const text of iterateCompletionStream(
+      response.body,
+      watchdog.poke,
+      options.onFinish,
+      (event) => toolCalls.push('openai', event),
+    )) {
       emitted += text.length;
       if (emitted > BUILT_IN_LIVE_MAX_CHARACTERS) {
         options.onFinish?.('length');
+        truncated = true;
         break;
       }
       yield text;
     }
-    if (emitted === 0) throw new Error('Built-in live provider returned no text.');
+    // A response cut short by the output cap can hold a half-written call,
+    // which is never reported.
+    const hasToolCalls = !truncated && toolCalls.size > 0;
+    if (hasToolCalls) options.onToolCall?.(toolCalls.drain());
+    if (emitted === 0 && !hasToolCalls) {
+      throw new Error('Built-in live provider returned no text.');
+    }
   } finally {
     watchdog.cancel();
   }
@@ -1121,6 +1173,252 @@ export interface ProviderUsage {
   totalTokens?: number;
 }
 
+/**
+ * Provider-neutral description of one function the model may call.
+ *
+ * `parameters` is a JSON Schema object. It is only ever *proposed* to a model:
+ * the plugin runtime re-validates ownership, tool existence and arguments
+ * before anything executes.
+ */
+export interface ProviderToolDefinition {
+  name: string;
+  description: string;
+  parameters: {
+    type: 'object';
+    properties: Record<string, unknown>;
+    required?: readonly string[];
+    additionalProperties?: boolean;
+  };
+}
+
+/** One tool call reassembled from a provider stream. */
+export interface ProviderToolCall {
+  id: string;
+  name: string;
+  /** Raw JSON arguments string. Empty strings are normalized to `{}`. */
+  arguments: string;
+}
+
+/** At most this many tool calls are collected from one response. */
+export const MAX_PROVIDER_TOOL_CALLS = 8;
+/** Argument fragments are capped so a hostile stream cannot grow unbounded. */
+export const MAX_PROVIDER_TOOL_ARGUMENT_CHARS = 16_000;
+
+interface PartialToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+/**
+ * Reassembles streamed tool-call fragments into complete calls.
+ *
+ * OpenAI-compatible lanes stream `delta.tool_calls[]` fragments keyed by
+ * `index`, Anthropic streams a `tool_use` content block whose JSON arrives in
+ * `input_json_delta` pieces, and Gemini returns whole `functionCall` parts.
+ */
+export class ProviderToolCallBuffer {
+  private readonly calls = new Map<string, PartialToolCall>();
+  private readonly order: string[] = [];
+
+  get size(): number {
+    return this.calls.size;
+  }
+
+  private slot(key: string, seed: Partial<PartialToolCall>): void {
+    let call = this.calls.get(key);
+    if (!call) {
+      if (this.calls.size >= MAX_PROVIDER_TOOL_CALLS) return;
+      call = { id: '', name: '', arguments: '' };
+      this.calls.set(key, call);
+      this.order.push(key);
+    }
+    if (seed.id && !call.id) call.id = seed.id;
+    if (seed.name && !call.name) call.name = seed.name;
+    if (seed.arguments) {
+      call.arguments = (call.arguments + seed.arguments).slice(
+        0,
+        MAX_PROVIDER_TOOL_ARGUMENT_CHARS,
+      );
+    }
+  }
+
+  push(provider: Provider, event: unknown): void {
+    if (typeof event !== 'object' || event === null) return;
+    const frame = event as {
+      type?: unknown;
+      index?: unknown;
+      content_block?: { type?: unknown; id?: unknown; name?: unknown; input?: unknown };
+      delta?: { type?: unknown; partial_json?: unknown };
+      candidates?: Array<{
+        content?: { parts?: Array<{ functionCall?: { name?: unknown; args?: unknown } }> };
+      }>;
+      choices?: Array<{
+        delta?: { tool_calls?: unknown };
+        message?: { tool_calls?: unknown };
+      }>;
+    };
+
+    if (provider === 'anthropic') {
+      if (frame.type === 'content_block_start' && frame.content_block?.type === 'tool_use') {
+        const block = frame.content_block;
+        if (typeof block.name !== 'string' || !block.name) return;
+        const input =
+          block.input && typeof block.input === 'object' && Object.keys(block.input).length > 0
+            ? JSON.stringify(block.input)
+            : '';
+        this.slot(`block:${String(frame.index ?? this.calls.size)}`, {
+          id: typeof block.id === 'string' ? block.id : '',
+          name: block.name,
+          arguments: input,
+        });
+        return;
+      }
+      if (
+        frame.type === 'content_block_delta' &&
+        frame.delta?.type === 'input_json_delta' &&
+        typeof frame.delta.partial_json === 'string'
+      ) {
+        const key = `block:${String(frame.index)}`;
+        if (this.calls.has(key)) this.slot(key, { arguments: frame.delta.partial_json });
+      }
+      return;
+    }
+
+    if (provider === 'gemini') {
+      const parts = frame.candidates?.[0]?.content?.parts;
+      if (!Array.isArray(parts)) return;
+      for (const part of parts) {
+        const call = part?.functionCall;
+        if (!call || typeof call.name !== 'string' || !call.name) continue;
+        const args =
+          call.args && typeof call.args === 'object' ? JSON.stringify(call.args) : '{}';
+        this.slot(`part:${this.calls.size}`, { name: call.name, arguments: args });
+      }
+      return;
+    }
+
+    const choice = frame.choices?.[0];
+    for (const list of [choice?.delta?.tool_calls, choice?.message?.tool_calls]) {
+      if (!Array.isArray(list)) continue;
+      list.forEach((entry: unknown, position: number) => {
+        if (typeof entry !== 'object' || entry === null) return;
+        const record = entry as {
+          index?: unknown;
+          id?: unknown;
+          function?: { name?: unknown; arguments?: unknown };
+        };
+        const name = typeof record.function?.name === 'string' ? record.function.name : '';
+        const args =
+          typeof record.function?.arguments === 'string' ? record.function.arguments : '';
+        const id = typeof record.id === 'string' ? record.id : '';
+        if (!name && !args && !id) return;
+        const key = `call:${typeof record.index === 'number' ? record.index : position}`;
+        this.slot(key, { id, name, arguments: args });
+      });
+    }
+  }
+
+  /** Complete calls in arrival order. The buffer is emptied. */
+  drain(): ProviderToolCall[] {
+    const out: ProviderToolCall[] = [];
+    for (const key of this.order) {
+      const call = this.calls.get(key);
+      if (!call?.name) continue;
+      out.push({
+        id: call.id || `call_${out.length + 1}`,
+        name: call.name,
+        arguments: call.arguments.trim() || '{}',
+      });
+    }
+    this.calls.clear();
+    this.order.length = 0;
+    return out;
+  }
+}
+
+/** OpenAI-compatible `tools` array (OpenAI, Groq, OpenRouter, built-in lane). */
+export function openAiTools(tools: readonly ProviderToolDefinition[]): object[] {
+  return tools.map((tool) => ({
+    type: 'function',
+    function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+  }));
+}
+
+/** Anthropic `tools` array. */
+export function anthropicTools(tools: readonly ProviderToolDefinition[]): object[] {
+  return tools.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    input_schema: tool.parameters,
+  }));
+}
+
+/**
+ * Fields Gemini's `Schema` proto accepts. `additionalProperties` and `default`
+ * are absent from it, and an unknown field is rejected with HTTP 400, so they
+ * are dropped here rather than at the call site.
+ */
+const GEMINI_SCHEMA_KEYS: ReadonlySet<string> = new Set([
+  'type',
+  'description',
+  'enum',
+  'minLength',
+  'maxLength',
+  'pattern',
+  'minimum',
+  'maximum',
+  'items',
+  'minItems',
+  'maxItems',
+  'properties',
+  'required',
+]);
+
+function geminiSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(geminiSchema);
+  if (!value || typeof value !== 'object') return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (!GEMINI_SCHEMA_KEYS.has(key)) continue;
+    out[key] = key === 'properties' && entry && typeof entry === 'object'
+      ? Object.fromEntries(
+          Object.entries(entry as Record<string, unknown>).map(([name, schema]) => [
+            name,
+            geminiSchema(schema),
+          ]),
+        )
+      : geminiSchema(entry);
+  }
+  return out;
+}
+
+/** Gemini `tools` array with function declarations. */
+export function geminiTools(tools: readonly ProviderToolDefinition[]): object[] {
+  return [
+    {
+      functionDeclarations: tools.map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        parameters: geminiSchema(tool.parameters),
+      })),
+    },
+  ];
+}
+
+/** Statuses that mean "this lane rejected the tools field", not "the request was bad". */
+function isToolUnsupportedStatus(status: number): boolean {
+  return status === 400 || status === 404 || status === 422;
+}
+
+function withoutTools(body: object): object {
+  return Object.fromEntries(
+    Object.entries(body as Record<string, unknown>).filter(
+      ([key]) => key !== 'tools' && key !== 'tool_choice',
+    ),
+  );
+}
+
 export interface ProviderStreamOptions {
   /** Output cap sent upstream (`max_tokens` / `max_output_tokens` / `maxOutputTokens`). */
   maxOutputTokens?: number;
@@ -1135,6 +1433,10 @@ export interface ProviderStreamOptions {
   thinkingLevel?: 'minimal' | 'low' | 'high';
   firstChunkMs?: number;
   noRetry?: boolean;
+  /** Read-only functions the model may call this turn. Omitted when empty. */
+  tools?: readonly ProviderToolDefinition[];
+  /** Receives the tool calls a completed response asked for (never partial ones). */
+  onToolCall?: (calls: ProviderToolCall[]) => void;
 }
 
 /**
@@ -1269,6 +1571,7 @@ export async function* streamProvider(
   ) {
     throw new ReasoningUnavailableError();
   }
+  const tools = options.tools?.length ? options.tools : undefined;
   let path = '/chat/completions';
   let body: object = {
     model,
@@ -1277,6 +1580,7 @@ export async function* streamProvider(
     ...(maxOutputTokens === undefined ? {} : { max_tokens: maxOutputTokens }),
     ...sampling,
     ...reasoningFields,
+    ...(tools ? { tools: openAiTools(tools), tool_choice: 'auto' } : {}),
   };
   if (provider === 'anthropic') {
     path = '/messages';
@@ -1289,6 +1593,7 @@ export async function* streamProvider(
       max_tokens: maxOutputTokens ?? 4096,
       ...sampling,
       ...reasoningFields,
+      ...(tools ? { tools: anthropicTools(tools) } : {}),
     };
   } else if (provider === 'gemini') {
     path = `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
@@ -1308,6 +1613,7 @@ export async function* streamProvider(
             : Math.max(2048, maxOutputTokens ?? 0),
         ...(reasoningFields ?? { thinkingConfig: { thinkingLevel } }),
       },
+      ...(tools ? { tools: geminiTools(tools) } : {}),
     };
   }
   const watchdog = createStreamWatchdog(
@@ -1332,6 +1638,17 @@ export async function* streamProvider(
       makeRequest(body),
       !options.noRetry,
     );
+    if (tools && !response.ok && isToolUnsupportedStatus(response.status)) {
+      // The provider (or a proxy in front of it) rejected the tools field:
+      // degrade to the previous tool-free request instead of failing the turn.
+      await response.body?.cancel().catch(() => undefined);
+      response = await fetchUpstreamWithRetry(
+        fetchImpl,
+        `${providers[provider].base}${path}`,
+        makeRequest(withoutTools(body)),
+        !options.noRetry,
+      );
+    }
     if (
       provider === 'gemini' &&
       !options.extendedThinking &&
@@ -1356,12 +1673,17 @@ export async function* streamProvider(
       throw new ProviderHttpError(response.status);
     }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    const toolCalls = new ProviderToolCallBuffer();
     let buffer = '';
     let data: string[] = [];
+    let completed = false;
     try {
       for (;;) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          completed = true;
+          break;
+        }
         watchdog.poke();
         buffer += value;
         let newline: number;
@@ -1372,10 +1694,14 @@ export async function* streamProvider(
           if (line || !data.length) continue;
           const payload = data.join('\n');
           data = [];
-          if (payload === '[DONE]') return;
+          if (payload === '[DONE]') {
+            completed = true;
+            return;
+          }
           const event = JSON.parse(payload);
           if (event.error || event.type === 'error')
             throw new Error('Provider interrupted the stream.');
+          toolCalls.push(provider, event);
           const usage = extractProviderUsage(provider, event);
           if (usage) options.onUsage?.(usage);
           const finish = extractFinishReason(provider, event);
@@ -1396,6 +1722,9 @@ export async function* streamProvider(
     } finally {
       await reader.cancel().catch(() => undefined);
       reader.releaseLock();
+      // Only a response that finished cleanly can be acted on: a partial call
+      // from an aborted or interrupted stream is never reported.
+      if (completed && toolCalls.size > 0) options.onToolCall?.(toolCalls.drain());
     }
   } finally {
     watchdog.cancel();

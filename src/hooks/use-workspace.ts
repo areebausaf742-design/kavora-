@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SETTINGS_CACHE_KEY, parseStoredSettings } from '@/features/settings/settings-schema';
-import { getValidAccessToken, readStoredSession } from '@/features/auth/supabase-session';
+import { readStoredSession, sessionAuthorization } from '@/features/auth/supabase-session';
 import type { SetStateAction } from 'react';
 import { createWorkspaceApiSync } from './workspace-api-sync';
 import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
@@ -1353,16 +1353,22 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // body cap; the route only raises it when this header asks for it.
       if (attachments.length) requestHeaders[ATTACHMENT_BODY_HEADER] = '1';
       // The plugin runtime only binds credentials to a verified Supabase user.
-      // Guest turns remain anonymous; expired sessions are refreshed by the
-      // shared helper before attaching their bearer token.
-      if (readStoredSession()) {
-        try {
-          const accessToken = await getValidAccessToken();
-          if (accessToken) requestHeaders.Authorization = `Bearer ${accessToken}`;
-        } catch {
-          // Authentication is optional for normal chat and never blocks a guest turn.
-        }
+      // Guest turns remain anonymous; an expired session is refreshed by the
+      // shared helper before its bearer token is attached, and a stored session
+      // that cannot be refreshed is reported instead of silently downgrading to
+      // a guest turn (which is what left connected plugins unusable from chat).
+      // The guest check stays synchronous so an anonymous turn still reaches
+      // fetch without yielding; only a stored session can need a refresh.
+      const auth = readStoredSession()
+        ? await sessionAuthorization()
+        : { state: 'guest' as const, header: null };
+      console.info('[chat] request auth', { state: auth.state });
+      if (auth.state === 'refresh-failed') {
+        console.warn(
+          '[chat] stored session could not be refreshed; connected plugins are unavailable for this turn',
+        );
       }
+      if (auth.header) requestHeaders.Authorization = auth.header;
       let preference = parseStoredSettings({});
       try {
         const cached = localStorage.getItem(SETTINGS_CACHE_KEY);

@@ -62,7 +62,11 @@ describe('Plugins marketplace', () => {
   it('shows honest per-provider state and never implies an unconnected account is connected', async () => {
     render(<PluginsMarketplace />);
 
-    expect(await screen.findByRole('heading', { name: 'Plugins' })).toBeInTheDocument();
+    // The page heading renders while the listing is still loading; the
+    // provider cards replace the skeletons only once it resolves. Wait for a
+    // card first so the synchronous assertions below cannot race the load.
+    expect(await screen.findByRole('heading', { name: 'GitHub' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Plugins' })).toBeInTheDocument();
     for (const provider of ['GitHub', 'Supabase', 'Vercel', 'Linear', 'Figma']) {
       expect(screen.getByRole('heading', { name: provider })).toBeInTheDocument();
     }
