@@ -5,7 +5,12 @@ import {
   parseStoredSettings,
   settingsPatchSchema,
 } from '@/features/settings/settings-schema';
-import { createRateLimiter, rateLimitResponse, withRateLimitHeaders, readJsonBody } from '@/lib/ai/rate-limit';
+import {
+  createRateLimiter,
+  rateLimitResponse,
+  withRateLimitHeaders,
+  readJsonBody,
+} from '@/lib/ai/rate-limit';
 import { getAuthedUser } from '@/server/supabase/user';
 
 export const runtime = 'nodejs';
@@ -29,28 +34,70 @@ function unauthorizedResponse(): Response {
 
 function persistenceUnavailableResponse(): Response {
   return Response.json(
-    { error: { code: 'PERSISTENCE_UNAVAILABLE', message: 'Server persistence is not configured.' } },
+    {
+      error: { code: 'PERSISTENCE_UNAVAILABLE', message: 'Server persistence is not configured.' },
+    },
     { status: 503, headers: NO_STORE_HEADERS },
   );
 }
 
 function supabaseConfig(): { url: string; key: string } | null {
   const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || ''
+    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ||
+    process.env.SUPABASE_URL?.trim() ||
+    ''
   ).replace(/\/+$/, '');
-  // Server-side persistence requires the service_role key. The anon key must
-  // never be used here: direct table access is revoked from anon/authenticated
-  // by the migrations (service_role-only grants). Missing credentials fail
-  // closed: callers return 503 PERSISTENCE_UNAVAILABLE instead of silently
-  // degrading or writing to the wrong role.
+  // This server-only key verifies the Supabase session and identifies the
+  // project. Settings reads/writes still forward the user's Bearer token, so
+  // the authenticated user_settings grants and owner-scoped RLS policies
+  // apply instead of bypassing RLS. Missing credentials fail closed.
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   return url && key ? { url, key } : null;
 }
 
 interface StoredRow {
   data?: unknown;
+  settings?: unknown;
   version?: unknown;
   updated_at?: unknown;
+}
+
+type SettingsOperation = 'select' | 'insert' | 'update';
+
+/** Keep Supabase diagnostics useful without logging upstream details or secrets. */
+async function logSupabaseRejection(
+  operation: SettingsOperation,
+  response: Response,
+): Promise<void> {
+  const payload: unknown = await response.json().catch(() => null);
+  const error =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as { code?: unknown; message?: unknown })
+      : {};
+  const code =
+    typeof error.code === 'string' && /^[0-9A-Z]{5}$/.test(error.code) ? error.code : undefined;
+  const message = typeof error.message === 'string' ? error.message.toLowerCase() : '';
+  const reason =
+    code === '42703' || /column .+ does not exist/.test(message)
+      ? 'missing_column'
+      : /row[- ]level security/.test(message)
+        ? 'row_level_security'
+        : code === '42501' || /permission denied|insufficient privilege/.test(message)
+          ? 'insufficient_privilege'
+          : code === '23505' || /duplicate key|unique constraint/.test(message)
+            ? 'unique_constraint'
+            : code === '23502' || /not-null constraint|not null constraint/.test(message)
+              ? 'not_null_constraint'
+              : code === '23503' || /foreign key constraint/.test(message)
+                ? 'foreign_key_constraint'
+                : 'supabase_rejection';
+
+  console.error('[settings] Supabase settings request rejected', {
+    operation,
+    status: response.status,
+    ...(code ? { code } : {}),
+    reason,
+  });
 }
 
 /**
@@ -66,15 +113,25 @@ async function readStoredRow(
   if (!config) return null;
   try {
     const response = await fetch(
-      `${config.url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=data,version,updated_at`,
-      { headers: { apikey: config.key, Authorization: `Bearer ${token}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), cache: 'no-store', redirect: 'error' },
+      `${config.url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=data,settings,version,updated_at`,
+      {
+        headers: { apikey: config.key, Authorization: `Bearer ${token}` },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        cache: 'no-store',
+        redirect: 'error',
+      },
     );
-    if (!response.ok) throw new Error('Settings read failed');
+    if (!response.ok) {
+      await logSupabaseRejection('select', response);
+      throw new Error('Settings read failed');
+    }
     const rows = (await response.json()) as StoredRow[];
     const row = Array.isArray(rows) ? rows[0] : undefined;
     if (!row) return null;
     return {
-      data: row.data ?? {},
+      // `settings` is the owner-keyed legacy column in existing deployments;
+      // prefer it when present and keep it synchronized with `data` on writes.
+      data: row.settings ?? row.data ?? {},
       version: typeof row.version === 'number' ? row.version : 1,
       updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null,
     };
@@ -110,33 +167,53 @@ async function writeStoredRow(
         apikey: config.key,
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
-        Prefer: existing ? 'return=representation' : 'resolution=ignore-duplicates,return=representation',
+        Prefer: existing
+          ? 'return=representation'
+          : 'resolution=ignore-duplicates,return=representation',
       },
-      body: JSON.stringify(existing ? { data, version } : [{ user_id: userId, data, version }]),
+      body: JSON.stringify(
+        existing
+          ? { user_id: userId, owner_id: userId, data, settings: data, version }
+          : [{ user_id: userId, owner_id: userId, data, settings: data, version }],
+      ),
       signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-      cache: 'no-store', redirect: 'error',
+      cache: 'no-store',
+      redirect: 'error',
     });
     if (response.status === 409) return { status: 'conflict' };
-    if (!response.ok) return { status: 'unavailable' };
+    if (!response.ok) {
+      await logSupabaseRejection(existing ? 'update' : 'insert', response);
+      return { status: 'unavailable' };
+    }
     const rows = (await response.json()) as StoredRow[];
     const row = Array.isArray(rows) ? rows[0] : undefined;
     // Conditional updates and ignore-duplicates inserts both return zero rows
     // when another writer won the race.
     if (!row) return { status: 'conflict' };
-    return { status: 'saved', updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null };
+    return {
+      status: 'saved',
+      updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null,
+    };
   } catch {
+    console.error('[settings] Supabase settings request failed', {
+      operation: expectedVersion === null ? 'insert' : 'update',
+      reason: 'transport_failure',
+    });
     return { status: 'unavailable' };
   }
 }
 
 function versionConflictResponse(headers: Headers, currentVersion?: number): Response {
-  return Response.json({
-    error: {
-      code: 'VERSION_CONFLICT',
-      message: 'Settings changed in another session. Reload them before saving again.',
-      ...(currentVersion === undefined ? {} : { currentVersion }),
+  return Response.json(
+    {
+      error: {
+        code: 'VERSION_CONFLICT',
+        message: 'Settings changed in another session. Reload them before saving again.',
+        ...(currentVersion === undefined ? {} : { currentVersion }),
+      },
     },
-  }, { status: 409, headers });
+    { status: 409, headers },
+  );
 }
 
 function bearerToken(request: Request): string {
@@ -168,15 +245,24 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   let stored: Awaited<ReturnType<typeof readStoredRow>>;
-  try { stored = await readStoredRow(user.id, bearerToken(request), request.signal); }
-  catch { return Response.json({ error: { code: 'STORAGE_UNAVAILABLE', message: 'Settings could not be loaded.' } }, { status: 503, headers }); }
-  const data = stored ? parseStoredSettings(stored.data) : { ...DEFAULT_SETTINGS, appearance: { ...DEFAULT_SETTINGS.appearance }, chat: { ...DEFAULT_SETTINGS.chat } };
+  try {
+    stored = await readStoredRow(user.id, bearerToken(request), request.signal);
+  } catch {
+    return Response.json(
+      { error: { code: 'STORAGE_UNAVAILABLE', message: 'Settings could not be loaded.' } },
+      { status: 503, headers },
+    );
+  }
+  const data = stored
+    ? parseStoredSettings(stored.data)
+    : {
+        ...DEFAULT_SETTINGS,
+        appearance: { ...DEFAULT_SETTINGS.appearance },
+        chat: { ...DEFAULT_SETTINGS.chat },
+      };
   const version = stored?.version ?? 1;
   headers.set('ETag', `"${version}"`);
-  return Response.json(
-    { data, version, updatedAt: stored?.updatedAt ?? null },
-    { headers },
-  );
+  return Response.json({ data, version, updatedAt: stored?.updatedAt ?? null }, { headers });
 }
 
 /**
@@ -206,7 +292,12 @@ export async function PATCH(request: Request): Promise<Response> {
   const body = await readJsonBody(request, SETTINGS_MAX_BODY_BYTES);
   if (!body.ok) {
     return Response.json(
-      { error: { code: body.status === 413 ? 'PAYLOAD_TOO_LARGE' : 'VALIDATION_ERROR', message: body.message } },
+      {
+        error: {
+          code: body.status === 413 ? 'PAYLOAD_TOO_LARGE' : 'VALIDATION_ERROR',
+          message: body.message,
+        },
+      },
       { status: body.status, headers },
     );
   }
@@ -230,14 +321,28 @@ export async function PATCH(request: Request): Promise<Response> {
   }
 
   let stored: Awaited<ReturnType<typeof readStoredRow>>;
-  try { stored = await readStoredRow(user.id, bearerToken(request), request.signal); }
-  catch { return Response.json({ error: { code: 'STORAGE_UNAVAILABLE', message: 'Settings could not be loaded.' } }, { status: 503, headers }); }
+  try {
+    stored = await readStoredRow(user.id, bearerToken(request), request.signal);
+  } catch {
+    return Response.json(
+      { error: { code: 'STORAGE_UNAVAILABLE', message: 'Settings could not be loaded.' } },
+      { status: 503, headers },
+    );
+  }
 
   const rawIfMatch = request.headers.get('if-match');
-  if (rawIfMatch !== null && !/^(?:W\/)?"?\d+"?$/.test(rawIfMatch.trim())) {
-    return Response.json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid If-Match version.' } }, { status: 400, headers });
+  let clientVersion: number | null = null;
+  if (rawIfMatch !== null) {
+    const match = rawIfMatch.trim().match(/^(?:W\/)?(?:"(\d+)"|(\d+))$/);
+    const version = match ? Number(match[1] ?? match[2]) : Number.NaN;
+    if (!Number.isSafeInteger(version) || version < 1) {
+      return Response.json(
+        { error: { code: 'VALIDATION_ERROR', message: 'Invalid If-Match version.' } },
+        { status: 400, headers },
+      );
+    }
+    clientVersion = version;
   }
-  const clientVersion = rawIfMatch === null ? null : Number(rawIfMatch.trim().replace(/^(?:W\/)?|["]/g, ''));
   const currentVersion = stored?.version ?? 1;
   if (clientVersion !== null && clientVersion !== currentVersion) {
     return versionConflictResponse(headers, currentVersion);
@@ -246,7 +351,14 @@ export async function PATCH(request: Request): Promise<Response> {
   const current = stored ? parseStoredSettings(stored.data) : DEFAULT_SETTINGS;
   const merged = mergeSettings(current, parsed.data);
   const version = currentVersion + 1;
-  const saved = await writeStoredRow(user.id, bearerToken(request), merged, version, stored?.version ?? null, request.signal);
+  const saved = await writeStoredRow(
+    user.id,
+    bearerToken(request),
+    merged,
+    version,
+    stored?.version ?? null,
+    request.signal,
+  );
   if (saved.status === 'conflict') return versionConflictResponse(headers);
   if (saved.status === 'unavailable') {
     return Response.json(
@@ -255,5 +367,8 @@ export async function PATCH(request: Request): Promise<Response> {
     );
   }
   headers.set('ETag', `"${version}"`);
-  return Response.json({ data: merged, version, updatedAt: saved.updatedAt ?? new Date().toISOString() }, { headers });
+  return Response.json(
+    { data: merged, version, updatedAt: saved.updatedAt ?? new Date().toISOString() },
+    { headers },
+  );
 }
