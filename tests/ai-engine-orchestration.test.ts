@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChatStream, resolveProviderConnection } from '@/lib/ai/engine';
+import {
+  STREAM_FIRST_CHUNK_TIMEOUT_MS,
+  STREAM_IDLE_TIMEOUT_MS,
+  STREAM_RETRYABLE_STATUSES,
+  STREAM_STEP_TIMEOUT_MS,
+} from '@/lib/ai/provider-client';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 
 type Event = { type: string; [key: string]: unknown };
@@ -40,6 +46,7 @@ const metaOf = (events: Event[]) =>
 
 beforeEach(() => {
   vi.stubEnv('OPENAI_API_KEY', '');
+  vi.stubEnv('NVIDIA_API_KEY', '');
   vi.stubEnv('GEMINI_API_KEY', '');
   vi.stubEnv('ANTHROPIC_API_KEY', '');
   vi.stubEnv('GROQ_API_KEY', '');
@@ -48,6 +55,7 @@ beforeEach(() => {
   vi.stubEnv('KAVORA_INPUT_TOKEN_BUDGET', '');
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -114,6 +122,86 @@ describe('configured provider selection and surfaced failures', () => {
 });
 
 describe('retries and duplicate generation', () => {
+  it('uses a 60-second step timeout and retries transient gateway timeouts', () => {
+    expect(STREAM_FIRST_CHUNK_TIMEOUT_MS).toBe(60_000);
+    expect(STREAM_IDLE_TIMEOUT_MS).toBe(60_000);
+    expect(STREAM_RETRYABLE_STATUSES.has(504)).toBe(true);
+  });
+
+  it('falls back from NVIDIA after a 504 response to the Groq instant model', async () => {
+    vi.stubEnv('NVIDIA_API_KEY', 'nvapi-orchestration-test-0001');
+    vi.stubEnv('GROQ_API_KEY', 'gsk-orchestration-test-0001');
+    const upstream = vi.fn<typeof fetch>(async (input) =>
+      String(input).startsWith('https://integrate.api.nvidia.com')
+        ? new Response('queued', { status: 504 })
+        : sseResponse([textFrame('Groq fallback answered.')]),
+    );
+    vi.stubGlobal('fetch', upstream);
+    const events = await drain(
+      createChatStream(
+        {
+          messages: [{ role: 'user', content: 'Explain why the sky appears blue.' }],
+          modelId: 'kavora',
+          extendedThinking: false,
+        },
+        { fetchImpl: upstream },
+      ),
+    );
+    expect(textOf(events)).toBe('Groq fallback answered.');
+    expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({
+      model: 'meta/llama-3.1-8b-instruct',
+    });
+    expect(JSON.parse(String(upstream.mock.calls[1]?.[1]?.body))).toMatchObject({
+      model: 'llama-3.1-8b-instant',
+    });
+    expect(upstream.mock.calls.map(([url]) => String(url))).toEqual([
+      'https://integrate.api.nvidia.com/v1/chat/completions',
+      'https://api.groq.com/openai/v1/chat/completions',
+    ]);
+  });
+
+  it('falls back to Groq when NVIDIA does not produce the first step within 60 seconds', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('NVIDIA_API_KEY', 'nvapi-timeout-test-0001');
+    vi.stubEnv('GROQ_API_KEY', 'gsk-timeout-test-0001');
+    let markNvidiaStarted!: () => void;
+    const nvidiaStarted = new Promise<void>((resolve) => {
+      markNvidiaStarted = resolve;
+    });
+    const upstream = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).startsWith('https://integrate.api.nvidia.com')) {
+        markNvidiaStarted();
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => reject(init.signal?.reason ?? new Error('aborted')),
+            { once: true },
+          );
+        });
+      }
+      return sseResponse([textFrame('Groq handled the NVIDIA timeout.')]);
+    });
+    vi.stubGlobal('fetch', upstream);
+    const draining = drain(
+      createChatStream(
+        {
+          messages: [{ role: 'user', content: 'Explain why leaves are green.' }],
+          modelId: 'kavora',
+          extendedThinking: false,
+        },
+        { fetchImpl: upstream },
+      ),
+    );
+    await nvidiaStarted;
+    await vi.advanceTimersByTimeAsync(STREAM_STEP_TIMEOUT_MS);
+    const events = await draining;
+    expect(textOf(events)).toBe('Groq handled the NVIDIA timeout.');
+    expect(upstream.mock.calls.map(([url]) => String(url))).toEqual([
+      'https://integrate.api.nvidia.com/v1/chat/completions',
+      'https://api.groq.com/openai/v1/chat/completions',
+    ]);
+  });
+
   it('retries a 429 once and emits the answer exactly once', async () => {
     const upstream = vi
       .fn<typeof fetch>()
@@ -131,6 +219,24 @@ describe('retries and duplicate generation', () => {
     );
     expect(upstream).toHaveBeenCalledTimes(2);
     expect(textOf(events)).toBe('Once only.');
+  });
+
+  it('retries a 504 once before failing the selected provider', async () => {
+    const upstream = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('gateway timeout', { status: 504 }))
+      .mockResolvedValueOnce(sseResponse([textFrame('Recovered after gateway timeout.')]));
+    vi.stubGlobal('fetch', upstream);
+    const events = await drain(
+      createChatStream(
+        request([{ role: 'user', content: 'Give a short explanation of a binary search tree.' }], {
+          extendedThinking: true,
+          providerConfig: { provider: 'groq', apiKey: 'groq-test-key-504' },
+        }),
+      ),
+    );
+    expect(upstream).toHaveBeenCalledTimes(2);
+    expect(textOf(events)).toBe('Recovered after gateway timeout.');
   });
 
   it('does not retry a 500, so a failing provider is charged at most once per turn', async () => {

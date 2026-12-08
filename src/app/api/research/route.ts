@@ -51,7 +51,7 @@ export const dynamic = 'force-dynamic';
 /**
  * Deep Research is a multi-hop run, not a single model call: up to 6 Tavily
  * searches (10 s timeout each), up to 12 page reads (6 s each), then a
- * synthesis call bounded by the provider client's 55 s total ceiling. Those
+ * synthesis call bounded by the provider client's 240 s attempt ceiling. Those
  * stages alone can exceed 60 s, so the previous absence of any declared limit
  * let Vercel fall back to the platform default and kill the stream mid-run.
  *

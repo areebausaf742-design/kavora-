@@ -8,9 +8,9 @@ export const providers = {
     env: 'NVIDIA_API_KEY',
     base: 'https://integrate.api.nvidia.com/v1',
     models: [
+      'meta/llama-3.1-8b-instruct',
       'meta/llama-3.3-70b-instruct',
       'nvidia/nemotron-3.5-lightning-30b-a3b',
-      'meta/llama-3.1-8b-instruct',
     ],
   },
   openai: {
@@ -94,14 +94,18 @@ export class ReasoningUnavailableError extends Error {
 }
 /** Retained for compatibility; live streams now use a per-chunk idle watchdog instead. */
 export const BUILT_IN_LIVE_TIMEOUT_MS = 15_000;
+/** Per-step timeout for provider streams, including the initial model queue. */
+export const STREAM_STEP_TIMEOUT_MS = 60_000;
 /** Time allowed for the first upstream chunk, including model thinking time. */
-export const STREAM_FIRST_CHUNK_TIMEOUT_MS = 45_000;
+export const STREAM_FIRST_CHUNK_TIMEOUT_MS = STREAM_STEP_TIMEOUT_MS;
 /** Maximum idle time between upstream chunks. */
-export const STREAM_IDLE_TIMEOUT_MS = 15_000;
-/** Hard ceiling for one live stream attempt, measured from the moment fetch starts. */
-export const STREAM_TOTAL_CEILING_MS = 55_000;
+export const STREAM_IDLE_TIMEOUT_MS = STREAM_STEP_TIMEOUT_MS;
+/** Hard ceiling for one live stream attempt; leaves time for provider failover. */
+export const STREAM_TOTAL_CEILING_MS = 240_000;
+/** Maximum time spent in a turn before trying another provider. */
+export const PROVIDER_FAILOVER_DEADLINE_MS = 285_000;
 /** Upstream statuses that earn one automatic retry before the first token is emitted. */
-export const STREAM_RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503]);
+export const STREAM_RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
 export const BUILT_IN_LIVE_MAX_CHARACTERS = 200_000;
 export const DEFAULT_LIVE_HEADER = 'x-kavora-default-live';
 
@@ -1016,9 +1020,9 @@ export async function* streamBuiltInFreeProvider(
   // `timeoutMs` overrides the per-chunk idle window (not the total ceiling).
   const watchdog = createStreamWatchdog(
     signal,
-    options.timeoutMs ?? STREAM_IDLE_TIMEOUT_MS,
+    Math.max(options.timeoutMs ?? STREAM_IDLE_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS),
     STREAM_TOTAL_CEILING_MS,
-    options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS,
+    Math.max(options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS),
   );
   // Tools are only proposed to a model whose live catalogue entry advertises
   // function calling; anything else keeps the previous tool-free request.
@@ -1638,7 +1642,7 @@ export async function* streamProvider(
     signal,
     STREAM_IDLE_TIMEOUT_MS,
     STREAM_TOTAL_CEILING_MS,
-    options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS,
+    Math.max(options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS),
   );
   try {
     const makeRequest = (requestBody: object) => ({

@@ -17,6 +17,7 @@ import {
   isBuiltInLiveEnabled,
   isProvider,
   ProviderHttpError,
+  PROVIDER_FAILOVER_DEADLINE_MS,
   providers,
   ReasoningUnavailableError,
   supportsDocumentedReasoning,
@@ -357,7 +358,11 @@ export function resolveProviderChain(
       provider,
       apiKey,
       model:
-        tier === 'fast' ? modelAt(provider, 2) : modelAt(provider, modelIndex[request.modelId]),
+        tier === 'fast'
+          ? provider === 'nvidia'
+            ? modelAt(provider, 0)
+            : modelAt(provider, 2)
+          : modelAt(provider, modelIndex[request.modelId]),
     });
   }
   return chain;
@@ -2127,7 +2132,10 @@ export function createChatStream(
                   } catch (error) {
                     if (abortController.signal.aborted) return { status: 'failed' };
                     const canFailOver =
-                      !laneEmitted && !emittedAny && !isLastLane && now() - startedAt < 40_000;
+                      !laneEmitted &&
+                      !emittedAny &&
+                      !isLastLane &&
+                      now() - startedAt < PROVIDER_FAILOVER_DEADLINE_MS;
                     if (canFailOver) {
                       // Nothing reached the user yet: try the next lane promptly.
                       providerUsage = {};

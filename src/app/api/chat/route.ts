@@ -48,7 +48,7 @@ function readSpeculationId(headers: Headers): string | null {
   if (!raw || !SPECULATION_ID_PATTERN.test(raw)) return null;
   return raw;
 }
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /**
  * Fixed, credential-free text for a turn that the upstream cut off. Upstream
