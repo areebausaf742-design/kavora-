@@ -111,7 +111,7 @@ export async function runLiveWebSearch(
     }));
 
     const summary = sources
-      .map((source, index) => `[${index + 1}] ${source.title} (${source.url}): ${source.snippet}`)
+      .map((source) => `- ${source.title} (${source.url}): ${source.snippet}`)
       .join('\n');
 
     return {

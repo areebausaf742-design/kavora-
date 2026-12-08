@@ -40,6 +40,7 @@ const SOURCES: WebSource[] = [
     snippet: 'Updated outlook for the next cycle.',
   },
 ];
+const SEARCH_ANSWER = `According to [NASA](${SOURCES[0]!.url}), the cycle peaked as predicted.`;
 
 function sse(frames: Array<Record<string, unknown>>): Response {
   const body = frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('');
@@ -49,7 +50,7 @@ function sse(frames: Array<Record<string, unknown>>): Response {
 const successFrames = () => [
   { type: 'search', status: 'searching' },
   { type: 'search', status: 'synthesizing', sources: SOURCES },
-  { type: 'delta', content: 'The cycle peaked as predicted [1].' },
+  { type: 'delta', content: SEARCH_ANSWER },
   { type: 'search', status: 'complete', sources: SOURCES },
   {
     type: 'meta',
@@ -146,7 +147,7 @@ describe('Web Search composer control', () => {
 });
 
 describe('search execution and sources', () => {
-  it('runs a real search turn, shows status, and renders linked citations', async () => {
+  it('runs a real search turn, shows sources, and renders descriptive inline links', async () => {
     const fetchMock = vi.fn().mockResolvedValue(sse(successFrames()));
     vi.stubGlobal('fetch', fetchMock);
     render(<WorkspaceShell />);
@@ -178,9 +179,11 @@ describe('search execution and sources', () => {
     ).not.toBeInTheDocument();
     expect(within(sources).queryByText(/Built from search result snippets/)).not.toBeInTheDocument();
 
-    const citation = screen.getByRole('link', { name: '1' });
-    expect(citation).toHaveAttribute('href', expect.stringMatching(/^#source-/));
-    expect(document.getElementById(citation.getAttribute('href')!.slice(1))).toBe(cards[0]);
+    const inlineLink = screen.getByRole('link', { name: 'NASA' });
+    expect(inlineLink).toHaveAttribute('href', SOURCES[0]!.url);
+    expect(inlineLink).toHaveAttribute('target', '_blank');
+    expect(inlineLink).toHaveAttribute('rel', expect.stringContaining('noopener'));
+    expect(screen.queryByRole('link', { name: '1' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Your message')).toHaveTextContent('When did solar cycle 25 peak?');
   });
 
@@ -311,6 +314,8 @@ describe('persistence and revisiting', () => {
     const sources = await screen.findByRole('region', { name: 'Sources' });
     fireEvent.click(within(sources).getByRole('button', { name: /2 sources/i }));
     expect(within(sources).getAllByRole('link')[0]).toHaveAttribute('href', SOURCES[0].url);
+    // Previously saved turns with numeric citations still link to their source cards.
+    expect(screen.getByRole('link', { name: '1' })).toHaveAttribute('href', '#source-a1-1');
     expect(screen.getByLabelText('Your message')).toHaveTextContent('Solar cycle question');
     expect(screen.getByText('Searched the web')).toBeInTheDocument();
   });

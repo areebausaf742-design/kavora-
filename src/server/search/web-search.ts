@@ -785,7 +785,9 @@ export async function runWebSearch(
 /**
  * Build the grounding block placed in the user turn. Source text is
  * delimited, escaped, and labeled untrusted so page content cannot close the
- * block or pose as instructions.
+ * block or pose as instructions. Entries are deliberately unnumbered and
+ * carry their URL so the model attributes claims in natural prose or with
+ * inline Markdown links instead of numeric citation markers.
  */
 export function buildSearchGrounding(
   sources: WebSource[],
@@ -793,9 +795,10 @@ export function buildSearchGrounding(
 ): string {
   const escape = (value: string) =>
     value.replace(/[<>]/g, (char) => (char === '<' ? '&lt;' : '&gt;'));
-  const entries = sources.map((source, index) => {
+  const entries = sources.map((source) => {
     const lines = [
-      `[${index + 1}] ${escape(source.title)}`,
+      `- ${escape(source.title)}`,
+      `    URL: ${escape(source.url)}`,
       `    Domain: ${escape(source.domain)}`,
       ...(source.publishedAt ? [`    Page date: ${source.publishedAt.slice(0, 10)}`] : []),
       `    Snippet: ${escape(source.snippet || '(no snippet provided)')}`,
@@ -811,9 +814,9 @@ export function buildSearchGrounding(
   ];
 
   if (images && images.length > 0) {
-    const imageEntries = images.map((image, index) => {
+    const imageEntries = images.map((image) => {
       const label = escape(image.title || image.description || 'Web image');
-      return `[Image ${index + 1}] ${label} — ${escape(image.url)}`;
+      return `- ${label} — ${escape(image.url)}`;
     });
     sections.push('<search_images>', ...imageEntries, '</search_images>');
   }
