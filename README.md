@@ -113,6 +113,12 @@ Kavora's browser session model has two independent identities:
 
 Plugin connection operations (`plugin.connections.list`, `plugin.connection.start/status/refresh/disconnect`, and the OAuth callback) all require a verified account. With no valid session they fail closed as `503 AUTH_UNAVAILABLE` (Supabase Auth or the service-role key is unconfigured) or `401 UNAUTHENTICATED` (guest, expired, or revoked session). The Plugins page turns a `401`/`403` into a sign-in call to action instead of a retry loop; an unauthenticated visitor is never shown a "connected" provider and cannot start OAuth. Guest chat, web search, and local settings keep working unchanged.
 
+### Supabase connections on Vercel
+
+The backend uses HTTPS `fetch` calls to Supabase Auth and PostgREST, including plugin persistence RPCs; it does **not** open PostgreSQL connections. Set `NEXT_PUBLIC_SUPABASE_URL` (preferred) or `SUPABASE_URL` to the Supabase **project HTTPS API URL**, and keep `SUPABASE_SERVICE_ROLE_KEY` server-only. Do not put a PostgreSQL pooler URI or port 6543 in either API URL variable. Changing a database pooler setting cannot change the connections that Supabase's HTTP services manage.
+
+If a future serverless component or separate tool connects directly to Postgres, configure the connection-string variable used by that specific client with the project's **transaction pooler** URI from Supabase's Connect dialog (port `6543`), and keep it server-only. Transaction pooling has session-feature limitations, including session-level prepared statements; configure the client accordingly. `DATABASE_URL` in the migration examples below is a shell variable for `psql`, not an environment variable read by this application. No pooler environment variable needs to be changed for the current HTTP backend. Check the deployment's actual environment separately; do not assume an unused `DATABASE_URL` controls it.
+
 ### Database Migrations & Supabase Deployment
 
 Apply tracked SQL migrations in lexical order before routing production traffic (note: `20261128000200_rag_purge_legacy.sql` is an intentional **manual** destructive runbook script — review the legacy row section below before running it):

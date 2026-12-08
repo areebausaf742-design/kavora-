@@ -474,7 +474,9 @@ export function createPluginConnectionService(
         encryptionKeyId: encryptedAccess.keyId,
         grantedScopes: refreshed.grantedScopes,
         tokenExpiresAt: addSecondsIso(nowMs, refreshed.expiresInSeconds),
-        refreshTokenExpiresAt: addSecondsIso(nowMs, refreshed.refreshTokenExpiresInSeconds),
+        refreshTokenExpiresAt:
+          addSecondsIso(nowMs, refreshed.refreshTokenExpiresInSeconds) ??
+          (nextRefreshPlain === currentRefreshToken ? row.refreshTokenExpiresAt : null),
       },
       { signal },
     );
@@ -884,6 +886,17 @@ export function createPluginConnectionService(
         });
       }
 
+      // Delete locally before contacting the provider so revocation cannot block the wipe.
+      const deleted = await store.deleteConnection(ownerId, input.provider, existing.id, {
+        signal: options.signal,
+      });
+      if (!deleted.deleted) {
+        throw new PluginConnectionError('CONNECTION_NOT_FOUND', 'Plugin connection was not found.', {
+          status: 404,
+          provider: input.provider,
+        });
+      }
+
       const shouldRevokeRemote = input.revokeRemote !== false;
       let remoteRevocation: RemoteRevocationOutcome = 'skipped';
 
@@ -915,25 +928,18 @@ export function createPluginConnectionService(
           }
         }
         if (accessToken || refreshToken) {
-          remoteRevocation = await provider.revokeToken({
-            env,
-            accessToken,
-            refreshToken,
-            signal: options.signal,
-            fetchImpl,
-          });
+          try {
+            remoteRevocation = await provider.revokeToken({
+              env,
+              accessToken,
+              refreshToken,
+              signal: options.signal,
+              fetchImpl,
+            });
+          } catch {
+            remoteRevocation = 'failed';
+          }
         }
-      }
-
-      // Always remove local encrypted credentials atomically even if remote revocation fails.
-      const deleted = await store.deleteConnection(ownerId, input.provider, existing.id, {
-        signal: options.signal,
-      });
-      if (!deleted.deleted) {
-        throw new PluginConnectionError('CONNECTION_NOT_FOUND', 'Plugin connection was not found.', {
-          status: 404,
-          provider: input.provider,
-        });
       }
 
       return {
