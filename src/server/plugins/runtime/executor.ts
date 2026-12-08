@@ -29,6 +29,8 @@ import { retry } from '@/server/orchestrator/resilience';
 import type { ConcurrencyGate } from './limiter';
 import type { ExecutionTracer } from './tracing';
 import { traceError } from './tracing';
+import { scrubStructuredError } from './redact';
+import type { ToolExecutionAuditSink } from './audit';
 
 export interface StepExecutorDeps {
   owner: PluginOwnerContext;
@@ -39,11 +41,47 @@ export interface StepExecutorDeps {
   tracer: ExecutionTracer;
   signal?: AbortSignal;
   now?: () => number;
+  /**
+   * Records one audit row per executed step (success and failure) into
+   * `kavora_plugin_connection_events`. Best-effort: never affects results.
+   */
+  audit?: ToolExecutionAuditSink;
   /** Retrieves an adapter credential for a connection. Never logged. */
   getCredential: (
     connection: ServerConnectionIdentity,
     signal?: AbortSignal,
   ) => Promise<{ ok: true; credential: import('@/server/plugins/contracts').AdapterCredential } | { ok: false; error: StructuredPluginError }>;
+}
+
+/**
+ * Upper bound on how long executed steps may wait for their audit rows to be
+ * persisted before the run returns. The default auditor bounds each insert at
+ * 2 s; this is the defence-in-depth ceiling for any injected sink.
+ */
+const AUDIT_FLUSH_BUDGET_MS = 2_500;
+
+/**
+ * Await `promise`, but never longer than `budgetMs`. Used so a hanging audit
+ * sink can delay — not prevent — the run's return. The timer is always cleared
+ * and unref'd where the runtime supports it.
+ */
+function withBudget(promise: Promise<unknown>, budgetMs: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    // `done` only ever runs asynchronously (timer or microtask), so `timer`
+    // is initialized by the time it is read.
+    const done = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, budgetMs);
+    if (typeof timer === 'object' && timer !== null && 'unref' in timer) {
+      (timer as { unref: () => void }).unref();
+    }
+    promise.then(done, done);
+  });
 }
 
 export interface RunOutcome {
@@ -177,6 +215,9 @@ async function runSingleStep(
   const adapter = deps.adapters.get(step.providerId);
   const connection = deps.connections.get(step.connectionId);
   const finish = (patch: Partial<ToolInvocationResult> & { ok: boolean; error?: StructuredPluginError }) => {
+    // Single choke point: adapter- or resolver-supplied error text is scrubbed
+    // before it can reach a result, a trace event, a log, or the prompt block.
+    const error = patch.error ? scrubStructuredError(patch.error) : undefined;
     const result: ToolInvocationResult = {
       ok: patch.ok,
       stepId: step.id,
@@ -186,7 +227,7 @@ async function runSingleStep(
       attempts: patch.attempts ?? 1,
       evidence: patch.evidence ?? [],
       ...(patch.data === undefined ? {} : { data: patch.data }),
-      ...(patch.error ? { error: patch.error } : {}),
+      ...(error ? { error } : {}),
     };
     return result;
   };
@@ -369,6 +410,7 @@ export async function executePlan(
   const dataByStep = new Map<string, unknown>();
   const evidence: EvidenceReference[] = [];
   const errors: StructuredPluginError[] = [];
+  const auditPromises: Promise<void>[] = [];
   let succeeded = 0;
   let failed = 0;
   let skipped = 0;
@@ -379,6 +421,37 @@ export async function executePlan(
     runTimeout,
     ...(deps.signal ? [deps.signal] : []),
   ]);
+
+  const flushAudit = async (): Promise<void> => {
+    if (auditPromises.length === 0) return;
+    // Bounded: a hanging audit backend delays the return at most
+    // AUDIT_FLUSH_BUDGET_MS and can never hang the chat turn.
+    await withBudget(Promise.allSettled(auditPromises), AUDIT_FLUSH_BUDGET_MS);
+  };
+
+  /** Queue the audit row for one executed step (success or failure). */
+  const queueAudit = (result: ToolInvocationResult, step: ExecutionPlanStep | undefined): void => {
+    auditPromises.push(
+      (async () => {
+        try {
+          await deps.audit?.({
+            ownerId: deps.owner.ownerId,
+            providerId: result.providerId,
+            connectionId: step?.connectionId,
+            stepId: result.stepId,
+            toolName: result.toolName,
+            traceId: deps.tracer.traceId,
+            ok: result.ok,
+            durationMs: result.durationMs,
+            attempts: result.attempts,
+            ...(result.ok ? {} : { errorCode: result.error?.code ?? 'TOOL_EXECUTION_FAILED' }),
+          });
+        } catch {
+          // Audit persistence is best-effort: it can never fail the run.
+        }
+      })(),
+    );
+  };
 
   for (const stage of plan.stages) {
     if (combined.aborted) {
@@ -436,28 +509,31 @@ export async function executePlan(
       runnable.push(step);
     }
 
-    const settled = await Promise.all(
-      runnable.map(async (step) => {
-        deps.tracer.step({
-          phase: 'started',
-          stepId: step.id,
-          providerId: step.providerId,
-          toolName: step.toolName,
-          label: step.label,
-        });
-        const upstreamByToolName = new Map<string, unknown>();
-        for (const dependency of step.dependsOn) {
-          const upstreamStep = byId.get(dependency);
-          if (!upstreamStep) continue;
-          const identifier = scalarIdentifier(dataByStep.get(dependency));
-          if (identifier !== undefined) upstreamByToolName.set(upstreamStep.toolName, identifier);
-        }
-        try {
-          return await runSingleStep(step, { ...deps, signal: combined }, upstreamByToolName);
-        } catch (error) {
-          if (combined.aborted) throw error;
-          return {
-            result: {
+    let settled: { result: ToolInvocationResult; data?: unknown }[];
+    try {
+      settled = await Promise.all(
+        runnable.map(async (step) => {
+          deps.tracer.step({
+            phase: 'started',
+            stepId: step.id,
+            providerId: step.providerId,
+            toolName: step.toolName,
+            label: step.label,
+          });
+          const upstreamByToolName = new Map<string, unknown>();
+          for (const dependency of step.dependsOn) {
+            const upstreamStep = byId.get(dependency);
+            if (!upstreamStep) continue;
+            const identifier = scalarIdentifier(dataByStep.get(dependency));
+            if (identifier !== undefined) upstreamByToolName.set(upstreamStep.toolName, identifier);
+          }
+          try {
+            const outcome = await runSingleStep(step, { ...deps, signal: combined }, upstreamByToolName);
+            queueAudit(outcome.result, step);
+            return outcome;
+          } catch (error) {
+            if (combined.aborted) throw error;
+            const result: ToolInvocationResult = {
               ok: false,
               stepId: step.id,
               providerId: step.providerId,
@@ -470,11 +546,18 @@ export async function executePlan(
                 toolName: step.toolName,
                 stepId: step.id,
               }),
-            } satisfies ToolInvocationResult,
-          };
-        }
-      }),
-    );
+            };
+            queueAudit(result, step);
+            return { result };
+          }
+        }),
+      );
+    } catch (error) {
+      // Even when the run aborts mid-stage, audit rows queued by earlier
+      // stages are flushed before the failure propagates.
+      await flushAudit();
+      throw error;
+    }
 
     for (const { result, data } of settled) {
       const step = byId.get(result.stepId);
@@ -510,6 +593,10 @@ export async function executePlan(
 
     if (combined.aborted) cancelled = true;
   }
+
+  // Persist audit rows before returning so a completed run guarantees its
+  // entries exist — bounded, so a hanging audit backend cannot hang the chat.
+  await flushAudit();
 
   return { results, evidence, errors, succeeded, failed, skipped, cancelled };
 }

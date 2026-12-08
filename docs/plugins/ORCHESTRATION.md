@@ -85,6 +85,11 @@ the *same* `buildPlan` validation, so a model can never widen what is executable
   identically. Non-retryable codes are never retried even if an adapter says so.
 - A failed dependency skips dependants (`DEPENDENCY_FAILED`); everything else
   still runs and is preserved (`partially-completed`).
+- Every executed step — success **and** failure (timeout, 401/403, provider 5xx)
+  — writes a credential-free row to `public.kavora_plugin_connection_events`
+  (`tool_executed` / `tool_failed`) through a bounded, best-effort audit sink
+  (`src/server/plugins/runtime/audit.ts`, 2 s per insert, 2.5 s flush ceiling),
+  so a hanging audit backend can delay but never hang the chat turn.
 - Tool output is copied into plain JSON (`toPlainJson`): prototype-pollution keys,
   functions, non-finite numbers and oversized strings/collections are removed,
   and a byte cap (`maxToolOutputBytes`) is enforced.
@@ -99,7 +104,7 @@ the *same* `buildPlan` validation, so a model can never widen what is executable
 | `maxConcurrentSteps` | 4 | 12 |
 | `maxConcurrentPerProvider` | 3 | 8 |
 | `maxConcurrentPerOwner` | 6 | 24 |
-| `stepTimeoutMs` | 12 000 | 60 000 |
+| `stepTimeoutMs` | 10 000 | 60 000 |
 | `runTimeoutMs` | 30 000 | 120 000 |
 | `maxRetries` | 1 | 3 |
 | `maxToolOutputBytes` | 64 000 | 1 000 000 |
