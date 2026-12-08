@@ -38,7 +38,14 @@ const syncableStatus = (status: Message['status']): 'complete' | 'streaming' | '
   status === 'error' ? 'stopped' : (status ?? 'complete');
 const metadata = (t: Thread) => JSON.stringify([t.title, t.group, t.modelId]);
 const fingerprint = (m: Message) =>
-  JSON.stringify([m.role, m.content, m.thoughts ?? [], syncableStatus(m.status)]);
+  JSON.stringify([
+    m.role,
+    m.content,
+    m.thoughts ?? [],
+    syncableStatus(m.status),
+    m.thought ?? '',
+    m.thoughtMs ?? null,
+  ]);
 const artifactFingerprint = (a: Artifact) => JSON.stringify([a.title, a.language, a.code]);
 // Browsers cap the aggregate keepalive request body to 64 KiB. Leave room for
 // other requests in flight, and fall back to an ordinary fetch for larger turns.
@@ -71,6 +78,8 @@ const messageInput = (m: Message) => ({
   content: m.content,
   thoughts: (m.thoughts ?? []).slice(0, 32),
   status: syncableStatus(m.status),
+  ...(m.thought ? { thought: m.thought } : {}),
+  ...(m.thoughtMs === undefined ? {} : { thoughtMs: m.thoughtMs }),
 });
 const artifactFor = (a: RemoteArtifact): Artifact => ({
   id: a.id,
@@ -224,6 +233,8 @@ export function createWorkspaceApiSync() {
           content: m.content,
           thoughts: m.thoughts,
           status: m.status,
+          ...(m.thought ? { thought: m.thought } : {}),
+          ...(m.thoughtMs === undefined ? {} : { thoughtMs: m.thoughtMs }),
           ...(artifact ? { artifact } : {}),
         };
       });

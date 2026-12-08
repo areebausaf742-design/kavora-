@@ -273,9 +273,13 @@ function isMessage(value: unknown): value is Message {
     text(m.content) &&
     ['user', 'assistant'].includes(m.role) &&
     (m.attachments === undefined ||
-      (Array.isArray(m.attachments) && m.attachments.every((a) => a && typeof a.id === 'string'))) &&
+      (Array.isArray(m.attachments) &&
+        m.attachments.every((a) => a && typeof a.id === 'string'))) &&
     (!m.artifact || isArtifact(m.artifact)) &&
     (!m.thoughts || (Array.isArray(m.thoughts) && m.thoughts.every(text))) &&
+    (m.thought === undefined || text(m.thought)) &&
+    (m.thoughtMs === undefined ||
+      (typeof m.thoughtMs === 'number' && Number.isFinite(m.thoughtMs) && m.thoughtMs >= 0)) &&
     (m.tools === undefined || sanitizeToolActivities(m.tools) !== undefined) &&
     (m.webSearch === undefined || typeof m.webSearch === 'boolean') &&
     (m.deepResearch === undefined || typeof m.deepResearch === 'boolean') &&
@@ -303,9 +307,7 @@ function restoreSearch(search: SearchState | undefined): SearchState | undefined
 }
 
 /** Same treatment for a deep-research run that was mid-flight at save time. */
-function restoreResearch(
-  research: Message['research'],
-): Message['research'] {
+function restoreResearch(research: Message['research']): Message['research'] {
   const sanitized = sanitizeResearchState(research);
   if (!sanitized) return undefined;
   if (
