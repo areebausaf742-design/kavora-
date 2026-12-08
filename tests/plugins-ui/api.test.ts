@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   beginPluginConnection,
+  connectPluginWithToken,
   disconnectPluginConnection,
   loadPluginConnections,
   refreshPluginConnection,
@@ -113,6 +114,49 @@ describe('plugin UI API gateway', () => {
       returnTo: '/plugins',
     });
     expect(navigate).toHaveBeenCalledWith('https://github.com/login/oauth/authorize?state=test');
+  });
+
+  it('reports missing OAuth credentials instead of redirecting the browser', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () =>
+        response({
+          ok: true,
+          provider: 'vercel',
+          credentialsConfigured: false,
+          authorizationUrl: 'https://vercel.com/oauth/authorize?state=test',
+        }),
+      ),
+    );
+
+    const navigate = vi.fn();
+    await expect(beginPluginConnection('vercel', navigate)).rejects.toThrow(
+      'OAuth credentials for vercel are not configured on this deployment.',
+    );
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('sends the Supabase access token in the POST body only', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      response({
+        ok: true,
+        action: 'plugin.connection.pat',
+        provider: 'supabase',
+        connection,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await connectPluginWithToken('supabase', 'sbp_synthetic_token_value_1234567890');
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/tools');
+    expect(url).not.toContain('sbp_');
+    expect(JSON.parse(String(init.body))).toEqual({
+      action: 'plugin.connection.pat',
+      provider: 'supabase',
+      accessToken: 'sbp_synthetic_token_value_1234567890',
+    });
   });
 
   it('refuses unexpected provider authorization endpoints', async () => {

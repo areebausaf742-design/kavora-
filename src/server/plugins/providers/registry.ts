@@ -27,6 +27,11 @@ export function getPluginProvider(id: PluginProviderId): PluginOAuthProvider {
   return PROVIDER_REGISTRY[id];
 }
 
+/** True only when the provider has a complete, end-to-end connection flow. */
+export function isPluginProviderImplemented(id: PluginProviderId): boolean {
+  return PROVIDER_REGISTRY[id].describe(process.env).implemented;
+}
+
 export function isPluginProviderConfigured(
   id: PluginProviderId,
   env: EnvSource = process.env,
