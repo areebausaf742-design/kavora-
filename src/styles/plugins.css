@@ -837,3 +837,196 @@
     width: min(var(--tooltip-max-width), calc(100vw - var(--space-12)));
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Connection flows: providers that connect with a pasted token, and providers
+   that are not wired up yet (disabled "Coming soon" actions).
+   --------------------------------------------------------------------------- */
+
+.kv-plugin-unavailable {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.kv-plugin-action.is-unavailable,
+.kv-plugin-action:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+  border-style: dashed;
+}
+
+.kv-plugin-action.is-unavailable svg {
+  width: var(--space-3);
+  height: var(--space-3);
+}
+
+.kv-plugin-coming-soon {
+  padding: 0 var(--space-2);
+  border: var(--space-hairline) solid var(--border);
+  border-radius: var(--radius-pill, var(--radius-sm));
+  background: var(--active);
+  color: var(--text-muted);
+  font-size: var(--font-size-2xs, var(--font-size-xs));
+  letter-spacing: 0.02em;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+/* Hover/focus explanation for the disabled action (title= covers assistive
+   tech; this is the visible affordance for mouse users). */
+.kv-plugin-tooltip {
+  position: absolute;
+  z-index: var(--z-overlay);
+  right: 0;
+  bottom: calc(100% + var(--space-2));
+  width: max-content;
+  max-width: min(22rem, 80vw);
+  padding: var(--space-2) var(--space-3);
+  border: var(--space-hairline) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--elevated);
+  box-shadow: var(--shadow-menu);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+.kv-plugin-unavailable:hover .kv-plugin-tooltip,
+.kv-plugin-unavailable:focus-within .kv-plugin-tooltip {
+  opacity: 1;
+}
+
+/* Inline access-token dialog (Supabase PAT). Kept inside the page's stacking
+   context so it never floats above the shell's menus. */
+.kv-plugin-token-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.kv-plugin-token-dialog {
+  position: relative;
+  width: min(28rem, 100%);
+  padding: var(--space-5);
+  border: var(--space-hairline) solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--elevated);
+  box-shadow: var(--shadow-lg, var(--shadow-menu));
+  color: var(--text);
+}
+
+.kv-plugin-token-close {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  display: inline-flex;
+  width: var(--control-target);
+  height: var(--control-target);
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.kv-plugin-token-icon {
+  display: inline-flex;
+  width: var(--space-8);
+  height: var(--space-8);
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--active);
+  color: var(--text);
+}
+
+.kv-plugin-token-dialog h2 {
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--font-size-lg, var(--font-size-base));
+  font-weight: 600;
+}
+
+.kv-plugin-token-description {
+  margin: 0 0 var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+
+.kv-plugin-token-form {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.kv-plugin-token-form label {
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.kv-plugin-token-form input {
+  width: 100%;
+  min-height: var(--control-target);
+  padding: 0 var(--space-3);
+  border: var(--space-hairline) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-code);
+  font-size: var(--font-size-sm);
+}
+
+.kv-plugin-token-form input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.kv-plugin-token-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+}
+
+.kv-plugin-token-hint {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+.kv-plugin-token-hint a {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.kv-plugin-token-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+@media (max-width: 640px) {
+  .kv-plugin-token-dialog {
+    padding: var(--space-4);
+  }
+
+  .kv-plugin-token-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+}

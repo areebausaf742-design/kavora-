@@ -2,17 +2,22 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Check, LoaderCircle, LogIn, RefreshCw, Search, X } from 'lucide-react';
+import { Check, LoaderCircle, LogIn, Lock, RefreshCw, Search, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { ProviderMark, type ProviderKey } from './ProviderMark';
+import { AccessTokenDialog } from './AccessTokenDialog';
 import {
   beginPluginConnection,
+  connectPluginWithToken,
   disconnectPluginConnection,
   loadPluginConnections,
   refreshPluginConnection,
   type PluginConnection,
   type PluginConnectionsSnapshot,
+  type PluginConnectionMode,
   type PluginProviderId,
 } from '@/features/plugins/ui/api';
+import { describePluginError } from '@/features/plugins/ui/errors';
 import { useSessionSnapshot } from '@/features/auth/use-session';
 
 const providers: Array<{
@@ -79,23 +84,66 @@ function statusLabel(connection?: PluginConnection): string {
   }
 }
 
+const COMING_SOON = 'Coming soon';
+
+/** Token metadata for the providers that connect with a pasted token. */
+const tokenProviders: Partial<
+  Record<PluginProviderId, { tokenLabel: string; helpUrl: string; descriptions: string }>
+> = {
+  supabase: {
+    tokenLabel: 'Supabase Access Token',
+    helpUrl: 'https://supabase.com/dashboard/account/tokens',
+    descriptions:
+      'Supabase connects with a personal access token, not an OAuth redirect. Kavora verifies the token once and stores it encrypted.',
+  },
+};
+
+/**
+ * How this provider can be connected right now.
+ *
+ * The server reports the authoritative mode; when an older payload omits it we
+ * fall back to "configured means OAuth" so the UI never regresses into showing
+ * a dead button for a provider the server cannot start.
+ */
+function connectionMode(
+  snapshot: PluginConnectionsSnapshot | null,
+  provider: PluginProviderId,
+): PluginConnectionMode {
+  const readiness = snapshot?.providers.find((item) => item.id === provider);
+  if (!readiness) return 'oauth';
+  // An adapter the server marks as not implemented can never be started.
+  if (readiness.implemented === false) return 'unavailable';
+  const mode = readiness.connectionMode ?? 'oauth';
+  // An OAuth provider without client credentials on this deployment cannot
+  // complete a redirect, so a click would silently do nothing.
+  if (mode === 'oauth') {
+    // `oauthConfigured` is authoritative and explicit; `configured` is the
+    // legacy signal. A PAT provider must never be disabled by either.
+    const oauthConfigured = readiness.oauthConfigured ?? readiness.configured;
+    if (oauthConfigured === false) return 'unavailable';
+  }
+  return mode;
+}
+
+/** Why the card's action is disabled, or null when it can be used. */
 function readinessMessage(
   snapshot: PluginConnectionsSnapshot | null,
   provider: PluginProviderId,
 ): string | null {
   if (!snapshot) return null;
-  const providerReady =
-    snapshot.providers.find((item) => item.id === provider)?.configured ?? false;
+  const readiness = snapshot.providers.find((item) => item.id === provider);
+  const label = readiness?.displayName ?? provider;
   if (!snapshot.readiness.authConfigured)
     return 'Account verification is not configured on this deployment.';
   if (!snapshot.readiness.serverProvidersEnabled)
     return 'Provider connections are disabled by the workspace administrator.';
+  if (readiness?.implemented === false) return `${COMING_SOON} — ${label} is not available yet.`;
+  if (connectionMode(snapshot, provider) === 'unavailable')
+    return `${COMING_SOON} — OAuth credentials for ${label} are not configured on this deployment.`;
   if (!snapshot.readiness.persistenceConfigured)
     return 'Secure connection storage is not configured on this deployment.';
   if (!snapshot.readiness.encryptionConfigured)
     return 'Secure credential encryption is not configured on this deployment.';
-  if (!providerReady)
-    return `OAuth credentials for ${provider} are not configured on this deployment.`;
   return null;
 }
 
@@ -114,6 +162,11 @@ export function PluginsMarketplace() {
   const [success, setSuccess] = useState<string | null>(null);
   const [busyProvider, setBusyProvider] = useState<PluginProviderId | null>(null);
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
+  // Provider whose inline access-token form is open (null when closed).
+  const [tokenProvider, setTokenProvider] = useState<PluginProviderId | null>(null);
+  const [tokenError, setTokenError] = useState<string | null>(null);
+  const [tokenBusy, setTokenBusy] = useState(false);
+  const [tooltip, setTooltip] = useState<{ provider: PluginProviderId; text: string } | null>(null);
 
   async function reloadConnections(signal?: AbortSignal) {
     if (!signal?.aborted) {
@@ -158,7 +211,12 @@ export function PluginsMarketplace() {
           `${window.location.pathname}${suffix}${window.location.hash}`,
         );
       } else if (params.get('plugin_oauth') === 'error') {
-        setActionError('Provider authorization did not complete. You can try connecting again.');
+        const message = describePluginError(
+          { code: params.get('error') ?? '' },
+          'Provider authorization did not complete. You can try connecting again.',
+        );
+        setActionError(message);
+        toast.error(message);
         params.delete('plugin_oauth');
         params.delete('provider');
         params.delete('error');
@@ -189,16 +247,82 @@ export function PluginsMarketplace() {
     });
   }, [category, query]);
 
+  /**
+   * Report a connection failure twice on purpose: a toast for immediate
+   * feedback at the point of click, and the persistent banner so the reason is
+   * still visible after the toast disappears.
+   */
+  function reportFailure(error: unknown, fallback: string) {
+    const message = describePluginError(error, fallback);
+    setActionError(message);
+    toast.error(message);
+  }
+
+  function providerName(provider: PluginProviderId): string {
+    return providers.find((item) => item.key === provider)?.name ?? provider;
+  }
+
   async function connect(provider: PluginProviderId) {
     setActionError(null);
+    setTooltip(null);
+
+    const mode = connectionMode(snapshot, provider);
+    if (mode === 'unavailable') {
+      // Defensive: the button is disabled, but a programmatic click must never
+      // reach the server for a flow that is not implemented.
+      setTooltip({
+        provider,
+        text: `${COMING_SOON} — the ${providerName(provider)} connection is not configured yet.`,
+      });
+      return;
+    }
+    if (mode === 'pat') {
+      setTokenError(null);
+      setTokenProvider(provider);
+      return;
+    }
+
     setBusyProvider(provider);
     try {
       await beginPluginConnection(provider);
     } catch (error) {
-      setActionError(
-        error instanceof Error ? error.message : 'Could not start provider connection.',
-      );
+      reportFailure(error, `Could not start the ${providerName(provider)} connection.`);
       setBusyProvider(null);
+    }
+  }
+
+  async function submitToken(token: string) {
+    if (!tokenProvider) return;
+    const provider = tokenProvider;
+    setTokenBusy(true);
+    setTokenError(null);
+    try {
+      const connection = await connectPluginWithToken(provider, token);
+      setSnapshot((current) =>
+        current
+          ? {
+              ...current,
+              connections: [
+                ...current.connections.filter((item) => item.provider !== provider),
+                connection,
+              ],
+            }
+          : current,
+      );
+      setTokenProvider(null);
+      setSuccess(`${providerName(provider)} connected successfully.`);
+      toast.success(`${providerName(provider)} connected.`);
+    } catch (error) {
+      const message = describePluginError(
+        error,
+        `Could not verify that ${providerName(provider)} token.`,
+      );
+      // Keep the modal open so the token can be replaced without restarting.
+      setTokenError(message);
+      setActionError(message);
+      toast.error(message);
+    } finally {
+      setTokenBusy(false);
     }
   }
 
@@ -217,11 +341,10 @@ export function PluginsMarketplace() {
             }
           : current,
       );
-      setSuccess(
-        `${providers.find((item) => item.key === provider)?.name ?? provider} connection refreshed.`,
-      );
+      setSuccess(`${providerName(provider)} connection refreshed.`);
+      toast.success(`${providerName(provider)} connection refreshed.`);
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Could not refresh this connection.');
+      reportFailure(error, `Could not refresh the ${providerName(provider)} connection.`);
       await reloadConnections();
     } finally {
       setBusyProvider(null);
@@ -241,29 +364,44 @@ export function PluginsMarketplace() {
             }
           : current,
       );
-      setSuccess(
-        `${providers.find((item) => item.key === provider)?.name ?? provider} disconnected.`,
-      );
+      setSuccess(`${providerName(provider)} disconnected.`);
+      toast.success(`${providerName(provider)} disconnected.`);
       setDisconnectingId(null);
     } catch (error) {
-      setActionError(
-        error instanceof Error ? error.message : 'Could not disconnect this provider.',
-      );
+      reportFailure(error, `Could not disconnect ${providerName(provider)}.`);
     } finally {
       setBusyProvider(null);
     }
   }
 
+  const tokenTarget = tokenProvider ? tokenProviders[tokenProvider] : undefined;
+
   return (
     <section className="kv-plugins" aria-labelledby="plugins-title">
       <div className="kv-plugins-inner">
+        {tokenProvider && tokenTarget && (
+          <AccessTokenDialog
+            providerName={providerName(tokenProvider)}
+            tokenLabel={tokenTarget.tokenLabel}
+            helpUrl={tokenTarget.helpUrl}
+            busy={tokenBusy}
+            error={tokenError}
+            onCancel={() => {
+              if (tokenBusy) return;
+              setTokenProvider(null);
+              setTokenError(null);
+            }}
+            onSubmit={submitToken}
+          />
+        )}
         <header className="kv-plugins-heading">
           <div>
             <p className="kv-plugins-eyebrow">KAVORA WORKSPACE</p>
             <h1 id="plugins-title">Plugins</h1>
             <p className="kv-plugins-intro">
-              Connect the tools you use. Choose what is available to your workspace, with
-              permissions always reviewed at the provider.
+              Connect the tools you use. GitHub authorizes with an OAuth redirect; Supabase connects
+              with a personal access token. Providers still being configured are marked{' '}
+              {COMING_SOON}.
             </p>
           </div>
           <button
@@ -393,6 +531,21 @@ export function PluginsMarketplace() {
               const setupMessage = readinessMessage(snapshot, provider.key);
               const busy = busyProvider === provider.key;
               const isConnected = connection?.status === 'connected';
+              const mode = connectionMode(snapshot, provider.key);
+              const unavailable = mode === 'unavailable';
+              const tokenMeta = tokenProviders[provider.key];
+              // A disabled action always explains itself: setup problem first,
+              // otherwise the provider's own "Coming soon" copy.
+              const disabledReason = unavailable
+                ? `${COMING_SOON} — the ${provider.name} connection is not configured yet.`
+                : setupMessage;
+              const disabledTitle =
+                tooltip?.provider === provider.key ? tooltip.text : disabledReason;
+              const connectLabel = unavailable
+                ? COMING_SOON
+                : tokenMeta
+                  ? 'Connect with token'
+                  : 'Connect';
               return (
                 <article className="kv-plugin-card" key={provider.key}>
                   <div className="kv-plugin-card-top">
@@ -444,12 +597,14 @@ export function PluginsMarketplace() {
                             type="button"
                             className="kv-plugin-action"
                             onClick={() => void connect(provider.key)}
-                            disabled={busy || Boolean(setupMessage)}
+                            disabled={busy || Boolean(disabledReason)}
+                            aria-disabled={unavailable || undefined}
+                            title={disabledTitle ?? undefined}
                           >
                             {busy ? (
                               <LoaderCircle aria-hidden="true" className="is-spinning" />
                             ) : (
-                              'Reconnect'
+                              connectLabel
                             )}
                           </button>
                         ) : null}
@@ -482,20 +637,41 @@ export function PluginsMarketplace() {
                           </button>
                         )}
                       </div>
+                    ) : unavailable ? (
+                      <span className="kv-plugin-unavailable">
+                        <button
+                          type="button"
+                          className="kv-plugin-action is-unavailable"
+                          onClick={() => void connect(provider.key)}
+                          aria-disabled="true"
+                          disabled
+                          title={disabledTitle ?? undefined}
+                          aria-describedby={`kv-plugin-coming-soon-${provider.key}`}
+                        >
+                          <Lock aria-hidden="true" />
+                          {connectLabel}
+                        </button>
+                        <span
+                          className="kv-plugin-coming-soon"
+                          id={`kv-plugin-coming-soon-${provider.key}`}
+                        >
+                          {COMING_SOON}
+                        </span>
+                      </span>
                     ) : (
                       <button
                         type="button"
                         className="kv-plugin-action"
                         onClick={() => void connect(provider.key)}
-                        disabled={busy || Boolean(setupMessage) || Boolean(apiError)}
-                        title={setupMessage ?? undefined}
+                        disabled={busy || Boolean(disabledReason) || Boolean(apiError)}
+                        title={disabledTitle ?? undefined}
                       >
                         {busy ? (
                           <>
                             <LoaderCircle aria-hidden="true" className="is-spinning" /> Connecting…
                           </>
                         ) : (
-                          'Connect'
+                          connectLabel
                         )}
                       </button>
                     )}

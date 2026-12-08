@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PluginsMarketplace } from '@/components/plugins/PluginsMarketplace';
 import { PluginTurnPicker } from '@/components/plugins/PluginTurnPicker';
@@ -90,10 +90,14 @@ describe('Plugins marketplace', () => {
 
     expect(
       await screen.findByText(
-        'OAuth credentials for github are not configured on this deployment.',
+        /OAuth credentials for GitHub are not configured on this deployment/i,
       ),
     ).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Connect' })[0]).toBeDisabled();
+    // A provider without credentials is disabled and labelled honestly, so a
+    // click can never silently do nothing.
+    const githubCard = screen.getByRole('heading', { name: 'GitHub' }).closest('article')!;
+    const action = within(githubCard).getByRole('button', { name: /coming soon/i });
+    expect(action).toBeDisabled();
     expect(beginPluginConnection).not.toHaveBeenCalled();
   });
 

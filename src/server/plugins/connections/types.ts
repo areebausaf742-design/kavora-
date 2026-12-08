@@ -11,13 +11,7 @@
 
 import { z } from 'zod';
 
-export const PLUGIN_PROVIDER_IDS = [
-  'github',
-  'supabase',
-  'vercel',
-  'linear',
-  'figma',
-] as const;
+export const PLUGIN_PROVIDER_IDS = ['github', 'supabase', 'vercel', 'linear', 'figma'] as const;
 
 export type PluginProviderId = (typeof PLUGIN_PROVIDER_IDS)[number];
 
@@ -33,11 +27,7 @@ export const PLUGIN_CONNECTION_STATUSES = [
 export type PluginConnectionStatus = (typeof PLUGIN_CONNECTION_STATUSES)[number];
 
 export type RemoteRevocationOutcome =
-  | 'revoked'
-  | 'already_revoked'
-  | 'failed'
-  | 'skipped'
-  | 'unsupported';
+  'revoked' | 'already_revoked' | 'failed' | 'skipped' | 'unsupported';
 
 export type PluginConnectionEventType =
   | 'oauth_started'
@@ -60,6 +50,7 @@ export type PluginConnectionErrorCode =
   | 'ENCRYPTION_UNAVAILABLE'
   | 'SERVER_PROVIDERS_DISABLED'
   | 'PROVIDER_NOT_CONFIGURED'
+  | 'PROVIDER_NOT_IMPLEMENTED'
   | 'RATE_LIMITED'
   | 'RATE_LIMIT_BACKEND_UNAVAILABLE'
   | 'PAYLOAD_TOO_LARGE'
@@ -97,20 +88,36 @@ export interface PluginValidationDetail {
   message: string;
 }
 
+/**
+ * How the browser establishes a connection for this provider.
+ *
+ * - `oauth`        — full OAuth 2.0 redirect flow with a working callback route.
+ * - `pat`          — the user pastes a provider Personal Access Token into an
+ *                    inline modal; the server verifies it and encrypts it.
+ * - `unavailable`  — the adapter exists but is not wired up end to end yet, so
+ *                    the UI must show a disabled "Coming soon" action instead
+ *                    of a Connect button that silently does nothing.
+ */
+export const PLUGIN_CONNECTION_MODES = ['oauth', 'pat', 'unavailable'] as const;
+
+export type PluginConnectionMode = (typeof PLUGIN_CONNECTION_MODES)[number];
+
 export interface PluginProviderDescriptor {
   id: PluginProviderId;
   displayName: string;
   configured: boolean;
-  authFlow: 'oauth2_authorization_code';
+  /** True only when the deployment holds this provider's OAuth client credentials. */
+  oauthConfigured?: boolean;
+  /** False when the provider cannot be connected yet (adapter not wired up). */
+  implemented: boolean;
+  connectionMode: PluginConnectionMode;
+  authFlow: 'oauth2_authorization_code' | 'personal_access_token';
   appModel: string;
   pkceSupported: boolean;
   pkceRequired: boolean;
   pkceMethod: 'S256';
   scopeModel:
-    | 'oauth_scopes'
-    | 'app_permissions_only'
-    | 'app_configured_scopes'
-    | 'oidc_plus_app_permissions';
+    'oauth_scopes' | 'app_permissions_only' | 'app_configured_scopes' | 'oidc_plus_app_permissions';
   defaultScopes: string[];
   allowedScopes: string[];
   refreshSupported: boolean;
@@ -419,6 +426,7 @@ export const PLUGIN_GET_ACTIONS = [
 
 export const PLUGIN_POST_ACTIONS = [
   'plugin.connection.start',
+  'plugin.connection.pat',
   'plugin.connection.disconnect',
   'plugin.connection.status',
   'plugin.connection.refresh',
@@ -463,6 +471,28 @@ export const startConnectionSchema = z
   })
   .strict();
 
+/**
+ * Personal access token submission (Supabase today).
+ *
+ * The token is only ever accepted in a same-origin POST body: it must never be
+ * a query parameter, where it would land in logs, Referer headers and history.
+ * The shape check is deliberately loose about the exact provider prefix so a
+ * future provider can reuse it, but bounds length and rejects whitespace and
+ * control characters that would corrupt an Authorization header.
+ */
+export const patConnectionSchema = z
+  .object({
+    action: z.literal('plugin.connection.pat'),
+    provider: providerIdSchema,
+    accessToken: z
+      .string()
+      .trim()
+      .min(20, 'Access token looks too short to be valid.')
+      .max(512, 'Access token is too long.')
+      .regex(/^[A-Za-z0-9._~+/=-]+$/, 'Access token contains unsupported characters.'),
+  })
+  .strict();
+
 export const disconnectConnectionSchema = z
   .object({
     action: z.literal('plugin.connection.disconnect'),
@@ -490,6 +520,7 @@ export const refreshConnectionSchema = z
   .strict();
 
 export type StartConnectionInput = z.infer<typeof startConnectionSchema>;
+export type PatConnectionInput = z.infer<typeof patConnectionSchema>;
 export type DisconnectConnectionInput = z.infer<typeof disconnectConnectionSchema>;
 export type StatusConnectionInput = z.infer<typeof statusConnectionSchema>;
 export type RefreshConnectionInput = z.infer<typeof refreshConnectionSchema>;

@@ -46,10 +46,7 @@ export {
   validateReturnToPath,
   verifyCallbackMatchesStoredRedirectUri,
 } from './redirect';
-export {
-  isPluginPersistenceConfigured,
-  PostgrestPluginConnectionStore,
-} from './store';
+export { isPluginPersistenceConfigured, PostgrestPluginConnectionStore } from './store';
 export {
   computeReconnectionInfo,
   createPluginConnectionService,
@@ -58,6 +55,7 @@ export {
   pluginConnectionsWriteLimiter,
   resetPluginConnectionGuards,
   toPublicConnection,
+  type ConnectWithAccessTokenResult,
   type DisconnectConnectionResult,
   type HandleCallbackResult,
   type ListConnectionsResult,
@@ -71,5 +69,6 @@ export {
   getPluginProvider,
   isPluginProviderConfigured,
   isPluginProviderId,
+  isPluginProviderImplemented,
   listPluginProviderDescriptors,
 } from '../providers/registry';

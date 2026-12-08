@@ -24,6 +24,7 @@ import {
   disconnectConnectionSchema,
   getOptionalVerifiedPluginUser,
   getPluginConnectionService,
+  patConnectionSchema,
   PluginConnectionError,
   pluginConnectionsReadLimiter,
   pluginConnectionsWriteLimiter,
@@ -322,6 +323,7 @@ async function executePluginPostAction(
 
   if (
     action !== 'plugin.connection.start' &&
+    action !== 'plugin.connection.pat' &&
     action !== 'plugin.connection.disconnect' &&
     action !== 'plugin.connection.status' &&
     action !== 'plugin.connection.refresh'
@@ -366,6 +368,24 @@ async function executePluginPostAction(
       });
       headers.append('Set-Cookie', buildOAuthBindingSetCookie(started.browserBindingToken));
       return Response.json(started.payload, { status: 200, headers });
+    }
+
+    if (action === 'plugin.connection.pat') {
+      // Personal access tokens are accepted only in a same-origin POST body:
+      // never a query parameter, never logged, never echoed back.
+      const parsed = patConnectionSchema.safeParse(payload);
+      if (!parsed.success) {
+        throw new PluginConnectionError('VALIDATION_ERROR', 'Invalid access token payload.', {
+          status: 400,
+          details: mapZodIssues(parsed.error.issues),
+        });
+      }
+      const result = await service.connectWithAccessToken(
+        user.id,
+        { provider: parsed.data.provider, accessToken: parsed.data.accessToken },
+        { signal: request.signal },
+      );
+      return Response.json(result, { status: 200, headers });
     }
 
     if (action === 'plugin.connection.disconnect') {
