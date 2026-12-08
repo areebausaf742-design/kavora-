@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '@/components/layout/theme-provider';
+import { Toaster } from '@/components/ui/sonner';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { AppearanceSection } from '@/features/settings/sections/AppearanceSection';
 import { SETTINGS_CACHE_KEY } from '@/features/settings/settings-schema';
@@ -44,7 +45,11 @@ function stubSettingsFetch() {
     }
     if (url === '/api/settings') {
       // Stale copy: the server still holds the pre-selection theme.
-      return Response.json({ data: OLD_SERVER_SETTINGS, version: 1, updatedAt: '2026-01-01T00:00:00.000Z' });
+      return Response.json({
+        data: OLD_SERVER_SETTINGS,
+        version: 1,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      });
     }
     return new Response('not found', { status: 404 });
   });
@@ -54,7 +59,10 @@ function stubSettingsFetch() {
 
 function cachedTheme(): string | null {
   try {
-    return JSON.parse(localStorage.getItem(SETTINGS_CACHE_KEY) ?? 'null')?.data?.appearance?.theme ?? null;
+    return (
+      JSON.parse(localStorage.getItem(SETTINGS_CACHE_KEY) ?? 'null')?.data?.appearance?.theme ??
+      null
+    );
   } catch {
     return null;
   }
@@ -254,6 +262,69 @@ describe('shared theme-change path', () => {
     expect(cachedTheme()).toBe('dark');
   });
 
+  it('keeps a theme change local when the settings API rejects the account sync', async () => {
+    seedAuthSession();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/settings' && init?.method === 'PATCH') {
+        return Response.json({ error: { code: 'STORAGE_UNAVAILABLE' } }, { status: 503 });
+      }
+      if (String(input) === '/api/settings') {
+        return Response.json({
+          data: OLD_SERVER_SETTINGS,
+          version: 1,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <ThemeProvider>
+        <WorkspaceShell />
+        <Toaster />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(htmlTheme()).toBe('light'));
+
+    openMenu('Change theme');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Dark' }));
+    expect(htmlTheme()).toBe('dark');
+    expect(localStorage.getItem('theme')).toBe('dark');
+
+    expect(
+      await screen.findByText('Could not sync settings. Your change is saved on this device.'),
+    ).toBeInTheDocument();
+    expect(htmlTheme()).toBe('dark');
+    expect(localStorage.getItem('theme')).toBe('dark');
+    expect(cachedTheme()).toBe('dark');
+  });
+
+  it('defaults to Light even when the operating system prefers Dark', async () => {
+    stubMatchMedia(true);
+    render(
+      <ThemeProvider>
+        <WorkspaceShell />
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(htmlTheme()).toBe('light'));
+  });
+
+  it('honors a Dark next-themes preference on reload without a settings cache', async () => {
+    stubMatchMedia(false);
+    localStorage.setItem('theme', 'dark');
+
+    render(
+      <ThemeProvider>
+        <WorkspaceShell />
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(htmlTheme()).toBe('dark'));
+    expect(cachedTheme()).toBe('dark');
+  });
+
   it('initial hydration applies the persisted theme without painting a wrong one first', async () => {
     // Simulate a reload: the pre-paint script already applied the stored
     // theme to <html>, and both persisted keys agree on 'dark'.
@@ -301,14 +372,17 @@ describe('shared theme-change path', () => {
     expect(htmlTheme()).toBe('dark');
   });
 
-  it('System resolves through the OS color scheme', async () => {
+  it('an explicitly selected System theme resolves through the OS color scheme', async () => {
     stubMatchMedia(true); // dark OS
     render(
       <ThemeProvider>
         <WorkspaceShell />
       </ThemeProvider>,
     );
-    // Default Kavora preference is System; with a dark OS it must resolve dark
+
+    openMenu('Change theme');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'System' }));
     await waitFor(() => expect(htmlTheme()).toBe('dark'));
+    expect(cachedTheme()).toBe('system');
   });
 });

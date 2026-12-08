@@ -6,10 +6,12 @@ import { toast } from 'sonner';
 import {
   DEFAULT_SETTINGS,
   SETTINGS_CACHE_KEY,
+  THEME_VALUES,
   mergeSettings,
   parseStoredSettings,
   type KavoraSettings,
   type SettingsPatch,
+  type ThemePreference,
 } from './settings-schema';
 import {
   getValidAccessToken,
@@ -34,6 +36,7 @@ interface CacheEntry {
 }
 
 const SESSION_KEY_PATTERN = /^sb-.+-auth-token$/;
+const NEXT_THEMES_STORAGE_KEY = 'theme';
 const PATCH_DEBOUNCE_MS = 400;
 /**
  * How long after a local write the cached copy stays authoritative over a
@@ -67,6 +70,24 @@ function readCacheEntry(): CacheEntry | null {
 
 function readCache(): KavoraSettings | null {
   return readCacheEntry()?.data ?? null;
+}
+
+function readNextThemesPreference(): ThemePreference | null {
+  try {
+    const storedTheme = localStorage.getItem(NEXT_THEMES_STORAGE_KEY);
+    return (THEME_VALUES as readonly string[]).includes(storedTheme ?? '')
+      ? (storedTheme as ThemePreference)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keep the immediate next-themes preference authoritative over a stale API copy. */
+function preferNextThemesPreference(settings: KavoraSettings): KavoraSettings {
+  const theme = readNextThemesPreference();
+  if (!theme || theme === settings.appearance.theme) return settings;
+  return { ...settings, appearance: { ...settings.appearance, theme } };
 }
 
 function writeCache(data: KavoraSettings): void {
@@ -167,8 +188,8 @@ export interface UseSettingsResult {
  *
  * - Reads the localStorage cache instantly (no flash of defaults).
  * - When signed in, fetches the server copy and merges it over the cache.
- * - Applies optimistic updates, debounces PATCH by 400ms, and rolls back
- *   with a toast when the server rejects a change.
+ * - Applies optimistic updates, caches them immediately, and debounces the
+ *   account sync; a failed request never rolls back the local preference.
  * - Guests never touch the network: their settings live in localStorage.
  */
 export function useSettings(): UseSettingsResult {
@@ -189,7 +210,8 @@ export function useSettings(): UseSettingsResult {
   // mount-only effect intentionally seeds state from localStorage so the first
   // painted frame matches the persisted cache.
   useEffect(() => {
-    const cached = readCache() ?? DEFAULT_SETTINGS;
+    const cached = preferNextThemesPreference(readCache() ?? DEFAULT_SETTINGS);
+    if (readNextThemesPreference()) writeCache(cached);
     dataRef.current = cached;
     lastSyncedRef.current = cached;
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -248,7 +270,7 @@ export function useSettings(): UseSettingsResult {
               updatedAt: saved.updatedAt ?? new Date().toISOString(),
             };
           }
-          const merged = parseStoredSettings(body.data);
+          const merged = preferNextThemesPreference(parseStoredSettings(body.data));
           const cacheEntry = readCacheEntry();
           const lastWrite = Math.max(lastLocalWriteAt, cacheEntry?.updatedAt ?? 0);
           if (lastWrite && Date.now() - lastWrite < LOCAL_WRITE_GRACE_MS) {
@@ -256,10 +278,11 @@ export function useSettings(): UseSettingsResult {
             // another component instance or before a reload); the server copy
             // may predate it. Keep local authoritative — the debounced or
             // unmount-time PATCH converges the server to it.
-            const local = cacheEntry?.data ?? dataRef.current;
+            const local = preferNextThemesPreference(cacheEntry?.data ?? dataRef.current);
             lastSyncedRef.current = local;
             dataRef.current = local;
             setData(local);
+            writeCache(local);
             return;
           }
           lastSyncedRef.current = merged;
@@ -322,11 +345,10 @@ export function useSettings(): UseSettingsResult {
         lastSyncedRef.current = body?.data ? parseStoredSettings(body.data) : snapshot;
     } catch {
       if (version !== mutationVersionRef.current) return;
-      const synced = lastSyncedRef.current ?? readCache() ?? DEFAULT_SETTINGS;
-      dataRef.current = synced;
-      setData(synced);
-      writeCache(synced);
-      toast.error('Could not save settings. Your change was reverted.');
+      // Local state and both browser storage keys remain authoritative even if
+      // account sync is offline or rejected. Do not set the theme back to the
+      // last server value from this error path.
+      toast.error('Could not sync settings. Your change is saved on this device.');
     }
   }, []);
 

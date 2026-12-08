@@ -19,18 +19,16 @@ import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 beforeAll(() => {
   // Include the legacy addListener/removeListener pair: next-themes and some
   // polyfills still call them when present.
-  window.matchMedia = vi
-    .fn()
-    .mockImplementation(() => ({
-      matches: false,
-      media: '',
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(() => false),
-    })) as unknown as typeof window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation(() => ({
+    matches: false,
+    media: '',
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(() => false),
+  })) as unknown as typeof window.matchMedia;
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
   window.PointerEvent = MouseEvent as typeof PointerEvent;
   window.HTMLElement.prototype.hasPointerCapture = () => false;
@@ -49,7 +47,7 @@ describe('settings BottomSheet option semantics', () => {
     const dialog = await screen.findByRole('dialog');
     const group = within(dialog).getByRole('radiogroup', { name: 'Theme' });
     expect(within(group).getAllByRole('radio')).toHaveLength(3);
-    expect(within(group).getByRole('radio', { name: 'System' })).toHaveAttribute(
+    expect(within(group).getByRole('radio', { name: 'Light' })).toHaveAttribute(
       'aria-checked',
       'true',
     );
@@ -109,7 +107,6 @@ describe('collapsed sidebar accessibility', () => {
   });
 });
 
-
 describe('Memory Vault hydration parity', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -159,8 +156,7 @@ describe('Memory Vault hydration parity', () => {
       createElement(StrictMode, null, createElement(MemoryVault)),
       {
         onRecoverableError: (error) => {
-          const message =
-            error instanceof Error ? error.message : String(error);
+          const message = error instanceof Error ? error.message : String(error);
           errors.push(`recoverable: ${message}`);
         },
       },
@@ -178,9 +174,9 @@ describe('Memory Vault hydration parity', () => {
       root.unmount();
       container.remove();
     }
-    const stored = JSON.parse(
-      localStorage.getItem(MEMORY_STORAGE_KEY) || '[]',
-    ) as Array<{ title: string }>;
+    const stored = JSON.parse(localStorage.getItem(MEMORY_STORAGE_KEY) || '[]') as Array<{
+      title: string;
+    }>;
     expect(stored.map((item) => item.title)).toContain('My custom note');
   });
 });

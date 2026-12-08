@@ -42,7 +42,7 @@ export interface KavoraSettings {
 
 /** Server-owned defaults. The client never invents its own. */
 export const DEFAULT_SETTINGS: KavoraSettings = {
-  appearance: { theme: 'system', textSize: 'default' },
+  appearance: { theme: 'light', textSize: 'default' },
   chat: {
     responseStyle: 'balanced',
     defaultExtendedThinking: false,
