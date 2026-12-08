@@ -66,9 +66,9 @@ describe('Persona prompt (src/config/persona.ts)', () => {
     expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('explain the limitation');
   });
 
-  it('uses citation identifiers only when evidence blocks are present', () => {
-    expect(KAVORA_SYSTEM_PROMPT).toContain('[S1]');
-    expect(KAVORA_SYSTEM_PROMPT).toContain('only when such material is present');
+  it('uses evidence naturally without exposing citation identifiers', () => {
+    expect(KAVORA_SYSTEM_PROMPT).toContain('without exposing internal source IDs or citation markers');
+    expect(KAVORA_SYSTEM_PROMPT).not.toContain('[S1]');
     expect(KAVORA_SYSTEM_PROMPT).toContain('may be out of date');
   });
 });
