@@ -23,8 +23,10 @@ import type {
   ExecutionPlanStep,
   PluginConnectionDto,
   PluginConnectionSummary,
+  PluginDiscoverySnapshot,
   PluginExecutionLimits,
   PluginFinding,
+  PluginInvokeInput,
   PluginOrchestrateInput,
   PluginOrchestrateResult,
   PluginOrchestratorRuntime,
@@ -32,6 +34,7 @@ import type {
   PluginProviderDto,
   PluginRunResult,
   PluginToolRegistryView,
+  ProposedPlan,
   ProviderId,
   ServerConnectionIdentity,
   StructuredPluginError,
@@ -39,8 +42,9 @@ import type {
 import { sanitizeApprovalGrants } from '@/server/plugins/policy/policy';
 import { PluginToolRegistry, summarizeConnections } from '@/server/plugins/registry/registry';
 import { PROVIDER_IDS } from '@/features/plugins/contracts';
+import { analyzeIntent } from '@/server/plugins/routing/intent';
 import { routeRequest } from '@/server/plugins/routing/router';
-import { toPlanDtoSteps } from '@/server/plugins/routing/planner';
+import { buildPlan, toPlanDtoSteps } from '@/server/plugins/routing/planner';
 import { ConcurrencyGate } from './limiter';
 import { ExecutionTracer, traceError, type ExecutionEventSink } from './tracing';
 import { executePlan } from './executor';
@@ -150,6 +154,9 @@ function assertOwner(owner: PluginOrchestrateInput['owner']): StructuredPluginEr
   }
   return undefined;
 }
+
+/** Per-phase timings accumulated during a run; `totalMs` is added when the result is built. */
+type RunTimings = Omit<PluginRunResult['timings'], 'totalMs'>;
 
 interface DiscoveryOutcome {
   connections: Map<string, ServerConnectionIdentity>;
@@ -275,6 +282,198 @@ export function createPluginRuntime(options: CreateRuntimeOptions = {}): PluginO
     return { connections, views, errors };
   }
 
+  function toSnapshot(discovery: DiscoveryOutcome): PluginDiscoverySnapshot {
+    return { connectionCount: discovery.connections.size, views: discovery.views };
+  }
+
+  /** Owner-verified discovery without planning or executing anything. */
+  async function discoverForOwner(input: {
+    ownerId: string;
+    signal?: AbortSignal;
+  }): Promise<PluginDiscoverySnapshot> {
+    if (!input?.ownerId) return { connectionCount: 0, views: [] };
+    const tracer = new ExecutionTracer(`plg_${crypto.randomUUID()}`, options.onEvent, now);
+    tracer.lifecycle('discovering');
+    try {
+      return toSnapshot(await discover(input.ownerId, input.signal, tracer));
+    } catch {
+      // Discovery failures are never fatal: the caller sees no connections.
+      return { connectionCount: 0, views: [] };
+    }
+  }
+
+  /** A run that executed nothing: suspended for approval, inert, or rejected. */
+  function suspendedResult(input: {
+    traceId: string;
+    publicPlan: PluginRunResult['plan'];
+    state: PluginRunResult['state'];
+    digest: string;
+    errors: readonly StructuredPluginError[];
+    pendingApprovals: PluginRunResult['pendingApprovals'];
+    timings: RunTimings;
+    startedAt: number;
+    tracer: ExecutionTracer;
+    discovery: DiscoveryOutcome;
+  }): PluginOrchestrateResult {
+    const stepCount = input.publicPlan.steps.length;
+    input.tracer.lifecycle(input.state, input.tracer.elapsedMs);
+    input.tracer.summary({
+      state: input.state,
+      stepCount,
+      succeeded: 0,
+      failed: 0,
+      skipped: stepCount,
+      errors: input.errors,
+    });
+    return {
+      result: {
+        traceId: input.traceId,
+        plan: input.publicPlan,
+        state: input.state,
+        findings: [],
+        evidence: [],
+        digest: input.digest,
+        errors: input.errors,
+        pendingApprovals: input.pendingApprovals,
+        timings: { ...input.timings, totalMs: now() - input.startedAt },
+      },
+      events: [...input.tracer.snapshot()],
+      discovery: toSnapshot(input.discovery),
+    };
+  }
+
+  /**
+   * Execute an already validated plan and turn its untrusted output into
+   * verified findings, bounded evidence and the prompt block. `orchestrate` and
+   * `invoke` share this tail so a model-proposed call is treated exactly like a
+   * router-produced one.
+   */
+  async function executeAndVerify(input: {
+    traceId: string;
+    planId: string;
+    publicPlan: PluginRunResult['plan'];
+    executionPlan: ExecutionPlan;
+    owner: PluginOrchestrateInput['owner'];
+    signal: AbortSignal;
+    runLimits: PluginExecutionLimits;
+    timings: RunTimings;
+    errors: StructuredPluginError[];
+    startedAt: number;
+    tracer: ExecutionTracer;
+    discovery: DiscoveryOutcome;
+  }): Promise<PluginOrchestrateResult> {
+    const { tracer, executionPlan, runLimits } = input;
+    tracer.lifecycle('running');
+    const execStart = now();
+    const outcome = await executePlan(executionPlan, {
+      owner: input.owner,
+      adapters: adapterMap,
+      connections: input.discovery.connections,
+      gate,
+      limits: runLimits,
+      tracer,
+      signal: input.signal,
+      now,
+      audit: auditSink,
+      getCredential: resolveCredential,
+    });
+    input.timings.executionMs = now() - execStart;
+    // Execution errors originate in adapters; scrub before they can reach a
+    // log, a trace event, or the model-facing result.
+    input.errors.push(...outcome.errors.map(scrubStructuredError));
+
+    tracer.lifecycle('verifying');
+    const verifyStart = now();
+    const extraction: FindingExtractionInput[] = [];
+    for (const step of executionPlan.steps) {
+      const result = outcome.results.get(step.id);
+      if (!result?.ok) continue;
+      extraction.push({
+        stepId: step.id,
+        providerId: step.providerId,
+        toolName: step.toolName,
+        data: result.data,
+        evidenceIds: result.evidence.map((item) => item.id),
+      });
+    }
+
+    const rawFindings: PluginFinding[] = [];
+    let suspicious = 0;
+    for (const entry of extraction) {
+      const extracted = extractFindings(entry);
+      rawFindings.push(...extracted.findings);
+      suspicious += extracted.suspicious;
+    }
+    const deduped = dedupeFindings(rawFindings);
+    const findings = deduped.findings;
+
+    const bounded = boundEvidence({
+      evidence: dedupeEvidence(outcome.evidence),
+      maxItems: runLimits.maxEvidenceItems,
+      maxChars: 4_000,
+    });
+    input.timings.verificationMs = now() - verifyStart;
+
+    tracer.verification({
+      findingsKept: findings.length,
+      findingsDropped: rawFindings.length - findings.length,
+      duplicatesRemoved: deduped.removed,
+      suspiciousFindings: suspicious,
+    });
+
+    const interrupted = outcome.cancelled || (outcome.succeeded === 0 && outcome.failed === 0 && outcome.skipped > 0);
+    const state: PluginRunResult['state'] =
+      interrupted && !input.signal.aborted
+        ? 'failed'
+        : outcome.cancelled || input.signal.aborted
+          ? 'cancelled'
+          : outcome.failed > 0 || outcome.skipped > 0
+            ? outcome.succeeded > 0
+              ? 'partially-completed'
+              : 'failed'
+            : 'completed';
+
+    const digest = buildDigest({
+      plan: executionPlan,
+      outcome,
+      findings: findings.length,
+      duplicates: deduped.removed,
+      suspicious,
+    });
+
+    const promptBlock = buildPromptBlock({
+      findings,
+      evidence: bounded.evidence,
+      errors: outcome.errors,
+      digest,
+      maxChars: MAX_PROMPT_BLOCK_CHARS,
+    });
+
+    tracer.lifecycle(state, tracer.elapsedMs);
+    tracer.summary({
+      state,
+      stepCount: executionPlan.steps.length,
+      succeeded: outcome.succeeded,
+      failed: outcome.failed,
+      skipped: outcome.skipped,
+      errors: input.errors,
+    });
+
+    const result: PluginRunResult = {
+      traceId: input.traceId,
+      plan: input.publicPlan,
+      state,
+      findings,
+      evidence: bounded.evidence,
+      digest,
+      ...(promptBlock ? { promptBlock } : {}),
+      errors: input.errors,
+      pendingApprovals: [],
+      timings: { ...input.timings, totalMs: now() - input.startedAt },
+    };
+    return { result, events: [...tracer.snapshot()], discovery: toSnapshot(input.discovery) };
+  }
+
   async function orchestrate(input: PluginOrchestrateInput): Promise<PluginOrchestrateResult> {
     const startedAt = now();
     const traceId = `plg_${crypto.randomUUID()}`;
@@ -371,22 +570,10 @@ export function createPluginRuntime(options: CreateRuntimeOptions = {}): PluginO
     // Inert run: nothing to execute. Return the plan so the caller can surface a
     // clarification, but with no prompt block and no findings.
     if (route.runnable.length === 0 || route.awaitingApproval.length > 0) {
-      const state = route.awaitingApproval.length > 0 ? 'awaiting-approval' : 'completed';
-      tracer.lifecycle(state, tracer.elapsedMs);
-      tracer.summary({
-        state,
-        stepCount: route.plan.steps.length,
-        succeeded: 0,
-        failed: 0,
-        skipped: route.plan.steps.length,
-        errors,
-      });
-      const result: PluginRunResult = {
+      return suspendedResult({
         traceId,
-        plan: publicPlan,
-        state,
-        findings: [],
-        evidence: [],
+        publicPlan,
+        state: route.awaitingApproval.length > 0 ? 'awaiting-approval' : 'completed',
         digest:
           route.plan.clarification ??
           (route.awaitingApproval.length > 0
@@ -402,9 +589,11 @@ export function createPluginRuntime(options: CreateRuntimeOptions = {}): PluginO
           capabilities: step.capabilities,
           summary: `${step.label} requires your approval before it can run.`,
         })),
-        timings: { ...timings, totalMs: now() - startedAt },
-      };
-      return { result, events: [...tracer.snapshot()] };
+        timings,
+        startedAt,
+        tracer,
+        discovery,
+      });
     }
 
     const executionPlan: ExecutionPlan = {
@@ -413,113 +602,165 @@ export function createPluginRuntime(options: CreateRuntimeOptions = {}): PluginO
       stages: buildStages(route.runnable, route.plan.stages),
     };
 
-    tracer.lifecycle('running');
-    const execStart = now();
-    const outcome = await executePlan(executionPlan, {
+    return executeAndVerify({
+      traceId,
+      planId,
+      publicPlan,
+      executionPlan,
       owner: input.owner,
-      adapters: adapterMap,
-      connections: discovery.connections,
-      gate,
-      limits: runLimits,
-      tracer,
       signal,
-      now,
-      audit: auditSink,
-      getCredential: resolveCredential,
+      runLimits,
+      timings,
+      errors,
+      startedAt,
+      tracer,
+      discovery,
     });
-    timings.executionMs = now() - execStart;
-    errors.push(...outcome.errors.map(scrubStructuredError));
+  }
 
-    tracer.lifecycle('verifying');
-    const verifyStart = now();
-    const extraction: FindingExtractionInput[] = [];
-    for (const step of executionPlan.steps) {
-      const result = outcome.results.get(step.id);
-      if (!result?.ok) continue;
-      extraction.push({
-        stepId: step.id,
-        providerId: step.providerId,
-        toolName: step.toolName,
-        data: result.data,
-        evidenceIds: result.evidence.map((item) => item.id),
+  /**
+   * Validate and run one model-proposed tool call.
+   *
+   * The proposal is re-validated by `buildPlan` against this owner's freshly
+   * discovered connections and tools, so a model can never name a connection it
+   * does not own, a tool that was not discovered, or arguments that violate the
+   * declared schema. No approvals exist on this path: a non-read tool is
+   * suspended instead of executed.
+   */
+  async function invoke(input: PluginInvokeInput): Promise<PluginOrchestrateResult> {
+    const startedAt = now();
+    const traceId = `plg_${crypto.randomUUID()}`;
+    const planId = `plan_${crypto.randomUUID()}`;
+    const tracer = new ExecutionTracer(traceId, options.onEvent, now);
+    const errors: StructuredPluginError[] = [];
+    const timings = { discoveryMs: 0, planningMs: 0, selectionMs: 0, executionMs: 0, verificationMs: 0 };
+
+    const ownerError = assertOwner(input.owner);
+    if (ownerError) {
+      tracer.lifecycle('failed', 0, ownerError.message);
+      return {
+        result: emptyResult(traceId, planId, 'failed', [ownerError], now() - startedAt, timings),
+        events: [...tracer.snapshot()],
+        discovery: { connectionCount: 0, views: [] },
+      };
+    }
+
+    const runLimits = mergeLimits({ ...limits, ...(input.limits ?? {}) });
+    const runSignal = AbortSignal.timeout(runLimits.runTimeoutMs);
+    const signal = input.signal ? AbortSignal.any([input.signal, runSignal]) : runSignal;
+
+    tracer.lifecycle('discovering');
+    const discoverStart = now();
+    const discovery = await discover(input.owner.ownerId, signal, tracer);
+    timings.discoveryMs = now() - discoverStart;
+    // Discovery errors originate in adapters; scrub before they can reach a
+    // log, a trace event, or the model-facing result.
+    errors.push(...discovery.errors.map(scrubStructuredError));
+
+    tracer.lifecycle('selecting');
+    const planStart = now();
+    const proposal = input.proposal;
+    const intent = analyzeIntent(
+      typeof input.userMessage === 'string' ? input.userMessage.slice(0, 8_000) : '',
+    );
+    const proposed: ProposedPlan = {
+      intent: intent.text,
+      steps: [
+        {
+          id: 'step-1',
+          providerId: proposal.providerId,
+          connectionId: proposal.connectionId,
+          toolName: proposal.toolName,
+          args:
+            proposal.args && typeof proposal.args === 'object' && !Array.isArray(proposal.args)
+              ? proposal.args
+              : {},
+          dependsOn: [],
+          rationale: 'model-tool-call',
+        },
+      ],
+    };
+    const built = buildPlan(
+      {
+        planId,
+        traceId,
+        intent,
+        viewsByConnection: new Map(discovery.views.map((view) => [view.connectionId, view])),
+        connections: discovery.connections,
+        providers: registry.listProviders(adapterMap),
+        // A model call can never carry a user grant.
+        approvals: [],
+        ownerId: input.owner.ownerId,
+        maxSteps: 1,
+        now,
+      },
+      proposed,
+    );
+    timings.selectionMs = now() - planStart;
+    timings.planningMs = timings.selectionMs;
+    tracer.selection(
+      proposal.providerId,
+      built.runnable.map((step) => `${step.providerId}.${step.toolName}`),
+      1,
+    );
+
+    const publicPlan = {
+      planId,
+      traceId,
+      needsClarification: built.plan.needsClarification,
+      ...(built.plan.clarification ? { clarification: built.plan.clarification } : {}),
+      steps: toPlanDtoSteps(built.plan.steps),
+      stages: built.plan.stages,
+      rejected: built.plan.rejected,
+      createdAt: built.plan.createdAt,
+    };
+
+    if (built.runnable.length === 0 || built.awaitingApproval.length > 0) {
+      const awaitingApproval = built.awaitingApproval.length > 0;
+      return suspendedResult({
+        traceId,
+        publicPlan,
+        state: awaitingApproval ? 'awaiting-approval' : 'failed',
+        digest: awaitingApproval
+          ? `${built.awaitingApproval.length} operation(s) are waiting for your approval.`
+          : 'The requested tool call was rejected before anything ran.',
+        errors,
+        pendingApprovals: built.awaitingApproval.map((step) => ({
+          stepId: step.id,
+          providerId: step.providerId,
+          toolName: step.toolName,
+          label: step.label,
+          riskClass: step.riskClass === 'read' ? 'write' : step.riskClass,
+          capabilities: step.capabilities,
+          summary: `${step.label} requires your approval before it can run.`,
+        })),
+        timings,
+        startedAt,
+        tracer,
+        discovery,
       });
     }
 
-    const rawFindings: PluginFinding[] = [];
-    let suspicious = 0;
-    for (const entry of extraction) {
-      const extracted = extractFindings(entry);
-      rawFindings.push(...extracted.findings);
-      suspicious += extracted.suspicious;
-    }
-    const deduped = dedupeFindings(rawFindings);
-    const findings = deduped.findings;
-
-    const bounded = boundEvidence({
-      evidence: dedupeEvidence(outcome.evidence),
-      maxItems: runLimits.maxEvidenceItems,
-      maxChars: 4_000,
-    });
-    timings.verificationMs = now() - verifyStart;
-
-    tracer.verification({
-      findingsKept: findings.length,
-      findingsDropped: rawFindings.length - findings.length,
-      duplicatesRemoved: deduped.removed,
-      suspiciousFindings: suspicious,
-    });
-
-    const interrupted = outcome.cancelled || (outcome.succeeded === 0 && outcome.failed === 0 && outcome.skipped > 0);
-    const state: PluginRunResult['state'] =
-      interrupted && !input.signal?.aborted
-        ? 'failed'
-        : outcome.cancelled || input.signal?.aborted
-          ? 'cancelled'
-          : outcome.failed > 0 || outcome.skipped > 0
-            ? outcome.succeeded > 0
-              ? 'partially-completed'
-              : 'failed'
-            : 'completed';
-
-    const digest = buildDigest({
-      plan: executionPlan,
-      outcome,
-      findings: findings.length,
-      duplicates: deduped.removed,
-      suspicious,
-    });
-
-    const promptBlock = buildPromptBlock({
-      findings,
-      evidence: bounded.evidence,
-      errors: outcome.errors,
-      digest,
-      maxChars: MAX_PROMPT_BLOCK_CHARS,
-    });
-
-    tracer.lifecycle(state, tracer.elapsedMs);
-    tracer.summary({
-      state,
-      stepCount: executionPlan.steps.length,
-      succeeded: outcome.succeeded,
-      failed: outcome.failed,
-      skipped: outcome.skipped,
-      errors,
-    });
-
-    const result: PluginRunResult = {
-      traceId,
-      plan: publicPlan,
-      state,
-      findings,
-      evidence: bounded.evidence,
-      digest,
-      ...(promptBlock ? { promptBlock } : {}),
-      errors,
-      pendingApprovals: [],
-      timings: { ...timings, totalMs: now() - startedAt },
+    const executionPlan: ExecutionPlan = {
+      ...built.plan,
+      steps: built.runnable,
+      stages: buildStages(built.runnable, built.plan.stages),
     };
-    return { result, events: [...tracer.snapshot()] };
+
+    return executeAndVerify({
+      traceId,
+      planId,
+      publicPlan,
+      executionPlan,
+      owner: input.owner,
+      signal,
+      runLimits,
+      timings,
+      errors,
+      startedAt,
+      tracer,
+      discovery,
+    });
   }
 
   function emptyResult(
@@ -558,6 +799,8 @@ export function createPluginRuntime(options: CreateRuntimeOptions = {}): PluginO
     registry,
     gate,
     orchestrate,
+    invoke,
+    discover: discoverForOwner,
     providers(): readonly PluginProviderDto[] {
       return registry.listProviders(adapterMap);
     },

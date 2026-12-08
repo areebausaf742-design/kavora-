@@ -1,8 +1,11 @@
 # Plugin Orchestration Runtime
 
-Status: **implemented, not yet integrated**. The runtime is complete and tested
-against the frozen contract; it is inert until Agent 2's provider adapters are
-registered and Agent 4 calls it from the chat route.
+Status: **implemented and integrated**. The runtime is tested against the
+frozen contract, the first-party provider adapters are registered through
+`bootstrapPluginAdapters()`, and the chat route calls it through
+`src/server/plugins/chat.ts`. The chat surface additionally uses
+`runtime.discover()` and `runtime.invoke()` for model-requested tool calls;
+see [`CHAT-TOOL-CALLING.md`](./CHAT-TOOL-CALLING.md).
 
 - Contracts: [`CONTRACTS.md`](./CONTRACTS.md) (frozen at commit `4045cdb`)
 - Code: `src/server/plugins/{registry,routing,policy,runtime,mcp}/**`

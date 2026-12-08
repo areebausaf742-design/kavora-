@@ -420,6 +420,42 @@ export interface PluginOrchestrateInput {
 export interface PluginOrchestrateResult {
   result: PluginRunResult;
   events: readonly ExecutionProgressEvent[];
+  /**
+   * Owner-verified discovery snapshot for this run (server-only). Additive:
+   * callers that only need `result`/`events` are unaffected.
+   */
+  discovery?: PluginDiscoverySnapshot;
+}
+
+/**
+ * What discovery found for one owner. Carries no credential handles and no
+ * tokens, so it is safe to keep in memory for the duration of a request.
+ */
+export interface PluginDiscoverySnapshot {
+  /** Connections the owner has, in any state. */
+  connectionCount: number;
+  /** One view per usable connection whose tools were discovered. */
+  views: readonly PluginToolRegistryView[];
+}
+
+/**
+ * One model-proposed tool call. The proposal is *never* trusted: it goes through
+ * the same `buildPlan` validation as a router-produced plan (connection belongs
+ * to the owner → tool exists in that connection's discovered tools → arguments
+ * satisfy the declared schema → granted scopes → risk/approval).
+ */
+export interface PluginInvokeInput {
+  owner: PluginOwnerContext;
+  /** Latest user turn, used only as trace/intent context. Never policy. */
+  userMessage?: string;
+  proposal: {
+    providerId: ProviderId;
+    connectionId: string;
+    toolName: string;
+    args: Record<string, unknown>;
+  };
+  signal?: AbortSignal;
+  limits?: Partial<PluginExecutionLimits>;
 }
 
 /**
@@ -436,6 +472,13 @@ export interface PluginOrchestrateResult {
  */
 export interface PluginOrchestratorRuntime {
   orchestrate(input: PluginOrchestrateInput): Promise<PluginOrchestrateResult>;
+  /**
+   * Validate and run one model-proposed tool call. No approvals are accepted on
+   * this path, so only `read` tools can execute; anything else is suspended.
+   */
+  invoke(input: PluginInvokeInput): Promise<PluginOrchestrateResult>;
+  /** Owner-verified connections and their discovered tools, without executing anything. */
+  discover(input: { ownerId: string; signal?: AbortSignal }): Promise<PluginDiscoverySnapshot>;
   /** Providers and availability for settings UI. */
   providers(): readonly PluginProviderDto[];
   /** Safe connection summaries for one owner. */

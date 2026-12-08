@@ -1,6 +1,6 @@
 'use client';
 
-import { getValidAccessToken } from '@/features/auth/supabase-session';
+import { sessionAuthorization } from '@/features/auth/supabase-session';
 
 export type PluginProviderId = 'github' | 'supabase' | 'vercel' | 'linear' | 'figma';
 export type PluginConnectionState =
@@ -70,8 +70,8 @@ export class PluginApiError extends Error {
  * 401; expired sessions are refreshed first and never sent stale.
  */
 async function authHeaders(): Promise<HeadersInit> {
-  const token = await getValidAccessToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  const auth = await sessionAuthorization();
+  return auth.header ? { Authorization: auth.header } : {};
 }
 
 async function parseResponse<T>(response: Response): Promise<T> {
