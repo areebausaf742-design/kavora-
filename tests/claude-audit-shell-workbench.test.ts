@@ -46,7 +46,10 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       expect(within(nav).queryByRole('region', { name: 'Studios' })).toBeNull();
       expect(within(nav).queryByText('Studios')).toBeNull();
       expect(within(nav).getAllByRole('link')).toHaveLength(1);
-      expect(within(nav).getByRole('link', { name: 'Plugins' })).toHaveAttribute('href', '/plugins');
+      expect(within(nav).getByRole('link', { name: 'Plugins' })).toHaveAttribute(
+        'href',
+        '/plugins',
+      );
 
       // Core chrome stays: header, 2 action rows, scroll area, footer.
       expect(container.querySelector('nav.sidebar > .sidebar-header')).toBeTruthy();
@@ -78,9 +81,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
 
   describe('TopBar (D5)', () => {
     it('renders a clean safe-area header with sidebar toggle, thread title, and actions', () => {
-      const messages: Message[] = [
-        { id: 'u1', role: 'user', content: 'Hello' },
-      ];
+      const messages: Message[] = [{ id: 'u1', role: 'user', content: 'Hello' }];
 
       render(
         createElement(TopBar, {
@@ -182,7 +183,9 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
 
-      expect(screen.getByRole('tab', { name: 'Preview' }).getAttribute('aria-selected')).toBe('true');
+      expect(screen.getByRole('tab', { name: 'Preview' }).getAttribute('aria-selected')).toBe(
+        'true',
+      );
     });
   });
 
@@ -293,7 +296,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
       expect(countActiveIndicators(pending.container)).toBe(1);
-      expect(pending.container.querySelectorAll('.kv-msg-thinking')).toHaveLength(1);
+      expect(pending.container.querySelectorAll('.kv-thinking-block')).toHaveLength(1);
       expect(pending.container.querySelectorAll('.is-streaming')).toHaveLength(0);
       pending.unmount();
 
@@ -311,7 +314,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
       expect(countActiveIndicators(thinking.container)).toBe(1);
-      expect(thinking.container.querySelectorAll('.kv-msg-thinking')).toHaveLength(1);
+      expect(thinking.container.querySelectorAll('.kv-thinking-block')).toHaveLength(1);
       expect(thinking.container.querySelectorAll('.is-streaming')).toHaveLength(0);
       thinking.unmount();
 
@@ -329,7 +332,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
       expect(countActiveIndicators(streamingText.container)).toBe(1);
-      expect(streamingText.container.querySelectorAll('.kv-msg-thinking')).toHaveLength(0);
+      expect(streamingText.container.querySelectorAll('.kv-thinking-block')).toHaveLength(0);
       expect(streamingText.container.querySelectorAll('.is-streaming')).toHaveLength(0);
       streamingText.unmount();
 
@@ -350,7 +353,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
       expect(countActiveIndicators(searching.container)).toBe(1);
-      expect(searching.container.querySelectorAll('.kv-msg-thinking')).toHaveLength(0);
+      expect(searching.container.querySelectorAll('.kv-thinking-block')).toHaveLength(0);
       expect(searching.container.querySelectorAll('.is-streaming')).toHaveLength(0);
     });
   });
@@ -513,7 +516,9 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       expect(nav.getAttribute('data-collapsed')).toBe('true');
       expect(container.querySelector('nav.sidebar > .sidebar-header')).toBeTruthy();
       expect(container.querySelector('nav.sidebar > .footer')).toBeTruthy();
-      expect(within(nav).getByRole('button', { name: 'Expand sidebar', hidden: true })).toBeTruthy();
+      expect(
+        within(nav).getByRole('button', { name: 'Expand sidebar', hidden: true }),
+      ).toBeTruthy();
       expect(within(nav).getAllByRole('link', { hidden: true })).toHaveLength(1);
       expect(within(nav).getByRole('link', { name: 'Plugins', hidden: true })).toHaveAttribute(
         'href',

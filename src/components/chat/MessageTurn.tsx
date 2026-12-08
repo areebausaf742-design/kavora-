@@ -3,7 +3,6 @@ import '@/styles/chat.css';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
-  ChevronDown,
   Copy,
   GitBranch,
   Globe,
@@ -26,6 +25,7 @@ import { copyText } from './CodeBlock';
 import { MemoizedMarkdown } from './MemoizedMarkdown';
 import { linkCitations, SearchErrorNotice, SearchStatusLine, SourceList } from './WebSearch';
 import { DeepResearchPanel, VerifiedClaims } from './DeepResearch';
+import { ThinkingBlock, ToolTimeline } from './ThinkingBlock';
 
 const COPY_FEEDBACK_MS = 1600;
 
@@ -207,8 +207,11 @@ export const MessageTurn = memo(function MessageTurn({
       research.status === 'error'),
   );
   const showSearchIndicator = Boolean(activeSearch) && !research;
+  const toolRunning = streaming && message.toolSteps?.some((step) => step.status === 'running');
   const showThinkingIndicator =
-    streaming && !hasContent && !showSearchIndicator && !researchInFlight;
+    !showSearchIndicator &&
+    !researchInFlight &&
+    (Boolean(toolRunning) || (streaming && !hasContent));
   const showProseStreaming = streaming && hasContent;
   const messageError = readMessageError(message);
   const showMessageError = Boolean(messageError && !search?.error && !research?.error);
@@ -242,32 +245,15 @@ export const MessageTurn = memo(function MessageTurn({
           />
         </div>
       )}
-      {showThinkingIndicator && (
-        // The sweep itself is a CSS pseudo-element (see chat.css), so the only
-        // DOM here is the readable label. MessageList's sr-only status region
-        // already announces the response in progress, so this stays plain
-        // content rather than becoming a second live region.
-        <div className="kv-msg-thinking" data-active="true" data-streaming-indicator="true">
-          <span className="kv-msg-thinking-label">Working</span>
-        </div>
+      {message.toolSteps && message.toolSteps.length > 0 && (
+        <ToolTimeline steps={message.toolSteps} streaming={streaming} />
       )}
-      {message.thoughts && message.thoughts.length > 0 && (
-        <details className="thought-process kv-msg-reasoning">
-          <summary className="kv-msg-reasoning-toggle">
-            Show progress <ChevronDown aria-hidden="true" />
-          </summary>
-          <div className="reasoning-trace kv-msg-reasoning-body">
-            <ol>
-              {message.thoughts.map((step, index) => (
-                <li key={`${index}-${step}`}>{step}</li>
-              ))}
-            </ol>
-          </div>
-        </details>
+      {(showThinkingIndicator || (message.thoughts && message.thoughts.length > 0)) && (
+        <ThinkingBlock active={showThinkingIndicator} thoughts={message.thoughts} />
       )}
       <div
         className="editorial-prose kv-msg-prose"
-        data-streaming-indicator={showProseStreaming ? 'true' : undefined}
+        data-streaming-indicator={showProseStreaming && !showThinkingIndicator ? 'true' : undefined}
       >
         <MemoizedMarkdown
           content={markdown}

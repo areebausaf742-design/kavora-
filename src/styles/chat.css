@@ -1503,3 +1503,114 @@
 .kv-msg-chip:hover {
   background: var(--hover);
 }
+
+/* Compact progress surfaces shared by pending and streaming turns. */
+.kv-thinking-block,
+.kv-tool-timeline {
+  margin: 0 0 14px;
+  max-width: 540px;
+}
+.kv-thinking-summary,
+.kv-tool-step summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 13px;
+  list-style: none;
+}
+.kv-thinking-summary::-webkit-details-marker,
+.kv-tool-step summary::-webkit-details-marker {
+  display: none;
+}
+.kv-thinking-summary svg,
+.kv-tool-step summary svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.kv-thinking-block[open] .kv-thinking-summary > svg,
+.kv-tool-step[open] summary > svg:last-child {
+  transform: rotate(180deg);
+}
+.kv-thinking-shimmer {
+  background: linear-gradient(90deg, var(--text-muted) 20%, var(--text) 50%, var(--text-muted) 80%);
+  background-size: 200% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: kv-progress-shimmer 2s linear infinite;
+}
+.kv-thinking-skeleton {
+  display: grid;
+  gap: 6px;
+  width: min(250px, 80%);
+  margin-top: 10px;
+}
+.kv-thinking-skeleton span {
+  height: 5px;
+  border-radius: 99px;
+  background: linear-gradient(
+    90deg,
+    var(--elevated) 20%,
+    var(--text-muted) 50%,
+    var(--elevated) 80%
+  );
+  background-size: 200% 100%;
+  opacity: 0.35;
+  animation: kv-progress-shimmer 2s linear infinite;
+}
+.kv-thinking-skeleton span:last-child {
+  width: 65%;
+}
+@keyframes kv-progress-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+.kv-thinking-detail {
+  margin: 10px 0 0 22px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.kv-thinking-detail ol {
+  padding-left: 18px;
+  list-style: decimal;
+}
+.kv-thinking-detail pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+}
+.kv-tool-timeline {
+  display: grid;
+  gap: 10px;
+}
+.kv-tool-step summary > span:first-of-type {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.kv-tool-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.kv-tool-status.is-complete {
+  color: #22a66a;
+}
+.kv-tool-status.is-error,
+.kv-tool-status.is-interrupted {
+  color: #d87763;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kv-thinking-shimmer,
+  .kv-thinking-skeleton span {
+    animation: none;
+  }
+}

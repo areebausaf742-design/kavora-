@@ -38,10 +38,10 @@ describe('editorial conversation workspace', () => {
   });
   it('expands and collapses the illustrative Thought Process trace', () => {
     render(<WorkspaceShell />);
-    const summary = screen.getByText(/Show progress/);
+    const summary = screen.getByText(/Thought process/);
     const details = summary.closest('details')!;
     expect(details.open).toBe(false);
-    expect(summary.textContent).toContain('Show progress');
+    expect(summary.textContent).toContain('Thought process');
     fireEvent.click(summary);
     expect(details.open).toBe(true);
     expect(

@@ -42,6 +42,13 @@ export type Message = {
   role: 'user' | 'assistant';
   content: string;
   thoughts?: string[];
+  /** Live plugin activity for this turn (not persisted to the server). */
+  toolSteps?: {
+    index: number;
+    name: string;
+    arguments?: string;
+    status: 'running' | 'complete' | 'error';
+  }[];
   artifact?: Artifact;
   status?: 'complete' | 'streaming' | 'stopped' | 'error';
   /** Structured error attached when a turn fails. */
