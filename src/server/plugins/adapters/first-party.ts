@@ -82,6 +82,17 @@ const TOOL_CATALOG: Readonly<Record<FirstPartyProviderId, readonly PluginAdapter
     ),
     tool(
       'github',
+      'repos.list',
+      'List repositories',
+      "List repositories visible to the connected GitHub account. If the user asks for their OWN repositories, do not ask for a username. Call this tool with no parameters to fetch the authenticated user's repositories. An optional owner lists that user's public repositories. Returns at most 30 repositories in one request; do not paginate.",
+      ['repo.read'],
+      objectSchema({
+        owner: string('Optional GitHub username to list public repositories for'),
+        perPage: { type: 'integer', minimum: 1, maximum: 30, default: 30 },
+      }),
+    ),
+    tool(
+      'github',
       'issues.list',
       'List issues',
       'Use to inspect the open issues and pull requests returned by GitHub for a known repository. Requires the owner and repository name; returns up to perPage items (default 20, maximum 50), not a complete issue history.',
@@ -220,15 +231,25 @@ function buildRequest(
       headers.Authorization = `Bearer ${token}`;
       headers['X-GitHub-Api-Version'] = '2022-11-28';
       headers['User-Agent'] = 'Kavora-AI';
-      const owner = encodeURIComponent(argumentString(args, 'owner'));
-      const repo = encodeURIComponent(argumentString(args, 'repo'));
-      if (input.toolName === 'repos.get')
+      if (input.toolName === 'repos.list') {
+        const owner = optionalString(args, 'owner');
+        url = owner
+          ? new URL(`/users/${encodeURIComponent(owner)}/repos`, API_BASES.github)
+          : new URL('/user/repos', API_BASES.github);
+        url.searchParams.set('per_page', String(argumentInt(args, 'perPage', 30, 30)));
+      } else if (input.toolName === 'repos.get') {
+        const owner = encodeURIComponent(argumentString(args, 'owner'));
+        const repo = encodeURIComponent(argumentString(args, 'repo'));
         url = new URL(`/repos/${owner}/${repo}`, API_BASES.github);
-      else if (input.toolName === 'issues.list') {
+      } else if (input.toolName === 'issues.list') {
+        const owner = encodeURIComponent(argumentString(args, 'owner'));
+        const repo = encodeURIComponent(argumentString(args, 'repo'));
         url = new URL(`/repos/${owner}/${repo}/issues`, API_BASES.github);
         url.searchParams.set('state', 'open');
         url.searchParams.set('per_page', String(argumentInt(args, 'perPage', 20, 50)));
       } else if (input.toolName === 'code.search') {
+        const owner = encodeURIComponent(argumentString(args, 'owner'));
+        const repo = encodeURIComponent(argumentString(args, 'repo'));
         url = new URL('/search/code', API_BASES.github);
         url.searchParams.set(
           'q',
@@ -420,7 +441,7 @@ class FirstPartyAdapter implements PluginProviderAdapter {
     const controller = new AbortController();
     const timeout = setTimeout(
       () => controller.abort(new DOMException('Timeout', 'TimeoutError')),
-      10_000,
+      5_000,
     );
     const signal = input.signal
       ? AbortSignal.any([input.signal, controller.signal])
