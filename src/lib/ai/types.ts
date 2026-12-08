@@ -42,19 +42,30 @@ export type ChatStreamEvent =
   | DeepResearchEvent
   | { type: 'reasoning'; step: string }
   | {
-      type: 'tool';
-      index: number;
-      name: string;
-      arguments?: string;
-      status: 'running' | 'complete' | 'error';
-    }
-  | {
       type: 'search';
       status: 'searching' | 'synthesizing' | 'complete' | 'error';
       sources?: WebSource[];
       error?: { code: WebSearchErrorCode; message: string };
     }
   | { type: 'delta'; content: string }
+  /**
+   * A connected plugin tool started running. Carries only the model-visible
+   * tool name, a provider id and a fixed human label — never arguments,
+   * results, tokens, owner ids or connection ids — so the client can name the
+   * work in progress ("Checking GitHub…") instead of freezing.
+   */
+  | { type: 'tool_start'; name: string; provider: string; label: string }
+  /**
+   * The matching plugin tool finished. `state` is one of a fixed vocabulary;
+   * `durationMs` is measured server-side around the real invocation.
+   */
+  | {
+      type: 'tool_result';
+      name: string;
+      provider: string;
+      state: 'succeeded' | 'failed' | 'skipped';
+      durationMs: number;
+    }
   | {
       type: 'artifact';
       artifact: {

@@ -26,7 +26,8 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
 }));
 
-vi.mock('@/lib/ai/rate-limit', () => ({
+vi.mock('@/lib/ai/rate-limit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/ai/rate-limit')>()),
   isServerProvidersEnabled: mocks.isServerProvidersEnabled,
 }));
 vi.mock('@/server/plugins/connections/auth', () => ({
@@ -351,5 +352,97 @@ describe('chat plugin tool call', () => {
         arguments: '{}',
       }),
     ).resolves.toMatchObject({ ok: false, code: 'APPROVAL_REQUIRED' });
+  });
+});
+
+describe('streamed tool activity bridge', () => {
+  it('maps runtime step events to one start/settle pair per step, in order', async () => {
+    mocks.orchestrate.mockImplementation(async ({ onEvent }: { onEvent?: (e: unknown) => void }) => {
+      onEvent?.({
+        type: 'step',
+        phase: 'started',
+        stepId: 's1',
+        providerId: 'github',
+        toolName: 'issues.list',
+        label: 'GitHub · issues.list',
+      });
+      onEvent?.({
+        type: 'step',
+        phase: 'succeeded',
+        stepId: 's1',
+        providerId: 'github',
+        toolName: 'issues.list',
+        label: 'GitHub · issues.list',
+        durationMs: 184,
+      });
+      return {
+        result: { promptBlock: '<plugin_results>safe finding</plugin_results>', errors: [] },
+        discovery: discovery([view(githubTools())]),
+      };
+    });
+    const seen: unknown[] = [];
+
+    await runChatPluginContext(authenticatedRequest(), 'List issues in acme/widget', undefined, {
+      onToolActivity: (activity) => seen.push(activity),
+    });
+
+    expect(seen).toEqual([
+      {
+        phase: 'start',
+        name: 'github.issues.list',
+        provider: 'github',
+        label: 'GitHub · issues.list',
+      },
+      {
+        phase: 'end',
+        name: 'github.issues.list',
+        provider: 'github',
+        label: 'GitHub · issues.list',
+        state: 'succeeded',
+      },
+    ]);
+  });
+
+  it('settles an announced step when the runtime throws mid-discovery', async () => {
+    mocks.orchestrate.mockImplementation(async ({ onEvent }: { onEvent?: (e: unknown) => void }) => {
+      onEvent?.({
+        type: 'step',
+        phase: 'started',
+        stepId: 's1',
+        providerId: 'github',
+        toolName: 'issues.list',
+        label: 'GitHub · issues.list',
+      });
+      throw new PluginConnectionError('PERSISTENCE_UNAVAILABLE', 'storage exploded', { status: 500 });
+    });
+    const seen: { phase: string; state?: string }[] = [];
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await runChatPluginContext(authenticatedRequest(), 'List issues in acme/widget', undefined, {
+      onToolActivity: (activity) => seen.push(activity as { phase: string; state?: string }),
+    });
+
+    // Never leave the spinner up: the open step is settled, exactly once.
+    expect(seen.map((activity) => activity.phase)).toEqual(['start', 'end']);
+    expect(seen[1]?.state).toBe('failed');
+  });
+
+  it('emits no activity for events that are not steps', async () => {
+    mocks.orchestrate.mockImplementation(async ({ onEvent }: { onEvent?: (e: unknown) => void }) => {
+      onEvent?.({ type: 'discovery', stepId: 's1' });
+      onEvent?.({ type: 'step', phase: 'skipped', stepId: 's2', providerId: 'github', toolName: 'x', label: 'y' });
+      return {
+        result: { promptBlock: null, errors: [] },
+        discovery: discovery([]),
+      };
+    });
+    const seen: unknown[] = [];
+
+    await runChatPluginContext(authenticatedRequest(), 'List issues', undefined, {
+      onToolActivity: (activity) => seen.push(activity),
+    });
+
+    // A settle without an announcement would render a result with no line.
+    expect(seen).toEqual([]);
   });
 });

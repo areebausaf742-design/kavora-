@@ -415,6 +415,12 @@ export interface PluginOrchestrateInput {
   approvals?: readonly ApprovalGrant[];
   signal?: AbortSignal;
   limits?: Partial<PluginExecutionLimits>;
+  /**
+   * Per-run progress sink. Receives the same typed events the trace records, so
+   * a caller can stream intermediate states without polling. Additive: omitted
+   * by callers that only need the final result.
+   */
+  onEvent?: (event: ExecutionProgressEvent) => void;
 }
 
 export interface PluginOrchestrateResult {

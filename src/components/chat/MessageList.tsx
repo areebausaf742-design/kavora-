@@ -2,9 +2,9 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentProps, ReactElement, UIEvent } from 'react';
 import { ArrowDown } from 'lucide-react';
-import type { Message } from '@/types/workspace';
+import type { Message, MessageToolActivity } from '@/types/workspace';
 import { MessageTurn } from './MessageTurn';
-import { ThinkingBlock } from './ThinkingBlock';
+import { ToolActivityLine } from './ToolActivity';
 import { followDecisionForScroll, glideStep, prefersReducedMotion } from './scroll-follow';
 
 /**
@@ -57,8 +57,13 @@ function canUseAnimationFrame(): boolean {
 
 export const MessageList = memo(function MessageList({
   messages,
+  pendingTool,
   ...actions
-}: { messages: Message[] } & TurnActions) {
+}: {
+  messages: Message[];
+  /** Named plugin activity while the placeholder turn has no message yet. */
+  pendingTool?: MessageToolActivity | null;
+} & TurnActions) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -84,6 +89,13 @@ export const MessageList = memo(function MessageList({
     }
   }
   const showPendingThinking = actions.busy && lastStreamingAssistantIndex === -1;
+  /**
+   * Before the assistant placeholder exists there is no message to read a tool
+   * from, so the activity comes from the placeholder the list renders itself.
+   * It keeps the pending state honest: the line names the provider plugin
+   * context is being gathered from, rather than a generic sweep.
+   */
+  const pendingActivity = showPendingThinking ? (pendingTool ?? undefined) : undefined;
 
   const setFollowing = useCallback((value: boolean) => {
     if (following.current === value) return;
@@ -173,7 +185,7 @@ export const MessageList = memo(function MessageList({
     messages.length,
     last?.content,
     last?.thoughts?.length,
-    last?.toolSteps,
+    last?.tools,
     last?.status,
     pinToBottom,
     setFollowing,
@@ -299,7 +311,22 @@ export const MessageList = memo(function MessageList({
                   className="message-turn assistant-turn w-full bg-transparent border-0 text-left"
                   aria-label="Kavora response"
                 >
-                  <ThinkingBlock active />
+                  {/* One readable label (the sweep is a clipped CSS
+                      pseudo-element), replaced by the named provider line the
+                      moment a plugin tool really starts. The sr-only status
+                      region below owns the announcement. */}
+                  {pendingActivity ? (
+                    <ToolActivityLine activity={pendingActivity} />
+                  ) : (
+                    <div
+                      className="kv-msg-thinking"
+                      data-active="true"
+                      data-thinking-state="pending"
+                      data-streaming-indicator="true"
+                    >
+                      <span className="kv-msg-thinking-label">Kavora is thinking…</span>
+                    </div>
+                  )}
                 </div>
               )}
             </>

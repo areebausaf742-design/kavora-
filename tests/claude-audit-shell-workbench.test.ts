@@ -296,7 +296,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
       expect(countActiveIndicators(pending.container)).toBe(1);
-      expect(pending.container.querySelectorAll('.kv-thinking-block')).toHaveLength(1);
+      expect(pending.container.querySelectorAll('.kv-msg-thinking')).toHaveLength(1);
       expect(pending.container.querySelectorAll('.is-streaming')).toHaveLength(0);
       pending.unmount();
 
@@ -314,7 +314,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
       expect(countActiveIndicators(thinking.container)).toBe(1);
-      expect(thinking.container.querySelectorAll('.kv-thinking-block')).toHaveLength(1);
+      expect(thinking.container.querySelectorAll('.kv-msg-thinking')).toHaveLength(1);
       expect(thinking.container.querySelectorAll('.is-streaming')).toHaveLength(0);
       thinking.unmount();
 
@@ -332,7 +332,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
       expect(countActiveIndicators(streamingText.container)).toBe(1);
-      expect(streamingText.container.querySelectorAll('.kv-thinking-block')).toHaveLength(0);
+      expect(streamingText.container.querySelectorAll('.kv-msg-thinking')).toHaveLength(0);
       expect(streamingText.container.querySelectorAll('.is-streaming')).toHaveLength(0);
       streamingText.unmount();
 
@@ -353,7 +353,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
       expect(countActiveIndicators(searching.container)).toBe(1);
-      expect(searching.container.querySelectorAll('.kv-thinking-block')).toHaveLength(0);
+      expect(searching.container.querySelectorAll('.kv-msg-thinking')).toHaveLength(0);
       expect(searching.container.querySelectorAll('.is-streaming')).toHaveLength(0);
     });
   });

@@ -176,6 +176,9 @@ describe('chat plugin context integration', () => {
       expect.any(Request),
       'Find issues in acme/widget',
       expect.any(AbortSignal),
+      // The route forwards a progress sink so each gathered tool can surface as
+      // a live activity frame instead of an opaque wait.
+      { onToolActivity: expect.any(Function) },
     );
     expect(await response.text()).toContain('data: ');
     const body = bodyOf(upstream.mock.calls[0]?.[1]);
@@ -210,6 +213,8 @@ describe('chat plugin context integration', () => {
       expect.any(Request),
       { name: TOOL.name, arguments: '{"owner":"acme","repo":"widget"}' },
       expect.any(AbortSignal),
+      // Same sink for the tool round: start/settle frames drive "Checking GitHub…".
+      { onProgress: expect.any(Function) },
     );
     expect(upstream).toHaveBeenCalledTimes(2);
     const followUp = bodyOf(upstream.mock.calls[1]?.[1]);

@@ -96,10 +96,32 @@ export interface PluginToolExecution {
   content: string;
 }
 
-export type PluginToolExecutor = (call: {
-  name: string;
-  arguments: string;
-}) => Promise<PluginToolExecution>;
+/**
+ * Runs one model-requested plugin tool. `onProgress` receives the execution's
+ * real intermediate states (the runtime announces a call only after the owner
+ * is re-verified and the tool resolved), so the caller can stream them.
+ */
+export type PluginToolExecutor = (
+  call: {
+    name: string;
+    arguments: string;
+  },
+  onProgress?: (activity: PluginToolActivity) => void,
+) => Promise<PluginToolExecution>;
+
+/**
+ * The intermediate states an execution reports. `start` is only ever sent for a
+ * call that will really run; `end` always follows it exactly once.
+ */
+export type PluginToolActivity =
+  | { phase: 'start'; name: string; provider: string; label: string }
+  | {
+      phase: 'end';
+      name: string;
+      provider: string;
+      label: string;
+      state: 'succeeded' | 'failed' | 'skipped';
+    };
 
 /** At most this many model-requested plugin calls run in one turn. */
 export const MAX_PLUGIN_TOOL_CALLS_PER_TURN = 4;
@@ -118,25 +140,53 @@ async function runPluginToolCalls(
   calls: readonly ProviderToolCall[],
   execute: PluginToolExecutor,
   signal: AbortSignal,
-  emit: (event: ChatStreamEvent) => void,
+  /** Streams `tool_start`/`tool_result` for every call, in order. */
+  onActivity?: (activity: PluginToolActivity) => void,
 ): Promise<string> {
   const blocks: string[] = [];
   let executed = 0;
   let succeeded = 0;
-  for (const [index, call] of calls.slice(0, MAX_PLUGIN_TOOL_CALLS_PER_TURN).entries()) {
+  for (const call of calls.slice(0, MAX_PLUGIN_TOOL_CALLS_PER_TURN)) {
     if (signal.aborted) break;
-    emit({ type: 'tool', index, name: call.name, arguments: call.arguments, status: 'running' });
+    const safeName = call.name.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'plugin_tool';
     let result: PluginToolExecution;
+    // An executor that streams its own start/settle pair (the real plugin
+    // runtime does) is authoritative; one that does not still gets a closing
+    // frame from here, so the UI never leaves a spinner running.
+    let reportedStart = false;
+    let reportedEnd = false;
     try {
-      result = await execute({ name: call.name, arguments: call.arguments });
+      result = await execute({ name: call.name, arguments: call.arguments }, (activity) => {
+        if (activity.phase === 'start') reportedStart = true;
+        else reportedEnd = true;
+        onActivity?.(activity);
+      });
     } catch {
       result = { ok: false, content: 'The connected plugin tool could not be reached.' };
     }
-    if (signal.aborted) break;
-    emit({ type: 'tool', index, name: call.name, status: result.ok ? 'complete' : 'error' });
     executed += 1;
     if (result.ok) succeeded += 1;
-    const safeName = call.name.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'plugin_tool';
+    // A call that is about to settle must have been announced first: an
+    // executor that reports nothing (a double, a future adapter) still gets a
+    // start frame here, so the client never sees a result it cannot pair.
+    if (!reportedStart) {
+      reportedStart = true;
+      onActivity?.({
+        phase: 'start',
+        name: safeName,
+        provider: 'plugin',
+        label: 'Connected app',
+      });
+    }
+    if (!reportedEnd) {
+      onActivity?.({
+        phase: 'end',
+        name: safeName,
+        provider: 'plugin',
+        label: 'Connected app',
+        state: result.ok ? 'succeeded' : 'failed',
+      });
+    }
     const content = String(result.content ?? '').slice(0, MAX_PLUGIN_TOOL_RESULT_CHARS);
     blocks.push(`<plugin_tool_result name="${safeName}">\n${content}\n</plugin_tool_result>`);
   }
@@ -2108,11 +2158,36 @@ export function createChatStream(
                   type: 'reasoning',
                   step: `Running ${Math.min(firstRound.calls.length, MAX_PLUGIN_TOOL_CALLS_PER_TURN)} connected plugin tool call(s).`,
                 });
+                // Streamed intermediate states: the client shows "Checking
+                // GitHub…" from the moment a call starts until it settles,
+                // instead of freezing until the follow-up text arrives.
+                const startedAt = new Map<string, number>();
+                const toolActivity = (activity: PluginToolActivity) => {
+                  if (abortController.signal.aborted) return;
+                  if (activity.phase === 'start') {
+                    startedAt.set(activity.name, now());
+                    emit({
+                      type: 'tool_start',
+                      name: activity.name,
+                      provider: activity.provider,
+                      label: activity.label,
+                    });
+                    return;
+                  }
+                  emit({
+                    type: 'tool_result',
+                    name: activity.name,
+                    provider: activity.provider,
+                    state: activity.state,
+                    durationMs: Math.max(0, now() - (startedAt.get(activity.name) ?? now())),
+                  });
+                  startedAt.delete(activity.name);
+                };
                 const transcript = await runPluginToolCalls(
                   firstRound.calls,
                   options.executePluginTool,
                   abortController.signal,
-                  emit,
+                  toolActivity,
                 );
                 if (abortController.signal.aborted) return;
                 // Exactly one follow-up round, without tools, carrying the
