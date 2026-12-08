@@ -278,7 +278,8 @@ describe('concurrency, cancellation, and isolation', () => {
 
 describe('context budget at the orchestration level', () => {
   it('trims history under KAVORA_INPUT_TOKEN_BUDGET and says so in the reasoning trace', async () => {
-    vi.stubEnv('KAVORA_INPUT_TOKEN_BUDGET', '3000');
+    // Leave room for the mandatory system prompt while still forcing history trimming.
+    vi.stubEnv('KAVORA_INPUT_TOKEN_BUDGET', '3500');
     const upstream = vi.fn<typeof fetch>(async () => sseResponse([textFrame('Trimmed answer.')]));
     vi.stubGlobal('fetch', upstream);
     const messages: ValidatedChatRequest['messages'] = [];
@@ -295,6 +296,7 @@ describe('context budget at the orchestration level', () => {
         }),
       ),
     );
+    expect(upstream).toHaveBeenCalledOnce();
     const body = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body)) as {
       messages: Array<{ role: string; content: string }>;
     };
