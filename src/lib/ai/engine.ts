@@ -487,7 +487,9 @@ function attachAttachmentsToTurn(
       const dataUrl = item.imageDataUrl!;
       const comma = dataUrl.indexOf(',');
       return {
-        mimeType: mimeTypeFromDataUrl(dataUrl) ?? (item.mimeType.startsWith('image/') ? item.mimeType : 'image/jpeg'),
+        mimeType:
+          mimeTypeFromDataUrl(dataUrl) ??
+          (item.mimeType.startsWith('image/') ? item.mimeType : 'image/jpeg'),
         data: comma === -1 ? dataUrl : dataUrl.slice(comma + 1),
       };
     });
@@ -518,7 +520,9 @@ function buildProviderRequest(input: {
   const evidenceText = input.evidenceText || undefined;
   const evidenceTokens = evidenceText ? estimateTokens(evidenceText) : 0;
   const attachments = input.request.attachments ?? [];
-  const imageCount = attachments.filter((item) => item.kind === 'image' && item.imageDataUrl).length;
+  const imageCount = attachments.filter(
+    (item) => item.kind === 'image' && item.imageDataUrl,
+  ).length;
   // Vision images are billed by area, not text characters. Reserve a conservative
   // per-image cost before trimming so the transcript never crowds them out.
   const imageReserve = Math.min(imageCount, 12) * 3400;
@@ -533,7 +537,9 @@ function buildProviderRequest(input: {
         inputBudgetTokens: budget.inputTokens - evidenceTokens,
       })
     : { messages: transcript.messages, estimatedTokens: 0 };
-  const messages = evidenceText ? attachEvidence(attached.messages, evidenceText) : attached.messages;
+  const messages = evidenceText
+    ? attachEvidence(attached.messages, evidenceText)
+    : attached.messages;
   return {
     systemPrompt: transcript.contextNote
       ? `${input.basePrompt}\n\n${transcript.contextNote}`

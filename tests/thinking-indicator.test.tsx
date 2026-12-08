@@ -92,6 +92,37 @@ describe('MessageTurn thinking indicator', () => {
     expect(countActiveIndicators(container)).toBe(1);
   });
 
+  it('keeps one active indicator while a tool runs after response text arrives', () => {
+    const running = {
+      name: 'plugin_github_repos_list',
+      provider: 'github',
+      label: 'GitHub · List repos',
+      state: 'running',
+    } as const;
+    const { container, rerender } = renderTurn(
+      streamingMessage({ content: 'Checking now.', tools: [running] }),
+    );
+    // The named activity line replaces the generic sweep: the turn never shows
+    // two competing "something is happening" markers for the same wait.
+    expect(container.querySelectorAll('[data-tool-activity="running"]')).toHaveLength(1);
+    expect(thinkingIndicator(container)).toBeNull();
+    rerender(
+      createElement(MessageTurn, {
+        message: streamingMessage({
+          content: 'Checking now.',
+          tools: [{ ...running, state: 'succeeded', durationMs: 120 }],
+        }),
+        busy: true,
+        onOpen: noop,
+        onRevise: noop,
+        onBranch: noop,
+      }),
+    );
+    expect(container.querySelector('[data-tool-activity="running"]')).toBeNull();
+    // The streaming prose keeps the single active-indicator slot.
+    expect(countActiveIndicators(container)).toBe(1);
+  });
+
   it('stays hidden for a streaming message that is no longer the active stream', () => {
     const { container } = renderTurn(streamingMessage(), { isActiveStream: false });
     expect(thinkingIndicator(container)).toBeNull();

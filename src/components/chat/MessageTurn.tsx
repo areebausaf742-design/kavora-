@@ -286,7 +286,7 @@ export const MessageTurn = memo(function MessageTurn({
       )}
       <div
         className="editorial-prose kv-msg-prose"
-        data-streaming-indicator={showProseStreaming ? 'true' : undefined}
+        data-streaming-indicator={showProseStreaming && !showThinkingIndicator ? 'true' : undefined}
       >
         <MemoizedMarkdown
           content={markdown}

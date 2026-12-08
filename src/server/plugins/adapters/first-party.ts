@@ -20,6 +20,12 @@ import { registerAdapters } from '@/server/plugins/registry/adapters';
 
 const OWNER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_RESPONSE_BYTES = 256_000;
+/**
+ * GitHub repository payloads are projected down to a handful of fields before
+ * they reach the model, so their raw response may be read with a larger bound
+ * than an unprojected one.
+ */
+const MAX_PROJECTED_RESPONSE_BYTES = 1_000_000;
 const API_BASES = {
   github: 'https://api.github.com',
   supabase: 'https://api.supabase.com',
@@ -29,6 +35,65 @@ const API_BASES = {
 } as const;
 
 type FirstPartyProviderId = keyof typeof API_BASES;
+
+/**
+ * Minimal GitHub repository summary handed back to the model.
+ *
+ * The GitHub REST API returns a very large object per repository (every API
+ * URL, permission bit, owner profile, branch metadata and counters). A page of
+ * 30 of those easily exceeds the tool output budget and floods the model
+ * context, so the adapter projects each repository down to the handful of
+ * fields that are actually useful.
+ */
+export interface GitHubRepoSummary {
+  name: string;
+  full_name: string;
+  private: boolean;
+  default_branch: string;
+  description: string | null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Upper bound for a single summary field. GitHub caps repository names and
+ * descriptions well below this, so truncation only ever trims pathological
+ * payloads that would otherwise inflate the tool output.
+ */
+const MAX_SUMMARY_FIELD_LENGTH = 500;
+
+function boundedText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.length > MAX_SUMMARY_FIELD_LENGTH ? value.slice(0, MAX_SUMMARY_FIELD_LENGTH) : value;
+}
+
+/**
+ * Project a single raw GitHub repository onto {@link GitHubRepoSummary}.
+ * Missing or mistyped fields fall back to safe, typed defaults so the model
+ * never receives an unexpected shape.
+ */
+export function toGitHubRepoSummary(repo: unknown): GitHubRepoSummary {
+  const source = isRecord(repo) ? repo : {};
+  return {
+    name: boundedText(source.name),
+    full_name: boundedText(source.full_name),
+    private: source.private === true,
+    default_branch: boundedText(source.default_branch),
+    description: typeof source.description === 'string' ? boundedText(source.description) : null,
+  };
+}
+
+/**
+ * Project a raw GitHub repository listing (an array of full repository
+ * objects) onto the minimal summary records returned to the model. Anything
+ * that is not a repository object is dropped rather than forwarded.
+ */
+export function toGitHubRepoSummaries(payload: unknown): GitHubRepoSummary[] {
+  if (!Array.isArray(payload)) return [];
+  return payload.filter(isRecord).map(toGitHubRepoSummary);
+}
 
 const objectSchema = (
   properties: PluginToolInputSchema['properties'],
@@ -73,12 +138,23 @@ const TOOL_CATALOG: Readonly<Record<FirstPartyProviderId, readonly PluginAdapter
       'github',
       'repos.get',
       'Get repository',
-      'Use for a known GitHub repository to read its metadata, including its default branch. Requires the repository owner and name; it does not list the user’s repositories or recent activity.',
+      'Use for a known GitHub repository to read its metadata, including its default branch. Requires the repository owner and name; it does not list the user’s repositories or recent activity. Returns only the repository summary: name, full name, private flag, default branch and description.',
       ['repo.read'],
       objectSchema({ owner: string('Repository owner'), repo: string('Repository name') }, [
         'owner',
         'repo',
       ]),
+    ),
+    tool(
+      'github',
+      'repos.list',
+      'List repositories',
+      "List repositories visible to the connected GitHub account. If the user asks for their OWN repositories, do not ask for a username. Call this tool with no parameters to fetch the authenticated user's repositories. An optional owner lists that user's public repositories. Returns at most 30 repositories in one request; do not paginate. Each repository is summarised as name, full name, private flag, default branch and description; no other GitHub metadata is returned.",
+      ['repo.read'],
+      objectSchema({
+        owner: string('Optional GitHub username to list public repositories for'),
+        perPage: { type: 'integer', minimum: 1, maximum: 30, default: 30 },
+      }),
     ),
     tool(
       'github',
@@ -220,15 +296,25 @@ function buildRequest(
       headers.Authorization = `Bearer ${token}`;
       headers['X-GitHub-Api-Version'] = '2022-11-28';
       headers['User-Agent'] = 'Kavora-AI';
-      const owner = encodeURIComponent(argumentString(args, 'owner'));
-      const repo = encodeURIComponent(argumentString(args, 'repo'));
-      if (input.toolName === 'repos.get')
+      if (input.toolName === 'repos.list') {
+        const owner = optionalString(args, 'owner');
+        url = owner
+          ? new URL(`/users/${encodeURIComponent(owner)}/repos`, API_BASES.github)
+          : new URL('/user/repos', API_BASES.github);
+        url.searchParams.set('per_page', String(argumentInt(args, 'perPage', 30, 30)));
+      } else if (input.toolName === 'repos.get') {
+        const owner = encodeURIComponent(argumentString(args, 'owner'));
+        const repo = encodeURIComponent(argumentString(args, 'repo'));
         url = new URL(`/repos/${owner}/${repo}`, API_BASES.github);
-      else if (input.toolName === 'issues.list') {
+      } else if (input.toolName === 'issues.list') {
+        const owner = encodeURIComponent(argumentString(args, 'owner'));
+        const repo = encodeURIComponent(argumentString(args, 'repo'));
         url = new URL(`/repos/${owner}/${repo}/issues`, API_BASES.github);
         url.searchParams.set('state', 'open');
         url.searchParams.set('per_page', String(argumentInt(args, 'perPage', 20, 50)));
       } else if (input.toolName === 'code.search') {
+        const owner = encodeURIComponent(argumentString(args, 'owner'));
+        const repo = encodeURIComponent(argumentString(args, 'repo'));
         url = new URL('/search/code', API_BASES.github);
         url.searchParams.set(
           'q',
@@ -283,7 +369,10 @@ function buildRequest(
   return { url, method, ...(body ? { body } : {}), headers };
 }
 
-async function readBoundedJson(response: Response): Promise<unknown> {
+async function readBoundedJson(
+  response: Response,
+  maxBytes = MAX_RESPONSE_BYTES,
+): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) return null;
   const chunks: Uint8Array[] = [];
@@ -293,7 +382,7 @@ async function readBoundedJson(response: Response): Promise<unknown> {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_RESPONSE_BYTES) {
+      if (size > maxBytes) {
         await reader.cancel();
         throw new RangeError('Provider response exceeded its size limit.');
       }
@@ -304,6 +393,35 @@ async function readBoundedJson(response: Response): Promise<unknown> {
   }
   const text = new TextDecoder().decode(Buffer.concat(chunks));
   return text ? (JSON.parse(text) as unknown) : null;
+}
+
+/**
+ * Project a raw provider payload onto the minimal shape that is safe to hand
+ * to the model. GitHub repository payloads are by far the largest (each
+ * repository carries every API URL, permission bit and owner profile), so
+ * they are reduced to {@link GitHubRepoSummary} records. Every other tool
+ * result is returned unchanged.
+ */
+function projectToolOutput(toolName: string, payload: unknown): unknown {
+  if (toolName === 'repos.list') {
+    if (!Array.isArray(payload)) {
+      console.warn('GitHub repository listing returned an unexpected payload shape', {
+        providerId: 'github',
+        toolName,
+      });
+      return [];
+    }
+    return toGitHubRepoSummaries(payload);
+  }
+  if (toolName === 'repos.get') {
+    return isRecord(payload) ? toGitHubRepoSummary(payload) : null;
+  }
+  return payload;
+}
+
+/** Tools whose raw provider payload is reduced before it reaches the model. */
+function isProjectedTool(toolName: string): boolean {
+  return toolName === 'repos.list' || toolName === 'repos.get';
 }
 
 class FirstPartyAdapter implements PluginProviderAdapter {
@@ -420,7 +538,7 @@ class FirstPartyAdapter implements PluginProviderAdapter {
     const controller = new AbortController();
     const timeout = setTimeout(
       () => controller.abort(new DOMException('Timeout', 'TimeoutError')),
-      10_000,
+      5_000,
     );
     const signal = input.signal
       ? AbortSignal.any([input.signal, controller.signal])
@@ -471,7 +589,12 @@ class FirstPartyAdapter implements PluginProviderAdapter {
           response.status === 429 || response.status >= 500,
         );
       }
-      const data = await readBoundedJson(response);
+      const projected = this.providerId === 'github' && isProjectedTool(input.toolName);
+      const raw = await readBoundedJson(
+        response,
+        projected ? MAX_PROJECTED_RESPONSE_BYTES : MAX_RESPONSE_BYTES,
+      );
+      const data = projected ? projectToolOutput(input.toolName, raw) : raw;
       return {
         ok: true,
         output: { data, byteLength: Buffer.byteLength(JSON.stringify(data ?? null)) },

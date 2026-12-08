@@ -185,6 +185,7 @@ export const MessageList = memo(function MessageList({
     messages.length,
     last?.content,
     last?.thoughts?.length,
+    last?.tools,
     last?.status,
     pinToBottom,
     setFollowing,
