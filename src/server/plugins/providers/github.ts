@@ -92,14 +92,20 @@ export const githubProvider: PluginOAuthProvider = {
       id: 'github',
       displayName: 'GitHub',
       configured: this.isConfigured(env),
+      implemented: true,
+      connectionMode: 'oauth',
       authFlow: 'oauth2_authorization_code',
       appModel: appType,
       pkceSupported: true,
       pkceRequired: false,
       pkceMethod: 'S256',
       scopeModel: isGitHubApp ? 'app_permissions_only' : 'oauth_scopes',
-      defaultScopes: isGitHubApp ? [...GITHUB_APP_DEFAULT_SCOPES] : [...GITHUB_OAUTH_APP_DEFAULT_SCOPES],
-      allowedScopes: isGitHubApp ? [...GITHUB_APP_ALLOWED_SCOPES] : [...GITHUB_OAUTH_APP_ALLOWED_SCOPES],
+      defaultScopes: isGitHubApp
+        ? [...GITHUB_APP_DEFAULT_SCOPES]
+        : [...GITHUB_OAUTH_APP_DEFAULT_SCOPES],
+      allowedScopes: isGitHubApp
+        ? [...GITHUB_APP_ALLOWED_SCOPES]
+        : [...GITHUB_OAUTH_APP_ALLOWED_SCOPES],
       refreshSupported: true,
       refreshTokenRotates: true,
       remoteRevocationSupported: true,
@@ -160,7 +166,15 @@ export const githubProvider: PluginOAuthProvider = {
     return url.toString();
   },
 
-  async exchangeCode({ env, code, codeVerifier, redirectUri, requestedScopes, signal, fetchImpl }): Promise<ExchangedTokenSet> {
+  async exchangeCode({
+    env,
+    code,
+    codeVerifier,
+    redirectUri,
+    requestedScopes,
+    signal,
+    fetchImpl,
+  }): Promise<ExchangedTokenSet> {
     const { clientId, clientSecret } = getCredentials(env);
     const body = new URLSearchParams({
       client_id: clientId,
@@ -188,10 +202,14 @@ export const githubProvider: PluginOAuthProvider = {
       throwForTokenExchangeFailure('github', res.status, oauthError);
     }
     if (!isRecord(res.json)) {
-      throw new PluginConnectionError('PROVIDER_UNAVAILABLE', 'GitHub returned an invalid token payload.', {
-        status: 502,
-        provider: 'github',
-      });
+      throw new PluginConnectionError(
+        'PROVIDER_UNAVAILABLE',
+        'GitHub returned an invalid token payload.',
+        {
+          status: 502,
+          provider: 'github',
+        },
+      );
     }
 
     const accessToken = assertPositiveTokenString(res.json.access_token, 'github', 'access token');
@@ -204,8 +222,7 @@ export const githubProvider: PluginOAuthProvider = {
 
     // For OAuth Apps, verify user/org granted the required read:user scope if requested.
     if (appType === 'oauth_app' && requestedScopes.includes('read:user')) {
-      const hasReadUser =
-        rawScopes.includes('read:user') || rawScopes.includes('user');
+      const hasReadUser = rawScopes.includes('read:user') || rawScopes.includes('user');
       if (!hasReadUser) {
         throw new PluginConnectionError(
           'INSUFFICIENT_SCOPE',
@@ -222,7 +239,8 @@ export const githubProvider: PluginOAuthProvider = {
       expiresInSeconds: parsePositiveIntSeconds(res.json.expires_in),
       refreshTokenExpiresInSeconds: parsePositiveIntSeconds(res.json.refresh_token_expires_in),
       grantedScopes: rawScopes.length > 0 ? rawScopes : [...requestedScopes],
-      scopesVerifiedByProvider: typeof res.json.scope === 'string' && res.json.scope.trim().length > 0,
+      scopesVerifiedByProvider:
+        typeof res.json.scope === 'string' && res.json.scope.trim().length > 0,
       rawIdentityHints: { appType },
     };
   },
@@ -254,10 +272,14 @@ export const githubProvider: PluginOAuthProvider = {
       throwForTokenRefreshFailure('github', res.status, oauthError);
     }
     if (!isRecord(res.json)) {
-      throw new PluginConnectionError('PROVIDER_UNAVAILABLE', 'GitHub returned an invalid refresh payload.', {
-        status: 502,
-        provider: 'github',
-      });
+      throw new PluginConnectionError(
+        'PROVIDER_UNAVAILABLE',
+        'GitHub returned an invalid refresh payload.',
+        {
+          status: 502,
+          provider: 'github',
+        },
+      );
     }
 
     const accessToken = assertPositiveTokenString(res.json.access_token, 'github', 'access token');
@@ -276,7 +298,13 @@ export const githubProvider: PluginOAuthProvider = {
     };
   },
 
-  async fetchIdentity({ env, accessToken, tokenResponseMeta, signal, fetchImpl }): Promise<VerifiedProviderIdentity> {
+  async fetchIdentity({
+    env,
+    accessToken,
+    tokenResponseMeta,
+    signal,
+    fetchImpl,
+  }): Promise<VerifiedProviderIdentity> {
     const res = await providerFetchJson({
       provider: 'github',
       url: GITHUB_USER_URL,

@@ -75,11 +75,11 @@
   max-width: 720px;
   margin-left: auto;
   margin-right: auto;
-  /* Mirrors the `pb-40` utility on the container: the tall tail pad (160px)
+  /* Mirrors the `pb-40` utility on the container: the tall tail pad (10rem)
      is the clearance that keeps the last line of a long answer — and the
      floating jump/scroll pills — above the composer dock instead of
      underneath it. */
-  padding: 24px 24px 160px;
+  padding: 24px 24px 10rem;
   gap: 32px;
 }
 
@@ -125,9 +125,9 @@
 
 @media (max-width: 768px) {
   .message-list.kv-msg-list {
-    /* Same 160px composer clearance as desktop: on phones the dock is the
+    /* Same 10rem composer clearance as desktop: on phones the dock is the
        tallest chrome in the stack, so the tail pad matters even more. */
-    padding: 16px 16px 160px;
+    padding: 16px 16px 10rem;
     gap: 28px;
   }
 

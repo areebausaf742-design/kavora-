@@ -51,10 +51,10 @@ function mockGeometry(el: HTMLElement, scrollHeight: number, clientHeight: numbe
 describe('message list clearance (bottom padding)', () => {
   it('keeps a tall tail pad on the container so the last line never hides behind the dock', () => {
     expect(listSource).toContain('pb-40');
-    expect(chatCss).toMatch(/\.message-list\.kv-msg-list\s*\{[^}]*padding:\s*24px 24px 160px;/);
+    expect(chatCss).toMatch(/\.message-list\.kv-msg-list\s*\{[^}]*padding:\s*24px 24px 10rem;/);
     // Phones get the same clearance — the composer is tallest relative to
     // the viewport there.
-    expect(chatCss).toContain('padding: 16px 16px 160px;');
+    expect(chatCss).toContain('padding: 16px 16px 10rem;');
   });
 });
 

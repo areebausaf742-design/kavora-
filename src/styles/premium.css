@@ -299,8 +299,12 @@
 
 /* ---------- Conversation dock ---------- */
 .kv-shell .kv-dock {
+  width: 100%;
+  max-width: none;
+  flex: 0 0 auto;
+  margin-top: auto;
   border-top: 0;
-  padding: 8px 24px 20px;
+  padding: 8px 24px env(safe-area-inset-bottom, 0px);
 }
 
 /* ---------- Mobile ---------- */
@@ -416,7 +420,7 @@
   }
 
   .kv-shell .kv-dock {
-    padding: 6px 10px max(10px, env(safe-area-inset-bottom));
+    padding: 6px 10px max(10px, env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -456,12 +460,13 @@
 }
 .kv-shell main:has(> .kv-welcome) .kv-welcome {
   display: flex;
-  flex: 1;
+  flex: 1 1 0%;
   width: 100%;
-  max-width: 608px;
-  min-height: 100%;
-  margin: 0 auto;
-  padding: 24px;
+  max-width: none;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
   transform: none;
 }
 .kv-shell .kv-welcome-inner {
@@ -469,6 +474,9 @@
   flex: 1;
   flex-direction: column;
   justify-content: center;
+}
+.kv-shell .kv-welcome > .kv-welcome-inner {
+  padding-inline: 24px;
 }
 .kv-shell .kv-composer-root {
   max-width: 560px;

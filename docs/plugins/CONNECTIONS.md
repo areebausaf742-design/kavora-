@@ -56,7 +56,7 @@ The route expects `public.kavora_plugin_connections` and uses `owner_id`, `acces
 | ---------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `public.kavora_plugin_connections`       | One encrypted connection per `(owner_id, provider)` | `owner_id uuid not null`, conditional FK to `auth.users(id) on delete cascade`, unique `(owner_id, provider)`, `v1:%` check on encrypted columns, stored generated `has_refresh_token boolean`, `status` enum check, `status <> 'connected' or access_token_encrypted is not null`, `token_version >= 1` |
 | `public.kavora_plugin_oauth_states`      | Short-lived, single-use OAuth states (10 min TTL)   | `state_hash` unique 64-hex, `browser_binding_hash` 64-hex, `code_verifier_encrypted` `v1:%`, `consumed_at` single-use marker                                                                                                                                                                             |
-| `public.kavora_plugin_connection_events` | Append-only credential-free audit log               | No token/secret columns; `UPDATE` privilege withheld even from `service_role`; `20261208120000_plugin_tool_execution_audit.sql` widens `event_type` with `tool_executed` / `tool_failed` and adds bounded `tool_name`, `duration_ms`, `trace_id` columns (no new grants)                                      |
+| `public.kavora_plugin_connection_events` | Append-only credential-free audit log               | No token/secret columns; `UPDATE` privilege withheld even from `service_role`; `20261208120000_plugin_tool_execution_audit.sql` widens `event_type` with `tool_executed` / `tool_failed` and adds bounded `tool_name`, `duration_ms`, `trace_id` columns (no new grants)                                 |
 
 ### RLS & Grants
 
@@ -130,6 +130,33 @@ https://<your-domain>/api/tools?action=plugin.connection.callback&provider=<prov
 | Figma    | `KAVORA_PLUGIN_FIGMA_CLIENT_ID`    | `KAVORA_PLUGIN_FIGMA_CLIENT_SECRET`    | `KAVORA_PLUGIN_FIGMA_REDIRECT_URI`    |
 
 For GitHub only, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are accepted as fallback aliases when the canonical `KAVORA_PLUGIN_GITHUB_*` values are blank. The prefixed names take precedence. Both secret variables are server-only. With `KAVORA_PLUGIN_OAUTH_BASE_URL=https://kavora-lyart.vercel.app`, the exact GitHub callback is `https://kavora-lyart.vercel.app/api/tools?action=plugin.connection.callback&provider=github`.
+
+---
+
+## 4.1 Connection Modes (OAuth vs. Personal Access Token vs. Disabled)
+
+Each provider descriptor reports `connectionMode` (`oauth` | `pat` | `unavailable`) and
+`implemented`, and the marketplace renders the matching action:
+
+| Provider                | Mode    | What the user sees                                                          |
+| ----------------------- | ------- | --------------------------------------------------------------------------- |
+| GitHub                  | `oauth` | `Connect` starts the OAuth redirect                                         |
+| Supabase                | `pat`   | `Connect with token` opens an inline access-token modal                     |
+| Vercel / Linear / Figma | `oauth` | `Connect` when credentials exist, otherwise a disabled `Coming soon` button |
+
+The Supabase token is collected in a modal, verified against
+`GET https://api.supabase.com/v1/organizations` (or `/v1/projects` for scoped tokens)
+before storage, then encrypted with the **same** AES-256-GCM envelope, key, and token AAD
+used for OAuth access tokens and written by `kavora_upsert_plugin_connection`. It is
+accepted only in a same-origin POST body (`action: "plugin.connection.pat"`), never in a
+URL, and is never echoed back. PAT connections store no refresh token, so `canRefresh` is
+`false` and `plugin.connection.refresh` answers `REFRESH_UNSUPPORTED`.
+
+A provider is disabled (a real `disabled` button plus a tooltip) when its OAuth client
+credentials are missing from the deployment or when its adapter is marked
+`implemented: false`; the server mirrors this with `503 PROVIDER_NOT_CONFIGURED` /
+`503 PROVIDER_NOT_IMPLEMENTED`. Configuring and restarting enables the button — all four
+OAuth providers share the one registered callback route.
 
 ---
 
