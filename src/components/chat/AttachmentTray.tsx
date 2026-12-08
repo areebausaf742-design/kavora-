@@ -242,6 +242,7 @@ export function AttachmentTray({
         ref={input}
         type="file"
         hidden
+        className="!hidden focus:ring-0 focus:outline-none"
         multiple
         accept={attachmentInputAccept}
         aria-label="Choose photos and files"
