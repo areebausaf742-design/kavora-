@@ -266,9 +266,11 @@ export function resolveProviderConnection(
   const primary =
     configuredPrimary && Object.hasOwn(providers, configuredPrimary)
       ? (configuredPrimary as Provider)
-      : process.env.GEMINI_API_KEY?.trim()
-        ? 'gemini'
-        : undefined;
+      : process.env.NVIDIA_API_KEY?.trim()
+        ? 'nvidia'
+        : process.env.GEMINI_API_KEY?.trim()
+          ? 'gemini'
+          : undefined;
   const preferred = config?.provider ?? primary;
   const candidates = preferred
     ? [preferred, ...providerNames.filter((provider) => provider !== preferred)]
@@ -291,8 +293,8 @@ export function resolveProviderConnection(
 
 /** Lane order per speed tier: fastest providers first for `fast`, best first for `deep`. */
 const SPEED_LANE_ORDER: Record<'fast' | 'deep', Provider[]> = {
-  fast: ['groq', 'gemini', 'openai', 'openrouter', 'anthropic'],
-  deep: ['gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
+  fast: ['nvidia', 'groq', 'gemini', 'openai', 'openrouter', 'anthropic'],
+  deep: ['nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
 };
 
 /**

@@ -17,11 +17,13 @@ async function buildProbeResponse(): Promise<Response> {
   const fallbackProvider: Provider =
     configuredPrimary && Object.hasOwn(providers, configuredPrimary)
       ? (configuredPrimary as Provider)
-      : process.env.GEMINI_API_KEY?.trim()
-        ? 'gemini'
-        : ((Object.keys(providers) as Provider[]).find((candidate) =>
-            Boolean(process.env[providers[candidate].env]?.trim()),
-          ) ?? 'gemini');
+      : process.env.NVIDIA_API_KEY?.trim()
+        ? 'nvidia'
+        : process.env.GEMINI_API_KEY?.trim()
+          ? 'gemini'
+          : ((Object.keys(providers) as Provider[]).find((candidate) =>
+              Boolean(process.env[providers[candidate].env]?.trim()),
+            ) ?? 'gemini');
   const provider = connection?.provider ?? fallbackProvider;
   const model = connection?.model ?? providers[provider].models[0];
   let status: 'ok' | 'auth' | 'model_not_found' | 'quota' | 'network' = 'network';
@@ -106,6 +108,7 @@ function buildHealthResponse(rate: RateLimitResult): Response {
   const lanes =
     process.env.KAVORA_DEBUG_HEALTH === 'on'
       ? {
+          nvidia: Boolean(process.env.NVIDIA_API_KEY?.trim()),
           gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
           groq: Boolean(process.env.GROQ_API_KEY?.trim()),
           openai: Boolean(process.env.OPENAI_API_KEY?.trim()),

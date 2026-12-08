@@ -50,6 +50,13 @@ function readSpeculationId(headers: Headers): string | null {
 }
 export const maxDuration = 60;
 
+/**
+ * Fixed, credential-free text for a turn that the upstream cut off. Upstream
+ * error messages are never forwarded to the client or logs.
+ */
+const STREAM_INTERRUPTED_MESSAGE =
+  'The response was interrupted before it finished. Please try again.';
+
 export const CHAT_MAX_BODY_BYTES = 512_000;
 /**
  * Chat bodies that carry server-processed attachments are larger because image
@@ -387,8 +394,34 @@ export async function POST(request: Request): Promise<Response> {
           // its frames before closing so the client never leaves a spinner up.
           flushToolFrames();
           if (!cancelled) controller.close();
-        } catch (error) {
-          if (!cancelled) controller.error(error);
+        } catch {
+          // Upstream failed mid-turn. Close the upstream reader so the provider
+          // connection is released, then send one typed error frame and a clean
+          // close. Erroring the controller instead would surface as a transport
+          // failure that the client may never report, leaving the turn hanging.
+          console.warn('[chat] upstream stream interrupted');
+          try {
+            void streamReader?.cancel().catch(() => undefined);
+          } catch {
+            // Already released or closed.
+          }
+          if (!cancelled) {
+            try {
+              flushToolFrames();
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({
+                    type: 'error',
+                    code: 'stream_error',
+                    message: STREAM_INTERRUPTED_MESSAGE,
+                  })}\n\n`,
+                ),
+              );
+              controller.close();
+            } catch {
+              cancelled = true;
+            }
+          }
         } finally {
           clearInterval(keepAliveTimer);
           try {

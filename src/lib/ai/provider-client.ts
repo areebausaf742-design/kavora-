@@ -1,4 +1,18 @@
 export const providers = {
+  // Default server provider: NVIDIA NIM's hosted, OpenAI-compatible API. Listed
+  // first so the fallback order also prefers it when KAVORA_PRIMARY_PROVIDER is
+  // unset. Model IDs follow NVIDIA's published catalogue (publisher/model); the
+  // catalogue changes often, so verify them against GET /v1/models when rotating.
+  nvidia: {
+    name: 'NVIDIA NIM',
+    env: 'NVIDIA_API_KEY',
+    base: 'https://integrate.api.nvidia.com/v1',
+    models: [
+      'meta/llama-3.3-70b-instruct',
+      'nvidia/nemotron-3.5-lightning-30b-a3b',
+      'meta/llama-3.1-8b-instruct',
+    ],
+  },
   openai: {
     name: 'OpenAI',
     env: 'OPENAI_API_KEY',
@@ -100,6 +114,9 @@ export type Connection = { provider: Provider; model: string; apiKey: string };
  * Providers/models absent here fail closed whenever Deep Reasoning is requested.
  */
 const DOCUMENTED_REASONING_MODELS: Record<Provider, readonly string[]> = {
+  // No NIM model has a documented reasoning-effort contract here yet, so Deep
+  // Reasoning fails closed on this provider.
+  nvidia: [],
   openai: [],
   anthropic: ['claude-sonnet-4-6', 'claude-opus-4-6'],
   gemini: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
@@ -136,6 +153,7 @@ function reasoningRequestFields(
     case 'openrouter':
       return { reasoning: { effort: 'high', exclude: true } };
     case 'openai':
+    case 'nvidia':
       return undefined;
   }
 }

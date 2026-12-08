@@ -531,6 +531,14 @@ const TARGET_DEFAULTS: Record<
     'tokensPerSecond' | 'estimatedTtftMs' | 'supportsThinking' | 'supportsTemperature'
   >
 > = {
+  // NVIDIA NIM hosted endpoints: no published throughput, so these are
+  // deliberately conservative estimates until measured. No thinking budget here.
+  nvidia: {
+    tokensPerSecond: 60,
+    estimatedTtftMs: 600,
+    supportsThinking: false,
+    supportsTemperature: true,
+  },
   // Groq LPU: ~500-600 tok/s decode, very low TTFT, no thinking budget.
   groq: {
     tokensPerSecond: 540,
