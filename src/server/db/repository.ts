@@ -149,6 +149,10 @@ export interface ServerMessage {
   sequence: number;
   version: number;
   createdAt: string;
+  /** Raw chain-of-thought transcript streamed before the answer, when the turn had one. */
+  thought?: string;
+  /** Milliseconds the <thought> phase ran. */
+  thoughtMs?: number;
 }
 
 /**
@@ -375,6 +379,26 @@ function validateOptionalString(
   return validateString(value, path, issues, rule);
 }
 
+/** Elapsed thinking time in ms: bounded so a hostile payload cannot bloat rows. */
+const MAX_THOUGHT_MS = 24 * 60 * 60 * 1000;
+
+function validateThoughtDuration(
+  value: unknown,
+  path: string,
+  issues: ValidationIssue[],
+): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    pushIssue(issues, path, 'invalid_type', `${path} must be a non-negative number.`);
+    return undefined;
+  }
+  if (value > MAX_THOUGHT_MS) {
+    pushIssue(issues, path, 'too_large', `${path} must be at most ${MAX_THOUGHT_MS}.`);
+    return undefined;
+  }
+  return value;
+}
+
 function validateEnum<T extends string>(
   value: unknown,
   allowed: readonly T[],
@@ -545,6 +569,10 @@ export interface MessageInput {
   status: MessageStatus;
   artifact: MessageArtifactInput | null;
   artifactId: string | null;
+  /** Raw chain-of-thought transcript streamed before the answer, when the turn had one. */
+  thought?: string;
+  /** Milliseconds the <thought> phase ran. */
+  thoughtMs?: number;
 }
 
 export interface BranchFromInput {
@@ -659,6 +687,16 @@ function validateMessageInput(
   const artifactId = validateOptionalString(value.artifactId, `${path}.artifactId`, issues, {
     max: MAX_ID_LENGTH,
   });
+  // Optional raw chain-of-thought fields: bounded like the answer itself, and
+  // an empty transcript is treated as absent rather than invalid.
+  const thought =
+    value.thought === undefined || value.thought === null || value.thought === ''
+      ? undefined
+      : (validateOptionalString(value.thought, `${path}.thought`, issues, {
+          max: MAX_MESSAGE_LENGTH,
+          trim: false,
+        }) ?? undefined);
+  const thoughtMs = validateThoughtDuration(value.thoughtMs, `${path}.thoughtMs`, issues);
   if (value.artifact !== undefined && value.artifactId !== undefined) {
     pushIssue(
       issues,
@@ -675,6 +713,8 @@ function validateMessageInput(
     status,
     artifact,
     artifactId,
+    ...(thought === undefined ? {} : { thought }),
+    ...(thoughtMs === undefined ? {} : { thoughtMs }),
   };
 }
 
@@ -1283,7 +1323,10 @@ function isServerMessage(value: unknown): value is ServerMessage {
     typeof value.version === 'number' &&
     Number.isInteger(value.version) &&
     value.version >= 1 &&
-    isIsoTimestamp(value.createdAt)
+    isIsoTimestamp(value.createdAt) &&
+    (value.thought === undefined || typeof value.thought === 'string') &&
+    (value.thoughtMs === undefined ||
+      (typeof value.thoughtMs === 'number' && Number.isFinite(value.thoughtMs)))
   );
 }
 
@@ -1714,6 +1757,8 @@ export class ServerDatabase {
           status: message.status,
           artifact: null,
           artifactId: message.artifactId,
+          ...(message.thought === undefined ? {} : { thought: message.thought }),
+          ...(message.thoughtMs === undefined ? {} : { thoughtMs: message.thoughtMs }),
         }));
         const appended = this.appendMessagesToThread(thread, copied, ownerId);
         messages = appended.messages;
@@ -2501,6 +2546,8 @@ export class ServerDatabase {
         sequence: order.length + 1,
         version: 1,
         createdAt: timestamp,
+        ...(input.thought === undefined ? {} : { thought: input.thought }),
+        ...(input.thoughtMs === undefined ? {} : { thoughtMs: input.thoughtMs }),
       };
       this.state.messages[message.id] = message;
       order.push(message.id);
@@ -2972,7 +3019,10 @@ function storageError(error: unknown): RepositoryError {
  * Get a repository snapshot for one HTTP request. Supabase-backed requests
  * always start from the durable database rather than a process-local cache.
  */
-export async function getDatabaseForRequest(ownerId: string, options: { signal?: AbortSignal } = {}): Promise<ServerDatabase> {
+export async function getDatabaseForRequest(
+  ownerId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<ServerDatabase> {
   const normalizedOwnerId = resolveOwnerId(ownerId);
   if (!isPostgrestConfigured()) {
     if (process.env.NODE_ENV === 'production') {
@@ -3000,7 +3050,11 @@ export async function getDatabaseForRequest(ownerId: string, options: { signal?:
 }
 
 /** Persist a changed PostgREST-backed snapshot before its HTTP success reply. */
-export async function persistDatabase(database: ServerDatabase, ownerId: string, options: { signal?: AbortSignal } = {}): Promise<void> {
+export async function persistDatabase(
+  database: ServerDatabase,
+  ownerId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<void> {
   const normalizedOwnerId = resolveOwnerId(ownerId);
   if (!isPostgrestConfigured()) {
     if (process.env.NODE_ENV === 'production') {

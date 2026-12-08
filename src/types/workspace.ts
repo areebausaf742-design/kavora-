@@ -59,6 +59,14 @@ export type Message = {
   role: 'user' | 'assistant';
   content: string;
   thoughts?: string[];
+  /**
+   * Assistant turns: the raw chain-of-thought transcript streamed between the
+   * model's `<thought>` tags (`thought_delta` frames). Rendered live in the
+   * collapsible ThinkingBlock; never part of the answer.
+   */
+  thought?: string;
+  /** Milliseconds the <thought> phase ran before the final answer began. */
+  thoughtMs?: number;
   artifact?: Artifact;
   status?: 'complete' | 'streaming' | 'stopped' | 'error';
   /** Structured error attached when a turn fails. */

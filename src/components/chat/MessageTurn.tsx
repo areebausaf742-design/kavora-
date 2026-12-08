@@ -24,6 +24,7 @@ import type { Artifact, Message } from '@/types/workspace';
 import type { SteeringAction } from '@/types/deep-research';
 import { copyText } from './CodeBlock';
 import { MemoizedMarkdown } from './MemoizedMarkdown';
+import { ThinkingBlock } from './ThinkingBlock';
 import { linkCitations, SearchErrorNotice, SearchStatusLine, SourceList } from './WebSearch';
 import { DeepResearchPanel, VerifiedClaims } from './DeepResearch';
 import { ToolActivityLine, ToolActivitySteps } from './ToolActivity';
@@ -217,9 +218,28 @@ export const MessageTurn = memo(function MessageTurn({
     ? (message.tools ?? []).findLast((activity) => activity.state === 'running')
     : undefined;
   const showToolActivity = Boolean(runningTool) && !showSearchIndicator && !researchInFlight;
+  // Raw chain-of-thought: a live transcript replaces the generic sweep while the
+  // model thinks, and collapses to a duration summary when the answer begins.
+  const thoughtText = message.thought ?? '';
+  const hasThought = thoughtText.length > 0;
+  const thoughtActive = streaming && hasThought && message.thoughtMs === undefined;
   const showThinkingIndicator =
-    streaming && !hasContent && !showSearchIndicator && !researchInFlight && !showToolActivity;
+    streaming &&
+    !hasContent &&
+    !hasThought &&
+    !showSearchIndicator &&
+    !researchInFlight &&
+    !showToolActivity;
   const showProseStreaming = streaming && hasContent;
+  // Exactly one active indicator per turn: while the answer has not started,
+  // the ThinkingBlock owns the slot instead of the sweep or the prose marker.
+  const thoughtOwnsIndicator =
+    hasThought &&
+    streaming &&
+    !showSearchIndicator &&
+    !researchInFlight &&
+    !showToolActivity &&
+    !showProseStreaming;
   const finishedTools = (message.tools ?? []).filter((activity) => activity.state !== 'running');
   const hasProgressDetails =
     (message.thoughts?.length ?? 0) > 0 || (finishedTools.length > 0 && !streaming);
@@ -256,6 +276,14 @@ export const MessageTurn = memo(function MessageTurn({
         </div>
       )}
       {showToolActivity && runningTool && <ToolActivityLine activity={runningTool} />}
+      {hasThought && (
+        <ThinkingBlock
+          text={thoughtText}
+          active={thoughtActive}
+          durationMs={message.thoughtMs}
+          streaming={thoughtOwnsIndicator}
+        />
+      )}
       {showThinkingIndicator && (
         // The sweep itself is a CSS pseudo-element (see chat.css), so the only
         // DOM here is the readable label. MessageList's sr-only status region

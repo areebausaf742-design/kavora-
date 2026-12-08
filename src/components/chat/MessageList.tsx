@@ -193,6 +193,7 @@ export const MessageList = memo(function MessageList({
   }, [
     messages.length,
     last?.content,
+    last?.thought,
     last?.thoughts?.length,
     last?.tools,
     last?.status,

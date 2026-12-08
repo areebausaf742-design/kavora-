@@ -494,6 +494,7 @@ async function readSseStream(
   const pump = (flush: boolean) => {
     buffer = buffer.replace(/\r\n/g, '\n');
     let pendingDelta = '';
+    let pendingThought = '';
     const flushDelta = () => {
       if (!pendingDelta || signal.aborted) {
         pendingDelta = '';
@@ -502,15 +503,28 @@ async function readSseStream(
       onEvent({ type: 'delta', content: pendingDelta });
       pendingDelta = '';
     };
+    const flushThought = () => {
+      if (!pendingThought || signal.aborted) {
+        pendingThought = '';
+        return;
+      }
+      onEvent({ type: 'thought_delta', content: pendingThought });
+      pendingThought = '';
+    };
 
     const handleFrame = (frame: string) => {
       if (signal.aborted) return;
       const event = parseFrame(frame);
       if (!event) return;
-      if (event.type === 'delta') {
+      // `text_delta` is answer text exactly like `delta` (the post-<thought>
+      // rename from the route): coalesce both into the same delta stream.
+      if (event.type === 'delta' || event.type === 'text_delta') {
         pendingDelta += event.content;
+      } else if (event.type === 'thought_delta') {
+        pendingThought += event.content;
       } else {
         flushDelta();
+        flushThought();
         onEvent(event);
       }
     };
@@ -528,6 +542,7 @@ async function readSseStream(
       buffer = '';
     }
     flushDelta();
+    flushThought();
   };
 
   const onAbort = () => {
@@ -1166,6 +1181,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // Everything the server sent, kept verbatim so a diverging answer can replace the speculative prefix exactly.
       let providerText = '';
       let pendingDelta = '';
+      let pendingThought = '';
+      // Raw chain-of-thought: the transcript accumulates in `message.thought`,
+      // sealed with a measured `message.thoughtMs` when the block closes.
+      let thoughtStartedAt: number | null = null;
+      let thoughtSealed = false;
       let rafId: number | null = null;
       let firstByteTimer: ReturnType<typeof setTimeout> | null = null;
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1253,7 +1273,31 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         patchMessage(threadId, replyId, (m) => ({ ...m, content: m.content + chunk }));
       };
 
-      flushStreamRef.current = flushPendingDelta;
+      const flushPendingThought = () => {
+        if (!pendingThought || generationRef.current !== gen || controller.signal.aborted) {
+          pendingThought = '';
+          return;
+        }
+        const chunk = pendingThought;
+        pendingThought = '';
+        patchMessage(threadId, replyId, (m) => ({ ...m, thought: (m.thought ?? '') + chunk }));
+      };
+
+      /** Seal the <thought> block with its measured duration (idempotent). */
+      const sealThought = () => {
+        flushPendingThought();
+        if (thoughtSealed || thoughtStartedAt === null) return;
+        thoughtSealed = true;
+        const elapsed = Math.max(0, Date.now() - thoughtStartedAt);
+        patchMessage(threadId, replyId, (m) =>
+          m.thoughtMs !== undefined ? m : { ...m, thoughtMs: elapsed },
+        );
+      };
+
+      flushStreamRef.current = () => {
+        flushPendingDelta();
+        flushPendingThought();
+      };
 
       const scheduleDelta = (chunk: string) => {
         if (!chunk || errored || controller.signal.aborted) return;
@@ -1266,6 +1310,27 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           rafId = requestAnimationFrame(() => {
             rafId = null;
             flushPendingDelta();
+          });
+        }
+      };
+
+      /**
+       * Raw chain-of-thought tokens: appended to `message.thought` in the same
+       * rAF-coalesced way as answer deltas so a fast stream cannot flood React.
+       */
+      const scheduleThought = (chunk: string) => {
+        if (!chunk || controller.signal.aborted) return;
+        if (thoughtStartedAt === null) thoughtStartedAt = Date.now();
+        pendingThought += chunk;
+        if (!canBatchRaf) {
+          flushPendingThought();
+          return;
+        }
+        if (rafId === null) {
+          rafId = requestAnimationFrame(() => {
+            rafId = null;
+            flushPendingDelta();
+            flushPendingThought();
           });
         }
       };
@@ -1339,6 +1404,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
       const finish = () => {
         flushPendingDelta();
+        sealThought();
         if (generationRef.current !== gen || errored) return;
         const visibleText = prefixFilter ? providerText : accumulatedText;
         if (deepResearch) {
@@ -1561,6 +1627,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                     ? raw.error.message.trim()
                     : 'Something went wrong while generating the response.';
               const nextError = { code, message };
+              // A turn that failed mid-thought keeps its transcript: seal the
+              // block first so the trace stays collapsible behind its summary.
+              sealThought();
               // With speculation shown, only the server's actual text is kept as the failed answer.
               patchMessage(threadId, replyId, (m) => ({
                 ...m,
@@ -1584,6 +1653,17 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               return;
             }
             switch (event.type) {
+              case 'thought_delta':
+                // Raw chain-of-thought: keep it out of the answer entirely.
+                flushPendingDelta();
+                scheduleThought(event.content);
+                break;
+              case 'thought_end':
+                // The <thought> block closed: seal its duration so the UI can
+                // collapse the trace and reveal the answer below it.
+                flushPendingDelta();
+                sealThought();
+                break;
               case 'reasoning':
                 flushPendingDelta();
                 patchMessage(threadId, replyId, (m) => ({
@@ -1837,6 +1917,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               }
               case 'done':
                 flushPendingDelta();
+                sealThought();
                 break;
             }
           },
@@ -1849,6 +1930,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         finish();
       } catch (error) {
         flushPendingDelta();
+        sealThought();
         if (generationRef.current !== gen) return;
         if (errored) {
           clearJob();

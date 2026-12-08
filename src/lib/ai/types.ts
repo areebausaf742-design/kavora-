@@ -49,6 +49,18 @@ export type ChatStreamEvent =
     }
   | { type: 'delta'; content: string }
   /**
+   * Answer text that follows a `<thought>` block. Same payload as `delta`; the
+   * rename marks it as the clean post-reasoning answer stream.
+   */
+  | { type: 'text_delta'; content: string }
+  /**
+   * Raw chain-of-thought text streamed while the model deliberates inside its
+   * `<thought>…</thought>` block. Rendered in the collapsible ThinkingBlock.
+   */
+  | { type: 'thought_delta'; content: string }
+  /** Exactly one per `<thought>` block: the block closed and the answer begins. */
+  | { type: 'thought_end' }
+  /**
    * A connected plugin tool started running. Carries only the model-visible
    * tool name, a provider id and a fixed human label — never arguments,
    * results, tokens, owner ids or connection ids — so the client can name the

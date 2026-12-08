@@ -658,10 +658,79 @@
   display: none;
 }
 
+/* --------------------------------------------------------------------------
+   Raw chain-of-thought — the live <thought> transcript. While the model
+   thinks it streams here in grey monospace (the component's font-mono /
+   text-sm / text-gray-500 utilities) with auto-scroll pinned to the newest
+   thought; the moment the phase ends it collapses to a duration summary
+   above the clean answer.
+   -------------------------------------------------------------------------- */
+.kv-msg-thought {
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.kv-msg-thought-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.kv-msg-thought-toggle:hover {
+  background: transparent;
+  color: var(--text);
+}
+
+.kv-msg-thought-chevron {
+  width: 14px;
+  height: 14px;
+  transition: transform 120ms var(--ease-standard);
+}
+
+.kv-msg-thought[data-open='true'] .kv-msg-thought-chevron {
+  transform: rotate(180deg);
+}
+
+/* A calm pulse marks the live summary while the thought stream is open. */
+.kv-msg-thought[data-active='true'] .kv-msg-thought-summary {
+  animation: kv-msg-thought-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes kv-msg-thought-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.kv-msg-thought-body {
+  margin-top: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  border-left: 1px solid var(--hairline);
+  padding: 2px 0 2px 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .kv-msg-thinking::after {
     animation: none;
     opacity: 0;
+  }
+
+  .kv-msg-thought[data-active='true'] .kv-msg-thought-summary {
+    animation: none;
   }
 
   .kv-tool-activity-spinner {
