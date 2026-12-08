@@ -3,7 +3,89 @@ import { listAdapters, resetAdapterRegistry } from '@/server/plugins/registry/ad
 import { PROVIDER_CATALOG } from '@/server/plugins/registry/registry';
 import { listPluginProviderDescriptors } from '@/server/plugins/providers/registry';
 import { bootstrapPluginAdapters } from '@/server/plugins/adapters/bootstrap';
-import { firstPartyToolCatalog, GitHubAdapter } from '@/server/plugins/adapters/first-party';
+import {
+  firstPartyToolCatalog,
+  GitHubAdapter,
+  toGitHubRepoSummaries,
+} from '@/server/plugins/adapters/first-party';
+
+const GITHUB_CONNECTION = {
+  connectionId: 'connection-1',
+  providerId: 'github' as const,
+  ownerId: 'e30dc254-3b77-4da7-a6c3-c59e2e8d0a0a',
+  state: 'connected' as const,
+  credentialHandle: 'opaque-handle',
+  grantedScopes: ['offline_access'],
+  createdAt: '2026-01-01T00:00:00.000Z',
+};
+
+const SUMMARY_FIELDS = ['default_branch', 'description', 'full_name', 'name', 'private'];
+
+/** A repository object shaped like the real GitHub REST payload: huge and noisy. */
+function githubRepository(index: number): Record<string, unknown> {
+  const slug = `repo-${index}`;
+  return {
+    id: 1_000_000 + index,
+    node_id: `MDEwOlJlcG9zaXRvcnk${index}`,
+    name: slug,
+    full_name: `acme/${slug}`,
+    private: index % 2 === 0,
+    owner: {
+      login: 'acme',
+      id: 42,
+      node_id: 'MDQ6VXNlcjQy',
+      avatar_url: 'https://avatars.githubusercontent.com/u/42?v=4',
+      type: 'Organization',
+      site_admin: false,
+    },
+    html_url: `https://github.com/acme/${slug}`,
+    description: index % 3 === 0 ? null : `Description for ${slug}`,
+    fork: false,
+    url: `https://api.github.com/repos/acme/${slug}`,
+    archive_url: `https://api.github.com/repos/acme/${slug}/archive`,
+    issues_url: `https://api.github.com/repos/acme/${slug}/issues`,
+    keys_url: `https://api.github.com/repos/acme/${slug}/keys`,
+    collaborators_url: `https://api.github.com/repos/acme/${slug}/collaborators`,
+    teams_url: `https://api.github.com/repos/acme/${slug}/teams`,
+    hooks_url: `https://api.github.com/repos/acme/${slug}/hooks`,
+    issue_events_url: `https://api.github.com/repos/acme/${slug}/issues/events`,
+    members_url: `https://api.github.com/repos/acme/${slug}/members`,
+    branches_url: `https://api.github.com/repos/acme/${slug}/branches`,
+    tags_url: `https://api.github.com/repos/acme/${slug}/tags`,
+    blobs_url: `https://api.github.com/repos/acme/${slug}/git/blobs`,
+    git_tags_url: `https://api.github.com/repos/acme/${slug}/git/tags`,
+    git_refs_url: `https://api.github.com/repos/acme/${slug}/git/refs`,
+    trees_url: `https://api.github.com/repos/acme/${slug}/git/trees`,
+    statuses_url: `https://api.github.com/repos/acme/${slug}/statuses`,
+    languages_url: `https://api.github.com/repos/acme/${slug}/languages`,
+    stargazers_url: `https://api.github.com/repos/acme/${slug}/stargazers`,
+    contributors_url: `https://api.github.com/repos/acme/${slug}/contributors`,
+    subscribers_url: `https://api.github.com/repos/acme/${slug}/subscribers`,
+    subscription_url: `https://api.github.com/repos/acme/${slug}/subscription`,
+    commits_url: `https://api.github.com/repos/acme/${slug}/commits`,
+    releases_url: `https://api.github.com/repos/acme/${slug}/releases`,
+    default_branch: 'main',
+    master_branch: 'main',
+    permissions: { admin: true, push: true, pull: true, maintain: true, triage: true },
+    temp_clone_token: 'ghs_secret_clone_token',
+    network_count: 12,
+    subscribers_count: 3,
+    open_issues_count: 7,
+    forks_count: 2,
+    watchers_count: 9,
+    size: 1234,
+    topics: ['demo', 'kavora'],
+    visibility: 'private',
+    pushed_at: '2026-01-01T00:00:00.000Z',
+    created_at: '2025-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:00.000Z',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+    branches: [
+      { name: 'main', protected: true },
+      { name: 'develop', protected: false },
+    ],
+  };
+}
 
 describe('first-party plugin adapter bootstrap', () => {
   beforeEach(() => resetAdapterRegistry());
@@ -81,7 +163,9 @@ describe('first-party plugin adapter bootstrap', () => {
   });
 
   it('describes own-repository listing without requiring a username and bounds the page size', () => {
-    const reposList = firstPartyToolCatalog('github').find((entry) => entry.toolName === 'repos.list');
+    const reposList = firstPartyToolCatalog('github').find(
+      (entry) => entry.toolName === 'repos.list',
+    );
 
     expect(reposList).toBeDefined();
     expect(reposList?.description).toContain(
@@ -128,12 +212,209 @@ describe('first-party plugin adapter bootstrap', () => {
     vi.unstubAllGlobals();
   });
 
+  it('strips GitHub repository metadata and returns only the mapped summary fields', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(JSON.stringify([githubRepository(1)]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    const adapter = new GitHubAdapter();
+    const result = await adapter.invoke({
+      connection: GITHUB_CONNECTION,
+      credential: { credentialHandle: 'opaque-handle', accessToken: 'private-test-token' },
+      toolName: 'repos.list',
+      args: {},
+      traceId: 'trace-test',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('Expected a successful listing');
+    expect(result.output.data).toEqual([
+      {
+        name: 'repo-1',
+        full_name: 'acme/repo-1',
+        private: false,
+        default_branch: 'main',
+        description: 'Description for repo-1',
+      },
+    ]);
+    const [repository] = result.output.data as Record<string, unknown>[];
+    expect(Object.keys(repository).sort()).toEqual(SUMMARY_FIELDS);
+    // The raw GitHub payload (URLs, permissions, owner, clone token) must not
+    // survive the projection in any form.
+    const serialized = JSON.stringify(result.output.data);
+    expect(serialized).not.toContain('permissions');
+    expect(serialized).not.toContain('owner');
+    expect(serialized).not.toContain('api.github.com');
+    expect(serialized).not.toContain('ghs_secret_clone_token');
+    expect(serialized).not.toContain('node_id');
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps a full page of repositories within a few kilobytes of tool output', async () => {
+    const payload = Array.from({ length: 30 }, (_, index) => githubRepository(index));
+    const rawBytes = Buffer.byteLength(JSON.stringify(payload));
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    const adapter = new GitHubAdapter();
+    const result = await adapter.invoke({
+      connection: GITHUB_CONNECTION,
+      credential: { credentialHandle: 'opaque-handle', accessToken: 'private-test-token' },
+      toolName: 'repos.list',
+      args: { perPage: 30 },
+      traceId: 'trace-test',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('Expected a successful listing');
+    expect(result.output.data).toHaveLength(30);
+    expect(result.output.byteLength).toBeDefined();
+    expect(result.output.byteLength!).toBeLessThan(10_000);
+    // The mapping must shrink the payload by an order of magnitude.
+    expect(rawBytes).toBeGreaterThan(result.output.byteLength! * 10);
+    for (const repository of result.output.data as Record<string, unknown>[]) {
+      expect(Object.keys(repository).sort()).toEqual(SUMMARY_FIELDS);
+    }
+    vi.unstubAllGlobals();
+  });
+
+  it('summarises a single repository lookup with the same minimal fields', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(JSON.stringify(githubRepository(2)), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    const adapter = new GitHubAdapter();
+    const result = await adapter.invoke({
+      connection: GITHUB_CONNECTION,
+      credential: { credentialHandle: 'opaque-handle', accessToken: 'private-test-token' },
+      toolName: 'repos.get',
+      args: { owner: 'acme', repo: 'repo-2' },
+      traceId: 'trace-test',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('Expected a successful lookup');
+    expect(result.output.data).toEqual({
+      name: 'repo-2',
+      full_name: 'acme/repo-2',
+      private: true,
+      default_branch: 'main',
+      description: 'Description for repo-2',
+    });
+    expect(Object.keys(result.output.data as Record<string, unknown>).sort()).toEqual(
+      SUMMARY_FIELDS,
+    );
+    expect(JSON.stringify(result.output.data)).not.toContain('permissions');
+    vi.unstubAllGlobals();
+  });
+
+  it('reads a heavy repository page that exceeds the raw response bound', async () => {
+    const payload = Array.from({ length: 30 }, (_, index) => ({
+      ...githubRepository(index),
+      // Long metadata is what pushed the raw page past the response bound.
+      description: `Description for repo-${index} ${'x'.repeat(8_000)}`,
+      topics: Array.from({ length: 40 }, (_, topic) => `topic-${index}-${topic}`),
+    }));
+    const rawBytes = Buffer.byteLength(JSON.stringify(payload));
+    expect(rawBytes).toBeGreaterThan(256_000);
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    const adapter = new GitHubAdapter();
+    const result = await adapter.invoke({
+      connection: GITHUB_CONNECTION,
+      credential: { credentialHandle: 'opaque-handle', accessToken: 'private-test-token' },
+      toolName: 'repos.list',
+      args: {},
+      traceId: 'trace-test',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('Expected a successful listing');
+    expect(result.output.data).toHaveLength(30);
+    // Even with pathological metadata the projected page stays small.
+    expect(result.output.byteLength!).toBeLessThan(30_000);
+    expect(rawBytes).toBeGreaterThan(result.output.byteLength! * 10);
+    vi.unstubAllGlobals();
+  });
+
+  it('returns an empty list when GitHub does not answer with a repository array', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ message: 'Not Found' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    const adapter = new GitHubAdapter();
+    const result = await adapter.invoke({
+      connection: GITHUB_CONNECTION,
+      credential: { credentialHandle: 'opaque-handle', accessToken: 'private-test-token' },
+      toolName: 'repos.list',
+      args: {},
+      traceId: 'trace-test',
+    });
+
+    expect(result).toMatchObject({ ok: true, output: { data: [] } });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it('maps repository payloads to typed summaries and drops malformed entries', () => {
+    expect(
+      toGitHubRepoSummaries([githubRepository(3), { name: 'partial' }, 'not-a-repository', null]),
+    ).toEqual([
+      {
+        name: 'repo-3',
+        full_name: 'acme/repo-3',
+        private: false,
+        default_branch: 'main',
+        description: null,
+      },
+      {
+        name: 'partial',
+        full_name: '',
+        private: false,
+        default_branch: '',
+        description: null,
+      },
+    ]);
+    expect(toGitHubRepoSummaries({ message: 'Not Found' })).toEqual([]);
+  });
+
+  it('bounds a summary field so a pathological value cannot inflate the output', () => {
+    const [summary] = toGitHubRepoSummaries([
+      { name: 'repo', full_name: 'acme/repo', description: 'x'.repeat(5_000) },
+    ]);
+
+    expect(summary?.description).toHaveLength(500);
+    expect(summary?.name).toBe('repo');
+  });
+
   it('fails a hanging GitHub API request after five seconds', async () => {
     vi.useFakeTimers();
     const fetch = vi.fn<typeof globalThis.fetch>(
       (_input, init) =>
         new Promise((_, reject) => {
-          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), {
+            once: true,
+          });
         }),
     );
     vi.stubGlobal('fetch', fetch);
