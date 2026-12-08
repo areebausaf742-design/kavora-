@@ -73,7 +73,7 @@ const TOOL_CATALOG: Readonly<Record<FirstPartyProviderId, readonly PluginAdapter
       'github',
       'repos.get',
       'Get repository',
-      'Read repository metadata and its default branch.',
+      'Use for a known GitHub repository to read its metadata, including its default branch. Requires the repository owner and name; it does not list the user’s repositories or recent activity.',
       ['repo.read'],
       objectSchema({ owner: string('Repository owner'), repo: string('Repository name') }, [
         'owner',
@@ -84,7 +84,7 @@ const TOOL_CATALOG: Readonly<Record<FirstPartyProviderId, readonly PluginAdapter
       'github',
       'issues.list',
       'List issues',
-      'List open issues in a repository.',
+      'Use to inspect the open issues and pull requests returned by GitHub for a known repository. Requires the owner and repository name; returns up to perPage items (default 20, maximum 50), not a complete issue history.',
       ['issues.read'],
       objectSchema(
         {
@@ -99,7 +99,7 @@ const TOOL_CATALOG: Readonly<Record<FirstPartyProviderId, readonly PluginAdapter
       'github',
       'code.search',
       'Search code',
-      'Search code within a repository.',
+      'Use to locate matching code in a known GitHub repository when the user provides a search query. Requires the owner, repository name, and query; returns at most 10 code-search results, not file contents or a full repository audit.',
       ['code.search'],
       objectSchema(
         {
@@ -434,6 +434,23 @@ class FirstPartyAdapter implements PluginProviderAdapter {
         redirect: 'error',
       });
       if (!response.ok) {
+        if (this.providerId === 'github' && (response.status === 401 || response.status === 403)) {
+          if (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') {
+            return safeError(
+              this.providerId,
+              'RATE_LIMITED',
+              'GitHub rate limit reached. Please try again later.',
+              true,
+            );
+          }
+          return safeError(
+            this.providerId,
+            'PROVIDER_AUTH',
+            response.status === 401
+              ? 'GitHub authentication failed. Please reconnect the GitHub plugin.'
+              : 'GitHub denied access. Check the plugin permissions or reconnect GitHub.',
+          );
+        }
         return safeError(
           this.providerId,
           response.status === 401
