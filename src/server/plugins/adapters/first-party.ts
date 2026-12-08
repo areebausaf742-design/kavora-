@@ -219,6 +219,7 @@ function buildRequest(
     case 'github': {
       headers.Authorization = `Bearer ${token}`;
       headers['X-GitHub-Api-Version'] = '2022-11-28';
+      headers['User-Agent'] = 'Kavora-AI';
       const owner = encodeURIComponent(argumentString(args, 'owner'));
       const repo = encodeURIComponent(argumentString(args, 'repo'));
       if (input.toolName === 'repos.get')
@@ -434,6 +435,14 @@ class FirstPartyAdapter implements PluginProviderAdapter {
         redirect: 'error',
       });
       if (!response.ok) {
+        if (this.providerId === 'github') {
+          const responseBody = await response.text();
+          console.error('GitHub API request failed', {
+            url: request.url.toString(),
+            status: response.status,
+            body: responseBody,
+          });
+        }
         if (this.providerId === 'github' && (response.status === 401 || response.status === 403)) {
           if (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') {
             return safeError(
@@ -468,6 +477,12 @@ class FirstPartyAdapter implements PluginProviderAdapter {
         output: { data, byteLength: Buffer.byteLength(JSON.stringify(data ?? null)) },
       };
     } catch (error) {
+      if (this.providerId === 'github') {
+        console.error('GitHub API request threw an error', {
+          url: request.url.toString(),
+          error,
+        });
+      }
       if (input.signal?.aborted)
         return safeError(this.providerId, 'CANCELLED', 'Provider request was cancelled.');
       if (controller.signal.aborted)
