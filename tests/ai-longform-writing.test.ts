@@ -153,10 +153,10 @@ describe('deep-answer writing contract content', () => {
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('concrete next steps');
   });
 
-  it('keeps the plain-text contract: section labels are bare lines, never markdown', () => {
+  it('keeps clean formatting: bare section labels and Markdown bullets for lists', () => {
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('plain-text section labels');
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('No markdown symbols');
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('plain-text-only contract');
+    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('use clean Markdown bullet points for lists');
+    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('clean-formatting contract');
   });
 
   it('carries the researched anti-slop blocklist', () => {
