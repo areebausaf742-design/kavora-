@@ -136,6 +136,37 @@ describe('PostgrestPluginConnectionStore hardening', () => {
     });
   });
 
+  it.each([200, 503])(
+    'purges old OAuth states after creation (cleanup HTTP %s)',
+    async (status) => {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json(USER_A_ID))
+        .mockResolvedValueOnce(Response.json(status === 200 ? 2 : { code: '57014' }, { status }));
+      const store = new PostgrestPluginConnectionStore({ env: BASE_ENV, fetchImpl: fetchMock });
+      await expect(
+        store.createOAuthState({
+          stateHash: 'a'.repeat(64),
+          ownerId: USER_A_ID,
+          provider: 'github',
+          browserBindingHash: 'b'.repeat(64),
+          codeVerifierEncrypted: 'v1:deadbeef:iv:tag:ct',
+          redirectUri: `${TEST_ORIGIN}/api/tools`,
+          requestedScopes: [],
+          returnTo: '/settings',
+          metadata: {},
+          expiresAt: '2026-12-08T12:10:00.000Z',
+        }),
+      ).resolves.toEqual({ id: USER_A_ID });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        2,
+        `${BASE_ENV.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/rpc/kavora_purge_expired_plugin_oauth_states`,
+        expect.objectContaining({ method: 'POST', body: '{}' }),
+      );
+    },
+  );
+
   it('maps SQLSTATE 54000 to 429 OAUTH_STATE_QUOTA_EXCEEDED without leaking raw Postgres errors', async () => {
     const fetchMock = vi.fn(async () =>
       new Response(
