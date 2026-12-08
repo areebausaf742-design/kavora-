@@ -22,6 +22,12 @@ export {
 } from './orchestrator';
 export { ExecutionTracer, traceError, type ExecutionEventSink } from './tracing';
 export { ConcurrencyGate, Semaphore, parallelMap } from './limiter';
+export {
+  toModelTools,
+  MAX_MODEL_TOOLS,
+  type ModelTool,
+  type ModelToolParameters,
+} from './model-tools';
 export { executePlan, bindDependencyArgs } from './executor';
 export { createAdapterCredentialResolver, type CredentialResolver } from './credentials';
 export {
@@ -46,6 +52,8 @@ export type {
   PluginOrchestratorRuntime,
   PluginOrchestrateInput,
   PluginOrchestrateResult,
+  PluginDiscoverySnapshot,
+  PluginInvokeInput,
   PluginRunResult,
   PluginProviderAdapter,
   PluginExecutionLimits,

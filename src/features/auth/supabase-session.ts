@@ -285,6 +285,35 @@ export async function getValidAccessToken(): Promise<string | null> {
   return refreshInFlight;
 }
 
+export type SessionAuthState = 'guest' | 'authenticated' | 'refresh-failed';
+
+export interface SessionAuthorization {
+  /**
+   * - `guest`: no stored session, so the request is anonymous by design.
+   * - `authenticated`: a currently-valid token is attached.
+   * - `refresh-failed`: a session is stored but could not be turned into a
+   *   valid token, so the request degrades to an anonymous one. This must be
+   *   surfaced: a silent downgrade is what makes connected plugins look
+   *   broken from the chat surface.
+   */
+  state: SessionAuthState;
+  /** Ready-to-send `Authorization` header value, or null when anonymous. */
+  header: string | null;
+}
+
+/**
+ * Resolve the `Authorization` header for one API request without ever
+ * throwing and without ever returning a stale token. A stored session that
+ * cannot be refreshed is reported as `refresh-failed` rather than being
+ * swallowed into an indistinguishable guest state.
+ */
+export async function sessionAuthorization(): Promise<SessionAuthorization> {
+  if (!readStoredSession()) return { state: 'guest', header: null };
+  const token = await getValidAccessToken();
+  if (!token) return { state: 'refresh-failed', header: null };
+  return { state: 'authenticated', header: `Bearer ${token}` };
+}
+
 function extractAuthErrorMessage(body: unknown): string | null {
   if (!body || typeof body !== 'object') return null;
   const record = body as Record<string, unknown>;
