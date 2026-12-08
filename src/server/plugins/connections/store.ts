@@ -35,6 +35,7 @@ const EVENTS_TABLE = 'kavora_plugin_connection_events';
 
 const ALLOWED_RPCS = new Set([
   'kavora_create_plugin_oauth_state',
+  'kavora_purge_expired_plugin_oauth_states',
   'kavora_consume_plugin_oauth_state',
   'kavora_upsert_plugin_connection',
   'kavora_rotate_plugin_tokens',
@@ -388,6 +389,18 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
         'Persistence returned an invalid OAuth state identifier.',
         { status: 503, provider: input.provider },
       );
+    }
+    // Use the RPC's default retention so recent expired/consumed states can still
+    // be classified on callback. Housekeeping must not prevent authorization.
+    try {
+      const cleanup = await this.callRpc(
+        'kavora_purge_expired_plugin_oauth_states',
+        {},
+        options?.signal,
+      );
+      if (!cleanup.ok) await logPostgrestFailure('purge_expired_oauth_states', cleanup);
+    } catch {
+      // callRpc already handles transport failures; the state was created successfully.
     }
     return { id };
   }

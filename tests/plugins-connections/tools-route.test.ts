@@ -12,6 +12,7 @@ import {
   resetPluginConnectionGuards,
   setPluginConnectionServiceForTests,
 } from '@/server/plugins/connections/service';
+import { buildTokenAad, decryptSecret, encryptSecret } from '@/server/plugins/connections/crypto';
 import { getOwner } from '@/server/identity/owner';
 import * as supabaseUser from '@/server/supabase/user';
 import {
@@ -58,6 +59,145 @@ describe('/api/tools plugin connection actions (no new routes, fail-closed auth,
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
+
+  it.each(['disconnect', 'refresh', 'auto-refresh'] as const)(
+    'handles GitHub %s through the real connection store',
+    async (operation) => {
+      const now = Date.parse('2026-12-08T12:00:00Z');
+      const connectionId = USER_B_ID;
+      const accessAad = buildTokenAad('access_token', USER_A_ID, 'github');
+      const refreshAad = buildTokenAad('refresh_token', USER_A_ID, 'github');
+      const access = encryptSecret('old-access', accessAad, env);
+      const row = {
+        id: connectionId,
+        owner_id: USER_A_ID,
+        provider: 'github',
+        provider_account_id: '42',
+        status: 'connected',
+        token_version: 3,
+        connected_at: new Date(now).toISOString(),
+        created_at: new Date(now).toISOString(),
+        updated_at: new Date(now).toISOString(),
+        encryption_key_id: access.keyId,
+        access_token_encrypted: access.envelope,
+        refresh_token_encrypted: encryptSecret('old-refresh', refreshAad, env).envelope,
+        token_expires_at: new Date(now - 1).toISOString(),
+        refresh_token_expires_at: new Date(now + 86_400_000).toISOString(),
+        granted_scopes: ['repo'],
+      };
+      const calls: string[] = [];
+      const fetchMock: typeof fetch = async (input, init) => {
+        const url = new URL(String(input));
+        calls.push(url.pathname);
+        if (url.pathname === '/rest/v1/kavora_plugin_connections') return jsonRes([row]);
+        if (url.pathname === '/rest/v1/rpc/kavora_delete_plugin_connection') {
+          expect(JSON.parse(String(init?.body))).toEqual({
+            p_owner_id: USER_A_ID,
+            p_provider: 'github',
+            p_connection_id: connectionId,
+          });
+          return jsonRes({ deleted: true, id: connectionId });
+        }
+        if (url.href === 'https://api.github.com/applications/gh-test-client-id/grant') {
+          expect(init?.method).toBe('DELETE');
+          expect(JSON.parse(String(init?.body))).toEqual({ access_token: 'old-access' });
+          return jsonRes({}, 503);
+        }
+        if (url.href === 'https://github.com/login/oauth/access_token') {
+          const body = new URLSearchParams(String(init?.body));
+          expect(body.get('grant_type')).toBe('refresh_token');
+          expect(body.get('refresh_token')).toBe('old-refresh');
+          return jsonRes({
+            access_token: 'new-access',
+            expires_in: 3600,
+            ...(operation === 'refresh'
+              ? { refresh_token: 'new-refresh', refresh_token_expires_in: 7200 }
+              : {}),
+          });
+        }
+        if (url.pathname === '/rest/v1/rpc/kavora_rotate_plugin_tokens') {
+          const body = JSON.parse(String(init?.body));
+          expect(body).toMatchObject({
+            p_owner_id: USER_A_ID,
+            p_provider: 'github',
+            p_connection_id: connectionId,
+            p_expected_token_version: 3,
+            p_token_expires_at: new Date(now + 3_600_000).toISOString(),
+            p_refresh_token_expires_at:
+              operation === 'refresh'
+                ? new Date(now + 7_200_000).toISOString()
+                : row.refresh_token_expires_at,
+          });
+          expect(decryptSecret(body.p_access_token_encrypted, accessAad, env).plaintext).toBe(
+            'new-access',
+          );
+          expect(decryptSecret(body.p_refresh_token_encrypted, refreshAad, env).plaintext).toBe(
+            operation === 'refresh' ? 'new-refresh' : 'old-refresh',
+          );
+          return jsonRes({ ...row, token_version: 4, token_expires_at: body.p_token_expires_at });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      };
+      const service = createPluginConnectionService({ env, now: () => now, fetchImpl: fetchMock });
+      if (operation === 'auto-refresh') {
+        await expect(
+          service.getUsableProviderCredential({
+            ownerId: USER_A_ID,
+            provider: 'github',
+            connectionId,
+            requiredScopes: [],
+          }),
+        ).resolves.toMatchObject({
+          accessToken: 'new-access',
+          refreshedDuringAcquisition: true,
+        });
+      } else {
+        setPluginConnectionServiceForTests(service);
+        vi.spyOn(supabaseUser, 'getAuthedUser').mockResolvedValue({
+          id: USER_A_ID,
+          email: 'alice@example.com',
+          userMetadata: {},
+        });
+        const response = await postTools(
+          new Request(`${TEST_ORIGIN}/api/tools`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              origin: TEST_ORIGIN,
+              authorization: 'Bearer synthetic-jwt-a',
+              'x-real-ip': TEST_IP,
+            },
+            body: JSON.stringify({
+              action: `plugin.connection.${operation}`,
+              provider: 'github',
+              connectionId,
+            }),
+          }),
+        );
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        expect(body).toMatchObject(
+          operation === 'disconnect'
+            ? { disconnected: true, remoteRevocation: 'failed' }
+            : { refreshed: true },
+        );
+        expect(JSON.stringify(body)).not.toMatch(/(?:old|new)-(?:access|refresh)/);
+      }
+      expect(calls).toEqual(
+        operation === 'disconnect'
+          ? [
+              '/rest/v1/kavora_plugin_connections',
+              '/rest/v1/rpc/kavora_delete_plugin_connection',
+              '/applications/gh-test-client-id/grant',
+            ]
+          : [
+              '/rest/v1/kavora_plugin_connections',
+              '/login/oauth/access_token',
+              '/rest/v1/rpc/kavora_rotate_plugin_tokens',
+            ],
+      );
+    },
+  );
 
   it('preserves legacy synchronous GET(), async GET(request), and legacy POST tool execution', async () => {
     const syncRes = getTools();
