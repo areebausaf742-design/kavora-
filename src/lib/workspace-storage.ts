@@ -2,6 +2,7 @@ import type {
   Artifact,
   Message,
   MessageAttachment,
+  MessageToolActivity,
   Thread,
   WorkspaceSettings,
   WorkspaceSnapshot,
@@ -218,6 +219,52 @@ function sanitizeMessageAttachments(value: unknown): MessageAttachment[] | undef
   return attachments.length ? attachments : undefined;
 }
 
+const TOOL_STATES: readonly MessageToolActivity['state'][] = [
+  'running',
+  'succeeded',
+  'failed',
+  'skipped',
+];
+
+/**
+ * A plugin activity is display-only: name, provider, label and a terminal-ish
+ * state. Everything is bounded and re-derived, so a corrupted (or older) entry
+ * can never restore arbitrary text, an unbounded duration, or an unknown state.
+ */
+function sanitizeToolActivity(value: unknown): MessageToolActivity | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const item = value as Record<string, unknown>;
+  const name = typeof item.name === 'string' ? item.name.trim() : '';
+  const provider = typeof item.provider === 'string' ? item.provider.trim() : '';
+  const label = typeof item.label === 'string' ? item.label.trim() : '';
+  if (!name || name.length > 96 || !provider || provider.length > 48) return undefined;
+  const state = TOOL_STATES.includes(item.state as MessageToolActivity['state'])
+    ? (item.state as MessageToolActivity['state'])
+    : 'succeeded';
+  const durationMs =
+    typeof item.durationMs === 'number' && Number.isFinite(item.durationMs) && item.durationMs >= 0
+      ? Math.min(Math.round(item.durationMs), 10 * 60_000)
+      : undefined;
+  return {
+    name,
+    provider,
+    label: (label || provider).slice(0, 140),
+    // A run cannot survive a reload: nothing is executing any more, so a
+    // restored "running" entry would spin forever.
+    state: state === 'running' ? 'skipped' : state,
+    ...(durationMs === undefined ? {} : { durationMs }),
+  };
+}
+
+function sanitizeToolActivities(value: unknown): MessageToolActivity[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const activities = value.slice(0, 24).flatMap((entry) => {
+    const activity = sanitizeToolActivity(entry);
+    return activity ? [activity] : [];
+  });
+  return activities.length ? activities : undefined;
+}
+
 function isMessage(value: unknown): value is Message {
   if (!value || typeof value !== 'object') return false;
   const m = value as Message;
@@ -229,6 +276,7 @@ function isMessage(value: unknown): value is Message {
       (Array.isArray(m.attachments) && m.attachments.every((a) => a && typeof a.id === 'string'))) &&
     (!m.artifact || isArtifact(m.artifact)) &&
     (!m.thoughts || (Array.isArray(m.thoughts) && m.thoughts.every(text))) &&
+    (m.tools === undefined || sanitizeToolActivities(m.tools) !== undefined) &&
     (m.webSearch === undefined || typeof m.webSearch === 'boolean') &&
     (m.deepResearch === undefined || typeof m.deepResearch === 'boolean') &&
     (m.search === undefined || sanitizeSearchState(m.search) !== undefined) &&
@@ -320,6 +368,11 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
           const attachments = sanitizeMessageAttachments(m.attachments);
           if (attachments) restored.attachments = attachments;
           else delete restored.attachments;
+        }
+        if (m.tools !== undefined) {
+          const tools = sanitizeToolActivities(m.tools);
+          if (tools) restored.tools = tools;
+          else delete restored.tools;
         }
         if (m.search !== undefined) restored.search = restoreSearch(m.search);
         if (m.research !== undefined) {

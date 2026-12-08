@@ -39,6 +39,7 @@ export function WorkspaceShell() {
     state,
     setState,
     streaming,
+    pendingTool,
     send,
     stop,
     steerResearch,
@@ -401,6 +402,7 @@ export function WorkspaceShell() {
               key={activeId}
               messages={messages}
               busy={streaming}
+              pendingTool={pendingTool}
               onRevise={handleRevise}
               onBranch={handleBranch}
               onSteerResearch={steerResearch}

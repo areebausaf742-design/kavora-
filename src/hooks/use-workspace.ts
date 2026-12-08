@@ -45,6 +45,7 @@ import type {
   Artifact,
   Message,
   MessageAttachment,
+  MessageToolActivity,
   StreamTelemetry,
   WorkspaceSettings,
   WorkspaceSnapshot,
@@ -394,6 +395,70 @@ async function readErrorDetails(response: Response): Promise<WorkspaceError> {
 }
 
 /**
+ * Validate a streamed `tool_start` frame. Every field is checked and bounded
+ * before it reaches state: the frame is server-authored, but it crosses a
+ * network boundary and must never be able to inject arbitrary text or grow the
+ * turn without limit.
+ */
+function readToolStart(
+  event: Extract<ChatStreamEvent, { type: 'tool_start' }>,
+): MessageToolActivity | null {
+  const name = typeof event.name === 'string' ? event.name.trim().slice(0, 96) : '';
+  const provider = typeof event.provider === 'string' ? event.provider.trim().slice(0, 48) : '';
+  const label = typeof event.label === 'string' ? event.label.trim().slice(0, 140) : '';
+  if (!name || !provider) return null;
+  return { name, provider, label: label || provider, state: 'running' };
+}
+
+function readToolResult(
+  event: Extract<ChatStreamEvent, { type: 'tool_result' }>,
+): {
+  name: string;
+  state: MessageToolActivity['state'];
+  durationMs?: number;
+} | null {
+  const name = typeof event.name === 'string' ? event.name.trim().slice(0, 96) : '';
+  if (!name) return null;
+  const state: MessageToolActivity['state'] =
+    event.state === 'failed' || event.state === 'skipped' || event.state === 'succeeded'
+      ? event.state
+      : 'succeeded';
+  const durationMs =
+    typeof event.durationMs === 'number' && Number.isFinite(event.durationMs) && event.durationMs >= 0
+      ? Math.min(event.durationMs, 10 * 60_000)
+      : undefined;
+  return { name, state, ...(durationMs === undefined ? {} : { durationMs }) };
+}
+
+/** Apply a result to the running entry, or append one if its start was lost. */
+function settleToolActivity(
+  tools: MessageToolActivity[] | undefined,
+  result: { name: string; state: MessageToolActivity['state']; durationMs?: number },
+): MessageToolActivity[] {
+  const current = tools ?? [];
+  const index = current.findLastIndex((tool) => tool.name === result.name);
+  if (index < 0) {
+    return [
+      ...current,
+      {
+        name: result.name,
+        provider: 'plugin',
+        label: 'Connected app',
+        state: result.state,
+        ...(result.durationMs === undefined ? {} : { durationMs: result.durationMs }),
+      },
+    ];
+  }
+  const next = current.slice();
+  next[index] = {
+    ...current[index]!,
+    state: result.state,
+    ...(result.durationMs === undefined ? {} : { durationMs: result.durationMs }),
+  };
+  return next;
+}
+
+/**
  * Consume a `text/event-stream` body, dispatching each `data:` frame as a
  * parsed ChatStreamEvent. Consecutive delta frames arriving inside the same
  * read chunk are coalesced so high-throughput streams do not flood React state.
@@ -509,6 +574,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const [ready, setReady] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  /**
+   * The plugin tool running right now, if any. Plugin context is gathered before
+   * the model is asked, and the SSE writer publishes those states immediately, so
+   * this is what names the wait ("Checking GitHub…") before the assistant turn
+   * carries any activity of its own.
+   */
+  const [pendingTool, setPendingTool] = useState<MessageToolActivity | null>(null);
   const [telemetry, setTelemetry] = useState<StreamTelemetry | null>(null);
   const [lastError, setLastError] = useState<WorkspaceError | null>(null);
 
@@ -815,6 +887,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     // and ensures a Stop click never drops the tail waiting for the next animation frame.
     flushStreamRef.current?.();
     flushStreamRef.current = null;
+    setPendingTool(null);
     generationRef.current += 1;
     if (timer.current) clearInterval(timer.current);
     timer.current = null;
@@ -1055,6 +1128,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         : null;
       speculativeJobRef.current = prefixFilter ? { messageId: replyId, providerText: '' } : null;
       setStreaming(true);
+      setPendingTool(null);
       setLastError(null);
       setState((s) => ({
         ...s,
@@ -1519,6 +1593,34 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                   thoughts: [...(m.thoughts ?? []), event.step],
                 }));
                 break;
+              case 'tool_start': {
+                // A plugin tool really started: name it so the turn shows
+                // "Checking GitHub…" instead of an unexplained wait.
+                const activity = readToolStart(event);
+                if (!activity) break;
+                flushPendingDelta();
+                setPendingTool(activity);
+                patchMessage(threadId, replyId, (m) => ({
+                  ...m,
+                  tools: [...(m.tools ?? []).filter((tool) => tool.name !== activity.name), activity],
+                }));
+                break;
+              }
+              case 'tool_result': {
+                const result = readToolResult(event);
+                if (!result) break;
+                flushPendingDelta();
+                setPendingTool((current) =>
+                  current && current.name === result.name && result.state !== 'running'
+                    ? null
+                    : current,
+                );
+                patchMessage(threadId, replyId, (m) => ({
+                  ...m,
+                  tools: settleToolActivity(m.tools, result),
+                }));
+                break;
+              }
               case 'delta': {
                 const content = event.content;
                 if (!content) break;
@@ -1883,6 +1985,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         }));
         runLocalStream(threadId, prompt, extended, base);
       } finally {
+        setPendingTool(null);
         controller.signal.removeEventListener('abort', clearWatchdogs);
         clearWatchdogs();
         if (rafId !== null && typeof cancelAnimationFrame === 'function') {
@@ -1915,7 +2018,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       deepResearch = false,
       attachments: ProcessedAttachment[] = [],
     ) => {
-      if (!content.trim() || job.current || content.length > 20000) return false;
+      // One turn at a time. `job.current` covers the SSE path; `streaming` is
+      // the superset that also covers the local fallback, so a double Enter can
+      // never duplicate a turn or interleave two streams.
+      if (!content.trim() || job.current || streaming || content.length > 20000) return false;
       const current = stateRef.current;
       const prompt = content.trim();
       const threadId = current.activeId ?? crypto.randomUUID();
@@ -2007,7 +2113,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       });
       return true;
     },
-    [setState, startGeneration],
+    [setState, startGeneration, streaming],
   );
 
   const revise = useCallback(
@@ -2107,6 +2213,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     ready,
     storageError,
     streaming,
+    pendingTool,
     telemetry,
     lastError,
     activeProvider,

@@ -637,6 +637,117 @@
     animation: none;
     opacity: 0;
   }
+
+  .kv-tool-activity-spinner {
+    animation: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Tool activity — a named wait ("Checking GitHub…") while a plugin runs, and
+   the completed steps inside the "Show progress" disclosure. The spinner is a
+   transform-only rotation, so naming the work costs nothing per frame.
+   -------------------------------------------------------------------------- */
+.kv-tool-activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: min(100%, 48ch);
+  margin-bottom: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text-muted);
+  animation: kv-tool-activity-in 240ms ease-out both;
+}
+
+@keyframes kv-tool-activity-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.kv-tool-activity-spinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--text-muted);
+  animation: kv-tool-activity-spin 900ms linear infinite;
+}
+
+@keyframes kv-tool-activity-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.kv-tool-activity-label {
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.kv-tool-activity-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.72;
+}
+
+.kv-tool-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kv-tool-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+
+.kv-tool-step-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.kv-tool-step[data-tool-step-state='succeeded'] .kv-tool-step-icon {
+  color: var(--text-muted);
+}
+
+.kv-tool-step[data-tool-step-state='failed'] .kv-tool-step-icon {
+  color: var(--danger, #d9534f);
+}
+
+.kv-tool-step-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-tool-step-meta {
+  margin-left: auto;
+  flex: none;
+  opacity: 0.66;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-tool-activity {
+    animation: none;
+  }
 }
 
 /* No streaming caret */

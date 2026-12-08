@@ -8,7 +8,11 @@ import {
   withGuaranteedVisualStream,
   type ResolvedVisual,
 } from '@/lib/ai/answer-enhancer';
-import { createChatStream, isDefaultLiveEnabled } from '@/lib/ai/engine';
+import {
+  createChatStream,
+  isDefaultLiveEnabled,
+  type PluginToolActivity,
+} from '@/lib/ai/engine';
 import { ATTACHMENT_BODY_HEADER } from '@/features/attachments/contracts';
 import { providers, resolveBuiltInLiveModel } from '@/lib/ai/provider-client';
 import {
@@ -26,7 +30,11 @@ import { planSpeed } from '@/lib/ai/speed-router';
 import { webSearchRateLimiter } from '@/server/search/web-search';
 import { validateChatRequest, type ValidatedChatRequest } from '@/lib/ai/validation';
 import type { ValidationIssue } from '@/lib/ai/types';
-import { runChatPluginContext, runChatPluginToolCall } from '@/server/plugins/chat';
+import {
+  runChatPluginContext,
+  runChatPluginToolCall,
+  type ChatPluginToolActivity,
+} from '@/server/plugins/chat';
 import { hasBearerAuthorization } from '@/server/plugins/connections/auth';
 
 export const runtime = 'nodejs';
@@ -215,8 +223,46 @@ export async function POST(request: Request): Promise<Response> {
   // A non-empty bearer token is required: an empty `Bearer ` must not start
   // plugin discovery, and a guest turn stays on the original eager path.
   const pluginMayRun = Boolean(latestUserText && hasBearerAuthorization(request));
+  /**
+   * Intermediate plugin states, queued until the SSE writer is live and then
+   * forwarded as `tool_start` / `tool_result` frames. Plugin context is
+   * gathered before the model is asked, so without this the UI has nothing to
+   * show for the whole pre-execution pass.
+   */
+  const pendingToolFrames: string[] = [];
+  const queueToolFrame = (frame: unknown) => {
+    const encoded = `data: ${JSON.stringify(frame)}\n\n`;
+    if (pendingToolFrames.push(encoded) > 32) {
+      // Bounded: a runaway executor must not grow the pre-stream buffer.
+      pendingToolFrames.splice(0, pendingToolFrames.length - 32);
+    }
+  };
+  const contextToolStartedAt = new Map<string, number>();
+  const streamToolActivity = (activity: ChatPluginToolActivity) => {
+    if (activity.phase === 'start') {
+      contextToolStartedAt.set(activity.name, Date.now());
+      queueToolFrame({
+        type: 'tool_start',
+        name: activity.name,
+        provider: activity.provider,
+        label: activity.label,
+      });
+      return;
+    }
+    const startedAt = contextToolStartedAt.get(activity.name);
+    contextToolStartedAt.delete(activity.name);
+    queueToolFrame({
+      type: 'tool_result',
+      name: activity.name,
+      provider: activity.provider,
+      state: activity.state,
+      durationMs: startedAt === undefined ? 0 : Math.max(0, Date.now() - startedAt),
+    });
+  };
   const pluginContextPromise = pluginMayRun
-    ? runChatPluginContext(request, latestUserText, workSignal).catch(() => null)
+    ? runChatPluginContext(request, latestUserText, workSignal, {
+        onToolActivity: streamToolActivity,
+      }).catch(() => null)
     : Promise.resolve(null);
   // Ordinary guest/BYOK chats retain the original eager upstream start. Only
   // authenticated plugin turns defer model creation until their context is ready.
@@ -242,18 +288,40 @@ export async function POST(request: Request): Promise<Response> {
     start(controller) {
       const encoder = new TextEncoder();
       controller.enqueue(encoder.encode(': ready\n\n'));
+      /** Push every queued intermediate tool frame, in order, exactly once. */
+      const flushToolFrames = () => {
+        if (cancelled || pendingToolFrames.length === 0) return;
+        const frames = pendingToolFrames.splice(0, pendingToolFrames.length);
+        for (const frame of frames) {
+          try {
+            controller.enqueue(encoder.encode(frame));
+          } catch {
+            cancelled = true;
+            return;
+          }
+        }
+      };
+      // Context frames are queued while discovery runs, so they must not wait
+      // for the first model token: flush on a fast tick, while the ping comment
+      // keeps its original 10 s cadence.
+      let ticks = 0;
       keepAliveTimer = setInterval(() => {
         try {
-          controller.enqueue(encoder.encode(': ping\n\n'));
+          flushToolFrames();
+          ticks += 1;
+          if (ticks % 10 === 0) controller.enqueue(encoder.encode(': ping\n\n'));
         } catch {
           clearInterval(keepAliveTimer);
         }
-      }, 10_000);
+      }, 1_000);
       void (async () => {
         try {
           const pluginContext = pluginMayRun ? await pluginContextPromise : null;
           if (cancelled || workSignal.aborted) return;
           const pluginTools = pluginContext?.tools ?? [];
+          // The pre-execution pass is done: publish its start/result frames
+          // before the model request begins.
+          flushToolFrames();
           // Credential-free trace for every turn: is the caller verified, how
           // many connections were found, and are tools going to the model?
           console.info('[chat] plugin context', {
@@ -292,8 +360,13 @@ export async function POST(request: Request): Promise<Response> {
               ...(pluginTools.length > 0
                 ? {
                     pluginTools,
-                    executePluginTool: (call: { name: string; arguments: string }) =>
-                      runChatPluginToolCall(request, call, workSignal),
+                    executePluginTool: (
+                      call: { name: string; arguments: string },
+                      onProgress?: (activity: PluginToolActivity) => void,
+                    ) =>
+                      runChatPluginToolCall(request, call, workSignal, {
+                        onProgress,
+                      }),
                   }
                 : {}),
             });
@@ -303,16 +376,26 @@ export async function POST(request: Request): Promise<Response> {
           const reader = sourceStream.getReader();
           streamReader = reader;
           while (true) {
+            // Any tool frame produced while the model stream was being read is
+            // published first, so a `tool_start` never arrives after its text.
+            flushToolFrames();
             const { done, value } = await reader.read();
             if (done) break;
             if (!cancelled) controller.enqueue(value);
           }
+          // The stream can end with a tool round that produced no text: settle
+          // its frames before closing so the client never leaves a spinner up.
+          flushToolFrames();
           if (!cancelled) controller.close();
         } catch (error) {
           if (!cancelled) controller.error(error);
         } finally {
           clearInterval(keepAliveTimer);
-          streamReader?.releaseLock();
+          try {
+            streamReader?.releaseLock();
+          } catch {
+            // Already released by a concurrent cancel.
+          }
         }
       })();
     },
@@ -320,7 +403,17 @@ export async function POST(request: Request): Promise<Response> {
       cancelled = true;
       clearInterval(keepAliveTimer);
       workAbortController.abort(reason);
-      if (streamReader) void streamReader.cancel(reason);
+      // A client that disconnects (Stop, navigation, a dropped tab) can cancel a
+      // stream whose upstream reader has already closed. `cancel()` then throws
+      // synchronously instead of rejecting, so an uncaught call would surface as
+      // an unhandled rejection on the server for a perfectly normal disconnect.
+      if (streamReader) {
+        try {
+          void streamReader.cancel(reason).catch(() => undefined);
+        } catch {
+          // Reader already closed or released with the stream.
+        }
+      }
     },
   });
 

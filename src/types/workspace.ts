@@ -37,6 +37,23 @@ export type MessageError = {
   message: string;
 };
 
+/**
+ * One connected-plugin tool the turn actually ran. Streamed live as
+ * `tool_start` / `tool_result` frames; the label and state are server-supplied,
+ * so nothing here is derived from model output or provider payloads.
+ */
+export type MessageToolActivity = {
+  /** Model-visible function name, e.g. `plugin_github_issues_list`. */
+  name: string;
+  /** Provider id, e.g. `github`. */
+  provider: string;
+  /** Fixed human label, e.g. `GitHub · list issues`. */
+  label: string;
+  state: 'running' | 'succeeded' | 'failed' | 'skipped';
+  /** Measured server-side; absent while the tool is still running. */
+  durationMs?: number;
+};
+
 export type Message = {
   id: string;
   role: 'user' | 'assistant';
@@ -58,6 +75,8 @@ export type Message = {
   research?: ResearchState;
   /** Assistant turns: programmatically verified claims with verbatim quotes. */
   verifiedClaims?: VerifiedClaim[];
+  /** Assistant turns: connected-plugin tools this turn ran, in order. */
+  tools?: MessageToolActivity[];
 };
 
 /** User-owned workspace preferences edited through the Settings dialog. */

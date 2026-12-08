@@ -478,7 +478,20 @@ export function createPluginRuntime(options: CreateRuntimeOptions = {}): PluginO
     const startedAt = now();
     const traceId = `plg_${crypto.randomUUID()}`;
     const planId = `plan_${crypto.randomUUID()}`;
-    const tracer = new ExecutionTracer(traceId, options.onEvent, now);
+    const tracer = new ExecutionTracer(
+      traceId,
+      (event) => {
+        options.onEvent?.(event);
+        // Per-run sink: lets one caller stream this run's progress without the
+        // process-wide sink seeing events from other owners' runs.
+        try {
+          input.onEvent?.(event);
+        } catch {
+          // A misbehaving consumer must never break execution.
+        }
+      },
+      now,
+    );
     const errors: StructuredPluginError[] = [];
     const timings = { discoveryMs: 0, planningMs: 0, selectionMs: 0, executionMs: 0, verificationMs: 0 };
 

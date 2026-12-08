@@ -26,6 +26,7 @@ import { copyText } from './CodeBlock';
 import { MemoizedMarkdown } from './MemoizedMarkdown';
 import { linkCitations, SearchErrorNotice, SearchStatusLine, SourceList } from './WebSearch';
 import { DeepResearchPanel, VerifiedClaims } from './DeepResearch';
+import { ToolActivityLine, ToolActivitySteps } from './ToolActivity';
 
 const COPY_FEEDBACK_MS = 1600;
 
@@ -207,9 +208,18 @@ export const MessageTurn = memo(function MessageTurn({
       research.status === 'error'),
   );
   const showSearchIndicator = Boolean(activeSearch) && !research;
+  // A connected plugin that is really running owns the activity slot: naming the
+  // work ("Checking GitHub…") explains the wait the sweep could only imply.
+  const runningTool = streaming
+    ? (message.tools ?? []).findLast((activity) => activity.state === 'running')
+    : undefined;
+  const showToolActivity = Boolean(runningTool) && !showSearchIndicator && !researchInFlight;
   const showThinkingIndicator =
-    streaming && !hasContent && !showSearchIndicator && !researchInFlight;
+    streaming && !hasContent && !showSearchIndicator && !researchInFlight && !showToolActivity;
   const showProseStreaming = streaming && hasContent;
+  const finishedTools = (message.tools ?? []).filter((activity) => activity.state !== 'running');
+  const hasProgressDetails =
+    (message.thoughts?.length ?? 0) > 0 || (finishedTools.length > 0 && !streaming);
   const messageError = readMessageError(message);
   const showMessageError = Boolean(messageError && !search?.error && !research?.error);
   const isSearchTurn = sources.length > 0 && !activeSearch && !streaming && !research;
@@ -242,26 +252,35 @@ export const MessageTurn = memo(function MessageTurn({
           />
         </div>
       )}
+      {showToolActivity && runningTool && <ToolActivityLine activity={runningTool} />}
       {showThinkingIndicator && (
         // The sweep itself is a CSS pseudo-element (see chat.css), so the only
         // DOM here is the readable label. MessageList's sr-only status region
         // already announces the response in progress, so this stays plain
         // content rather than becoming a second live region.
-        <div className="kv-msg-thinking" data-active="true" data-streaming-indicator="true">
-          <span className="kv-msg-thinking-label">Working</span>
+        <div
+          className="kv-msg-thinking"
+          data-active="true"
+          data-thinking-state="streaming"
+          data-streaming-indicator="true"
+        >
+          <span className="kv-msg-thinking-label">Kavora is thinking…</span>
         </div>
       )}
-      {message.thoughts && message.thoughts.length > 0 && (
+      {hasProgressDetails && (
         <details className="thought-process kv-msg-reasoning">
           <summary className="kv-msg-reasoning-toggle">
             Show progress <ChevronDown aria-hidden="true" />
           </summary>
           <div className="reasoning-trace kv-msg-reasoning-body">
-            <ol>
-              {message.thoughts.map((step, index) => (
-                <li key={`${index}-${step}`}>{step}</li>
-              ))}
-            </ol>
+            {message.thoughts && message.thoughts.length > 0 && (
+              <ol>
+                {message.thoughts.map((step, index) => (
+                  <li key={`${index}-${step}`}>{step}</li>
+                ))}
+              </ol>
+            )}
+            {finishedTools.length > 0 && <ToolActivitySteps activities={finishedTools} />}
           </div>
         </details>
       )}
