@@ -17,7 +17,7 @@ export const GLIDE_SNAP_PX = 0.5;
 
 /**
  * Time constant (ms) of the exponential ease. ~95% of any gap is closed in
- * three time constants (about 200ms): fast enough to keep up
+ * three time constants (about one fifth of a second): fast enough to keep up
  * with a live stream, slow enough to read as a glide instead of a jump.
  */
 export const GLIDE_TIME_CONSTANT_MS = 65;

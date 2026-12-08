@@ -209,7 +209,9 @@ export const MessageTurn = memo(function MessageTurn({
   const showSearchIndicator = Boolean(activeSearch) && !research;
   const toolRunning = streaming && message.toolSteps?.some((step) => step.status === 'running');
   const showThinkingIndicator =
-    Boolean(toolRunning) || (streaming && !hasContent && !showSearchIndicator && !researchInFlight);
+    !showSearchIndicator &&
+    !researchInFlight &&
+    (Boolean(toolRunning) || (streaming && !hasContent));
   const showProseStreaming = streaming && hasContent;
   const messageError = readMessageError(message);
   const showMessageError = Boolean(messageError && !search?.error && !research?.error);
@@ -251,7 +253,7 @@ export const MessageTurn = memo(function MessageTurn({
       )}
       <div
         className="editorial-prose kv-msg-prose"
-        data-streaming-indicator={showProseStreaming ? 'true' : undefined}
+        data-streaming-indicator={showProseStreaming && !showThinkingIndicator ? 'true' : undefined}
       >
         <MemoizedMarkdown
           content={markdown}

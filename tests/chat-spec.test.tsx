@@ -132,7 +132,7 @@ describe('chat spec', () => {
     expect(container.querySelector('.kv-msg-prose')!.className).not.toContain('is-streaming');
   });
 
-  it('shows Working with a light sweep and no dots before the first token', () => {
+  it('shows a collapsible thinking skeleton before the first token', () => {
     const { container } = render(
       createElement(MessageList, {
         messages: [
@@ -145,8 +145,8 @@ describe('chat spec', () => {
         onBranch: noop,
       }),
     );
-    expect(screen.getByText('Working')).toBeInTheDocument();
-    const thinking = container.querySelector('.kv-msg-thinking');
+    expect(screen.getByText('Thinking...')).toBeInTheDocument();
+    const thinking = container.querySelector('.kv-thinking-block');
     expect(thinking).toHaveAttribute('data-streaming-indicator', 'true');
     // Plain content, not a second live region: MessageList's sr-only status
     // ("Kavora is responding") owns the announcement for the whole response.
@@ -197,7 +197,7 @@ describe('chat spec', () => {
     expect(screen.getByText('Searched the web')).toBeInTheDocument();
   });
 
-  it('shows Show progress only when thoughts exist', () => {
+  it('shows the thought process only when thoughts exist', () => {
     const { container, rerender } = render(
       createElement(MessageList, {
         messages: [{ id: 'a1', role: 'assistant', content: 'Answer', status: 'complete' }],
@@ -207,8 +207,8 @@ describe('chat spec', () => {
         onBranch: noop,
       }),
     );
-    expect(container.querySelector('.kv-msg-reasoning')).toBeNull();
-    expect(screen.queryByText(/Show progress/)).not.toBeInTheDocument();
+    expect(container.querySelector('.kv-thinking-block')).toBeNull();
+    expect(screen.queryByText(/Thought process/)).not.toBeInTheDocument();
 
     rerender(
       createElement(MessageList, {
@@ -227,6 +227,6 @@ describe('chat spec', () => {
         onBranch: noop,
       }),
     );
-    expect(screen.getByText(/Show progress/)).toBeInTheDocument();
+    expect(screen.getByText(/Thought process/)).toBeInTheDocument();
   });
 });
