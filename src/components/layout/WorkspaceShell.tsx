@@ -397,28 +397,32 @@ export function WorkspaceShell() {
               <IntroShader active={!messages.length && !hasEverSent} />
             </div>
           )}
-          {messages.length > 0 ? (
-            <MessageList
-              key={activeId}
-              messages={messages}
-              busy={streaming}
-              pendingTool={pendingTool}
-              onRevise={handleRevise}
-              onBranch={handleBranch}
-              onSteerResearch={steerResearch}
-            />
-          ) : (
-            <div className="kv-welcome-spacer" aria-hidden="true" />
-          )}
-          <div className={messages.length > 0 ? 'dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]' : 'welcome kv-welcome flex w-full flex-col items-center'}>
-            <div className="welcome-inner kv-welcome-inner flex w-full flex-col items-stretch">
-              {!messages.length && <WelcomeGreeting animate={!hasEverSent} />}
-              <div className={`w-full ${!messages.length && !hasEverSent ? 'kv-intro-reveal' : ''}`}>
+          <div
+            className={`flex w-full flex-1 flex-col min-w-0 min-h-0 ${messages.length ? 'kv-chat-column' : 'welcome kv-welcome items-center'}`}
+          >
+            {messages.length > 0 ? (
+              <MessageList
+                key={activeId}
+                messages={messages}
+                busy={streaming}
+                pendingTool={pendingTool}
+                onRevise={handleRevise}
+                onBranch={handleBranch}
+                onSteerResearch={steerResearch}
+              />
+            ) : (
+              <div className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-stretch">
+                <WelcomeGreeting animate={!hasEverSent} />
+              </div>
+            )}
+            <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">
+              <div
+                className={`w-full ${!messages.length && !hasEverSent ? 'kv-intro-reveal' : ''}`}
+              >
                 {composer}
               </div>
             </div>
           </div>
-          {!messages.length && <div className="kv-welcome-spacer" aria-hidden="true" />}
         </main>
       </div>
       {palette && (

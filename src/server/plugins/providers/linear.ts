@@ -84,6 +84,11 @@ export const linearProvider: PluginOAuthProvider = {
       id: 'linear',
       displayName: 'Linear',
       configured: this.isConfigured(env),
+      // The adapter and the shared OAuth callback route are implemented; the
+      // marketplace only disables Connect when this deployment has no OAuth
+      // credentials, and explains exactly that in a tooltip.
+      implemented: true,
+      connectionMode: 'oauth',
       authFlow: 'oauth2_authorization_code',
       appModel: 'oauth2_app',
       pkceSupported: true,

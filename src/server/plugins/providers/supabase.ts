@@ -98,8 +98,14 @@ export const supabaseProvider: PluginOAuthProvider = {
     return {
       id: 'supabase',
       displayName: 'Supabase',
-      configured: this.isConfigured(env),
-      authFlow: 'oauth2_authorization_code',
+      // Supabase connects with a Personal Access Token, so missing OAuth client
+      // credentials must not disable the card; `oauthConfigured` still reports
+      // them for operators who set up the optional OAuth app.
+      configured: true,
+      oauthConfigured: this.isConfigured(env),
+      implemented: true,
+      connectionMode: 'pat',
+      authFlow: 'personal_access_token',
       appModel: 'management_oauth_app',
       pkceSupported: true,
       pkceRequired: false,

@@ -202,9 +202,9 @@ html.light {
 .kv-shell main:has(> .kv-welcome) {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  overflow-y: auto;
+  justify-content: flex-start;
+  align-items: stretch;
+  overflow-y: hidden;
 }
 
 .kv-shell main:has(> .kv-welcome) .kv-welcome {
@@ -215,11 +215,6 @@ html.light {
 .kv-shell main:not(:has(> .kv-welcome)) .kv-dock {
   margin-top: auto;
   flex-shrink: 0;
-}
-
-.kv-welcome-spacer {
-  flex: 1 1 0%;
-  min-height: 16px;
 }
 
 .kv-empty-stage {

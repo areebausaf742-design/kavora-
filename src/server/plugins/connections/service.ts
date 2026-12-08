@@ -7,11 +7,7 @@
  * revocation & local deletion, and safe public projections.
  */
 
-import {
-  createRateLimiter,
-  isServerProvidersEnabled,
-  rateLimitPolicy,
-} from '@/lib/ai/rate-limit';
+import { createRateLimiter, isServerProvidersEnabled, rateLimitPolicy } from '@/lib/ai/rate-limit';
 import {
   getPluginProvider,
   isPluginProviderId,
@@ -39,10 +35,7 @@ import {
   validateReturnToPath,
   verifyCallbackMatchesStoredRedirectUri,
 } from './redirect';
-import {
-  isPluginPersistenceConfigured,
-  PostgrestPluginConnectionStore,
-} from './store';
+import { isPluginPersistenceConfigured, PostgrestPluginConnectionStore } from './store';
 import type {
   DisconnectConnectionInput,
   EnvSource,
@@ -127,8 +120,7 @@ export function toPublicConnection(
 ): PublicPluginConnection {
   const canRefresh = row.refreshTokenEncrypted !== null || row.hasRefreshTokenHint === true;
   const expiresMs = row.tokenExpiresAt ? Date.parse(row.tokenExpiresAt) : null;
-  const isExpiredNow =
-    expiresMs !== null && Number.isFinite(expiresMs) && expiresMs <= nowMs;
+  const isExpiredNow = expiresMs !== null && Number.isFinite(expiresMs) && expiresMs <= nowMs;
   const effectiveStatus: PluginConnectionStatus =
     row.status === 'connected' && isExpiredNow ? 'expired' : row.status;
 
@@ -258,6 +250,8 @@ export interface StartConnectionResult {
     ok: true;
     action: 'plugin.connection.start';
     provider: PluginProviderId;
+    /** False when this deployment has no OAuth client credentials for the provider. */
+    credentialsConfigured: boolean;
     authorizationUrl: string;
     redirectUri: string;
     scopes: string[];
@@ -298,6 +292,13 @@ export interface RefreshConnectionResult {
   action: 'plugin.connection.refresh';
   provider: PluginProviderId;
   refreshed: true;
+  connection: PublicPluginConnection;
+}
+
+export interface ConnectWithAccessTokenResult {
+  ok: true;
+  action: 'plugin.connection.pat';
+  provider: PluginProviderId;
   connection: PublicPluginConnection;
 }
 
@@ -362,6 +363,33 @@ export interface PluginConnectionService {
     connectionId?: string;
     signal?: AbortSignal;
   }): Promise<{ recovered: boolean; credential?: UsableProviderCredential }>;
+  /**
+   * Personal Access Token connection (Supabase). The token is verified against
+   * the provider's management API before it is encrypted at rest with the same
+   * AES-256-GCM envelope and AAD as OAuth tokens. Never returns the token.
+   */
+  connectWithAccessToken(
+    ownerId: string,
+    input: { provider: PluginProviderId; accessToken: string },
+    options?: { signal?: AbortSignal },
+  ): Promise<ConnectWithAccessTokenResult>;
+}
+
+/**
+ * Refuse providers whose adapter is explicitly marked as not implemented, so a
+ * Connect click can never reach a half-finished flow. Adapters that are
+ * implemented but lack deployment credentials fail later with
+ * `PROVIDER_NOT_CONFIGURED` instead.
+ */
+function assertProviderImplemented(env: EnvSource, provider: PluginProviderId): void {
+  const descriptor = getPluginProvider(provider).describe(env);
+  if (!descriptor.implemented) {
+    throw new PluginConnectionError(
+      'PROVIDER_NOT_IMPLEMENTED',
+      `The ${descriptor.displayName} connection is not available yet.`,
+      { status: 503, provider },
+    );
+  }
 }
 
 function assertServerProvidersEnabled(env: EnvSource, provider?: PluginProviderId): void {
@@ -541,6 +569,23 @@ export function createPluginConnectionService(
       const env = getEnv();
       const provider = getPluginProvider(input.provider);
 
+      // Supabase has no redirect flow: it connects with a Personal Access
+      // Token through `plugin.connection.pat`, so starting OAuth for it would
+      // strand the browser on a callback that can never complete.
+      if (input.provider === 'supabase') {
+        const descriptor = provider.describe(env);
+        // Providers that keep an OAuth flow (e.g. a future Supabase OAuth app)
+        // may still start it; only a token-only provider is refused here.
+        if (descriptor.authFlow === 'personal_access_token') {
+          throw new PluginConnectionError(
+            'VALIDATION_ERROR',
+            'Supabase connects with a personal access token, not an OAuth redirect. Use the access token form instead.',
+            { status: 400, provider: 'supabase' },
+          );
+        }
+      }
+      assertProviderImplemented(env, input.provider);
+
       assertServerProvidersEnabled(env, input.provider);
       if (!isPluginEncryptionConfigured(env)) {
         throw new PluginConnectionError(
@@ -563,22 +608,8 @@ export function createPluginConnectionService(
       validateClientRedirectUri(input.redirectUri, expectedRedirectUri, input.provider);
 
       // Build provider-specific authorization metadata (strictly non-secret).
+      // Supabase is excluded above because it connects with a PAT.
       const stateMetadata: Record<string, unknown> = {};
-      if (input.provider === 'supabase' && input.options) {
-        if (input.options.organizationSlug && input.options.projectRef) {
-          throw new PluginConnectionError(
-            'VALIDATION_ERROR',
-            'Provide either organizationSlug or projectRef for Supabase OAuth, not both.',
-            { status: 400, provider: 'supabase' },
-          );
-        }
-        if (input.options.organizationSlug) {
-          stateMetadata.organizationSlug = input.options.organizationSlug;
-        }
-        if (input.options.projectRef) {
-          stateMetadata.projectRef = input.options.projectRef;
-        }
-      }
 
       const state = generateOAuthState();
       const stateHash = hashOpaqueToken(state);
@@ -642,6 +673,7 @@ export function createPluginConnectionService(
           ok: true,
           action: 'plugin.connection.start',
           provider: input.provider,
+          credentialsConfigured: descriptor.configured,
           authorizationUrl,
           redirectUri: expectedRedirectUri,
           scopes,
@@ -751,7 +783,11 @@ export function createPluginConnectionService(
       }
 
       // RFC 9207 issuer verification when provider includes `iss`.
-      if (rawIssuer && provider.expectedIssuer && !safeEqualString(rawIssuer, provider.expectedIssuer)) {
+      if (
+        rawIssuer &&
+        provider.expectedIssuer &&
+        !safeEqualString(rawIssuer, provider.expectedIssuer)
+      ) {
         await fail(
           new PluginConnectionError(
             'PROVIDER_MISMATCH',
@@ -860,11 +896,10 @@ export function createPluginConnectionService(
           await fail(err);
         }
         await fail(
-          new PluginConnectionError(
-            'INTERNAL_ERROR',
-            'Could not complete plugin authorization.',
-            { status: 500, provider: state.provider },
-          ),
+          new PluginConnectionError('INTERNAL_ERROR', 'Could not complete plugin authorization.', {
+            status: 500,
+            provider: state.provider,
+          }),
         );
         throw err; // unreachable
       }
@@ -880,10 +915,14 @@ export function createPluginConnectionService(
         signal: options.signal,
       });
       if (!existing) {
-        throw new PluginConnectionError('CONNECTION_NOT_FOUND', 'Plugin connection was not found.', {
-          status: 404,
-          provider: input.provider,
-        });
+        throw new PluginConnectionError(
+          'CONNECTION_NOT_FOUND',
+          'Plugin connection was not found.',
+          {
+            status: 404,
+            provider: input.provider,
+          },
+        );
       }
 
       // Delete locally before contacting the provider so revocation cannot block the wipe.
@@ -891,10 +930,14 @@ export function createPluginConnectionService(
         signal: options.signal,
       });
       if (!deleted.deleted) {
-        throw new PluginConnectionError('CONNECTION_NOT_FOUND', 'Plugin connection was not found.', {
-          status: 404,
-          provider: input.provider,
-        });
+        throw new PluginConnectionError(
+          'CONNECTION_NOT_FOUND',
+          'Plugin connection was not found.',
+          {
+            status: 404,
+            provider: input.provider,
+          },
+        );
       }
 
       const shouldRevokeRemote = input.revokeRemote !== false;
@@ -902,7 +945,11 @@ export function createPluginConnectionService(
 
       if (!descriptor.remoteRevocationSupported) {
         remoteRevocation = 'unsupported';
-      } else if (shouldRevokeRemote && isServerProvidersEnabled(env) && provider.isConfigured(env)) {
+      } else if (
+        shouldRevokeRemote &&
+        isServerProvidersEnabled(env) &&
+        provider.isConfigured(env)
+      ) {
         let accessToken: string | null = null;
         let refreshToken: string | null = null;
         if (existing.accessTokenEncrypted) {
@@ -1077,16 +1124,29 @@ export function createPluginConnectionService(
         signal: options.signal,
       });
       if (!row) {
-        throw new PluginConnectionError('CONNECTION_NOT_FOUND', 'Plugin connection was not found.', {
-          status: 404,
-          provider: input.provider,
-        });
+        throw new PluginConnectionError(
+          'CONNECTION_NOT_FOUND',
+          'Plugin connection was not found.',
+          {
+            status: 404,
+            provider: input.provider,
+          },
+        );
       }
       if (row.status === 'revoked' || row.status === 'disconnected') {
         throw new PluginConnectionError(
           'CONNECTION_REVOKED',
           'This connection has been revoked or disconnected. Please reconnect the account.',
           { status: 401, provider: input.provider, requiresReauth: true },
+        );
+      }
+      // Personal access tokens have no refresh grant: a rejected token must be
+      // replaced by the user rather than retried against the provider.
+      if (!row.refreshTokenEncrypted) {
+        throw new PluginConnectionError(
+          'REFRESH_UNSUPPORTED',
+          'This connection does not use refreshable tokens. Replace the access token instead.',
+          { status: 400, provider: input.provider, requiresReauth: false },
         );
       }
 
@@ -1111,18 +1171,26 @@ export function createPluginConnectionService(
       const env = getEnv();
       const row = await store.getConnection(ownerId, providerId, connectionId, { signal });
       if (!row) {
-        throw new PluginConnectionError('CONNECTION_NOT_FOUND', 'Plugin connection was not found.', {
-          status: 404,
-          provider: providerId,
-        });
+        throw new PluginConnectionError(
+          'CONNECTION_NOT_FOUND',
+          'Plugin connection was not found.',
+          {
+            status: 404,
+            provider: providerId,
+          },
+        );
       }
 
       // Defense in depth: confirm exact owner match even if a custom store was injected.
       if (!safeEqualString(row.ownerId.toLowerCase(), ownerId)) {
-        throw new PluginConnectionError('CONNECTION_NOT_FOUND', 'Plugin connection was not found.', {
-          status: 404,
-          provider: providerId,
-        });
+        throw new PluginConnectionError(
+          'CONNECTION_NOT_FOUND',
+          'Plugin connection was not found.',
+          {
+            status: 404,
+            provider: providerId,
+          },
+        );
       }
 
       if (row.status === 'revoked' || row.status === 'disconnected') {
@@ -1260,6 +1328,82 @@ export function createPluginConnectionService(
         throw err;
       }
     },
+
+    async connectWithAccessToken(rawOwnerId, input, options = {}) {
+      const ownerId = assertVerifiedUserUuid(rawOwnerId);
+      const env = getEnv();
+      const providerId = input.provider;
+
+      // Only providers whose descriptor advertises a token flow may be connected
+      // this way; everything else must use its own (implemented) flow.
+      const descriptor = getPluginProvider(providerId).describe(env);
+      if (descriptor.connectionMode !== 'pat') {
+        throw new PluginConnectionError(
+          'VALIDATION_ERROR',
+          'This provider does not support personal access token connections.',
+          { status: 400, provider: providerId },
+        );
+      }
+      assertServerProvidersEnabled(env, providerId);
+      if (!isPluginEncryptionConfigured(env)) {
+        throw new PluginConnectionError(
+          'ENCRYPTION_UNAVAILABLE',
+          'Plugin credential encryption is not configured on this deployment.',
+          { status: 503, provider: providerId },
+        );
+      }
+
+      const provider = getPluginProvider(providerId);
+      const accessToken = input.accessToken.trim();
+
+      // Verify live acceptance BEFORE persisting anything, so an invalid or
+      // revoked token is never stored (even briefly).
+      const identity = await provider.fetchIdentity({
+        env,
+        accessToken,
+        tokenResponseMeta: { authMethod: 'personal_access_token' },
+        signal: options.signal,
+        fetchImpl,
+      });
+
+      const nowMs = now();
+      const encryptedAccess = encryptSecret(
+        accessToken,
+        buildTokenAad('access_token', ownerId, providerId),
+        env,
+      );
+
+      const saved = await store.upsertConnection(
+        {
+          ownerId,
+          provider: providerId,
+          providerAccountId: identity.id,
+          providerAccountLabel: identity.label,
+          providerAccountEmail: identity.email,
+          accountMetadata: {
+            ...sanitizePublicMetadata(identity.metadata),
+            authMethod: 'personal_access_token',
+            scopesVerifiedByProvider: false,
+          },
+          accessTokenEncrypted: encryptedAccess.envelope,
+          refreshTokenEncrypted: null,
+          encryptionKeyId: encryptedAccess.keyId,
+          grantedScopes: [],
+          // A personal access token has no provider-reported expiry we can
+          // trust; it stays usable until the provider starts rejecting it.
+          tokenExpiresAt: null,
+          refreshTokenExpiresAt: null,
+        },
+        { signal: options.signal },
+      );
+
+      return {
+        ok: true,
+        action: 'plugin.connection.pat',
+        provider: providerId,
+        connection: toPublicConnection(saved, nowMs),
+      };
+    },
   };
 
   return service;
@@ -1273,8 +1417,6 @@ export function getPluginConnectionService(): PluginConnectionService {
 }
 
 /** Vitest injection hook; never called in production code. */
-export function setPluginConnectionServiceForTests(
-  service: PluginConnectionService | null,
-): void {
+export function setPluginConnectionServiceForTests(service: PluginConnectionService | null): void {
   testOverrideService = service;
 }

@@ -374,7 +374,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       expect(source).toContain('ComposerDock');
     });
 
-    it('vertically centers empty-state greeting + composer, docks active-state composer, and wires tokenized sidebar rail + overlay backdrop', () => {
+    it('centers the empty-state greeting above the docked composer, docks active-state composer, and wires tokenized sidebar rail + overlay backdrop', () => {
       const source = readFileSync(
         resolve(process.cwd(), 'src/components/layout/WorkspaceShell.tsx'),
         'utf8',
@@ -382,11 +382,11 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
       expect(source).toContain('md:w-[var(--sidebar-rail-width)]!');
       expect(source).toContain('md:w-[var(--sidebar-width)]!');
       expect(source).toContain('bg-[var(--overlay)]');
-      expect(source).toContain('welcome kv-welcome flex w-full flex-col items-center');
+      expect(source).toContain('welcome kv-welcome items-center');
       expect(source).toContain('dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]');
     });
 
-    it('renders active docked state and empty centered state, collapses desktop sidebar to w-16 rail, and renders mobile drawer overlay backdrop', () => {
+    it('renders active and empty-state docked composers, collapses desktop sidebar to w-16 rail, and renders mobile drawer overlay backdrop', () => {
       const originalInnerWidth = window.innerWidth;
       Object.defineProperty(window, 'innerWidth', {
         value: 1280,
@@ -417,6 +417,9 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         within(welcome as HTMLElement).getByRole('heading', { name: 'How are you today?' })
           .className,
       ).toContain('kv-greeting');
+      const emptyStateDock = welcome?.querySelector('.dock-anchor');
+      expect(emptyStateDock).toBeTruthy();
+      expect(emptyStateDock?.querySelector('.kv-composer-root')).toBeTruthy();
 
       fireEvent.click(screen.getByRole('button', { name: 'Close sidebar' }));
       expect(aside.className).toContain('md:w-[var(--sidebar-rail-width)]!');

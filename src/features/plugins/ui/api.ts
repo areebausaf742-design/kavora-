@@ -25,10 +25,24 @@ export interface PluginConnection {
   updatedAt: string;
 }
 
+/**
+ * How the provider is connected from the browser.
+ *
+ * - `oauth`       — Connect starts the provider's OAuth redirect.
+ * - `pat`         — Connect opens the inline access-token form.
+ * - `unavailable` — no working backend yet; the UI shows "Coming soon".
+ */
+export type PluginConnectionMode = 'oauth' | 'pat' | 'unavailable';
+
 export interface PluginProviderReadiness {
   id: PluginProviderId;
   displayName: string;
   configured: boolean;
+  /** False only when the server knows the provider cannot be connected yet. */
+  implemented?: boolean;
+  /** False when the provider is OAuth and has no client credentials configured. */
+  oauthConfigured?: boolean;
+  connectionMode?: PluginConnectionMode;
   defaultScopes: string[];
   notes: string;
 }
@@ -148,6 +162,7 @@ export async function beginPluginConnection(
     ok: true;
     provider: PluginProviderId;
     authorizationUrl: string;
+    credentialsConfigured?: boolean;
   }>({ action: 'plugin.connection.start', provider, returnTo: '/plugins' });
 
   let authorizationUrl: URL;
@@ -161,12 +176,46 @@ export async function beginPluginConnection(
       'The provider returned a mismatched authorization response. Connection was stopped.',
     );
   }
+  // Report (never act on) whether this deployment has the OAuth app configured,
+  // so the marketplace can disable the action instead of failing on click.
+  if (result.credentialsConfigured === false) {
+    throw new PluginApiError(
+      `OAuth credentials for ${provider} are not configured on this deployment.`,
+      { status: 503, code: 'PROVIDER_NOT_CONFIGURED' },
+    );
+  }
   if (authorizationUrl.origin + authorizationUrl.pathname !== authorizationEndpoints[provider]) {
     throw new Error(
       'The provider returned an unexpected authorization link. Connection was stopped.',
     );
   }
   navigate(authorizationUrl.href);
+}
+
+/**
+ * Connect a provider that uses a Personal Access Token (Supabase).
+ *
+ * The token is sent only in the JSON POST body to the same-origin tools route —
+ * never in a URL, query string, or `localStorage` — and the response never
+ * contains it. Callers must not log or re-render the value after submission.
+ */
+export async function connectPluginWithToken(
+  provider: PluginProviderId,
+  accessToken: string,
+): Promise<PluginConnection> {
+  const result = await postConnectionAction<{
+    ok: true;
+    action: 'plugin.connection.pat';
+    provider: PluginProviderId;
+    connection: PluginConnection;
+  }>({ action: 'plugin.connection.pat', provider, accessToken });
+  if (result.provider !== provider) {
+    throw new PluginApiError(
+      'The provider returned a mismatched connection response. Nothing was saved.',
+      { status: 502 },
+    );
+  }
+  return result.connection;
 }
 
 export async function refreshPluginConnection(
