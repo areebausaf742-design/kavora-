@@ -114,6 +114,6 @@ failing the turn.
   its synchronous guest check, so an anonymous turn reaches `fetch` without
   yielding.
 * `PluginTurnPicker` retries once, owns an `AbortController` (12 s cap, aborted
-  on unmount), and reports the actual reason: sign-in for 401, the generic
-  message otherwise. When the listing succeeds it names the connected
+  on unmount), and reports the actual reason: sign-in for 401, a transient
+  failure otherwise. When the listing succeeds it names the connected
   providers and their accounts.

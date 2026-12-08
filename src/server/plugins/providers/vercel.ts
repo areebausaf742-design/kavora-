@@ -48,12 +48,16 @@ const VERCEL_USERINFO_URL = 'https://api.vercel.com/login/oauth/userinfo';
 const VERCEL_ALLOWED_SCOPES = ['openid', 'email', 'profile', 'offline_access'] as const;
 const VERCEL_DEFAULT_SCOPES = ['openid', 'profile', 'email', 'offline_access'] as const;
 
+function getVercelClientId(env: EnvSource): string | undefined {
+  return env.KAVORA_PLUGIN_VERCEL_CLIENT_ID?.trim() || env.VERCEL_CLIENT_ID?.trim();
+}
+
+function getVercelClientSecret(env: EnvSource): string | undefined {
+  return env.KAVORA_PLUGIN_VERCEL_CLIENT_SECRET?.trim() || env.VERCEL_CLIENT_SECRET?.trim();
+}
+
 function getCredentials(env: EnvSource): { clientId: string; clientSecret: string } {
-  return requireClientCredentials(
-    'vercel',
-    env.KAVORA_PLUGIN_VERCEL_CLIENT_ID,
-    env.KAVORA_PLUGIN_VERCEL_CLIENT_SECRET,
-  );
+  return requireClientCredentials('vercel', getVercelClientId(env), getVercelClientSecret(env));
 }
 
 export const vercelProvider: PluginOAuthProvider = {
@@ -61,9 +65,7 @@ export const vercelProvider: PluginOAuthProvider = {
   expectedIssuer: 'https://vercel.com',
 
   isConfigured(env: EnvSource): boolean {
-    return Boolean(
-      env.KAVORA_PLUGIN_VERCEL_CLIENT_ID?.trim() && env.KAVORA_PLUGIN_VERCEL_CLIENT_SECRET?.trim(),
-    );
+    return Boolean(getVercelClientId(env) && getVercelClientSecret(env));
   },
 
   describe(env: EnvSource): PluginProviderDescriptor {

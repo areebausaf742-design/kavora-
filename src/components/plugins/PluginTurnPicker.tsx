@@ -2,12 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { loadPluginConnections } from '@/features/plugins/ui/api';
-import type { PluginConnection, PluginProviderReadiness } from '@/features/plugins/ui/api';
+import { loadPluginConnections, type PluginConnection } from '@/features/plugins/ui/api';
 
 type PickerState =
   | { status: 'loading' }
-  | { status: 'ready'; connections: PluginConnection[]; providers: PluginProviderReadiness[] }
+  | { status: 'ready'; connections: PluginConnection[] }
   | { status: 'unauthenticated' }
   | { status: 'failed' };
 
@@ -28,14 +27,6 @@ function isUnauthenticated(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const { status, code } = error as { status?: unknown; code?: unknown };
   return status === 401 || code === 'UNAUTHENTICATED';
-}
-
-function providerLabel(
-  connection: PluginConnection,
-  providers: readonly PluginProviderReadiness[],
-): string {
-  const provider = providers.find((candidate) => candidate.id === connection.provider);
-  return provider?.displayName ?? connection.provider;
 }
 
 export function PluginTurnPicker() {
@@ -62,7 +53,6 @@ export function PluginTurnPicker() {
           connections: (snapshot.connections ?? []).filter(
             (connection) => connection.status === 'connected',
           ),
-          providers: snapshot.providers ?? [],
         });
       } catch (error) {
         // After unmount there is nothing to report, whatever the failure was.
@@ -107,26 +97,33 @@ export function PluginTurnPicker() {
         </p>
       ) : state.status === 'failed' ? (
         <p className="kv-plugin-picker-message" role="status">
-          Connected plugins could not be loaded. No plugin has been selected for this turn.
+          Unable to check plugin connections right now. Please try again or manage your plugins.
         </p>
       ) : state.connections.length === 0 ? (
         <p className="kv-plugin-picker-message" role="status">
-          No connected plugins are available to select.
+          No plugins connected.
         </p>
       ) : (
-        <ul className="kv-plugin-picker-list">
-          {state.connections.map((connection) => (
-            <li key={connection.id} className="kv-plugin-picker-item">
-              <strong>{providerLabel(connection, state.providers)}</strong>
-              {connection.account.label ? <span>{connection.account.label}</span> : null}
-            </li>
-          ))}
-        </ul>
+        <div className="kv-plugin-picker-message">
+          <p>Connected plugins:</p>
+          <ul>
+            {state.connections.map((connection) => (
+              <li key={connection.id}>
+                {connection.provider}
+                {connection.account.label ? ` — ${connection.account.label}` : ''}
+              </li>
+            ))}
+          </ul>
+          <p>Plugin selection for this turn is not available yet.</p>
+        </div>
       )}
       <p className="kv-plugin-picker-note">
-        Selecting a plugin never changes its provider permissions. You can review or revoke access with the provider.
+        Selecting a plugin never changes its provider permissions. You can review or revoke access
+        with the provider.
       </p>
-      <Link href="/plugins" className="kv-plugin-picker-manage">Manage Plugins</Link>
+      <Link href="/plugins" className="kv-plugin-picker-manage">
+        Manage Plugins
+      </Link>
     </section>
   );
 }

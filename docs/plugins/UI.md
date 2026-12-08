@@ -10,7 +10,7 @@ Connect posts `plugin.connection.start` to the existing hardened `/api/tools` ro
 
 ## Composer
 
-The existing Plus menu includes a Plugins entry. Its compact picker lists the connected providers and their accounts, links to Manage Plugins, retries a failed listing once, and says whether the listing failed or the account is not signed in. It does not change attachment, search, research, thinking, voice, dictation, model, send, or stop behavior.
+The existing Plus menu includes a Plugins entry. Its compact picker lists the connected providers and their accounts, links to Manage Plugins, retries a failed listing once, and says whether the listing failed, the account is not signed in, or nothing is connected. It does not change attachment, search, research, thinking, voice, dictation, model, send, or stop behavior.
 
 ## Verification
 

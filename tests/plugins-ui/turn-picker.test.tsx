@@ -1,10 +1,10 @@
 /**
  * The composer's plugin picker.
  *
- * A transient listing failure used to collapse into one permanent message
- * ("Connected plugins could not be loaded"), even though `/plugins` showed the
- * same account as connected. The picker now retries once, reports the actual
- * reason, and names the connected providers when the listing succeeds.
+ * A transient listing failure used to collapse into one permanent message,
+ * even though `/plugins` showed the same account as connected. The picker now
+ * retries once, tells an unauthenticated listing apart from a transient
+ * failure, and names the connected providers when the listing succeeds.
  */
 import { render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -66,11 +66,10 @@ describe('PluginTurnPicker', () => {
 
     render(<PluginTurnPicker />);
 
-    expect(await screen.findByText('GitHub')).toBeInTheDocument();
-    expect(screen.getByText('octo-dev')).toBeInTheDocument();
+    expect(await screen.findByText('github — octo-dev')).toBeInTheDocument();
     expect(loadPluginConnections).toHaveBeenCalledTimes(2);
     expect(
-      screen.queryByText('Connected plugins could not be loaded. No plugin has been selected for this turn.'),
+      screen.queryByText(/Unable to check plugin connections/),
     ).not.toBeInTheDocument();
   });
 
@@ -96,8 +95,10 @@ describe('PluginTurnPicker', () => {
     render(<PluginTurnPicker />);
 
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Connected plugins could not be loaded. No plugin has been selected for this turn.',
+      'Unable to check plugin connections right now. Please try again or manage your plugins.',
     );
+    // A failed status request is never reported as an empty list.
+    expect(screen.queryByText('No plugins connected.')).not.toBeInTheDocument();
     expect(loadPluginConnections).toHaveBeenCalledTimes(2);
   });
 
@@ -106,9 +107,7 @@ describe('PluginTurnPicker', () => {
 
     render(<PluginTurnPicker />);
 
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'No connected plugins are available to select.',
-    );
+    expect(await screen.findByRole('status')).toHaveTextContent('No plugins connected.');
     expect(screen.getByRole('link', { name: 'Manage Plugins' })).toHaveAttribute('href', '/plugins');
   });
 

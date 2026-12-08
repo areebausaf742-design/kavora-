@@ -62,7 +62,11 @@ describe('Plugins marketplace', () => {
   it('shows honest per-provider state and never implies an unconnected account is connected', async () => {
     render(<PluginsMarketplace />);
 
-    expect(await screen.findByRole('heading', { name: 'Plugins' })).toBeInTheDocument();
+    // The page heading renders while the listing is still loading; the
+    // provider cards replace the skeletons only once it resolves. Wait for a
+    // card first so the synchronous assertions below cannot race the load.
+    expect(await screen.findByRole('heading', { name: 'GitHub' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Plugins' })).toBeInTheDocument();
     for (const provider of ['GitHub', 'Supabase', 'Vercel', 'Linear', 'Figma']) {
       expect(screen.getByRole('heading', { name: provider })).toBeInTheDocument();
     }
@@ -163,14 +167,35 @@ describe('Plugins marketplace', () => {
   it('does not expose unknown accounts as selectable turn plugins', async () => {
     render(<PluginTurnPicker />);
 
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'No connected plugins are available to select.',
-    );
+    expect(await screen.findByRole('status')).toHaveTextContent('No plugins connected.');
     expect(screen.getByRole('link', { name: 'Manage Plugins' })).toHaveAttribute(
       'href',
       '/plugins',
     );
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  });
+
+  it('shows connected accounts without implying they are selected', async () => {
+    const connection = await vi.mocked(refreshPluginConnection)('github', 'connection-1');
+    vi.mocked(loadPluginConnections).mockResolvedValue({
+      ...readySnapshot,
+      connections: [connection],
+    });
+    render(<PluginTurnPicker />);
+
+    expect(await screen.findByText('github — octo-dev')).toBeInTheDocument();
+    expect(
+      screen.getByText('Plugin selection for this turn is not available yet.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('No plugins connected.')).not.toBeInTheDocument();
+  });
+
+  it('distinguishes a failed status request from an empty list', async () => {
+    vi.mocked(loadPluginConnections).mockRejectedValue(new Error('Network error'));
+    render(<PluginTurnPicker />);
+
+    expect(await screen.findByText(/Unable to check plugin connections/)).toBeInTheDocument();
+    expect(screen.queryByText('No plugins connected.')).not.toBeInTheDocument();
   });
 
   it('opens the plugin picker from the existing Plus menu', async () => {
