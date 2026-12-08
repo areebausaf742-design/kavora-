@@ -71,11 +71,19 @@ const SUPABASE_KNOWN_SCOPES = [
   'projects:write',
 ] as const;
 
+function getSupabaseClientId(env: EnvSource): string | undefined {
+  return env.KAVORA_PLUGIN_SUPABASE_CLIENT_ID?.trim() || env.SUPABASE_CLIENT_ID?.trim();
+}
+
+function getSupabaseClientSecret(env: EnvSource): string | undefined {
+  return env.KAVORA_PLUGIN_SUPABASE_CLIENT_SECRET?.trim() || env.SUPABASE_CLIENT_SECRET?.trim();
+}
+
 function getCredentials(env: EnvSource): { clientId: string; clientSecret: string } {
   return requireClientCredentials(
     'supabase',
-    env.KAVORA_PLUGIN_SUPABASE_CLIENT_ID,
-    env.KAVORA_PLUGIN_SUPABASE_CLIENT_SECRET,
+    getSupabaseClientId(env),
+    getSupabaseClientSecret(env),
   );
 }
 
@@ -83,10 +91,7 @@ export const supabaseProvider: PluginOAuthProvider = {
   id: 'supabase',
 
   isConfigured(env: EnvSource): boolean {
-    return Boolean(
-      env.KAVORA_PLUGIN_SUPABASE_CLIENT_ID?.trim() &&
-        env.KAVORA_PLUGIN_SUPABASE_CLIENT_SECRET?.trim(),
-    );
+    return Boolean(getSupabaseClientId(env) && getSupabaseClientSecret(env));
   },
 
   describe(env: EnvSource): PluginProviderDescriptor {
