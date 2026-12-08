@@ -45,6 +45,8 @@ import { ConcurrencyGate } from './limiter';
 import { ExecutionTracer, traceError, type ExecutionEventSink } from './tracing';
 import { executePlan } from './executor';
 import { createAdapterCredentialResolver, type CredentialResolver } from './credentials';
+import { createToolExecutionAuditor, type ToolExecutionAuditSink } from './audit';
+import { scrubStructuredError } from './redact';
 import {
   boundEvidence,
   buildPromptBlock,
@@ -66,8 +68,8 @@ export const DEFAULT_EXECUTION_LIMITS: PluginExecutionLimits = Object.freeze({
   maxConcurrentPerProvider: 3,
   /** Concurrent steps across all of one owner's requests in this process. */
   maxConcurrentPerOwner: 6,
-  /** Per-tool-call timeout. */
-  stepTimeoutMs: 12_000,
+  /** Per-tool-call timeout. A hung provider (e.g. GitHub) fails its step here. */
+  stepTimeoutMs: 10_000,
   /** Whole-run ceiling (discovery + planning + execution). */
   runTimeoutMs: 30_000,
   /** Retries after the first attempt. */
@@ -90,6 +92,12 @@ export interface CreateRuntimeOptions {
   limits?: Partial<PluginExecutionLimits>;
   /** Receives every progress event, for streaming into an HTTP response. */
   onEvent?: ExecutionEventSink;
+  /**
+   * Receives one event per executed tool step (success and failure) for the
+   * `kavora_plugin_connection_events` audit table. Defaults to a bounded
+   * PostgREST insert; injectable for tests.
+   */
+  auditSink?: ToolExecutionAuditSink;
   now?: () => number;
   /**
    * Resolves the owner's connections using the adapters. Defaults to calling
@@ -169,6 +177,8 @@ export function createPluginRuntime(options: CreateRuntimeOptions = {}): PluginO
     });
   const resolveCredential =
     options.credentialResolver ?? createAdapterCredentialResolver(adapterMap);
+  const auditSink: ToolExecutionAuditSink =
+    options.auditSink ?? createToolExecutionAuditor();
 
   const defaultListConnections = async (input: {
     ownerId: string;
@@ -300,7 +310,9 @@ export function createPluginRuntime(options: CreateRuntimeOptions = {}): PluginO
       ? new Set(input.pinnedProviders)
       : undefined);
     timings.discoveryMs = now() - discoverStart;
-    errors.push(...discovery.errors);
+    // Discovery errors originate in adapters; scrub before they can reach a
+    // log, a trace event, or the model-facing result.
+    errors.push(...discovery.errors.map(scrubStructuredError));
 
     const providers = registry.listProviders(adapterMap);
     const selectStart = now();
@@ -412,10 +424,11 @@ export function createPluginRuntime(options: CreateRuntimeOptions = {}): PluginO
       tracer,
       signal,
       now,
+      audit: auditSink,
       getCredential: resolveCredential,
     });
     timings.executionMs = now() - execStart;
-    errors.push(...outcome.errors);
+    errors.push(...outcome.errors.map(scrubStructuredError));
 
     tracer.lifecycle('verifying');
     const verifyStart = now();

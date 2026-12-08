@@ -25,6 +25,20 @@ export { ConcurrencyGate, Semaphore, parallelMap } from './limiter';
 export { executePlan, bindDependencyArgs } from './executor';
 export { createAdapterCredentialResolver, type CredentialResolver } from './credentials';
 export {
+  createToolExecutionAuditor,
+  buildToolExecutionAuditRow,
+  type ToolExecutionAuditEvent,
+  type ToolExecutionAuditSink,
+  type ToolExecutionAuditorOptions,
+} from './audit';
+export {
+  scrubSecrets,
+  scrubStructuredError,
+  scrubLogFields,
+  safeErrorDescription,
+  REDACTED,
+} from './redact';
+export {
   buildPromptBlock,
   extractFindings,
   dedupeFindings,
