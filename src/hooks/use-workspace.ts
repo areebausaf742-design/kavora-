@@ -632,9 +632,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             next = {
               ...next,
               activeId:
-                navigationRef.current === initialNavigation
-                  ? null
-                  : stateRef.current.activeId,
+                navigationRef.current === initialNavigation ? null : stateRef.current.activeId,
               threads: modelThreads,
               settings,
               modelId,
@@ -866,7 +864,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                     status: 'error' as const,
                     error: {
                       code: 'interrupted',
-                      message: 'The deep research run was interrupted. Regenerate to start a fresh run.',
+                      message:
+                        'The deep research run was interrupted. Regenerate to start a fresh run.',
                     },
                   },
                 }
@@ -1082,8 +1081,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // visible text: an empty answer must never look like a finished one.
       const emptyResponseError: WorkspaceError = {
         code: 'empty_response',
-        message:
-          'The model returned an empty response. Please try again, or rephrase the request.',
+        message: 'The model returned an empty response. Please try again, or rephrase the request.',
       };
       let receivedText = false;
       let hasFirstFrame = false;
@@ -1151,9 +1149,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           () => {
             abortForTimeout('Stream timed out waiting for data.');
           },
-          deepResearchActive
-            ? CLIENT_DEEP_RESEARCH_IDLE_TIMEOUT_MS
-            : CLIENT_STREAM_IDLE_TIMEOUT_MS,
+          deepResearchActive ? CLIENT_DEEP_RESEARCH_IDLE_TIMEOUT_MS : CLIENT_STREAM_IDLE_TIMEOUT_MS,
         );
       };
 
@@ -1262,8 +1258,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         );
         return Boolean(
           message?.error ||
-            message?.search?.status === 'error' ||
-            message?.research?.status === 'error',
+          message?.search?.status === 'error' ||
+          message?.research?.status === 'error',
         );
       };
 
@@ -1373,7 +1369,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       try {
         const cached = localStorage.getItem(SETTINGS_CACHE_KEY);
         if (cached) preference = parseStoredSettings(JSON.parse(cached).data);
-      } catch { /* Ignore a malformed local cache. */ }
+      } catch {
+        /* Ignore a malformed local cache. */
+      }
       const combinedSystemInstructions = buildSystemInstructionsWithMemory(
         [systemInstructions, preference.chat.systemInstructions].filter(Boolean).join('\n\n'),
       );
@@ -1519,13 +1517,28 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                   thoughts: [...(m.thoughts ?? []), event.step],
                 }));
                 break;
+              case 'tool':
+                flushPendingDelta();
+                patchMessage(threadId, replyId, (m) => {
+                  const steps = m.toolSteps ?? [];
+                  const existing = steps.find((step) => step.index === event.index);
+                  return {
+                    ...m,
+                    toolSteps: [
+                      ...steps.filter((step) => step.index !== event.index),
+                      { ...existing, ...event },
+                    ].sort((a, b) => a.index - b.index),
+                  };
+                });
+                break;
               case 'delta': {
                 const content = event.content;
                 if (!content) break;
                 providerText += content;
                 if (prefixFilter) {
                   const visible = prefixFilter(content);
-                  if (speculativeJobRef.current) speculativeJobRef.current.providerText = providerText;
+                  if (speculativeJobRef.current)
+                    speculativeJobRef.current.providerText = providerText;
                   if (prefixFilter.diverged) {
                     // The real answer differs from the speculation: replace the
                     // speculative text with exactly what the server has sent.
@@ -1619,7 +1632,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                         : drEvent.skipped
                           ? `${drEvent.label} (skipped)`
                           : drEvent.label;
-                    mergeResearch((current) => ({ ...current, status: 'running', hop: drEvent.hop, hopLabel: label }));
+                    mergeResearch((current) => ({
+                      ...current,
+                      status: 'running',
+                      hop: drEvent.hop,
+                      hopLabel: label,
+                    }));
                     break;
                   }
                   case 'source_read': {
@@ -1642,7 +1660,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                           status: 'read' as const,
                           ...(drEvent.branchId ? { branchId: drEvent.branchId } : {}),
                         };
-                        const existing = domains.findIndex((item) => item.citationIndex === drEvent.citationIndex);
+                        const existing = domains.findIndex(
+                          (item) => item.citationIndex === drEvent.citationIndex,
+                        );
                         if (existing >= 0) domains[existing] = entry;
                         else domains.push(entry);
                       }
@@ -1669,8 +1689,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                       // Heartbeats carry a human-readable stage; the run stays in flight.
                       hopLabel: drEvent.message,
                       ...(drEvent.hop === undefined ? {} : { hop: drEvent.hop }),
-                      ...(drEvent.sourcesRead === undefined ? {} : { sourcesRead: drEvent.sourcesRead }),
-                      ...(drEvent.searchesUsed === undefined ? {} : { searchesUsed: drEvent.searchesUsed }),
+                      ...(drEvent.sourcesRead === undefined
+                        ? {}
+                        : { sourcesRead: drEvent.sourcesRead }),
+                      ...(drEvent.searchesUsed === undefined
+                        ? {}
+                        : { searchesUsed: drEvent.searchesUsed }),
                     }));
                     break;
                   case 'verifying':
@@ -1681,7 +1705,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                     }));
                     break;
                   case 'verified_claims':
-                    patchMessage(threadId, replyId, (m) => ({ ...m, verifiedClaims: drEvent.claims }));
+                    patchMessage(threadId, replyId, (m) => ({
+                      ...m,
+                      verifiedClaims: drEvent.claims,
+                    }));
                     mergeResearch((current) => ({
                       ...current,
                       status: 'synthesizing',
@@ -1900,7 +1927,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
   const startGeneration = useCallback(
     (args: StartGenerationArgs) => {
-      if (args.webSearch || args.deepResearch || shouldUseSse(transportRef.current)) void runSseStream(args);
+      if (args.webSearch || args.deepResearch || shouldUseSse(transportRef.current))
+        void runSseStream(args);
       else runLocalStream(args.threadId, args.prompt, args.extended, args.base);
     },
     [runLocalStream, runSseStream],
@@ -1944,7 +1972,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         let bytes = 0;
         for (const [id, kept] of retained) {
           bytes += kept.reduce(
-            (sum, attachment) => sum + (attachment.imageDataUrl?.length ?? attachment.content?.length ?? 0),
+            (sum, attachment) =>
+              sum + (attachment.imageDataUrl?.length ?? attachment.content?.length ?? 0),
             0,
           );
           if (bytes > ATTACHMENT_REPLAY_BYTES) retained.delete(id);

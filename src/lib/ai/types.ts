@@ -42,6 +42,13 @@ export type ChatStreamEvent =
   | DeepResearchEvent
   | { type: 'reasoning'; step: string }
   | {
+      type: 'tool';
+      index: number;
+      name: string;
+      arguments?: string;
+      status: 'running' | 'complete' | 'error';
+    }
+  | {
       type: 'search';
       status: 'searching' | 'synthesizing' | 'complete' | 'error';
       sources?: WebSource[];

@@ -4,6 +4,7 @@ import type { ComponentProps, ReactElement, UIEvent } from 'react';
 import { ArrowDown } from 'lucide-react';
 import type { Message } from '@/types/workspace';
 import { MessageTurn } from './MessageTurn';
+import { ThinkingBlock } from './ThinkingBlock';
 import { followDecisionForScroll, glideStep, prefersReducedMotion } from './scroll-follow';
 
 /**
@@ -172,6 +173,7 @@ export const MessageList = memo(function MessageList({
     messages.length,
     last?.content,
     last?.thoughts?.length,
+    last?.toolSteps,
     last?.status,
     pinToBottom,
     setFollowing,
@@ -297,16 +299,7 @@ export const MessageList = memo(function MessageList({
                   className="message-turn assistant-turn w-full bg-transparent border-0 text-left"
                   aria-label="Kavora response"
                 >
-                  {/* Same markup as MessageTurn's thinking state: one readable
-                      label whose sweep is a clipped CSS pseudo-element. The
-                      sr-only status region below owns the announcement. */}
-                  <div
-                    className="kv-msg-thinking"
-                    data-active="true"
-                    data-streaming-indicator="true"
-                  >
-                    <span className="kv-msg-thinking-label">Working</span>
-                  </div>
+                  <ThinkingBlock active />
                 </div>
               )}
             </>
