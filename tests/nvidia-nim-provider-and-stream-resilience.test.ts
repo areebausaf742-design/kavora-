@@ -210,9 +210,9 @@ describe('POST /api/chat stream resilience', () => {
     const decoder = new TextDecoder();
     expect(decoder.decode((await reader.read()).value)).toBe(': ready\n\n');
 
-    // Ticks run every second; the comment ping is written every tenth tick.
+    // Ticks run every second; the comment ping is written every fifth tick.
     const pending = reader.read();
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(decoder.decode((await pending).value)).toBe(': ping\n\n');
 
     await reader.cancel();

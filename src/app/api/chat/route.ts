@@ -72,6 +72,15 @@ export const CHAT_ROUTE_BUDGET_MS = 270_000;
 /** Typed terminal code for a turn stopped by the execution budget. */
 export const CHAT_MODEL_TIMEOUT_CODE = 'model_timeout';
 
+/** PDF ingestion gets its own shorter, user-actionable first-token budget. */
+export const CHAT_PDF_READ_TIMEOUT_MS = 60_000;
+export const CHAT_PDF_TIMEOUT_CODE = 'gemini_pdf_timeout';
+const PDF_READ_TIMEOUT_MESSAGE = 'Gemini took too long to read the PDF';
+
+/** Tool activity is flushed every second; SSE comments are sent every fifth tick. */
+const KEEP_ALIVE_TICK_MS = 1_000;
+const KEEP_ALIVE_PING_TICKS = 5;
+
 /**
  * Fixed, credential-free text for a turn that the upstream cut off. Upstream
  * error messages are never forwarded to the client or logs.
@@ -112,6 +121,34 @@ function jsonError(message: string, errors?: ValidationIssue[]): Response {
     },
     { status: 400, headers: { 'Cache-Control': 'no-store' } },
   );
+}
+
+/** True once the engine has produced real model text, rather than progress metadata. */
+function chunkHasModelContent(chunk: Uint8Array): boolean {
+  const decoder = new TextDecoder();
+  return decoder
+    .decode(chunk)
+    .split(/\r?\n\r?\n/)
+    .some((frame) => {
+      const data = frame
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice('data:'.length).trimStart())
+        .join('\n');
+      if (!data) return false;
+      try {
+        const event = JSON.parse(data) as { type?: unknown; content?: unknown };
+        return (
+          (event.type === 'delta' ||
+            event.type === 'text_delta' ||
+            event.type === 'thought_delta') &&
+          typeof event.content === 'string' &&
+          event.content.length > 0
+        );
+      } catch {
+        return false;
+      }
+    });
 }
 
 /**
@@ -181,6 +218,9 @@ export async function POST(request: Request): Promise<Response> {
     if (oversized) return payloadTooLargeResponse(oversized.message);
     return jsonError('Request validation failed.', validation.errors);
   }
+
+  const hasPdfAttachment =
+    validation.data.attachments?.some((attachment) => attachment.kind === 'pdf') === true;
 
   if (validation.data.webSearch) {
     // Web searches cost provider quota, so they get their own budget on top of the chat limit.
@@ -332,7 +372,22 @@ export async function POST(request: Request): Promise<Response> {
   let streamReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let keepAliveTimer: ReturnType<typeof setInterval>;
   let budgetTimer: ReturnType<typeof setTimeout> | undefined;
+  let pdfReadTimer: ReturnType<typeof setTimeout> | undefined;
+  let pdfReadTimedOut = false;
   let cancelled = false;
+  const clearPdfReadTimer = () => {
+    if (pdfReadTimer !== undefined) clearTimeout(pdfReadTimer);
+    pdfReadTimer = undefined;
+  };
+  const armPdfReadTimer = () => {
+    if (!hasPdfAttachment || pdfReadTimer !== undefined || pdfReadTimedOut) return;
+    pdfReadTimer = scheduleRouteBudget(() => {
+      pdfReadTimedOut = true;
+      workAbortController.abort(
+        new DOMException(PDF_READ_TIMEOUT_MESSAGE, 'TimeoutError'),
+      );
+    }, CHAT_PDF_READ_TIMEOUT_MS);
+  };
   const immediateStream = new ReadableStream<Uint8Array>({
     start(controller) {
       const encoder = new TextEncoder();
@@ -348,6 +403,7 @@ export async function POST(request: Request): Promise<Response> {
       // Ordinary guest/BYOK chats retain eager upstream start right after the
       // initial SSE flush. Only authenticated plugin turns defer model creation
       // until their context is ready.
+      if (!pluginMayRun) armPdfReadTimer();
       const eagerStream = pluginMayRun
         ? null
         : createChatStream(enhancedRequest, {
@@ -400,18 +456,21 @@ export async function POST(request: Request): Promise<Response> {
         }
       };
       // Context frames are queued while discovery runs, so they must not wait
-      // for the first model token: flush on a fast tick, while the ping comment
-      // keeps its original 10 s cadence.
+      // for the first model token: flush on a fast tick. The SSE comment ping
+      // runs every five seconds so Vercel and other proxies keep a silent Gemini
+      // PDF ingestion connection open.
       let ticks = 0;
       keepAliveTimer = setInterval(() => {
         try {
           flushToolFrames();
           ticks += 1;
-          if (ticks % 10 === 0) controller.enqueue(encoder.encode(': ping\n\n'));
+          if (ticks % KEEP_ALIVE_PING_TICKS === 0) {
+            controller.enqueue(encoder.encode(': ping\n\n'));
+          }
         } catch {
           clearInterval(keepAliveTimer);
         }
-      }, 1_000);
+      }, KEEP_ALIVE_TICK_MS);
       const turnStartedAt = Date.now();
       void (async () => {
         try {
@@ -447,6 +506,7 @@ export async function POST(request: Request): Promise<Response> {
                   .join('\n\n'),
               }
             : enhancedRequest;
+          if (!eagerStream) armPdfReadTimer();
           const stream =
             eagerStream ??
             createChatStream(modelRequest, {
@@ -484,8 +544,16 @@ export async function POST(request: Request): Promise<Response> {
             // published first, so a `tool_start` never arrives after its text.
             flushToolFrames();
             const { done, value } = await Promise.race([reader.read(), abortedRead]);
-            if (done) break;
+            if (done) {
+              // The engine may observe the abort and close cleanly before the
+              // abort race rejects. Preserve the typed PDF timeout either way.
+              if (pdfReadTimedOut) {
+                throw new DOMException(PDF_READ_TIMEOUT_MESSAGE, 'TimeoutError');
+              }
+              break;
+            }
             if (!cancelled) {
+              if (chunkHasModelContent(value)) clearPdfReadTimer();
               const rewritten = thoughtStream.push(value);
               if (rewritten.byteLength > 0) controller.enqueue(rewritten);
             }
@@ -505,8 +573,16 @@ export async function POST(request: Request): Promise<Response> {
           // connection is released, then send one typed error frame and a clean
           // close. Erroring the controller instead would surface as a transport
           // failure that the client may never report, leaving the turn hanging.
-          const timedOut = budgetExceeded;
-          const code = timedOut ? CHAT_MODEL_TIMEOUT_CODE : 'stream_error';
+          const code = pdfReadTimedOut
+            ? CHAT_PDF_TIMEOUT_CODE
+            : budgetExceeded
+              ? CHAT_MODEL_TIMEOUT_CODE
+              : 'stream_error';
+          const message = pdfReadTimedOut
+            ? PDF_READ_TIMEOUT_MESSAGE
+            : budgetExceeded
+              ? MODEL_TIMEOUT_MESSAGE
+              : STREAM_INTERRUPTED_MESSAGE;
           // Fixed fields only: which turn ran out of time is diagnosable, the
           // upstream's own text (which may echo the prompt) is not logged.
           console.warn('[chat] upstream stream interrupted', {
@@ -529,7 +605,7 @@ export async function POST(request: Request): Promise<Response> {
                   `data: ${JSON.stringify({
                     type: 'error',
                     code,
-                    message: timedOut ? MODEL_TIMEOUT_MESSAGE : STREAM_INTERRUPTED_MESSAGE,
+                    message,
                   })}\n\n`,
                 ),
               );
@@ -540,6 +616,7 @@ export async function POST(request: Request): Promise<Response> {
           }
         } finally {
           if (budgetTimer !== undefined) clearTimeout(budgetTimer);
+          clearPdfReadTimer();
           releaseBudgetRace?.();
           clearInterval(keepAliveTimer);
           try {
@@ -553,6 +630,7 @@ export async function POST(request: Request): Promise<Response> {
     cancel(reason) {
       cancelled = true;
       if (budgetTimer !== undefined) clearTimeout(budgetTimer);
+      clearPdfReadTimer();
       clearInterval(keepAliveTimer);
       workAbortController.abort(reason);
       // A client that disconnects (Stop, navigation, a dropped tab) can cancel a

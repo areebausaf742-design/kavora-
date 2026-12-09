@@ -169,7 +169,14 @@ export type Verification = {
   message: string;
 };
 export type ProviderImage = { mimeType: string; data: string };
-type Message = { role: 'system' | 'user' | 'assistant'; content: string; images?: ProviderImage[] };
+/** Raw PDF bytes are sent only to Gemini as native document input, never as an image. */
+export type ProviderPdf = { data: string };
+type Message = {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+  images?: ProviderImage[];
+  pdfs?: ProviderPdf[];
+};
 
 /** OpenAI-compatible wire format: images ride beside the text as `image_url` data URLs. */
 function openAiWireMessages(messages: Message[]): object[] {
@@ -207,11 +214,14 @@ function anthropicWireMessages(messages: Message[]): object[] {
   );
 }
 
-/** Gemini inline-data parts; images precede the text part for the same turn. */
+/** Gemini native inlineData parts; documents and images precede the turn's text. */
 function geminiParts(message: Message): object[] {
   return [
     ...(message.images ?? []).map((image) => ({
-      inline_data: { mime_type: image.mimeType, data: image.data },
+      inlineData: { mimeType: image.mimeType, data: image.data },
+    })),
+    ...(message.pdfs ?? []).map((pdf) => ({
+      inlineData: { mimeType: 'application/pdf', data: pdf.data },
     })),
     ...(message.content ? [{ text: message.content }] : []),
   ];
@@ -782,6 +792,94 @@ function createStreamWatchdog(
   };
 }
 
+const GEMINI_ERROR_LOG_STATUSES = new Set([400, 403, 429]);
+const MAX_PROVIDER_ERROR_LOG_BYTES = 8 * 1024;
+
+/** Read a bounded clone so diagnostics do not consume the response used by the caller. */
+async function readResponseTextForLog(response: Response): Promise<string> {
+  const reader = response.clone().body?.getReader();
+  if (!reader) return '';
+  const chunks: Uint8Array[] = [];
+  let byteLength = 0;
+  let truncated = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength === 0) continue;
+      const remaining = MAX_PROVIDER_ERROR_LOG_BYTES - byteLength;
+      if (remaining <= 0) {
+        truncated = true;
+        await reader.cancel().catch(() => undefined);
+        break;
+      }
+      const chunk = value.subarray(0, remaining);
+      chunks.push(chunk);
+      byteLength += chunk.byteLength;
+      if (chunk.byteLength < value.byteLength) {
+        truncated = true;
+        await reader.cancel().catch(() => undefined);
+        break;
+      }
+    }
+  } catch {
+    return '[upstream response body unavailable]';
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(byteLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return `${new TextDecoder().decode(bytes)}${truncated ? '\n[upstream body truncated]' : ''}`;
+}
+
+/**
+ * Redact credentials, request text, and Base64/data-URL payloads before
+ * logging Gemini's response body so normal diagnostic details remain intact.
+ */
+function sanitizeGeminiErrorBody(
+  body: string,
+  connection: Connection,
+  messages: Message[],
+): string {
+  let safeBody = body;
+  const sensitiveValues = [
+    connection.apiKey,
+    ...messages.flatMap((message) => [
+      message.content,
+      ...(message.images ?? []).map((image) => image.data),
+      ...(message.pdfs ?? []).map((pdf) => pdf.data),
+    ]),
+  ]
+    .filter((value) => value.length >= 8)
+    .sort((left, right) => right.length - left.length);
+  for (const value of sensitiveValues) safeBody = safeBody.replaceAll(value, '[REDACTED]');
+  safeBody = safeBody
+    .replace(/\bAIza[0-9A-Za-z_-]{16,}\b/g, '[REDACTED_API_KEY]')
+    .replace(/\b(?:sk-ant|sk|nvapi|gsk|sk-or)-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
+    .replace(/((?:api[_-]?key|authorization|access[_-]?token|token|secret)[\"']?\s*[:=]\s*[\"']?)[^\"',\s}]+/gi, '$1[REDACTED]')
+    .replace(/data:[^,;\s]+;base64,[A-Za-z0-9+/=]+/gi, '[REDACTED_DATA_URL]')
+    .replace(/[A-Za-z0-9+/]{100,}={0,2}/g, '[REDACTED_BASE64]');
+  return safeBody;
+}
+
+function observeGeminiErrorResponse(
+  connection: Connection,
+  messages: Message[],
+): (response: Response) => Promise<void> {
+  return async (response) => {
+    if (!GEMINI_ERROR_LOG_STATUSES.has(response.status)) return;
+    const body = await readResponseTextForLog(response);
+    console.error('[Gemini] upstream response error', {
+      status: response.status,
+      body: sanitizeGeminiErrorBody(body, connection, messages),
+    });
+  };
+}
+
 /**
  * Open an upstream response with one automatic retry on HTTP 429/502/503.
  * The retry can only happen before the first token is emitted — once the
@@ -792,6 +890,7 @@ async function fetchUpstreamWithRetry(
   input: Parameters<typeof fetch>[0],
   init: RequestInit,
   retry = true,
+  onResponse?: (response: Response) => Promise<void>,
 ): Promise<Response> {
   const signal = init.signal ?? undefined;
   for (let attempt = 1; ; attempt++) {
@@ -799,6 +898,7 @@ async function fetchUpstreamWithRetry(
       throw signal.reason ?? new DOMException('Aborted', 'AbortError');
     }
     const response = await fetchImpl(input, init);
+    if (onResponse) await onResponse(response).catch(() => undefined);
     if (!retry || response.ok || attempt >= 2 || !STREAM_RETRYABLE_STATUSES.has(response.status)) {
       return response;
     }
@@ -1671,6 +1771,8 @@ export async function* streamProvider(
     throw new ReasoningUnavailableError();
   }
   const tools = options.tools?.length ? options.tools : undefined;
+  const observeResponse =
+    provider === 'gemini' ? observeGeminiErrorResponse(connection, messages) : undefined;
   const useStructuredJson = Boolean(options.structuredOutput && !tools);
   const anthropicPromptCaching = Boolean(
     provider === 'anthropic' && options.extendedThinking && (system || tools),
@@ -1775,6 +1877,7 @@ export async function* streamProvider(
       `${providers[provider].base}${path}`,
       makeRequest(body),
       !options.noRetry,
+      observeResponse,
     );
     if (tools && !response.ok && isToolUnsupportedStatus(response.status)) {
       // The provider (or a proxy in front of it) rejected the tools field:
@@ -1785,6 +1888,7 @@ export async function* streamProvider(
         `${providers[provider].base}${path}`,
         makeRequest(withoutTools(body)),
         !options.noRetry,
+        observeResponse,
       );
     }
     if (
@@ -1799,6 +1903,7 @@ export async function* streamProvider(
         `${providers[provider].base}${path}`,
         makeRequest(withoutStructuredOutput(tools ? withoutTools(body) : body)),
         !options.noRetry,
+        observeResponse,
       );
     }
     if (
@@ -1818,6 +1923,7 @@ export async function* streamProvider(
         `${providers[provider].base}${path}`,
         makeRequest({ ...body, generationConfig }),
         !options.noRetry,
+        observeResponse,
       );
     }
     if (!response.ok || !response.body) {

@@ -8,7 +8,7 @@
  * never reach either output stream — even when they split across chunks.
  */
 import { describe, expect, it } from 'vitest';
-import { ThoughtStreamInterceptor } from '@/lib/ai/thought-stream';
+import { ThoughtContentSanitizer, ThoughtStreamInterceptor } from '@/lib/ai/thought-stream';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -33,6 +33,33 @@ function run(chunks: string[], { flush = true }: { flush?: boolean } = {}) {
   if (flush) out += decoder.decode(interceptor.flush());
   return out;
 }
+
+describe('ThoughtContentSanitizer', () => {
+  it('passes raw thought tokens through immediately without waiting for a newline', () => {
+    const sanitizer = new ThoughtContentSanitizer();
+
+    expect(sanitizer.push('<thought>Reading page one.')).toBe('<thought>Reading page one.');
+    expect(sanitizer.push(' Then page two.')).toBe(' Then page two.');
+    expect(sanitizer.push('</thought>## Answer')).toBe('</thought>');
+    expect(sanitizer.push('', true)).toBe('Answer');
+  });
+
+  it('reassembles split protocol tags while keeping thought text raw', () => {
+    const sanitizer = new ThoughtContentSanitizer();
+
+    expect(sanitizer.push('<th')).toBe('');
+    expect(sanitizer.push('ought>**raw** $x$</th')).toBe('<thought>**raw** $x$');
+    expect(sanitizer.push('ought>Done.')).toBe('</thought>');
+    expect(sanitizer.push('', true)).toBe('Done.');
+  });
+
+  it('flushes content supplied on the final push, including an unfinished tag fragment', () => {
+    expect(new ThoughtContentSanitizer().push('Final answer.', true)).toBe('Final answer.');
+    expect(new ThoughtContentSanitizer().push('<thought>reason</th', true)).toBe(
+      '<thought>reason</th',
+    );
+  });
+});
 
 describe('ThoughtStreamInterceptor', () => {
   it('emits available summary text immediately while holding only an ambiguous tag suffix', () => {
