@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS,
   MAX_EXTRACTED_TEXT_CHARS,
   MAX_TOTAL_ATTACHMENT_BYTES,
@@ -200,17 +201,31 @@ export async function processAttachments(raw: unknown): Promise<ProcessedAttachm
     };
   });
 
+  if (inputs.some((input) => input.size > MAX_ATTACHMENT_BYTES)) {
+    throw new AttachmentProcessingError(
+      'File too large. Kavora currently supports files up to 3MB.',
+      'ATTACHMENT_TOO_LARGE',
+    );
+  }
+  const declaredTotal = inputs.reduce((sum, input) => sum + input.size, 0);
+  if (declaredTotal > MAX_TOTAL_ATTACHMENT_BYTES) {
+    throw new AttachmentProcessingError('The combined attachment size must be 4 MiB or less.', 'ATTACHMENTS_TOO_LARGE');
+  }
+
   let total = 0;
   const decoded = await mapWithConcurrency(inputs, 3, async (input) => {
     const result = validateAttachment({ name: input.name, size: input.size, type: input.mimeType });
-    if (!result.ok) throw new AttachmentProcessingError(result.message, 'UNSUPPORTED_ATTACHMENT');
+    if (!result.ok) {
+      const code = input.size > MAX_ATTACHMENT_BYTES ? 'ATTACHMENT_TOO_LARGE' : 'UNSUPPORTED_ATTACHMENT';
+      throw new AttachmentProcessingError(result.message, code);
+    }
     const { bytes } = decodeDataUrl(input.dataUrl);
     if (bytes.length !== input.size) {
       throw new AttachmentProcessingError(`Attachment "${input.name}" byte length does not match its declared size.`, 'INVALID_ATTACHMENT_DATA');
     }
     total += bytes.length;
     if (total > MAX_TOTAL_ATTACHMENT_BYTES) {
-      throw new AttachmentProcessingError('Combined attachments exceed 180 MB.', 'ATTACHMENTS_TOO_LARGE');
+      throw new AttachmentProcessingError('The combined attachment size must be 4 MiB or less.', 'ATTACHMENTS_TOO_LARGE');
     }
     const format = sniff(bytes);
     if (!formatMatchesKind(format, result.kind, input.name)) {
