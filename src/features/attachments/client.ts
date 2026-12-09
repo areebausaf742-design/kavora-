@@ -2,8 +2,8 @@
 
 import {
   ACCEPTED_ATTACHMENT_EXTENSIONS,
+  MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS,
-  MAX_TOTAL_ATTACHMENT_BYTES,
   type AttachmentMetadata,
   type AttachmentPayload,
   type ProcessedAttachment,
@@ -12,10 +12,10 @@ import {
 } from './contracts';
 
 /**
- * Raw-byte cap checked before FileReader; its Base64 form fits inside the
- * shared 4 MiB JSON request limit.
+ * Per-request raw-byte budget. A 3,000,000-byte batch Base64-encodes to about
+ * 4 MB, leaving room for the JSON envelope under the shared 4 MiB request cap.
  */
-export const MAX_UPLOAD_BATCH_BYTES = MAX_TOTAL_ATTACHMENT_BYTES;
+export const MAX_UPLOAD_BATCH_BYTES = MAX_ATTACHMENT_BYTES;
 
 export async function fileToAttachment(file: File): Promise<AttachmentPayload> {
   const validation = validateAttachment(file);

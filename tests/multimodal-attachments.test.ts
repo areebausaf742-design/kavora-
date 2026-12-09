@@ -16,9 +16,9 @@ function payload(name: string, mimeType: string, text: string, id = 'file-1') {
 }
 
 describe('multimodal attachment foundation', () => {
-  it('accepts the 3 MB raw-file limit and rejects one byte over it', () => {
+  it('accepts the 3 MB per-file limit and rejects one byte over it', () => {
     expect(MAX_ATTACHMENT_BYTES).toBe(3_000_000);
-    expect(MAX_TOTAL_ATTACHMENT_BYTES).toBe(3_000_000);
+    expect(MAX_TOTAL_ATTACHMENT_BYTES).toBe(4 * 1024 * 1024);
     expect(validateAttachment({ name: 'photo.jpg', type: 'image/jpeg', size: MAX_ATTACHMENT_BYTES }).ok).toBe(true);
     expect(validateAttachment({ name: 'photo.jpg', type: 'image/jpeg', size: MAX_ATTACHMENT_BYTES + 1 })).toEqual({
       ok: false,
@@ -26,11 +26,16 @@ describe('multimodal attachment foundation', () => {
     });
   });
 
-  it('caps the combined raw size before any data-URL encoding', () => {
+  it('allows exactly 4 MiB of combined raw files and rejects one byte more', () => {
+    const atLimit = [
+      { name: 'one.txt', type: 'text/plain', size: 2 * 1024 * 1024 },
+      { name: 'two.txt', type: 'text/plain', size: 2 * 1024 * 1024 },
+    ];
+    expect(validateAttachmentBatch(atLimit)).toEqual([]);
     expect(validateAttachmentBatch([
-      { name: 'one.txt', size: 2_000_000 },
-      { name: 'two.txt', size: 1_000_001 },
-    ])).toContain('The combined attachment size must be 3MB or less.');
+      { ...atLimit[0]!, size: atLimit[0]!.size + 1 },
+      atLimit[1]!,
+    ])).toContain('The combined attachment size must be 4 MiB or less.');
   });
   it('supports photos, PDF, Office, presentation, ZIP, text and source files', () => {
     for (const name of ['a.png', 'a.pdf', 'a.docx', 'a.xlsx', 'a.pptx', 'a.zip', 'a.md', 'a.ts']) expect(validateAttachment({ name, size: 1 }).ok).toBe(true);

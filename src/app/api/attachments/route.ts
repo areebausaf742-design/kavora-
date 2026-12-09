@@ -13,9 +13,9 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
-/** Base64 attachment JSON stays within the serverless request-size budget. */
+/** Base64 attachment JSON is bounded to the 4 MiB per-request budget. */
 export const ATTACHMENT_REQUEST_MAX_BYTES = MAX_ATTACHMENT_REQUEST_BYTES;
-// TODO: For files larger than 4MB, use Supabase Storage direct uploads with signed URLs.
+// TODO: For files larger than 4 MiB, use Supabase Storage direct uploads with signed URLs.
 
 function errorResponse(message: string, code: string, status: number): Response {
   return Response.json(
@@ -27,7 +27,7 @@ function errorResponse(message: string, code: string, status: number): Response 
 export async function POST(request: Request): Promise<Response> {
   if (!isSameOriginRequest(request)) return crossOriginRejectionResponse();
   if (contentLengthExceeds(request, ATTACHMENT_REQUEST_MAX_BYTES)) {
-    return payloadTooLargeResponse('Each attachment request must be 4 MB or less.');
+    return payloadTooLargeResponse('Each attachment request must be 4 MiB or less.');
   }
   const limit = await chatRateLimiter.checkAsync(getClientKey(request));
   if (!limit.allowed) {
@@ -38,7 +38,7 @@ export async function POST(request: Request): Promise<Response> {
   const parsed = await readJsonBody(request, ATTACHMENT_REQUEST_MAX_BYTES);
   if (!parsed.ok) {
     if (parsed.status === 413) {
-      return payloadTooLargeResponse('Each attachment request must be 4 MB or less.');
+      return payloadTooLargeResponse('Each attachment request must be 4 MiB or less.');
     }
     return errorResponse('Request body must contain valid JSON.', 'INVALID_JSON', 400);
   }

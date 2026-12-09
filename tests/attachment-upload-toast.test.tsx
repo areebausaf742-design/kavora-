@@ -14,9 +14,9 @@ afterEach(() => {
 });
 
 describe('oversized attachment feedback', () => {
-  it('shows the exact 3 MB limit toast for a file larger than 4 MB', async () => {
+  it('shows the exact 3 MB limit toast for a file one byte over the per-file limit', async () => {
     render(<AttachmentTray attachments={[]} onChange={vi.fn()} />);
-    const file = new File([new Uint8Array(4 * 1024 * 1024 + 1)], 'large.txt', {
+    const file = new File([new Uint8Array(3_000_001)], 'large.txt', {
       type: 'text/plain',
     });
 

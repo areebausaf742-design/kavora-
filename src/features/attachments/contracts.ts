@@ -5,13 +5,11 @@
  */
 export const ATTACHMENT_BODY_HEADER = 'x-kavora-attachments';
 
-/**
- * Raw files are capped at 3,000,000 bytes so their Base64 data (about 4 MB),
- * plus the JSON envelope, remains comfortably below Vercel's 4.5 MB limit.
- */
+/** A single raw file is capped at 3,000,000 bytes before Base64 conversion. */
 export const MAX_ATTACHMENT_BYTES = 3_000_000;
 export const MAX_ATTACHMENTS = 12;
-export const MAX_TOTAL_ATTACHMENT_BYTES = MAX_ATTACHMENT_BYTES;
+/** Combined raw bytes across one turn; validated before any file is Base64-encoded. */
+export const MAX_TOTAL_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 /** Hard cap for JSON request bodies carrying Base64 attachment data. */
 export const MAX_ATTACHMENT_REQUEST_BYTES = 4 * 1024 * 1024;
 
@@ -21,7 +19,12 @@ export const MAX_EXTRACTED_TEXT_CHARS = 200_000;
 export const MAX_TOTAL_EXTRACTED_TEXT_CHARS = 380_000;
 /** A vision-normalized image is re-encoded for a model, never the original bytes. */
 export const MAX_PROCESSED_IMAGE_BYTES = MAX_ATTACHMENT_BYTES;
-export const MAX_TOTAL_PROCESSED_IMAGE_BYTES = MAX_TOTAL_ATTACHMENT_BYTES;
+/**
+ * Combined normalized image bytes carried as Base64 in one chat turn. This
+ * keeps the encoded image payload below the 4 MiB body cap; the route also
+ * limits the complete JSON body, including metadata and extracted text.
+ */
+export const MAX_TOTAL_PROCESSED_IMAGE_BYTES = MAX_ATTACHMENT_BYTES;
 /** Longest edge sent to a vision model; beyond this models resample anyway. */
 export const MAX_VISION_IMAGE_EDGE = 1568;
 
@@ -187,7 +190,7 @@ export function validateAttachmentBatch(files: Array<{ name: string; size: numbe
     if (!result.ok) errors.push(result.message);
   }
   const total = files.reduce((sum, file) => sum + Math.max(0, file.size), 0);
-  if (total > MAX_TOTAL_ATTACHMENT_BYTES) errors.push('The combined attachment size must be 3MB or less.');
+  if (total > MAX_TOTAL_ATTACHMENT_BYTES) errors.push('The combined attachment size must be 4 MiB or less.');
   return errors;
 }
 
@@ -298,7 +301,7 @@ export function validatePreparedAttachments(values: unknown):
     if (attachmentTotal > MAX_TOTAL_ATTACHMENT_BYTES) {
       return {
         ok: false,
-        message: 'The combined attachment size must be 3MB or less.',
+        message: 'The combined attachment size must be 4 MiB or less.',
         code: 'PAYLOAD_TOO_LARGE',
       };
     }

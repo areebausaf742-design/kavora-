@@ -209,7 +209,7 @@ export async function processAttachments(raw: unknown): Promise<ProcessedAttachm
   }
   const declaredTotal = inputs.reduce((sum, input) => sum + input.size, 0);
   if (declaredTotal > MAX_TOTAL_ATTACHMENT_BYTES) {
-    throw new AttachmentProcessingError('The combined attachment size must be 3MB or less.', 'ATTACHMENTS_TOO_LARGE');
+    throw new AttachmentProcessingError('The combined attachment size must be 4 MiB or less.', 'ATTACHMENTS_TOO_LARGE');
   }
 
   let total = 0;
@@ -225,7 +225,7 @@ export async function processAttachments(raw: unknown): Promise<ProcessedAttachm
     }
     total += bytes.length;
     if (total > MAX_TOTAL_ATTACHMENT_BYTES) {
-      throw new AttachmentProcessingError('The combined attachment size must be 3MB or less.', 'ATTACHMENTS_TOO_LARGE');
+      throw new AttachmentProcessingError('The combined attachment size must be 4 MiB or less.', 'ATTACHMENTS_TOO_LARGE');
     }
     const format = sniff(bytes);
     if (!formatMatchesKind(format, result.kind, input.name)) {

@@ -1,15 +1,15 @@
 // @vitest-environment node
 /**
  * Attachment upload boundary spec:
- * - The browser accepts no more than 3,000,000 raw bytes per file or combined selection.
- * - Base64 JSON upload and attachment-bearing chat bodies are capped at 4 MiB.
+ * - The browser accepts no more than 3,000,000 raw bytes per file and 4 MiB per turn.
+ * - Base64 JSON upload batches and attachment-bearing chat bodies are capped at 4 MiB.
  * - Oversized input is rejected with 413 before attachment processing/model work.
  * - Valid uploads still process; malformed JSON, cross-origin requests, and rate limits
  *   retain their existing 400, 403, and 429 behavior.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST as postAttachments, ATTACHMENT_REQUEST_MAX_BYTES } from '@/app/api/attachments/route';
-import { MAX_ATTACHMENT_BYTES } from '@/features/attachments/contracts';
+import { MAX_ATTACHMENT_BYTES, MAX_TOTAL_ATTACHMENT_BYTES } from '@/features/attachments/contracts';
 import { chatRateLimiter, resetRateLimitStore } from '@/lib/ai/rate-limit';
 
 const EXPECTED_ATTACHMENT_REQUEST_MAX_BYTES = 4 * 1024 * 1024;
@@ -135,16 +135,19 @@ describe('attachment upload request limits', () => {
     });
   });
 
-  it('returns 413 when multiple files exceed the 3 MB combined raw limit', async () => {
-    const first = Buffer.from('a'.repeat(1_500_000));
-    const second = Buffer.from('b'.repeat(1_500_001));
+  it('returns 413 when declared raw files exceed the 4 MiB combined limit', async () => {
+    const sizes = [
+      Math.floor(MAX_TOTAL_ATTACHMENT_BYTES / 2) + 1,
+      Math.floor(MAX_TOTAL_ATTACHMENT_BYTES / 2),
+    ];
     const body = JSON.stringify({
-      attachments: [first, second].map((bytes, index) => ({
+      attachments: sizes.map((size, index) => ({
         id: `combined-${index}`,
         name: `part-${index}.txt`,
         mimeType: 'text/plain',
-        size: bytes.length,
-        dataUrl: `data:text/plain;base64,${bytes.toString('base64')}`,
+        size,
+        // Aggregate size validation must reject before decoding untrusted bytes.
+        dataUrl: 'data:text/plain;base64,eA==',
       })),
     });
     expect(new TextEncoder().encode(body).byteLength).toBeLessThan(
