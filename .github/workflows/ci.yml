@@ -44,6 +44,41 @@ jobs:
           UPSTASH_REDIS_REST_TOKEN: ci-dummy-upstash-token-not-real
         run: npm run build
 
+      - name: Install Playwright browser dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Start Next.js server
+        env:
+          KAVORA_OWNER_SECRET: ci-dummy-owner-secret-at-least-32-characters
+          NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ci-dummy-service-role-key-not-real
+          UPSTASH_REDIS_REST_URL: https://ci-placeholder.upstash.io
+          UPSTASH_REDIS_REST_TOKEN: ci-dummy-upstash-token-not-real
+        run: |
+          npm run start > /tmp/next-start.log 2>&1 &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sS -o /dev/null http://localhost:3000/; then
+              echo "Next.js server is ready."
+              exit 0
+            fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "Next.js server exited early. Logs:"
+              cat /tmp/next-start.log
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "Next.js server did not become ready in time. Logs:"
+          cat /tmp/next-start.log
+          exit 1
+
+      - name: Run Playwright E2E (plugins marketplace)
+        run: npm run test:plugins:e2e
+
+      - name: Run Playwright E2E (chat plugins picker)
+        run: npm run test:chat-plugins:e2e
+
   dependency-audit:
     name: Dependency audit
     runs-on: ubuntu-latest
