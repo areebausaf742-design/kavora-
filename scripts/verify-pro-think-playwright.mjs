@@ -63,7 +63,15 @@ try {
    * 1. API contract: Pro + Think longer must start a stream, never a 500.
    * ------------------------------------------------------------------------ */
   const apiResponse = await context.request.post(`${baseUrl}/api/chat`, {
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      // A browser always sends `Origin` on its same-origin POST, and the route
+      // rejects origin-less writes in production (CSRF guard). Playwright's
+      // browserless request context sends none by default, so it must be set
+      // explicitly or the probe only ever sees the 403 JSON rejection.
+      origin: baseUrl,
+      referer: `${baseUrl}/chat`,
+    },
     data: {
       messages: [{ role: 'user', content: PROMPT }],
       modelId: 'pro',
@@ -72,14 +80,22 @@ try {
     // The route answers immediately; a provider-backed turn can take a while.
     timeout: 120_000,
   });
-  assert.notEqual(apiResponse.status(), 500, 'Pro + Think longer must not answer HTTP 500');
-  assert.ok(apiResponse.status() < 500, `Unexpected server status ${apiResponse.status()}`);
+  // Read the body first: a failed assertion below should show what the route
+  // actually answered (validation error, CSRF rejection, gateway page, ...).
+  const apiBody = await apiResponse.text();
+  const apiContentType = apiResponse.headers()['content-type'] ?? '';
+  assert.equal(
+    apiResponse.status(),
+    200,
+    `Pro + Think longer must answer 200 with a stream, got ${apiResponse.status()} ` +
+      `(${apiContentType}): ${apiBody.slice(0, 200)}`,
+  );
   assert.match(
-    apiResponse.headers()['content-type'] ?? '',
+    apiContentType,
     /text\/event-stream/,
     'The chat route must answer with an SSE stream',
   );
-  const apiFrames = framesOf(await apiResponse.text());
+  const apiFrames = framesOf(apiBody);
   assert.ok(apiFrames.length > 0, 'The stream must contain at least one data frame');
   assert.ok(
     !apiFrames.some((frame) => frame.type === 'error' && frame.code === 'stream_error'),
@@ -110,6 +126,11 @@ try {
     .first()
     .waitFor({ timeout: 10_000 });
 
+  const composer = page.getByPlaceholder('Message Kavora…');
+  // Focus the input before opening the next menu: it dismisses the picker's
+  // closing overlay so the "+" trigger click can never be swallowed by it.
+  await composer.click();
+
   // "+" menu -> Think longer.
   await page.getByTestId('command-menu-trigger').click();
   const thinkItem = page.getByTestId('popover-think');
@@ -126,7 +147,6 @@ try {
     'Think longer must be on for the send',
   );
 
-  const composer = page.getByPlaceholder('Message Kavora…');
   await composer.fill(PROMPT);
 
   const [chatRequest, chatResponse] = await Promise.all([
@@ -150,7 +170,12 @@ try {
     'A guest turn must never ship provider credentials',
   );
 
-  assert.notEqual(chatResponse.status(), 500, 'The browser must not receive an HTTP 500');
+  assert.equal(
+    chatResponse.status(),
+    200,
+    `The browser must receive 200, got ${chatResponse.status()} ` +
+      `(${chatResponse.headers()['content-type'] ?? 'no content-type'})`,
+  );
   assert.match(
     chatResponse.headers()['content-type'] ?? '',
     /text\/event-stream/,
@@ -187,7 +212,11 @@ try {
     'The turn must not claim the server is unreachable',
   );
   assert.doesNotMatch(visibleText, BARE_500, 'The turn must not show a bare HTTP 500 error');
-  assert.deepEqual(pageErrors, [], 'The chat page must not throw uncaught runtime errors');
+  assert.deepEqual(
+    pageErrors,
+    [],
+    `The chat page must not throw uncaught runtime errors: ${pageErrors.join(' | ')}`,
+  );
 
   console.log(
     `PASS: Pro + Think longer streamed (API ${apiResponse.status()}, browser ${chatResponse.status()}); ` +
