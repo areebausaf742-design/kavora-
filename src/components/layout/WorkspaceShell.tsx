@@ -386,7 +386,11 @@ export function WorkspaceShell() {
         <main
           className={`chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden ${messages.length ? 'has-messages' : 'is-empty'}`}
         >
-          <h1 className="sr-only">{activeThread?.title ?? 'Start a new thread'}</h1>
+          {/* Exactly one h1 on the landing page, owned by the brand; the
+              active thread stays a heading one level below so screen-reader
+              heading navigation still reaches it. */}
+          <h1 className="sr-only">Kavora AI</h1>
+          <h2 className="sr-only">{activeThread?.title ?? 'Start a new thread'}</h2>
           {storageError && (
             <p className="storage-notice kv-storage-notice" role="status">
               Local storage is unavailable or unreadable. Keep this tab open to retain your changes.

@@ -10,6 +10,15 @@ import { MobileViewportController } from '@/components/layout/MobileViewportCont
 import { Toaster } from '@/components/ui/sonner';
 import { UXFrictionTelemetry } from '@/components/telemetry/UXFrictionTelemetry';
 import { resolveSiteUrl } from '@/lib/site';
+import {
+  OG_IMAGE_PATH,
+  SITE_DESCRIPTION,
+  SITE_KEYWORDS,
+  SITE_TITLE,
+  TWITTER_IMAGE_PATH,
+  serializeJsonLd,
+  softwareApplicationJsonLd,
+} from '@/lib/seo';
 
 import './globals.css';
 
@@ -18,30 +27,43 @@ import './globals.css';
 // no nonce exists.
 export const dynamic = 'force-dynamic';
 
+// Schema.org graph injected below; built once because every field is static.
+const JSON_LD_HTML = serializeJsonLd(softwareApplicationJsonLd());
+
 export const metadata: Metadata = {
   // Absolute metadata needs a stable origin; see src/lib/site.ts.
   metadataBase: new URL(resolveSiteUrl()),
+  // The default renders on `/` verbatim; child segments (plugins, privacy…)
+  // are branded through the template.
   title: {
-    default: 'Kavora',
-    template: '%s | Kavora',
+    default: SITE_TITLE,
+    template: '%s | Kavora AI',
   },
-  description:
-    'A focused workspace for live chat and web search with your choice of provider.',
+  description: SITE_DESCRIPTION,
+  keywords: [...SITE_KEYWORDS],
   applicationName: 'Kavora',
   manifest: '/manifest.webmanifest',
   openGraph: {
     type: 'website',
-    siteName: 'Kavora',
-    title: 'Kavora',
-    description:
-      'A focused workspace for live chat and web search with your choice of provider.',
+    locale: 'en_US',
+    siteName: 'Kavora AI',
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
     url: '/',
+    images: [
+      {
+        url: OG_IMAGE_PATH,
+        width: 1200,
+        height: 630,
+        alt: 'Kavora AI — Next-Gen Agentic AI Workspace',
+      },
+    ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Kavora',
-    description:
-      'A focused workspace for live chat and web search with your choice of provider.',
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: [TWITTER_IMAGE_PATH],
   },
   alternates: { canonical: '/' },
   appleWebApp: {
@@ -85,6 +107,14 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning>
       <body>
+        {/* Schema.org SoftwareApplication graph so crawlers know exactly what
+            Kavora AI is. Carries the request nonce: the CSP in src/proxy.ts
+            only allows nonce-gated inline scripts. */}
+        <script
+          type="application/ld+json"
+          nonce={nonce}
+          dangerouslySetInnerHTML={{ __html: JSON_LD_HTML }}
+        />
         <MobileViewportController />
         <UXFrictionTelemetry />
         <ThemeProvider {...(nonce ? { nonce } : {})}>

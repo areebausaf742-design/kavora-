@@ -70,7 +70,9 @@ describe('thread share and export', () => {
   it('exports the active thread from the command palette', async () => {
     render(<WorkspaceShell />);
     fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Writing that sounds like me');
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Writing that sounds like me' }),
+    ).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'k', metaKey: true });
     const search = await screen.findByRole('combobox');
     fireEvent.change(search, { target: { value: 'Export thread' } });
@@ -81,19 +83,29 @@ describe('thread share and export', () => {
   it('moves between threads with the Alt arrow shortcut', () => {
     render(<WorkspaceShell />);
     fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Writing that sounds like me');
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Writing that sounds like me' }),
+    ).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Plan a calmer workweek');
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Plan a calmer workweek' }),
+    ).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'ArrowUp', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Writing that sounds like me');
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Writing that sounds like me' }),
+    ).toBeInTheDocument();
   });
 
   it('does not switch threads while the user is typing', () => {
     render(<WorkspaceShell />);
     fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Writing that sounds like me');
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Writing that sounds like me' }),
+    ).toBeInTheDocument();
     const composer = screen.getByRole('textbox', { name: 'Message Kavora' });
     fireEvent.keyDown(composer, { key: 'ArrowDown', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Writing that sounds like me');
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Writing that sounds like me' }),
+    ).toBeInTheDocument();
   });
 });
