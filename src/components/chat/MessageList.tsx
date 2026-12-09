@@ -1,11 +1,17 @@
 'use client';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentProps, ReactElement, UIEvent } from 'react';
-import { ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown } from 'lucide-react';
 import type { Message, MessageToolActivity } from '@/types/workspace';
 import { MessageTurn } from './MessageTurn';
 import { ToolActivityLine } from './ToolActivity';
-import { followDecisionForScroll, glideStep, prefersReducedMotion } from './scroll-follow';
+import {
+  JUMP_TO_LATEST_REVEAL_PX,
+  distanceFromBottom,
+  followDecisionForScroll,
+  glideStep,
+  prefersReducedMotion,
+} from './scroll-follow';
 
 /**
  * Conversations up to this size reuse settled turn elements between renders.
@@ -13,14 +19,6 @@ import { followDecisionForScroll, glideStep, prefersReducedMotion } from './scro
  * per message in memory — correctness is unaffected either way.
  */
 const MAX_CACHED_TURNS = 600;
-
-/**
- * Distance from the head of the thread at which the "Scroll to top" pill
- * reveals itself. Web-search answers can run to many screens, so once the
- * user has scrolled a meaningful way down they get a one-tap ride back to
- * the beginning of the chat.
- */
-const SCROLL_TOP_REVEAL_PX = 160;
 
 type TurnActions = Omit<ComponentProps<typeof MessageTurn>, 'message'>;
 
@@ -75,13 +73,13 @@ export const MessageList = memo(function MessageList({
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const following = useRef(true);
-  const [isFollowing, setIsFollowing] = useState(true);
-  const [showScrollTop, setShowScrollTop] = useState(false);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const knownCount = useRef(messages.length);
   const mounted = useRef(false);
   const glideRaf = useRef<number | null>(null);
   const glideTime = useRef<number | null>(null);
   const lastWrittenTop = useRef<number | null>(null);
+  const smoothScrollLock = useRef(false);
   const previousTop = useRef(0);
   const turnCache = useRef(new Map<string, CachedTurn>());
 
@@ -107,9 +105,10 @@ export const MessageList = memo(function MessageList({
   const pendingActivity = showPendingThinking ? (pendingTool ?? undefined) : undefined;
 
   const setFollowing = useCallback((value: boolean) => {
-    if (following.current === value) return;
     following.current = value;
-    setIsFollowing(value);
+    if (value) {
+      setShowJumpToLatest(false);
+    }
   }, []);
 
   /**
@@ -123,6 +122,7 @@ export const MessageList = memo(function MessageList({
     const target = Math.max(0, el.scrollHeight - el.clientHeight);
     lastWrittenTop.current = target;
     el.scrollTop = target;
+    setShowJumpToLatest(false);
   }, []);
 
   const stopGlide = useCallback(() => {
@@ -179,7 +179,13 @@ export const MessageList = memo(function MessageList({
       // A new message was appended: re-lock auto-scroll so the view follows it.
       setFollowing(true);
     }
-    if (!following.current) return;
+    if (!following.current) {
+      const el = scrollRef.current;
+      if (el) {
+        setShowJumpToLatest(distanceFromBottom(el) > JUMP_TO_LATEST_REVEAL_PX);
+      }
+      return;
+    }
 
     // Mounts, thread switches, appends, and rewinds anchor instantly; only a
     // growing tail glides, so opening a long thread never plays a scroll movie.
@@ -210,6 +216,7 @@ export const MessageList = memo(function MessageList({
     const el = scrollRef.current;
     if (!el) return;
     const release = () => {
+      smoothScrollLock.current = false;
       stopGlide();
       setFollowing(false);
     };
@@ -225,11 +232,16 @@ export const MessageList = memo(function MessageList({
     el.addEventListener('keydown', onKeyDown);
 
     // Keyboard opening, rotation, or a sidebar resize changes the region's
-    // height: stay pinned to the tail while following, without a glide.
+    // height: stay pinned to the tail while following, without a glide; when
+    // detached, keep the jump-button visibility in sync with geometry.
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver === 'function') {
       observer = new ResizeObserver(() => {
-        if (following.current) pinToBottom();
+        if (following.current) {
+          pinToBottom();
+        } else {
+          setShowJumpToLatest(distanceFromBottom(el) > JUMP_TO_LATEST_REVEAL_PX);
+        }
       });
       observer.observe(el);
     }
@@ -245,30 +257,42 @@ export const MessageList = memo(function MessageList({
   useEffect(() => stopGlide, [stopGlide]);
 
   const jumpToLatest = useCallback(() => {
-    setFollowing(true);
-    startGlide();
-  }, [setFollowing, startGlide]);
-
-  /**
-   * Ride back to the first message. The follow is released first so a live
-   * stream cannot glide the view straight back to the tail, and the
-   * programmatic-write bookkeeping is reset so the scroll we are about to
-   * make reads as user intent.
-   */
-  const scrollToTop = useCallback(() => {
     const el = scrollRef.current;
     stopGlide();
-    setFollowing(false);
-    setShowScrollTop(false);
+    setFollowing(true);
     if (!el) return;
-    lastWrittenTop.current = 0;
-    previousTop.current = 0;
-    el.scrollTop = 0;
+    const target = Math.max(0, el.scrollHeight - el.clientHeight);
+    lastWrittenTop.current = target;
+    if (typeof el.scrollTo === 'function' && !prefersReducedMotion()) {
+      smoothScrollLock.current = true;
+      el.scrollTo({ top: target, behavior: 'smooth' });
+      // In runtimes where scrollTo is a no-op (e.g. jsdom), keep scrollTop in
+      // sync when animation frames are unavailable so tests observe the pin.
+      if (!canUseAnimationFrame()) {
+        smoothScrollLock.current = false;
+        el.scrollTop = target;
+      }
+      return;
+    }
+    el.scrollTop = target;
   }, [setFollowing, stopGlide]);
 
   const handleScroll = useCallback(
     (e: UIEvent<HTMLDivElement>) => {
       const el = e.currentTarget;
+      const distance = distanceFromBottom(el);
+      if (smoothScrollLock.current) {
+        if (el.scrollTop < previousTop.current - 1) {
+          smoothScrollLock.current = false;
+        } else {
+          previousTop.current = el.scrollTop;
+          if (distance <= 2) {
+            smoothScrollLock.current = false;
+          }
+          setShowJumpToLatest(false);
+          return;
+        }
+      }
       const decision = followDecisionForScroll({
         scrollTop: el.scrollTop,
         scrollHeight: el.scrollHeight,
@@ -277,15 +301,15 @@ export const MessageList = memo(function MessageList({
         lastProgrammaticTop: lastWrittenTop.current,
       });
       previousTop.current = el.scrollTop;
-      if (decision === 'relock') setFollowing(true);
-      else if (decision === 'release') {
+      if (decision === 'relock') {
+        setFollowing(true);
+        return;
+      }
+      if (decision === 'release') {
         stopGlide();
         setFollowing(false);
       }
-      // The pill mirrors the position, not the follow state: it shows whenever
-      // the head of the thread is far enough above the viewport to be worth a
-      // shortcut back to.
-      setShowScrollTop(el.scrollTop > SCROLL_TOP_REVEAL_PX);
+      setShowJumpToLatest(!following.current && distance > JUMP_TO_LATEST_REVEAL_PX);
     },
     [setFollowing, stopGlide],
   );
@@ -329,8 +353,8 @@ export const MessageList = memo(function MessageList({
       >
         {/* `pb-40` mirrors the message-list padding contract in chat.css:
             the tall tail pad keeps the last line of a long answer — and the
-            floating jump/scroll pills — clear of the composer dock instead
-            of underneath it. */}
+            floating jump button — clear of the composer dock instead of
+            underneath it. */}
         <div className="message-list kv-msg-list pb-40">
           {messages.length === 0 && !showPendingThinking ? (
             <div className="welcome flex flex-1 flex-col items-center justify-center py-12">
@@ -369,33 +393,19 @@ export const MessageList = memo(function MessageList({
           <div ref={bottom} />
         </div>
       </div>
-      {/* Both floating pills hang outside the scroll region so the fade
-          mask never touches them, and at z-20 they always paint above the
-          composer dock (z-10): the jump pill lifts to `bottom-24` so it
-          clears the input box entirely. */}
-      {!isFollowing && (
-        <div className="jump-to-latest-anchor pointer-events-none absolute inset-x-0 bottom-24 z-20 flex justify-center">
+      {/* Subtle circular jump button anchored just above the composer dock
+          (outside .conversation-scroll so the fade mask never touches it, and
+          at z-20 above the composer's z-10 layer). */}
+      {showJumpToLatest && (
+        <div className="jump-to-latest-anchor pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center">
           <button
             type="button"
             className="jump-to-latest pointer-events-auto z-20"
             onClick={jumpToLatest}
             aria-label="Jump to latest"
+            title="Jump to latest"
           >
-            <span>Jump to latest</span>
             <ArrowDown aria-hidden="true" />
-          </button>
-        </div>
-      )}
-      {showScrollTop && (
-        <div className="scroll-to-top-anchor pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
-          <button
-            type="button"
-            className="scroll-to-top pointer-events-auto z-20"
-            onClick={scrollToTop}
-            aria-label="Scroll to top"
-          >
-            <span>Scroll to top</span>
-            <ArrowUp aria-hidden="true" />
           </button>
         </div>
       )}

@@ -28,6 +28,13 @@ export const RELOCK_THRESHOLD_PX = 24;
 /** A user scroll farther than this from the bottom releases the follow. */
 export const RELEASE_THRESHOLD_PX = 120;
 
+/**
+ * Distance from the bottom beyond which the "Jump to latest" button is shown.
+ * Keeps the control hidden for subtle reading nudges near the tail and clears
+ * it immediately as soon as the user returns to the bottom.
+ */
+export const JUMP_TO_LATEST_REVEAL_PX = 200;
+
 /** Sub-pixel tolerance when matching a scroll event to our own last write. */
 export const PROGRAMMATIC_ECHO_TOLERANCE_PX = 2;
 

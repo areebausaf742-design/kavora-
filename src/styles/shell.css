@@ -1009,7 +1009,7 @@ html.light {
    itself) anchor the composer to the bottom of the viewport however long the
    thread gets — it can never drift to the middle of the screen. The z ladder
    for the chat surface: message list (0) < composer (10) < the floating
-   jump/scroll pills (20). */
+   jump button (20). */
 .kv-dock {
   position: sticky;
   bottom: 0;
