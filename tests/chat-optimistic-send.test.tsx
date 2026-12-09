@@ -7,8 +7,10 @@
  * flight, and a second submit cannot dispatch a duplicate request. A turn the
  * host refuses must keep the user's text.
  */
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MessageList } from '@/components/chat/MessageList';
 import { useWorkspace } from '@/hooks/use-workspace';
 
 function sseResponse(events: readonly unknown[]): Response {
@@ -102,6 +104,24 @@ describe('optimistic send', () => {
     expect(messages[0]).toMatchObject({ role: 'user', content: 'Summarize the repo' });
     expect(messages[1]).toMatchObject({ role: 'assistant', content: '', status: 'streaming' });
     expect(result.current.streaming).toBe(true);
+
+    // Rendering MessageList in the same tick immediately shows the expanded
+    // ThinkingBlock with pulsing "Thinking...", then replaces it on thought_delta.
+    const noop = () => {};
+    const view = render(
+      createElement(MessageList, {
+        messages: messages as never,
+        busy: result.current.streaming,
+        onOpen: noop,
+        onRevise: noop,
+        onBranch: noop,
+      }),
+    );
+    expect(view.container.querySelector('.kv-msg-thought')).toHaveAttribute('data-open', 'true');
+    expect(view.container.querySelector('[data-thinking-skeleton="true"]')?.textContent).toBe(
+      'Thinking...',
+    );
+    view.unmount();
 
     await act(async () => {
       pending.release();

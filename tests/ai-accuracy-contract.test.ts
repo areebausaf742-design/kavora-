@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { KAVORA_ACCURACY_CONTRACT } from '@/config/accuracy-contract';
+import { KAVORA_SYSTEM_PROMPT } from '@/config/persona';
 import { detectAnswerDepth } from '@/lib/ai/longform-intent';
 
 describe('Kavora deep-answer accuracy protocol', () => {
+  it('enforces global intent/tool verification, explicit uncertainty, and anti-hallucination in KAVORA_SYSTEM_PROMPT', () => {
+    expect(KAVORA_SYSTEM_PROMPT).toContain(
+      "Before answering, verify the user's intent and available tools. If you are unsure, state your uncertainty clearly. Do not hallucinate.",
+    );
+  });
+
   it('requires evidence discipline and calibrated uncertainty', () => {
     expect(KAVORA_ACCURACY_CONTRACT).toContain('evidence hierarchy');
     expect(KAVORA_ACCURACY_CONTRACT).toContain('Never create a citation');

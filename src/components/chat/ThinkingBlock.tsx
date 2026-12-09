@@ -37,6 +37,7 @@ export const ThinkingBlock = memo(function ThinkingBlock({
   }, [text, open]);
 
   const summary = active ? 'Thinking Process' : 'Thought Process';
+  const showSkeleton = active && text.length === 0;
 
   return (
     <section
@@ -59,7 +60,16 @@ export const ThinkingBlock = memo(function ThinkingBlock({
           ref={bodyRef}
           className="kv-msg-thought-body font-mono text-sm text-gray-500 opacity-80"
         >
-          {text}
+          {showSkeleton ? (
+            <span
+              data-thinking-skeleton="true"
+              className="kv-msg-thought-skeleton inline-block animate-pulse"
+            >
+              Thinking...
+            </span>
+          ) : (
+            text
+          )}
         </div>
       )}
     </section>

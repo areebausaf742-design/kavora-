@@ -202,7 +202,8 @@ describe('MessageList settled-turn reuse', () => {
         onBranch={noop}
       />,
     );
-    expect(container.querySelectorAll('.kv-msg-thinking')).toHaveLength(1);
+    expect(container.querySelectorAll('.kv-msg-thought')).toHaveLength(1);
+    expect(screen.getByText('Thinking...')).toBeInTheDocument();
     expect(screen.getByText('Hi')).toBeInTheDocument();
   });
 });

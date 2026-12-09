@@ -41,6 +41,7 @@ export interface ValidationIssue {
 export type ChatStreamEvent =
   | DeepResearchEvent
   | { type: 'reasoning'; step: string }
+  | { type: 'thought_start' }
   | {
       type: 'search';
       status: 'searching' | 'synthesizing' | 'complete' | 'error';

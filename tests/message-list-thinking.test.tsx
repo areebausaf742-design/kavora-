@@ -77,7 +77,7 @@ describe('tool activity while a plugin runs', () => {
     expect(research.container.querySelectorAll('[data-streaming-indicator="true"]')).toHaveLength(1);
   });
 
-  it('switches back to the sweep when the running tool settles and no text exists yet', () => {
+  it('switches back to the optimistic ThinkingBlock when the running tool settles and no text exists yet', () => {
     const { container, rerender } = renderTurn(streamingMessage({ tools: [activity()] }));
     expect(activityLine(container)).toHaveAttribute('data-tool-activity', 'running');
 
@@ -93,7 +93,10 @@ describe('tool activity while a plugin runs', () => {
       }),
     );
     expect(activityLine(container)).toBeNull();
-    expect(container.querySelector('.kv-msg-thinking')).not.toBeNull();
+    expect(container.querySelector('.kv-msg-thought')).not.toBeNull();
+    expect(container.querySelector('[data-thinking-skeleton="true"]')?.textContent).toBe(
+      'Thinking...',
+    );
   });
 
   it('keeps streaming prose above a running tool line', () => {
@@ -136,8 +139,8 @@ describe('tool activity while a plugin runs', () => {
   });
 });
 
-describe('Kavora is thinking', () => {
-  it('shows the pulsing thinking line immediately after send, before any message exists', () => {
+describe('optimistic ThinkingBlock on send', () => {
+  it('shows the expanded ThinkingBlock with pulsing "Thinking..." immediately after send, before any message exists', () => {
     const { container } = render(
       createElement(MessageList, {
         messages: [{ id: 'u1', role: 'user', content: 'Hi' }] as Message[],
@@ -147,10 +150,12 @@ describe('Kavora is thinking', () => {
         onBranch: noop,
       }),
     );
-    const line = container.querySelector('[data-thinking-state="pending"]');
-    expect(line).not.toBeNull();
-    expect(line).toHaveTextContent('Kavora is thinking…');
-    expect(line).toHaveAttribute('data-streaming-indicator', 'true');
+    const block = container.querySelector('.kv-msg-thought');
+    expect(block).not.toBeNull();
+    expect(block).toHaveAttribute('data-open', 'true');
+    expect(block).toHaveAttribute('data-active', 'true');
+    expect(block).toHaveTextContent('Thinking...');
+    expect(block).toHaveAttribute('data-streaming-indicator', 'true');
     // The single sr-only live region still owns the announcement.
     expect(screen.getAllByRole('status')).toHaveLength(1);
   });

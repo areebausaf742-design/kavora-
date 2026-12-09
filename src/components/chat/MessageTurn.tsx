@@ -218,24 +218,27 @@ export const MessageTurn = memo(function MessageTurn({
     ? (message.tools ?? []).findLast((activity) => activity.state === 'running')
     : undefined;
   const showToolActivity = Boolean(runningTool) && !showSearchIndicator && !researchInFlight;
-  // Raw chain-of-thought: a live transcript replaces the generic sweep while the
-  // model thinks, and stays fully expanded above the answer afterward — only a
-  // manual click ever collapses it.
+  // Raw chain-of-thought: an optimistic expanded block with a pulsing
+  // "Thinking..." placeholder appears immediately on Send before the first
+  // `thought_delta` arrives, updates live as reasoning streams, and stays fully
+  // expanded above the answer afterward — only a manual click ever collapses it.
   const thoughtText = message.thought ?? '';
   const hasThought = thoughtText.length > 0;
-  const thoughtActive = streaming && hasThought && message.thoughtMs === undefined;
-  const showThinkingIndicator =
+  const showOptimisticThought =
     streaming &&
     !hasContent &&
     !hasThought &&
     !showSearchIndicator &&
     !researchInFlight &&
     !showToolActivity;
+  const showThinkingBlock = hasThought || showOptimisticThought;
+  const thoughtActive =
+    showOptimisticThought || (streaming && hasThought && message.thoughtMs === undefined);
   const showProseStreaming = streaming && hasContent;
   // Exactly one active indicator per turn: while the answer has not started,
   // the ThinkingBlock owns the slot instead of the sweep or the prose marker.
   const thoughtOwnsIndicator =
-    hasThought &&
+    showThinkingBlock &&
     streaming &&
     !showSearchIndicator &&
     !researchInFlight &&
@@ -277,22 +280,8 @@ export const MessageTurn = memo(function MessageTurn({
         </div>
       )}
       {showToolActivity && runningTool && <ToolActivityLine activity={runningTool} />}
-      {hasThought && (
+      {showThinkingBlock && (
         <ThinkingBlock text={thoughtText} active={thoughtActive} streaming={thoughtOwnsIndicator} />
-      )}
-      {showThinkingIndicator && (
-        // The sweep itself is a CSS pseudo-element (see chat.css), so the only
-        // DOM here is the readable label. MessageList's sr-only status region
-        // already announces the response in progress, so this stays plain
-        // content rather than becoming a second live region.
-        <div
-          className="kv-msg-thinking"
-          data-active="true"
-          data-thinking-state="streaming"
-          data-streaming-indicator="true"
-        >
-          <span className="kv-msg-thinking-label">Kavora is thinking…</span>
-        </div>
       )}
       {hasProgressDetails && (
         <details className="thought-process kv-msg-reasoning">
@@ -315,7 +304,7 @@ export const MessageTurn = memo(function MessageTurn({
           its own bottom margin (see chat.css) so the two never double up. */}
       <div
         className="editorial-prose kv-msg-prose space-y-4 text-left leading-7"
-        data-streaming-indicator={showProseStreaming && !showThinkingIndicator ? 'true' : undefined}
+        data-streaming-indicator={showProseStreaming ? 'true' : undefined}
       >
         <MemoizedMarkdown
           content={markdown}
