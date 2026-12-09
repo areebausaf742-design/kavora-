@@ -6,6 +6,7 @@ import '@fontsource-variable/jetbrains-mono';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ThemeProvider } from '@/components/layout/theme-provider';
+import { WorkspaceProvider } from '@/components/layout/WorkspaceProvider';
 import { MobileViewportController } from '@/components/layout/MobileViewportController';
 import { Toaster } from '@/components/ui/sonner';
 import { UXFrictionTelemetry } from '@/components/telemetry/UXFrictionTelemetry';
@@ -119,7 +120,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <UXFrictionTelemetry />
         <ThemeProvider {...(nonce ? { nonce } : {})}>
           <TooltipProvider>
-            {children}
+            <WorkspaceProvider>{children}</WorkspaceProvider>
             <Toaster />
           </TooltipProvider>
         </ThemeProvider>
