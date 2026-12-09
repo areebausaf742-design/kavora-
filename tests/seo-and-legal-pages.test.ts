@@ -12,7 +12,15 @@ import { describe, expect, it } from 'vitest';
 import robots from '@/app/robots';
 import sitemap from '@/app/sitemap';
 import manifest from '@/app/manifest';
+import { metadata } from '@/app/layout';
 import { PRODUCTION_SITE_URL, resolveSiteUrl, sitemapEntries } from '@/lib/site';
+import {
+  SITE_DESCRIPTION,
+  SITE_KEYWORDS,
+  SITE_TITLE,
+  serializeJsonLd,
+  softwareApplicationJsonLd,
+} from '@/lib/seo';
 
 const root = process.cwd();
 
@@ -48,6 +56,8 @@ describe('sitemap.xml', () => {
     expect(urls).toEqual(
       expect.arrayContaining([
         `${base}/`,
+        `${base}/chat`,
+        `${base}/plugins`,
         `${base}/artifacts`,
         `${base}/privacy`,
         `${base}/terms`,
@@ -75,6 +85,87 @@ describe('manifest', () => {
     expect(value.start_url).toBe('/');
     expect(value.display).toBe('standalone');
     expect(value.theme_color).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+});
+
+describe('global metadata', () => {
+  it('targets the "Kavora AI" keyword with the exact title and description', () => {
+    expect(SITE_TITLE).toBe('Kavora AI | Next-Gen Agentic AI Workspace');
+    expect(SITE_DESCRIPTION).toBe(
+      'Kavora AI is an advanced autonomous AI agent that reads your GitHub, searches the live web, and manages your workspace. Built for developers and researchers.',
+    );
+    expect(SITE_KEYWORDS).toEqual([
+      'Kavora AI',
+      'Kavora',
+      'AI Agent',
+      'GitHub AI',
+      'AI Workspace',
+      'Web Search AI',
+    ]);
+    // The root layout publishes them verbatim.
+    expect(metadata.title).toEqual({ default: SITE_TITLE, template: '%s | Kavora AI' });
+    expect(metadata.description).toBe(SITE_DESCRIPTION);
+    expect(metadata.keywords).toEqual([...SITE_KEYWORDS]);
+    expect(metadata.metadataBase).toBeInstanceOf(URL);
+    expect(metadata.alternates?.canonical).toBe('/');
+  });
+
+  it('emits share-ready Open Graph and Twitter card tags', () => {
+    expect(metadata.openGraph).toMatchObject({
+      type: 'website',
+      siteName: 'Kavora AI',
+      title: SITE_TITLE,
+      description: SITE_DESCRIPTION,
+      url: '/',
+    });
+    const ogImages = metadata.openGraph?.images;
+    const firstOgImage = Array.isArray(ogImages) ? ogImages[0] : ogImages;
+    expect(firstOgImage).toMatchObject({ url: '/opengraph-image.png', width: 1200, height: 630 });
+
+    expect(metadata.twitter).toMatchObject({
+      card: 'summary_large_image',
+      title: SITE_TITLE,
+      description: SITE_DESCRIPTION,
+    });
+    const twitterImages = metadata.twitter?.images;
+    expect(Array.isArray(twitterImages) ? twitterImages[0] : twitterImages).toBe(
+      '/twitter-image.png',
+    );
+  });
+});
+
+describe('structured data', () => {
+  it('declares Kavora AI as a Schema.org SoftwareApplication', () => {
+    expect(softwareApplicationJsonLd('https://example.org')).toMatchObject({
+      '@context': 'https://schema.org',
+      '@type': 'SoftwareApplication',
+      name: 'Kavora AI',
+      applicationCategory: 'DeveloperApplication',
+      operatingSystem: 'Web',
+      url: 'https://example.org/',
+    });
+  });
+
+  it('escapes markup so a payload cannot break out of the script tag', () => {
+    const serialized = serializeJsonLd({ evil: '</script><script>alert(1)</script>' });
+    expect(serialized).not.toContain('</script>');
+    expect(serialized).toContain('\\u003c/script>');
+  });
+
+  it('injects the graph into the root layout behind the CSP nonce', () => {
+    const source = readFileSync(join(root, 'src/app/layout.tsx'), 'utf8');
+    expect(source).toContain('application/ld+json');
+    expect(source).toMatch(/nonce=\{nonce\}/);
+    expect(source).toContain('dangerouslySetInnerHTML');
+  });
+});
+
+describe('plugins page metadata', () => {
+  it('carries its own title and canonical URL instead of inheriting the homepage canonical', () => {
+    const source = readFileSync(join(root, 'src/app/plugins/page.tsx'), 'utf8');
+    expect(source).toContain('export const metadata');
+    expect(source).toMatch(/title: 'Plugins'/);
+    expect(source).toMatch(/canonical: '\/plugins'/);
   });
 });
 

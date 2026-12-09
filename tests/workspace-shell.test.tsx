@@ -54,7 +54,10 @@ describe('workspace shell', () => {
     fireEvent.change(search, { target: { value: 'mountains' } });
     expect(screen.getAllByRole('option')).toHaveLength(1);
     fireEvent.keyDown(search, { key: 'Enter' });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Weekend in the mountains');
+    // The brand owns the page's single h1; the active thread is an h2.
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Weekend in the mountains' }),
+    ).toBeInTheDocument();
   });
   it('renames and deletes a thread', async () => {
     render(<WorkspaceShell />);
@@ -64,11 +67,21 @@ describe('workspace shell', () => {
     fireEvent.change(input, { target: { value: 'A better roadmap' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() =>
-      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('A better roadmap'),
+      expect(
+        screen.getByRole('heading', { level: 2, name: 'A better roadmap' }),
+      ).toBeInTheDocument(),
     );
     openMenu('Options for A better roadmap');
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     expect(screen.queryByRole('button', { name: 'A better roadmap' })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Start a new thread');
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Start a new thread' }),
+    ).toBeInTheDocument();
+  });
+  it('exposes exactly one h1, owned by the brand, for search engines', () => {
+    const { container } = render(<WorkspaceShell />);
+    const h1s = container.querySelectorAll('h1');
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0]?.textContent?.trim()).toBe('Kavora AI');
   });
 });
