@@ -41,8 +41,8 @@ import {
   VISUAL_ACCURACY_INSTRUCTIONS,
 } from '@/server/attachments/process';
 import { mimeTypeFromDataUrl, type PreparedAttachment } from '@/features/attachments/contracts';
-import { PlainTextSanitizer, sanitizePlainText } from '@/lib/ai/plain-text';
-import { THOUGHT_PROTOCOL_PROMPT } from '@/lib/ai/thought-stream';
+import { sanitizePlainText } from '@/lib/ai/plain-text';
+import { THOUGHT_PROTOCOL_PROMPT, ThoughtContentSanitizer } from '@/lib/ai/thought-stream';
 import { WEB_SEARCH_ERROR_MESSAGES, type WebSearchErrorCode } from '@/types/web-search';
 import {
   buildSearchGrounding,
@@ -1944,7 +1944,7 @@ export function createChatStream(
   else externalSignal?.addEventListener('abort', abortFromRequest, { once: true });
 
   // Search answers are reports; do not strip their Markdown headings and lists.
-  const streamSanitizer = new PlainTextSanitizer({
+  const streamSanitizer = new ThoughtContentSanitizer({
     preserveMarkdownStructure: Boolean(request.webSearch),
   });
 

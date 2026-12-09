@@ -14,8 +14,78 @@
  * no I/O) so it is trivially unit-testable.
  */
 
+import { PlainTextSanitizer } from '@/lib/ai/plain-text';
+
 export const THOUGHT_OPEN_TAG = '<thought>';
 export const THOUGHT_CLOSE_TAG = '</thought>';
+
+/**
+ * Keeps the model's public reasoning transcript lossless and immediate while
+ * retaining the existing plain-text cleanup for answer text. The engine's
+ * line-oriented sanitizer otherwise holds a tokenless partial line such as
+ * `Reading page one.` until a newline or the end of the turn, which leaves the
+ * UI on its optimistic skeleton even though Gemini has already answered.
+ */
+export class ThoughtContentSanitizer {
+  private readonly answerSanitizer: PlainTextSanitizer;
+  private held = '';
+  private inThought = false;
+
+  constructor(options: { preserveMarkdownStructure?: boolean } = {}) {
+    this.answerSanitizer = new PlainTextSanitizer(options);
+  }
+
+  push(chunk: string, final = false): string {
+    const buffer = this.held + chunk;
+    this.held = '';
+    let out = '';
+    let index = 0;
+
+    while (index < buffer.length) {
+      if (this.inThought) {
+        const close = buffer.indexOf(THOUGHT_CLOSE_TAG, index);
+        if (close === -1) {
+          const fragment = tailFragment(buffer.slice(index), THOUGHT_CLOSE_TAG);
+          const end = buffer.length - fragment.length;
+          out += buffer.slice(index, end);
+          this.held = fragment;
+          break;
+        }
+        out += buffer.slice(index, close + THOUGHT_CLOSE_TAG.length);
+        this.inThought = false;
+        index = close + THOUGHT_CLOSE_TAG.length;
+        continue;
+      }
+
+      const open = buffer.indexOf(THOUGHT_OPEN_TAG, index);
+      if (open === -1) {
+        const fragment = tailFragment(buffer.slice(index), THOUGHT_OPEN_TAG);
+        const end = buffer.length - fragment.length;
+        out += this.answerSanitizer.push(buffer.slice(index, end));
+        this.held = fragment;
+        break;
+      }
+
+      // Settle any buffered answer text before emitting the protocol tag so
+      // sanitizer buffering can never reorder a preamble behind the thought.
+      out += this.answerSanitizer.push(buffer.slice(index, open), true);
+      out += THOUGHT_OPEN_TAG;
+      this.inThought = true;
+      index = open + THOUGHT_OPEN_TAG.length;
+    }
+
+    if (final) {
+      if (this.held) {
+        out += this.inThought
+          ? this.held
+          : this.answerSanitizer.push(this.held, true);
+        this.held = '';
+      }
+      out += this.answerSanitizer.push('', true);
+    }
+    return out;
+  }
+}
 
 /**
  * Added to the system prompt of every turn. Verbatim protocol the interceptor
