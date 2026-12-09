@@ -19,3 +19,15 @@ export function useSessionSnapshot(): SessionSnapshot {
   const snapshot = useSyncExternalStore(subscribeToSession, getSessionSnapshot, () => 'none\u0000');
   return parseSessionSnapshot(snapshot);
 }
+
+/**
+ * Read the stored session status synchronously.
+ *
+ * Use this inside async handlers (e.g. after a request is rejected with 401):
+ * reading `localStorage` at that moment is current, while a `status` captured
+ * from the last render can be stale — most importantly it is `'none'` during
+ * the hydration render, which would misreport a signed-in user as a guest.
+ */
+export function readSessionStatus(): SessionSnapshot['status'] {
+  return parseSessionSnapshot(getSessionSnapshot()).status;
+}
