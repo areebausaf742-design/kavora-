@@ -303,8 +303,10 @@ export function createWorkspaceApiSync() {
       save();
     }
     for (const thread of snapshot.threads) {
+      // Finished turns only — but a turn that died mid-thought still syncs when
+      // it carries a thought transcript, so the thinking block survives reloads.
       const messages = (snapshot.conversations[thread.id] ?? []).filter(
-        (m) => m.status !== 'streaming' && m.content.length > 0,
+        (m) => m.status !== 'streaming' && (m.content.length > 0 || (m.thought?.length ?? 0) > 0),
       );
       let link = links.threads[thread.id];
       const inputs = messages.map(messageInput);

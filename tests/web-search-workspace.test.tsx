@@ -177,14 +177,18 @@ describe('search execution and sources', () => {
     expect(
       within(sources).queryByText('Sunspot activity reached its predicted maximum.'),
     ).not.toBeInTheDocument();
-    expect(within(sources).queryByText(/Built from search result snippets/)).not.toBeInTheDocument();
+    expect(
+      within(sources).queryByText(/Built from search result snippets/),
+    ).not.toBeInTheDocument();
 
     const inlineLink = screen.getByRole('link', { name: 'NASA' });
     expect(inlineLink).toHaveAttribute('href', SOURCES[0]!.url);
     expect(inlineLink).toHaveAttribute('target', '_blank');
     expect(inlineLink).toHaveAttribute('rel', expect.stringContaining('noopener'));
     expect(screen.queryByRole('link', { name: '1' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Your message')).toHaveTextContent('When did solar cycle 25 peak?');
+    expect(screen.getByLabelText('Your message')).toHaveTextContent(
+      'When did solar cycle 25 peak?',
+    );
   });
 
   it('renders the search approach separately from a structured report', async () => {
@@ -196,17 +200,19 @@ describe('search execution and sources', () => {
     ].join('\n');
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(
-        sse([
-          { type: 'search', status: 'searching' },
-          { type: 'search', status: 'synthesizing', sources: SOURCES },
-          { type: 'thought_delta', content: summary },
-          { type: 'thought_end' },
-          { type: 'text_delta', content: report },
-          { type: 'search', status: 'complete', sources: SOURCES },
-          { type: 'done' },
-        ]),
-      ),
+      vi
+        .fn()
+        .mockResolvedValue(
+          sse([
+            { type: 'search', status: 'searching' },
+            { type: 'search', status: 'synthesizing', sources: SOURCES },
+            { type: 'thought_delta', content: summary },
+            { type: 'thought_end' },
+            { type: 'text_delta', content: report },
+            { type: 'search', status: 'complete', sources: SOURCES },
+            { type: 'done' },
+          ]),
+        ),
     );
     render(<WorkspaceShell />);
     startThread();
@@ -221,9 +227,10 @@ describe('search execution and sources', () => {
       SOURCES[0]!.url,
     );
     expect(answer).not.toHaveTextContent(summary);
-    const thinking = screen.getByRole('button', { name: /Finished thinking/ });
-    fireEvent.click(thinking);
+    // The thinking block is fully expanded by default; only a manual click hides it.
     expect(screen.getByText(summary)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Thought Process/ }));
+    expect(screen.queryByText(summary)).toBeNull();
   });
 
   it('stops an in-flight search without leaving a spinning status behind', async () => {

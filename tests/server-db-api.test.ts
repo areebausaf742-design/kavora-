@@ -474,6 +474,58 @@ describe('GET /api/threads/[id]', () => {
     expect(messages[2].artifactId).toBe(attached[0].id);
   });
 
+  it('persists the <thought> transcript and duration in the message metadata', async () => {
+    const created = await create({
+      title: 'Thought persistence',
+      group: 'Today',
+      modelId: 'kavora',
+      messages: [
+        { role: 'user', content: 'hi' },
+        {
+          role: 'assistant',
+          content: 'Hey! How can I help?',
+          thoughts: [],
+          status: 'complete',
+          thought: 'The user sent a simple greeting. A short, warm reply fits best here.',
+          thoughtMs: 420,
+        },
+      ],
+    });
+    expect(created.status).toBe(201);
+    const id = idOf(created);
+
+    // Appended turns carry the transcript too (the post-stream sync path).
+    const appended = await patch(id, {
+      message: {
+        role: 'assistant',
+        content: 'Here is the answer.',
+        thoughts: [],
+        status: 'complete',
+        thought: 'First check the edge cases.',
+        thoughtMs: 1500,
+      },
+    });
+    expect(appended.status).toBe(200);
+
+    // A reload reads the transcript straight back out of the database.
+    const response = await detail(id);
+    expect(response.status).toBe(200);
+    const messages = response.body.messages as Array<Record<string, unknown>>;
+    expect(messages).toHaveLength(3);
+    expect(messages[1]).toMatchObject({
+      role: 'assistant',
+      content: 'Hey! How can I help?',
+      thought: 'The user sent a simple greeting. A short, warm reply fits best here.',
+      thoughtMs: 420,
+    });
+    expect(messages[2]).toMatchObject({
+      role: 'assistant',
+      content: 'Here is the answer.',
+      thought: 'First check the edge cases.',
+      thoughtMs: 1500,
+    });
+  });
+
   it('returns 404 for unknown threads', async () => {
     const response = await detail('does-not-exist');
     expect(response.status).toBe(404);

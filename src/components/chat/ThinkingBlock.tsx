@@ -1,5 +1,5 @@
 'use client';
-/** Streams a brief user-facing approach summary, not private internal reasoning. */
+/** The model's <thought> reasoning block: permanently visible, expanded by default. */
 import { memo, useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 
@@ -16,25 +16,19 @@ export function formatThoughtDuration(ms: number): string {
 export const ThinkingBlock = memo(function ThinkingBlock({
   text,
   active,
-  durationMs,
   streaming = false,
 }: {
-  /** User-facing summary delivered so far (legacy thought_delta payload). */
+  /** Reasoning transcript delivered so far (`thought_delta` payload). */
   text: string;
   /** True while `thought_delta` frames are still arriving. */
   active: boolean;
-  /** Elapsed thinking time, once measured (`message.thoughtMs`). */
-  durationMs?: number;
   /** True while the turn has no answer yet — owns the active-indicator slot. */
   streaming?: boolean;
 }) {
-  // Expanded by default while thinking; auto-collapsed the moment it ends.
-  const [open, setOpen] = useState(active);
+  // Permanently visible and fully expanded. Only a manual click collapses the
+  // block; the app never collapses it when the answer streams or the turn ends.
+  const [open, setOpen] = useState(true);
   const bodyRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    setOpen(active);
-  }, [active]);
 
   // Scroll immediately after every committed text update, with no animation.
   useEffect(() => {
@@ -42,9 +36,7 @@ export const ThinkingBlock = memo(function ThinkingBlock({
     if (el) el.scrollTop = el.scrollHeight;
   }, [text, open]);
 
-  const summary = active
-    ? 'Approach summary…'
-    : `Finished thinking · ${formatThoughtDuration(durationMs ?? 0)}`;
+  const summary = active ? 'Thinking Process' : 'Thought Process';
 
   return (
     <section

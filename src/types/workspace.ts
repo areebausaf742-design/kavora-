@@ -60,9 +60,9 @@ export type Message = {
   content: string;
   thoughts?: string[];
   /**
-   * Assistant turns: a brief public approach summary streamed between the
-   * model's `<thought>` tags (`thought_delta` frames). Rendered live in the
-   * collapsible ThinkingBlock; never part of the answer.
+   * Assistant turns: the reasoning transcript streamed between the model's
+   * `<thought>` tags (`thought_delta` frames). Persisted on the message so the
+   * always-expanded ThinkingBlock survives reloads; never part of the answer.
    */
   thought?: string;
   /** Milliseconds the <thought> phase ran before the final answer began. */

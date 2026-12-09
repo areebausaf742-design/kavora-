@@ -1,4 +1,4 @@
-import { KAVORA_SYSTEM_PROMPT } from '@/config/persona';
+import { KAVORA_SYSTEM_PROMPT, KAVORA_VOICE_SPOKEN_ONLY } from '@/config/persona';
 
 /**
  * Browser-side Gemini Live protocol surface.
@@ -156,7 +156,9 @@ export function buildLiveSetupMessage(model: string): LiveSetupMessage {
           voiceConfig: { prebuiltVoiceConfig: { voiceName: LIVE_VOICE_NAME } },
         },
       },
-      systemInstruction: { parts: [{ text: KAVORA_SYSTEM_PROMPT }] },
+      systemInstruction: {
+        parts: [{ text: KAVORA_SYSTEM_PROMPT }, { text: KAVORA_VOICE_SPOKEN_ONLY }],
+      },
       // Asked for by product: spoken answers plus a text transcript of them.
       outputAudioTranscription: {},
       inputAudioTranscription: {},

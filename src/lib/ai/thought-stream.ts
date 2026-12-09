@@ -1,8 +1,8 @@
 /**
- * User-facing approach-summary protocol for the `/api/chat` SSE stream.
+ * Mandatory reasoning protocol for the `/api/chat` SSE stream.
  *
- * When the model provides a brief public summary inside `<thought>…</thought>` tags the interceptor
- * rewrites the engine's `delta` frames so the UI can stream the public summary
+ * When the model reasons inside `<thought>…</thought>` tags the interceptor
+ * rewrites the engine's `delta` frames so the UI can stream the reasoning
  * live: text inside the block becomes `thought_delta` frames, the closing tag
  * emits exactly one `thought_end`, and answer text after the block is renamed
  * to `text_delta`. Turns that never open a thought block pass through
@@ -18,11 +18,12 @@ export const THOUGHT_OPEN_TAG = '<thought>';
 export const THOUGHT_CLOSE_TAG = '</thought>';
 
 /**
- * Added to the system prompt for web-search and deep turns, and turns where
- * plugin tools reach the model. Verbatim protocol the interceptor depends on.
+ * Added to the system prompt of every turn. Verbatim protocol the interceptor
+ * depends on: the model must open every single response with a `<thought>`
+ * block carrying its reasoning — no exceptions, not even for a greeting.
  */
 export const THOUGHT_PROTOCOL_PROMPT =
-  'Before answering, provide a brief user-facing approach summary inside <thought> and </thought> tags. Describe only the high-level approach, not a step-by-step deliberation transcript. Do not reveal private internal reasoning. After the closing tag, provide your final answer.';
+  'You must ALWAYS begin your response with a <thought> block containing your reasoning, even for simple greetings like "hi" — every single response, with no exceptions. Inside the <thought> and </thought> tags, reason through the request: what the user is asking, the key considerations, checks and edge cases, and the approach for the answer. After the closing tag, provide your final answer.';
 
 type ContentEventType = 'delta' | 'text_delta' | 'thought_delta';
 

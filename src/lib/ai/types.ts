@@ -54,8 +54,8 @@ export type ChatStreamEvent =
    */
   | { type: 'text_delta'; content: string }
   /**
-   * Brief user-facing approach summary (never private internal reasoning) in a
-   * `<thought>…</thought>` block. Rendered in the collapsible ThinkingBlock.
+   * Reasoning transcript from the model's mandatory `<thought>…</thought>`
+   * block. Rendered in the always-expanded ThinkingBlock.
    */
   | { type: 'thought_delta'; content: string }
   /** Exactly one per `<thought>` block: the block closed and the answer begins. */

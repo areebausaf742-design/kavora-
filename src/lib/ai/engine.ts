@@ -638,6 +638,16 @@ async function emitText(
   }
 }
 
+/**
+ * Open an engine-composed answer with its mandatory `<thought>` block. Live
+ * model streams carry their own block; canned and synthesized answers get one
+ * here so every message has a thinking block, even a bare greeting.
+ */
+function emitThought(reasoning: string, emit: (event: ChatStreamEvent) => void): void {
+  emit({ type: 'thought_delta', content: reasoning });
+  emit({ type: 'thought_end' });
+}
+
 function createArtifactId(): string {
   const randomUUID = globalThis.crypto?.randomUUID?.bind(globalThis.crypto);
   if (randomUUID) return randomUUID();
@@ -1014,6 +1024,12 @@ const GREETING_PATTERN =
   /^(hi+|hello+|hey+|yo+|sup|good\s+(morning|afternoon|evening)|thanks|thank\s+you|how\s+are\s+you|what\s+can\s+you\s+do|who\s+are\s+you|help)[\s!?.]*$/i;
 const KAVORA_GREETING =
   "Hey! I'm Kavora. How can I help you today? We can research a topic, write or audit code, model system performance, or design an architecture together.";
+/** <thought> reasoning for the canned greeting reply — every message thinks. */
+const GREETING_THOUGHT =
+  'The user sent a simple greeting. A short, warm reply that offers help is the right response here.';
+/** <thought> reasoning for the canned thanks reply — every message thinks. */
+const THANKS_THOUGHT =
+  'The user is thanking me. A brief acknowledgment and an offer to keep helping fits best here.';
 
 export function planReActToolCalls(
   request: ValidatedChatRequest,
@@ -1988,11 +2004,11 @@ export function createChatStream(
 
         try {
           if (plan.tier === 'instant') {
-            // Pleasantries never touch a provider: answer immediately.
-            finalText =
-              instantKind(request.messages) === 'thanks'
-                ? 'Anytime. What else can I help with?'
-                : KAVORA_GREETING;
+            // Pleasantries never touch a provider: answer immediately. Every
+            // message still opens with its <thought> block, even a bare "hi".
+            const thanks = instantKind(request.messages) === 'thanks';
+            emitThought(thanks ? THANKS_THOUGHT : GREETING_THOUGHT, emit);
+            finalText = thanks ? 'Anytime. What else can I help with?' : KAVORA_GREETING;
             await emitText(finalText, abortController.signal, emit);
             if (abortController.signal.aborted) return;
             emit({
@@ -2335,10 +2351,20 @@ export function createChatStream(
             if (abortController.signal.aborted) return;
 
             if (reactResult.synthesizedResponse) {
+              // Every message opens with its <thought> block, including
+              // answers composed from verified tool observations.
+              emitThought(
+                'Worked through the request and checked the key points with the available tools, then composed the final answer from those results.',
+                emit,
+              );
               finalText = reactResult.synthesizedResponse;
               await emitText(finalText, abortController.signal, emit);
             } else {
               const synthesis = synthesizeLocally(request);
+              emitThought(
+                'Reasoned through the request and composed the answer from the conversation context and local knowledge.',
+                emit,
+              );
               for (const step of synthesis.reasoningSteps) emit({ type: 'reasoning', step });
               finalText = synthesis.response;
               await emitText(finalText, abortController.signal, emit);
@@ -2378,6 +2404,10 @@ export function createChatStream(
                 type: 'reasoning',
                 step: 'Recovering from an unexpected response-generation error.',
               });
+              emitThought(
+                'The response pipeline failed unexpectedly. The honest move is to say so plainly and suggest a retry.',
+                emit,
+              );
               finalText = safeFallback;
               await emitText(finalText, abortController.signal, emit);
             }

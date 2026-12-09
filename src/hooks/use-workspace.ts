@@ -1691,7 +1691,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 code === 'model_timeout' ? modelTimeoutMessage(extended) : serverMessage;
               const nextError = { code, message };
               // A turn that failed mid-thought keeps its transcript: seal the
-              // block first so the trace stays collapsible behind its summary.
+              // block first so the trace stays visible behind its header.
               sealThought();
               // With speculation shown, only the server's actual text is kept as the failed answer.
               patchMessage(threadId, replyId, (m) => ({
@@ -1717,13 +1717,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             }
             switch (event.type) {
               case 'thought_delta':
-                // Public approach summary: keep it separate from the answer.
+                // Reasoning transcript: keep it separate from the answer.
                 flushPendingDelta();
                 scheduleThought(event.content);
                 break;
               case 'thought_end':
                 // The <thought> block closed: seal its duration so the UI can
-                // collapse the trace and reveal the answer below it.
+                // mark the finished reasoning trace above the answer.
                 flushPendingDelta();
                 sealThought();
                 break;
