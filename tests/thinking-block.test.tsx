@@ -1,4 +1,4 @@
-/** Live public summary rendering; no simulated or delayed tokens. */
+/** The always-visible thinking block; no simulated or delayed tokens. */
 import { createElement, type ReactElement } from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -8,12 +8,7 @@ import type { Message } from '@/types/workspace';
 
 const noop = () => {};
 
-function block(props: {
-  text: string;
-  active: boolean;
-  durationMs?: number;
-  streaming?: boolean;
-}): ReactElement {
+function block(props: { text: string; active: boolean; streaming?: boolean }): ReactElement {
   return createElement(ThinkingBlock, props);
 }
 
@@ -64,7 +59,7 @@ describe('ThinkingBlock', () => {
     expect(container.querySelector('.kv-msg-thought-body')!.textContent).toBe(text + 'Done.');
   });
 
-  it('auto-collapses to a duration summary once the thought phase ends', async () => {
+  it('stays fully expanded when the thought phase ends and collapses only on demand', async () => {
     const { container, rerender } = render(block({ text: 'The full transcript.', active: true }));
     await waitFor(() =>
       expect(container.querySelector('.kv-msg-thought-body')!.textContent).toBe(
@@ -72,15 +67,21 @@ describe('ThinkingBlock', () => {
       ),
     );
 
-    rerender(block({ text: 'The full transcript.', active: false, durationMs: 4000 }));
+    rerender(block({ text: 'The full transcript.', active: false }));
 
+    // The app never collapses the block: it stays open with its header.
     const root = container.querySelector('.kv-msg-thought')!;
-    expect(root).toHaveAttribute('data-open', 'false');
+    expect(root).toHaveAttribute('data-open', 'true');
     expect(root).not.toHaveAttribute('data-streaming-indicator');
-    expect(root.textContent).toContain('Finished thinking · 4 seconds');
-    expect(container.querySelector('.kv-msg-thought-body')).toBeNull();
+    expect(root.textContent).toContain('Thought Process');
+    expect(container.querySelector('.kv-msg-thought-body')!.textContent).toBe(
+      'The full transcript.',
+    );
 
-    // Re-expanding shows the transcript again on demand.
+    // Only a manual click collapses it; another click expands it again.
+    fireEvent.click(container.querySelector('.kv-msg-thought-toggle')!);
+    expect(root).toHaveAttribute('data-open', 'false');
+    expect(container.querySelector('.kv-msg-thought-body')).toBeNull();
     fireEvent.click(container.querySelector('.kv-msg-thought-toggle')!);
     expect(container.querySelector('.kv-msg-thought-body')!.textContent).toBe(
       'The full transcript.',
@@ -95,8 +96,8 @@ describe('ThinkingBlock', () => {
   });
 });
 
-describe('MessageTurn approach summary', () => {
-  it('shows the collapsed summary above the answer once the turn finished', () => {
+describe('MessageTurn thinking block', () => {
+  it('keeps the thinking block fully expanded above the answer once the turn finished', () => {
     const { container } = render(
       turn({
         id: 'a1',
@@ -107,11 +108,32 @@ describe('MessageTurn approach summary', () => {
         status: 'complete',
       }),
     );
-    expect(container.querySelector('.kv-msg-thought')!).toHaveAttribute('data-open', 'false');
-    expect(container.textContent).toContain('Finished thinking · 3 seconds');
-    expect(container.textContent).toContain('The answer is 42.');
+    const root = container.querySelector('.kv-msg-thought')!;
+    expect(root).toHaveAttribute('data-open', 'true');
+    expect(root.textContent).toContain('Thought Process');
+    expect(container.querySelector('.kv-msg-thought-body')!.textContent).toBe(
+      'First check the edge cases.',
+    );
+    expect(container.querySelector('.kv-msg-prose')!.textContent).toContain('The answer is 42.');
     // The raw transcript never renders inline with the answer.
-    expect(container.textContent).not.toContain('edge cases');
+    expect(container.querySelector('.kv-msg-prose')!.textContent).not.toContain('edge cases');
+  });
+
+  it('never auto-collapses when the answer starts streaming', () => {
+    const { container } = render(
+      turn({
+        id: 'a1',
+        role: 'assistant',
+        content: 'The answer is ',
+        thought: 'First check the edge cases.',
+        thoughtMs: 3000,
+        status: 'streaming',
+      }),
+    );
+    expect(container.querySelector('.kv-msg-thought')!).toHaveAttribute('data-open', 'true');
+    expect(container.querySelector('.kv-msg-thought-body')!.textContent).toBe(
+      'First check the edge cases.',
+    );
   });
 
   it('replaces the generic sweep with the live block while thinking', () => {

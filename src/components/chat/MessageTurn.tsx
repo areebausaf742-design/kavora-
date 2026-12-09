@@ -219,7 +219,8 @@ export const MessageTurn = memo(function MessageTurn({
     : undefined;
   const showToolActivity = Boolean(runningTool) && !showSearchIndicator && !researchInFlight;
   // Raw chain-of-thought: a live transcript replaces the generic sweep while the
-  // model thinks, and collapses to a duration summary when the answer begins.
+  // model thinks, and stays fully expanded above the answer afterward — only a
+  // manual click ever collapses it.
   const thoughtText = message.thought ?? '';
   const hasThought = thoughtText.length > 0;
   const thoughtActive = streaming && hasThought && message.thoughtMs === undefined;
@@ -277,12 +278,7 @@ export const MessageTurn = memo(function MessageTurn({
       )}
       {showToolActivity && runningTool && <ToolActivityLine activity={runningTool} />}
       {hasThought && (
-        <ThinkingBlock
-          text={thoughtText}
-          active={thoughtActive}
-          durationMs={message.thoughtMs}
-          streaming={thoughtOwnsIndicator}
-        />
+        <ThinkingBlock text={thoughtText} active={thoughtActive} streaming={thoughtOwnsIndicator} />
       )}
       {showThinkingIndicator && (
         // The sweep itself is a CSS pseudo-element (see chat.css), so the only

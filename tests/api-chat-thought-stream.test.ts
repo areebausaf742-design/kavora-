@@ -5,8 +5,8 @@
  * stream the block as `thought_delta` frames (with one `thought_end`), the
  * answer after the block as `text_delta`, and the raw tags nowhere. Turns that
  * never think keep the original `delta` frames untouched. The `<thought>`
- * protocol instruction reaches the upstream system prompt only for deep turns
- * or turns where plugin tools are involved.
+ * protocol instruction reaches the upstream system prompt on every turn —
+ * deep, fast, or a bare greeting — with no exceptions.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
@@ -127,12 +127,14 @@ describe('POST /api/chat raw chain-of-thought', () => {
     expect(events.at(-1)?.type).toBe('done');
     expect(events.some((event) => event.type === 'meta')).toBe(true);
 
-    // A complex turn carries the <thought> protocol in the upstream system prompt.
+    // Every turn carries the <thought> protocol in the upstream system prompt.
     expect(upstreamBodies(upstream).join('\n')).toContain('<thought>');
-    expect(upstreamBodies(upstream).join('\n')).toContain('brief user-facing approach summary');
+    expect(upstreamBodies(upstream).join('\n')).toContain(
+      'You must ALWAYS begin your response with a <thought> block',
+    );
   });
 
-  it('keeps plain delta frames and a slim prompt for a simple turn', async () => {
+  it('carries the <thought> protocol even for a simple turn, keeping plain delta frames when the model skips the block', async () => {
     const upstream = mockUpstreamStream('The sky is blue.');
     const events = await readEvents(
       await POST(
@@ -159,7 +161,12 @@ describe('POST /api/chat raw chain-of-thought', () => {
         .map((event) => event.content)
         .join(''),
     ).toContain('The sky is blue.');
-    expect(upstreamBodies(upstream).join('\n')).not.toContain('<thought>');
+    // The mandate reaches the model even for simple turns; a model that skips
+    // the block is passed through byte-for-byte instead of being corrupted.
+    expect(upstreamBodies(upstream).join('\n')).toContain(
+      'You must ALWAYS begin your response with a <thought> block',
+    );
+    expect(upstreamBodies(upstream).join('\n')).toContain('<thought>');
   });
 
   it('classifies text before the block as delta and text after it as text_delta', async () => {
@@ -240,12 +247,16 @@ describe('POST /api/chat raw chain-of-thought', () => {
     const body = upstreamBodies(upstream).join('\n');
     expect(body).toContain('<untrusted_plugin_context>');
     expect(body).toContain('<thought>');
-    expect(body).toContain('brief user-facing approach summary');
+    expect(body).toContain('You must ALWAYS begin your response with a <thought> block');
   });
 
-  it('requests a public summary rather than private internal reasoning', () => {
-    expect(THOUGHT_PROTOCOL_PROMPT).toContain('brief user-facing approach summary');
-    expect(THOUGHT_PROTOCOL_PROMPT).toContain('Do not reveal private internal reasoning');
+  it('mandates a <thought> block for every response, no exceptions', () => {
+    expect(THOUGHT_PROTOCOL_PROMPT).toContain(
+      'You must ALWAYS begin your response with a <thought> block',
+    );
+    expect(THOUGHT_PROTOCOL_PROMPT).toContain('containing your reasoning');
+    expect(THOUGHT_PROTOCOL_PROMPT).toContain('even for simple greetings');
+    expect(THOUGHT_PROTOCOL_PROMPT).toContain('no exceptions');
     expect(THOUGHT_PROTOCOL_PROMPT).toContain('<thought>');
     expect(THOUGHT_PROTOCOL_PROMPT).toContain('</thought>');
     expect(THOUGHT_PROTOCOL_PROMPT).toContain('After the closing tag, provide your final answer.');
