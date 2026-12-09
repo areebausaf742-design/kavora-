@@ -18,7 +18,7 @@ import {
   type PluginProviderId,
 } from '@/features/plugins/ui/api';
 import { describePluginError } from '@/features/plugins/ui/errors';
-import { useSessionSnapshot } from '@/features/auth/use-session';
+import { readSessionStatus, useSessionSnapshot } from '@/features/auth/use-session';
 
 const providers: Array<{
   key: ProviderKey;
@@ -85,6 +85,51 @@ function statusLabel(connection?: PluginConnection): string {
 }
 
 const COMING_SOON = 'Coming soon';
+
+const SIGN_IN_HREF = '/sign-in?next=%2Fplugins';
+
+/**
+ * Why connection status could not be loaded for an expected auth reason.
+ *
+ * - `guest`     — no stored session; the 401 is the documented guest answer.
+ * - `expired`   — a stored session the server no longer accepts.
+ * - `forbidden` — a verified account without plugin access (403).
+ *
+ * None of these are deployment failures, so none of them may render as a
+ * generic "Could not load connection status" error.
+ */
+type AuthIssue = 'guest' | 'expired' | 'forbidden';
+
+const AUTH_COPY: Record<
+  AuthIssue,
+  { title: string; detail: string; action: string; status: string }
+> = {
+  guest: {
+    title: 'Sign in to connect plugins and unlock your workspace.',
+    detail: 'Plugins connect to your verified Kavora account, so credentials stay private to you.',
+    action: 'Sign in',
+    status: 'Sign in to connect',
+  },
+  expired: {
+    title: 'Your session expired. Sign in again to manage plugins.',
+    detail: 'Nothing was changed — your connections come back once you sign in again.',
+    action: 'Sign in again',
+    status: 'Sign in again',
+  },
+  forbidden: {
+    title: 'This account cannot manage plugin connections.',
+    detail: 'Sign in with an account that has access to plugins.',
+    action: 'Sign in',
+    status: 'Not available for this account',
+  },
+};
+
+/** Classify an auth rejection using the session stored right now. */
+function classifyAuthIssue(status: number): AuthIssue {
+  if (status === 403) return 'forbidden';
+  // A 401 while a session is stored means the server no longer accepts it.
+  return readSessionStatus() === 'none' ? 'guest' : 'expired';
+}
 
 /** Token metadata for the providers that connect with a pasted token. */
 const tokenProviders: Partial<
@@ -153,7 +198,9 @@ export function PluginsMarketplace() {
   const [loading, setLoading] = useState(true);
   const [snapshot, setSnapshot] = useState<PluginConnectionsSnapshot | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
-  const [needsAuth, setNeedsAuth] = useState(false);
+  // Expected auth outcomes (guest / expired / no access) are not errors: they
+  // get their own friendly banner and never the generic failure notice.
+  const [authIssue, setAuthIssue] = useState<AuthIssue | null>(null);
   // UI-only view of the stored session; the server re-verifies every request.
   const session = useSessionSnapshot();
   const sessionStatus = session.status;
@@ -172,18 +219,26 @@ export function PluginsMarketplace() {
     if (!signal?.aborted) {
       setLoading(true);
       setApiError(null);
-      setNeedsAuth(false);
+      setAuthIssue(null);
     }
     try {
       setSnapshot(await loadPluginConnections(signal));
     } catch (error) {
       if (signal?.aborted) return;
       // 401 (guest / expired) and 403 (not permitted) are account problems,
-      // not deployment problems: offer the sign-in path as well as a retry.
-      // Read the status defensively so a plain Error still reports honestly.
+      // not deployment problems. A guest is an expected visitor, so they get a
+      // clean sign-in banner; only genuine failures reach the error notice.
       const status = (error as { status?: unknown } | null)?.status;
-      setNeedsAuth(status === 401 || status === 403);
-      setApiError(error instanceof Error ? error.message : 'Connection status is unavailable.');
+      if (status === 401 || status === 403) {
+        // The stored session is read at this moment: a status captured at
+        // render time is stale (and 'none' during hydration) right when the
+        // guest-vs-expired distinction needs to be right.
+        setAuthIssue(classifyAuthIssue(status));
+        setApiError(null);
+      } else {
+        setAuthIssue(null);
+        setApiError(error instanceof Error ? error.message : 'Connection status is unavailable.');
+      }
       setSnapshot(null);
     } finally {
       if (!signal?.aborted) setLoading(false);
@@ -265,6 +320,10 @@ export function PluginsMarketplace() {
   async function connect(provider: PluginProviderId) {
     setActionError(null);
     setTooltip(null);
+
+    // Auth issues turn the card action into a sign-in link; a programmatic
+    // click must not fire a request the server is documented to reject.
+    if (authIssue) return;
 
     const mode = connectionMode(snapshot, provider);
     if (mode === 'unavailable') {
@@ -415,28 +474,28 @@ export function PluginsMarketplace() {
           </button>
         </header>
 
+        {authIssue && (
+          <div className="kv-plugins-auth-banner" role="status">
+            <span className="kv-plugins-auth-mark" aria-hidden="true">
+              <LogIn />
+            </span>
+            <div className="kv-plugins-auth-body">
+              <strong>{AUTH_COPY[authIssue].title}</strong>
+              <p>{AUTH_COPY[authIssue].detail}</p>
+            </div>
+            <Link className="kv-plugins-auth-action" href={SIGN_IN_HREF}>
+              {AUTH_COPY[authIssue].action}
+            </Link>
+          </div>
+        )}
+
         {apiError && (
           <div className="kv-plugins-notice" role="alert">
             <span className="kv-plugins-status-dot" aria-hidden="true" />
             <div>
               <strong>Could not load connection status</strong>
               <p>{apiError}</p>
-              {needsAuth && (
-                <p className="kv-plugins-notice-hint">
-                  {sessionStatus === 'expired'
-                    ? 'Your session expired. Sign in again — nothing was changed.'
-                    : 'Guests can chat and search as before; provider connections need a verified account.'}
-                </p>
-              )}
               <div className="kv-plugins-notice-actions">
-                {needsAuth && (
-                  <Link className="kv-plugin-inline-action" href="/sign-in?next=%2Fplugins">
-                    <LogIn aria-hidden="true" />
-                    {sessionStatus === 'expired'
-                      ? 'Sign in again'
-                      : 'Sign in to a verified account'}
-                  </Link>
-                )}
                 <button
                   type="button"
                   className="kv-plugin-inline-action"
@@ -450,7 +509,7 @@ export function PluginsMarketplace() {
           </div>
         )}
 
-        {!apiError && sessionStatus !== 'none' && accountEmail && (
+        {!apiError && !authIssue && sessionStatus !== 'none' && accountEmail && (
           <p className="kv-plugins-account">
             Signed in as <strong>{accountEmail}</strong>
             <Link href="/settings/profile">Account settings</Link>
@@ -565,9 +624,11 @@ export function PluginsMarketplace() {
                       <span className={`kv-connection-state${isConnected ? ' is-connected' : ''}`}>
                         {loading && !snapshot
                           ? 'Checking status…'
-                          : apiError
-                            ? 'Status unavailable'
-                            : statusLabel(connection)}
+                          : authIssue
+                            ? AUTH_COPY[authIssue].status
+                            : apiError
+                              ? 'Status unavailable'
+                              : statusLabel(connection)}
                       </span>
                       {connection?.account.label && (
                         <span className="kv-connection-account">{connection.account.label}</span>
@@ -658,6 +719,13 @@ export function PluginsMarketplace() {
                           {COMING_SOON}
                         </span>
                       </span>
+                    ) : authIssue ? (
+                      // A guest gets a real path forward instead of a dead,
+                      // disabled "Connect" button.
+                      <Link className="kv-plugin-action" href={SIGN_IN_HREF}>
+                        <LogIn aria-hidden="true" />
+                        {AUTH_COPY[authIssue].action}
+                      </Link>
                     ) : (
                       <button
                         type="button"

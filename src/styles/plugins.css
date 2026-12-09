@@ -343,6 +343,78 @@
   color: var(--text);
 }
 
+/**
+ * Expected auth flows (guest / expired session / no plugin access) read as an
+ * invitation, not a failure: calm accent border, no danger styling.
+ */
+.kv-plugins-auth-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  border: var(--space-hairline) solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent-subtle) 55%, var(--surface));
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+}
+
+.kv-plugins-auth-mark {
+  display: inline-flex;
+  width: var(--control-target);
+  height: var(--control-target);
+  flex: 0 0 var(--control-target);
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text);
+}
+
+.kv-plugins-auth-mark svg {
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+.kv-plugins-auth-body {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.kv-plugins-auth-body strong {
+  display: block;
+  color: var(--text);
+  font-weight: 550;
+}
+
+.kv-plugins-auth-body p {
+  margin: var(--space-1) 0 0;
+}
+
+.kv-plugins-auth-action {
+  display: inline-flex;
+  min-height: var(--control-target);
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-4);
+  border: var(--space-hairline) solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  text-decoration: none;
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+
+.kv-plugins-auth-action:hover {
+  background: var(--accent-hover);
+}
+
 .kv-plugins-error button,
 .kv-plugins-search button {
   display: inline-flex;
@@ -590,6 +662,20 @@
 .kv-plugin-action:hover {
   border-color: var(--text-muted);
   background: var(--hover);
+}
+
+/* The sign-in action is a link styled as the card's primary action. */
+a.kv-plugin-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  text-decoration: none;
+}
+
+a.kv-plugin-action svg {
+  width: var(--space-4);
+  height: var(--space-4);
 }
 
 .kv-plugin-skeleton {

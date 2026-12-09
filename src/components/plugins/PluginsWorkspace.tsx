@@ -34,7 +34,8 @@ export function PluginsWorkspace() {
       pluginsActive
       toggle={() => setMobileNav((open) => !open)}
       newThread={() => router.push('/')}
-      search={noOp}
+      // No `search` handler on purpose: this surface lists no chats, so the
+      // "Search chats" row is hidden rather than rendered as a dead button.
       select={noOpWithId}
       pin={noOpWithId}
       rename={noOp}

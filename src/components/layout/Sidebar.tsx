@@ -56,7 +56,14 @@ export const Sidebar = memo(function Sidebar({
   collapsed?: boolean;
   toggle: () => void;
   newThread: () => void;
-  search: () => void;
+  /**
+   * Opens the chat search palette.
+   *
+   * Omitted on surfaces that have no chat list to search (the Plugins
+   * workspace): the "Search chats" row is then not rendered at all instead of
+   * sitting there as a button that does nothing.
+   */
+  search?: () => void;
   select: (id: string) => void;
   pin: (id: string) => void;
   rename: (thread: Thread) => void;
@@ -136,14 +143,16 @@ export const Sidebar = memo(function Sidebar({
         <Plug className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span className={collapsed ? 'sr-only' : 'truncate'}>Plugins</span>
       </Link>
-      <Button
-        className="action quiet flex items-center"
-        aria-label="Search threads"
-        onClick={search}
-      >
-        <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className={collapsed ? 'sr-only' : 'truncate'}>Search chats</span>
-      </Button>
+      {search && (
+        <Button
+          className="action quiet flex items-center"
+          aria-label="Search threads"
+          onClick={search}
+        >
+          <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className={collapsed ? 'sr-only' : 'truncate'}>Search chats</span>
+        </Button>
+      )}
       <ScrollArea>
         {!collapsed && visibleThreads.length === 0 && <p className="empty">No conversations yet</p>}
         {!collapsed &&
