@@ -42,6 +42,24 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export const TOOLS_MAX_BODY_BYTES = 128_000;
+export const VOICE_TRANSCRIBE_MAX_BYTES = 12 * 1024 * 1024;
+const GROQ_WHISPER_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
+const GROQ_WHISPER_MODEL = 'whisper-large-v3-turbo';
+const GROQ_WHISPER_TIMEOUT_MS = 20_000;
+
+const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/wav',
+  'audio/wave',
+  'audio/x-wav',
+  'audio/webm',
+  'audio/ogg',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/flac',
+]);
+
 export const toolsRateLimiter = createRateLimiter({
   limit: 30,
   windowMs: 60_000,
@@ -433,10 +451,233 @@ async function executePluginPostAction(
   }
 }
 
+function normalizeWhisperLanguage(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'auto') return null;
+  // Groq Whisper expects ISO-639-1 two-letter language codes (e.g. `en` from `en-US`).
+  const base = trimmed.split(/[-_]/)[0]?.toLowerCase() ?? '';
+  return /^[a-z]{2,3}$/.test(base) ? base : null;
+}
+
+function normalizeAudioMime(rawMime: string): string | null {
+  const base = rawMime.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (!base) return 'audio/wav';
+  return ALLOWED_AUDIO_MIMES.has(base) ? base : null;
+}
+
+function audioExtensionForMime(mime: string): string {
+  if (mime.includes('webm')) return 'webm';
+  if (mime.includes('ogg')) return 'ogg';
+  if (mime.includes('mpeg') || mime.includes('mp3')) return 'mp3';
+  if (mime.includes('mp4') || mime.includes('m4a')) return 'm4a';
+  if (mime.includes('flac')) return 'flac';
+  return 'wav';
+}
+
+async function handleMultipartVoiceTranscribe(
+  request: Request,
+  rateLimit: RateLimitResult,
+): Promise<Response> {
+  const startedAt = Date.now();
+  const headers = new Headers({
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  withRateLimitHeaders(headers, rateLimit);
+
+  let formData: FormData;
+  try {
+    formData = await request.formData();
+  } catch {
+    return Response.json(
+      {
+        ok: false,
+        error: {
+          code: 'INVALID_MULTIPART',
+          message: 'Request body must be valid multipart/form-data.',
+        },
+      },
+      { status: 400, headers },
+    );
+  }
+
+  const rawAction = formData.get('action');
+  const action = typeof rawAction === 'string' && rawAction.trim() ? rawAction.trim() : 'voice.transcribe';
+  if (action !== 'voice.transcribe') {
+    return Response.json(
+      {
+        ok: false,
+        error: {
+          code: 'INVALID_ACTION',
+          message: 'Unsupported multipart tool action.',
+        },
+      },
+      { status: 400, headers },
+    );
+  }
+
+  const audioEntry = formData.get('audio') ?? formData.get('file');
+  if (!(audioEntry instanceof Blob)) {
+    return Response.json(
+      {
+        ok: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Audio payload (`audio` file) is required.',
+        },
+      },
+      { status: 400, headers },
+    );
+  }
+
+  if (audioEntry.size === 0) {
+    return Response.json(
+      {
+        ok: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Audio payload must not be empty.',
+        },
+      },
+      { status: 400, headers },
+    );
+  }
+
+  if (audioEntry.size > VOICE_TRANSCRIBE_MAX_BYTES) {
+    return payloadTooLargeResponse('Audio clip exceeds the 12 MB transcription limit.');
+  }
+
+  const normalizedMime = normalizeAudioMime(audioEntry.type);
+  if (!normalizedMime) {
+    return Response.json(
+      {
+        ok: false,
+        error: {
+          code: 'UNSUPPORTED_MEDIA_TYPE',
+          message: 'Unsupported audio format for voice transcription.',
+        },
+      },
+      { status: 400, headers },
+    );
+  }
+
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (!isServerProvidersEnabled() || !groqKey) {
+    return Response.json(
+      {
+        ok: false,
+        error: {
+          code: 'TRANSCRIPTION_UNAVAILABLE',
+          message: 'Server voice transcription is currently unavailable.',
+        },
+      },
+      { status: 503, headers },
+    );
+  }
+
+  const upstreamForm = new FormData();
+  const ext = audioExtensionForMime(normalizedMime);
+  const uploadBlob =
+    audioEntry.type === normalizedMime
+      ? audioEntry
+      : new Blob([await audioEntry.arrayBuffer()], { type: normalizedMime });
+  upstreamForm.set('file', uploadBlob, `speech.${ext}`);
+  upstreamForm.set('model', GROQ_WHISPER_MODEL);
+  upstreamForm.set('response_format', 'json');
+  upstreamForm.set('temperature', '0');
+
+  const languageField = formData.get('language');
+  const language = normalizeWhisperLanguage(typeof languageField === 'string' ? languageField : null);
+  if (language) upstreamForm.set('language', language);
+
+  const promptField = formData.get('prompt');
+  if (typeof promptField === 'string' && promptField.trim()) {
+    upstreamForm.set('prompt', promptField.trim().slice(0, 500));
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(new DOMException('Groq Whisper timed out', 'TimeoutError')),
+    GROQ_WHISPER_TIMEOUT_MS,
+  );
+  const onRequestAbort = () => controller.abort(request.signal.reason);
+  request.signal.addEventListener('abort', onRequestAbort, { once: true });
+
+  try {
+    const upstreamRes = await fetch(GROQ_WHISPER_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${groqKey}`,
+      },
+      body: upstreamForm,
+      signal: controller.signal,
+    });
+
+    if (!upstreamRes.ok) {
+      // Never include raw upstream body or credentials in logs or client payloads.
+      console.error('[tools] voice.transcribe upstream failed', {
+        status: upstreamRes.status,
+      });
+      const mappedStatus =
+        upstreamRes.status === 429 ? 429 : upstreamRes.status >= 500 ? 502 : 502;
+      return Response.json(
+        {
+          ok: false,
+          error: {
+            code: upstreamRes.status === 429 ? 'RATE_LIMITED' : 'UPSTREAM_ERROR',
+            message:
+              upstreamRes.status === 429
+                ? 'Voice transcription is busy. Please try again in a moment.'
+                : 'Voice transcription service failed.',
+          },
+        },
+        { status: mappedStatus, headers },
+      );
+    }
+
+    const data = (await upstreamRes.json()) as unknown;
+    const text =
+      isRecord(data) && typeof data.text === 'string' ? data.text.trim() : '';
+
+    return Response.json(
+      {
+        ok: true,
+        action: 'voice.transcribe',
+        text,
+        model: GROQ_WHISPER_MODEL,
+        durationMs: Math.max(0, Date.now() - startedAt),
+      },
+      { status: 200, headers },
+    );
+  } catch (error) {
+    console.error('[tools] voice.transcribe error', {
+      errorName: errorName(error),
+    });
+    return Response.json(
+      {
+        ok: false,
+        error: {
+          code: 'UPSTREAM_ERROR',
+          message: 'Voice transcription failed.',
+        },
+      },
+      { status: 502, headers },
+    );
+  } finally {
+    clearTimeout(timeout);
+    request.signal.removeEventListener('abort', onRequestAbort);
+  }
+}
+
 async function executePost(request: Request): Promise<Response> {
   // Refuse cross-site POSTs before any server tool or OAuth handler runs.
   if (!isSameOriginRequest(request)) return crossOriginRejectionResponse();
-  if (contentLengthExceeds(request, TOOLS_MAX_BODY_BYTES)) {
+
+  const contentType = (request.headers.get('content-type') ?? '').toLowerCase();
+  const isMultipart = contentType.startsWith('multipart/form-data');
+
+  if (contentLengthExceeds(request, isMultipart ? VOICE_TRANSCRIBE_MAX_BYTES : TOOLS_MAX_BODY_BYTES)) {
     return payloadTooLargeResponse();
   }
 
@@ -453,6 +694,10 @@ async function executePost(request: Request): Promise<Response> {
     );
     response.headers.set('Cache-Control', 'no-store');
     return response;
+  }
+
+  if (isMultipart) {
+    return handleMultipartVoiceTranscribe(request, rateLimit);
   }
 
   const parsed = await readJsonBody(request, TOOLS_MAX_BODY_BYTES);

@@ -3,10 +3,48 @@ export class PlainTextSanitizer {
   private inFence = false;
   private inMath = false;
 
+  private rawJsonThoughtPrefixState: 'undecided' | 'active' | 'disabled' = 'undecided';
+  private rawJsonThoughtProbe = '';
+
   constructor(private readonly options: { preserveMarkdownStructure?: boolean } = {}) {}
 
   push(chunk: string, final = false): string {
-    this.pending += chunk;
+    if (this.rawJsonThoughtPrefixState === 'active') {
+      return chunk;
+    }
+    if (this.rawJsonThoughtPrefixState === 'undecided') {
+      const combined = this.rawJsonThoughtProbe + chunk;
+      if (/^\s*\{\s*"thought"\s*:\s*"/.test(combined)) {
+        this.rawJsonThoughtPrefixState = 'active';
+        this.rawJsonThoughtProbe = '';
+        return combined;
+      }
+      const trimmed = combined.trimStart();
+      const maybeStillJsonThought =
+        combined.length <= 48 &&
+        (!trimmed ||
+          (trimmed.startsWith('{') &&
+            (() => {
+              const rest = trimmed.slice(1).trimStart();
+              if (!rest) return true;
+              if (rest.length < '"thought"'.length) return '"thought"'.startsWith(rest);
+              if (!rest.startsWith('"thought"')) return false;
+              const afterKey = rest.slice('"thought"'.length).trimStart();
+              if (!afterKey) return true;
+              if (!afterKey.startsWith(':')) return false;
+              const afterColon = afterKey.slice(1).trimStart();
+              return !afterColon || afterColon.startsWith('"');
+            })()));
+      if (maybeStillJsonThought && !final) {
+        this.rawJsonThoughtProbe = combined;
+        return '';
+      }
+      this.rawJsonThoughtPrefixState = 'disabled';
+      this.rawJsonThoughtProbe = '';
+      this.pending += combined;
+    } else {
+      this.pending += chunk;
+    }
     const output: string[] = [];
     let newline: number;
     while ((newline = this.pending.indexOf('\n')) >= 0) {

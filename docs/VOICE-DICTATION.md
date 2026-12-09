@@ -33,9 +33,13 @@ Kavora therefore never rewrites a transcript. The pipeline only:
 - **Language**: explicit setting (Auto / en-US / en-GB / en-IN / hi-IN / es / fr / de / pt / ja / ko / zh / ru) with navigator-language fallback.
 - **Settings** live in the Voice section (`DictationSettingsCard`): recognition language, spoken commands, filler removal, smart punctuation, confidence alerts, and the custom vocabulary (max 50 terms). Stored on-device under `kavora.dictation.settings.v1`.
 
-## Privacy and transport
+## Transport: Silero VAD (`@ricky0123/vad-web`) + Groq Whisper LPU (`whisper-large-v3-turbo`)
 
-Dictation uses the browser's built-in recognition (Chrome/Edge stream to their vendor service; Safari can run on-device). Kavora adds no server transcription lane: audio never reaches Kavora servers, and only the resulting text enters the chat pipeline. The level meter reads microphone amplitude locally and discards it.
+Kavora's primary voice input pipeline uses client-side Voice Activity Detection (`@ricky0123/vad-web`, self-hosted ONNX/WASM under `public/vad/`) paired with Groq's LPU-accelerated `whisper-large-v3-turbo` model multiplexed onto `POST /api/tools` (`action: 'voice.transcribe'`):
+
+1. **Hands-free end-of-speech detection**: `MicVAD` monitors microphone frames locally in WebAssembly (`'wasm-unsafe-eval'`). When the speaker pauses (`onSpeechEnd`), recording stops automatically without requiring a manual **Stop** click.
+2. **Optimistic UI & instant auto-send**: Immediately upon `onSpeechEnd`, `DictationBar` transitions to an optimistic `Transcribing with Whisper — sending automatically…` state (`data-transcribing="true"`), encodes the 16 kHz mono PCM samples to 16-bit WAV, uploads to `POST /api/tools`, shapes the transcript through Kavora's faithful-transcript pipeline, populates the composer draft, and automatically fires the chat request.
+3. **Graceful browser fallback**: When WebAudio/VAD or server `GROQ_API_KEY` is unavailable, `useDictation` transparently falls back to the browser's `SpeechRecognition` engine described above. Raw audio is never stored or logged on Kavora servers, and `GROQ_API_KEY` remains strictly server-only.
 
 ## Files
 

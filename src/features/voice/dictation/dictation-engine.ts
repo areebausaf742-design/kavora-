@@ -20,7 +20,7 @@
  * final segment. The recognizer constructor is injectable for tests.
  */
 
-export type DictationStatus = 'idle' | 'listening' | 'error';
+export type DictationStatus = 'idle' | 'listening' | 'transcribing' | 'error';
 
 export type DictationErrorCode =
   | 'unsupported'

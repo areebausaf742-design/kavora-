@@ -43,6 +43,7 @@ import {
 import { mimeTypeFromDataUrl, type PreparedAttachment } from '@/features/attachments/contracts';
 import { sanitizePlainText } from '@/lib/ai/plain-text';
 import { THOUGHT_PROTOCOL_PROMPT, ThoughtContentSanitizer } from '@/lib/ai/thought-stream';
+import { computeDagStages } from '@/server/orchestrator/dag-runner';
 import { WEB_SEARCH_ERROR_MESSAGES, type WebSearchErrorCode } from '@/types/web-search';
 import {
   buildSearchGrounding,
@@ -145,56 +146,70 @@ async function runPluginToolCalls(
   calls: readonly ProviderToolCall[],
   execute: PluginToolExecutor,
   signal: AbortSignal,
-  /** Streams `tool_start`/`tool_result` for every call, in order. */
+  /** Streams `tool_start`/`tool_result` for every call. */
   onActivity?: (activity: PluginToolActivity) => void,
 ): Promise<string> {
-  const blocks: string[] = [];
+  const cappedCalls = calls.slice(0, MAX_PLUGIN_TOOL_CALLS_PER_TURN);
+  const blocksBySlot = new Array<string | undefined>(cappedCalls.length);
   let executed = 0;
   let succeeded = 0;
-  for (const call of calls.slice(0, MAX_PLUGIN_TOOL_CALLS_PER_TURN)) {
+
+  // Plan parallel DAG execution stages so independent plugin calls run concurrently.
+  const dagNodes = cappedCalls.map((_call, index) => ({
+    id: `slot_${String(index).padStart(3, '0')}`,
+    dependsOn: [] as string[],
+  }));
+  const stages = cappedCalls.length > 0 ? computeDagStages(dagNodes) : [];
+  const indexByNodeId = new Map(dagNodes.map((node, index) => [node.id, index]));
+
+  for (const stage of stages) {
     if (signal.aborted) break;
-    const safeName = call.name.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'plugin_tool';
-    let result: PluginToolExecution;
-    // An executor that streams its own start/settle pair (the real plugin
-    // runtime does) is authoritative; one that does not still gets a closing
-    // frame from here, so the UI never leaves a spinner running.
-    let reportedStart = false;
-    let reportedEnd = false;
-    try {
-      result = await execute({ name: call.name, arguments: call.arguments }, (activity) => {
-        if (activity.phase === 'start') reportedStart = true;
-        else reportedEnd = true;
-        onActivity?.(activity);
-      });
-    } catch {
-      result = { ok: false, content: 'The connected plugin tool could not be reached.' };
-    }
-    executed += 1;
-    if (result.ok) succeeded += 1;
-    // A call that is about to settle must have been announced first: an
-    // executor that reports nothing (a double, a future adapter) still gets a
-    // start frame here, so the client never sees a result it cannot pair.
-    if (!reportedStart) {
-      reportedStart = true;
-      onActivity?.({
-        phase: 'start',
-        name: safeName,
-        provider: 'plugin',
-        label: 'Connected app',
-      });
-    }
-    if (!reportedEnd) {
-      onActivity?.({
-        phase: 'end',
-        name: safeName,
-        provider: 'plugin',
-        label: 'Connected app',
-        state: result.ok ? 'succeeded' : 'failed',
-      });
-    }
-    const content = String(result.content ?? '').slice(0, MAX_PLUGIN_TOOL_RESULT_CHARS);
-    blocks.push(`<plugin_tool_result name="${safeName}">\n${content}\n</plugin_tool_result>`);
+    await Promise.all(
+      stage.map(async (nodeId) => {
+        if (signal.aborted) return;
+        const slotIndex = indexByNodeId.get(nodeId);
+        if (slotIndex === undefined) return;
+        const call = cappedCalls[slotIndex]!;
+        const safeName = call.name.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'plugin_tool';
+        let result: PluginToolExecution;
+        let reportedStart = false;
+        let reportedEnd = false;
+        try {
+          result = await execute({ name: call.name, arguments: call.arguments }, (activity) => {
+            if (activity.phase === 'start') reportedStart = true;
+            else reportedEnd = true;
+            onActivity?.(activity);
+          });
+        } catch {
+          result = { ok: false, content: 'The connected plugin tool could not be reached.' };
+        }
+        executed += 1;
+        if (result.ok) succeeded += 1;
+        if (!reportedStart) {
+          reportedStart = true;
+          onActivity?.({
+            phase: 'start',
+            name: safeName,
+            provider: 'plugin',
+            label: 'Connected app',
+          });
+        }
+        if (!reportedEnd) {
+          onActivity?.({
+            phase: 'end',
+            name: safeName,
+            provider: 'plugin',
+            label: 'Connected app',
+            state: result.ok ? 'succeeded' : 'failed',
+          });
+        }
+        const content = String(result.content ?? '').slice(0, MAX_PLUGIN_TOOL_RESULT_CHARS);
+        blocksBySlot[slotIndex] = `<plugin_tool_result name="${safeName}">\n${content}\n</plugin_tool_result>`;
+      }),
+    );
   }
+
+  const blocks = blocksBySlot.filter((block): block is string => Boolean(block));
   if (calls.length > MAX_PLUGIN_TOOL_CALLS_PER_TURN) {
     blocks.push(
       `[${calls.length - MAX_PLUGIN_TOOL_CALLS_PER_TURN} additional plugin tool call(s) were not run.]`,
@@ -1358,39 +1373,59 @@ export async function runReActLoop(
 
   pushStep('Selected relevant server-side checks for this answer.');
 
-  const traces: ReActToolTrace[] = [];
+  const tracesBySlot = new Array<ReActToolTrace | undefined>(planned.length);
+  const dagNodes = planned.map((_call, index) => ({
+    id: `react_${String(index).padStart(3, '0')}`,
+    dependsOn: [] as string[],
+  }));
+  const stages = computeDagStages(dagNodes);
+  const indexByNodeId = new Map(dagNodes.map((node, index) => [node.id, index]));
 
-  for (const call of planned) {
+  for (const stage of stages) {
     if (options.signal?.aborted) break;
 
-    const execution = await executeServerTool(call.tool, call.input, {
-      signal: options.signal,
-      allowNetwork: allowLiveIntelligence,
-      fetchImpl: options.fetchImpl,
-    });
+    const stageResults = await Promise.all(
+      stage.map(async (nodeId) => {
+        const slotIndex = indexByNodeId.get(nodeId);
+        if (slotIndex === undefined || options.signal?.aborted) return null;
+        const call = planned[slotIndex]!;
+        const execution = await executeServerTool(call.tool, call.input, {
+          signal: options.signal,
+          allowNetwork: allowLiveIntelligence,
+          fetchImpl: options.fetchImpl,
+        });
+        return { slotIndex, call, execution };
+      }),
+    );
 
-    if (execution.ok) {
-      const summary = summarizeToolExecution(call.tool, execution.output);
-      traces.push({
-        tool: call.tool,
-        input: call.input,
-        executionTimeMs: execution.executionTimeMs,
-        ok: true,
-        summary,
-        output: execution.output,
-      });
-      pushStep(`Completed a server-side check in ${execution.executionTimeMs} ms.`);
-    } else {
-      traces.push({
-        tool: call.tool,
-        input: call.input,
-        executionTimeMs: execution.executionTimeMs,
-        ok: false,
-        summary: execution.error.message,
-      });
-      pushStep('A server-side check could not be completed.');
+    for (const entry of stageResults) {
+      if (!entry) continue;
+      const { slotIndex, call, execution } = entry;
+      if (execution.ok) {
+        const summary = summarizeToolExecution(call.tool, execution.output);
+        tracesBySlot[slotIndex] = {
+          tool: call.tool,
+          input: call.input,
+          executionTimeMs: execution.executionTimeMs,
+          ok: true,
+          summary,
+          output: execution.output,
+        };
+        pushStep(`Completed a server-side check in ${execution.executionTimeMs} ms.`);
+      } else {
+        tracesBySlot[slotIndex] = {
+          tool: call.tool,
+          input: call.input,
+          executionTimeMs: execution.executionTimeMs,
+          ok: false,
+          summary: execution.error.message,
+        };
+        pushStep('A server-side check could not be completed.');
+      }
     }
   }
+
+  const traces = tracesBySlot.filter((trace): trace is ReActToolTrace => Boolean(trace));
 
   const successfulTraces = traces.filter((t) => t.ok);
   if (successfulTraces.length > 0) {
@@ -2223,6 +2258,7 @@ export function createChatStream(
                   }
 
                   try {
+                    const useStructuredJson = Boolean(laneExtendedThinking && !toolDefinitions);
                     const chunks = laneConnection
                       ? streamProvider(laneConnection, laneMessages, abortController.signal, {
                           ...{
@@ -2230,6 +2266,7 @@ export function createChatStream(
                             temperature: profile.temperature,
                             modelId: request.modelId,
                             extendedThinking: laneExtendedThinking,
+                            structuredOutput: useStructuredJson,
                             fetchImpl: options.fetchImpl,
                             onUsage: (usage: ProviderUsage) => {
                               providerUsage = { ...providerUsage, ...definedUsage(usage) };
@@ -2254,6 +2291,7 @@ export function createChatStream(
                           {
                             fetchImpl: options.fetchImpl,
                             ...builtInSpeedOptions,
+                            structuredOutput: useStructuredJson,
                             ...(toolDefinitions ? { tools: toolDefinitions } : {}),
                             onToolCall: (calls: ProviderToolCall[]) => {
                               laneToolCalls = calls;
