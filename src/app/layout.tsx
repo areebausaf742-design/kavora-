@@ -5,12 +5,14 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { SplashScreen } from '@/components/ui/SplashScreen';
 import { ThemeProvider } from '@/components/layout/theme-provider';
 import { WorkspaceProvider } from '@/components/layout/WorkspaceProvider';
 import { MobileViewportController } from '@/components/layout/MobileViewportController';
 import { Toaster } from '@/components/ui/sonner';
 import { UXFrictionTelemetry } from '@/components/telemetry/UXFrictionTelemetry';
 import { resolveSiteUrl } from '@/lib/site';
+import { SPLASH_SESSION_CHECK_SCRIPT } from '@/lib/splash-screen';
 import {
   OG_IMAGE_PATH,
   SITE_DESCRIPTION,
@@ -116,9 +118,11 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           nonce={nonce}
           dangerouslySetInnerHTML={{ __html: JSON_LD_HTML }}
         />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: SPLASH_SESSION_CHECK_SCRIPT }} />
         <MobileViewportController />
         <UXFrictionTelemetry />
         <ThemeProvider {...(nonce ? { nonce } : {})}>
+          <SplashScreen />
           <TooltipProvider>
             <WorkspaceProvider>{children}</WorkspaceProvider>
             <Toaster />
