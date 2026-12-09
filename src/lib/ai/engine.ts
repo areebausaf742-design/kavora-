@@ -14,6 +14,7 @@ import { buildEvidenceBlock, type EvidenceBlock } from '@/lib/ai/evidence';
 import { detectAnswerDepth, latestUserContent } from '@/lib/ai/longform-intent';
 import {
   documentedReasoningModel,
+  describeProviderFailure,
   isBuiltInLiveEnabled,
   isProvider,
   ProviderHttpError,
@@ -248,6 +249,22 @@ function modelAt(provider: Provider, tierIndex: number): string {
   return models[tierIndex] ?? models[0];
 }
 
+/**
+ * Model for a provider's degraded (non-reasoning) lane. Prefer the tier model
+ * the same request would use without the reasoning requirement; when that is
+ * the reasoning model itself, take another catalogue model so a provider that
+ * rejects the reasoning parameters can still answer the turn.
+ */
+function degradedReasoningModel(
+  provider: Provider,
+  modelId: ModelId,
+  reasoningModel?: string,
+): string | undefined {
+  const preferred = modelAt(provider, modelIndex[modelId]);
+  if (preferred !== reasoningModel) return preferred;
+  return providers[provider].models.find((model) => model !== reasoningModel);
+}
+
 export function resolveProviderConnection(
   modelId: ModelId = 'kavora',
   config?: ValidatedChatRequest['providerConfig'],
@@ -300,15 +317,28 @@ const SPEED_LANE_ORDER: Record<'fast' | 'deep', Provider[]> = {
 };
 
 /**
+ * One provider lane for a turn. `degradedReasoning` marks a general-purpose
+ * lane that answers without native reasoning, used only after every documented
+ * reasoning lane for the turn has failed.
+ */
+export type ProviderLane = Connection & { degradedReasoning?: true };
+
+/**
  * Ordered provider lanes for this turn. BYOK is always a single lane; otherwise
  * server keys are tried in speed-tier order so a slow or failing provider can be
  * skipped without the user waiting on it.
+ *
+ * Deep-reasoning turns originally stopped at the few models with a documented
+ * reasoning contract, so one failed heavy lane ended the turn with
+ * `provider_unavailable` even when a working Gemini/Groq key was configured.
+ * The reasoning lanes therefore stay first (quality first), followed by the same
+ * providers' general lanes (availability second).
  */
 export function resolveProviderChain(
   request: ValidatedChatRequest,
   plan: SpeedPlan,
   allowServerProviders: boolean,
-): Connection[] {
+): ProviderLane[] {
   const needsVision = Boolean(
     request.attachments?.some((item) => item.kind === 'image' && item.imageDataUrl),
   );
@@ -345,7 +375,8 @@ export function resolveProviderChain(
     }
   }
 
-  const chain: Connection[] = [];
+  const chain: ProviderLane[] = [];
+  const degraded: ProviderLane[] = [];
   for (const provider of order) {
     if (needsVision && provider === 'groq') continue;
     const apiKey = process.env[providers[provider].env]?.trim();
@@ -353,6 +384,12 @@ export function resolveProviderChain(
     if (request.extendedThinking) {
       const model = documentedReasoningModel(provider);
       if (model) chain.push({ provider, apiKey, model });
+      // Every keyed provider also offers a general lane, so a rejected or broken
+      // reasoning request degrades instead of failing the turn outright.
+      const fallbackModel = degradedReasoningModel(provider, request.modelId, model);
+      if (fallbackModel) {
+        degraded.push({ provider, apiKey, model: fallbackModel, degradedReasoning: true });
+      }
       continue;
     }
     chain.push({
@@ -366,7 +403,7 @@ export function resolveProviderChain(
           : modelAt(provider, modelIndex[request.modelId]),
     });
   }
-  return chain;
+  return [...chain, ...degraded];
 }
 
 /**
@@ -1643,7 +1680,7 @@ interface WebSearchTurnOptions {
   /** Client messages after duplicate-preference removal. */
   messages: ChatMessage[];
   /** Ordered provider lanes to try before the built-in keyless lane. */
-  connections: Connection[];
+  connections: ProviderLane[];
   /** Allow the built-in keyless lane as the last resort. */
   builtInLive: boolean;
   /** The client brought its own key, so grounding uses the BYOK framing. */
@@ -1671,7 +1708,7 @@ async function runWebSearchTurn(
   options: WebSearchTurnOptions,
 ): Promise<WebSearchTurnResult> {
   const { signal, emit } = options;
-  const lanes: Array<Connection | 'builtin'> = [
+  const lanes: Array<ProviderLane | 'builtin'> = [
     ...options.connections,
     ...(options.builtInLive ? (['builtin'] as const) : []),
   ];
@@ -1755,6 +1792,9 @@ async function runWebSearchTurn(
     const lane = lanes[laneIndex]!;
     const connection = typeof lane === 'string' ? undefined : lane;
     const isLastLane = laneIndex === lanes.length - 1;
+    // A grounded answer can also cascade onto a provider's degraded (general)
+    // lane, which must be asked without reasoning parameters.
+    const connectionThinking = request.extendedThinking && connection?.degradedReasoning !== true;
     let laneEmitted = false;
     try {
       const chunks = connection
@@ -1765,8 +1805,8 @@ async function runWebSearchTurn(
                 : speedPlan.maxOutputTokens,
             temperature: profile.temperature,
             modelId: request.modelId,
-            extendedThinking: request.extendedThinking,
-            thinkingLevel: speedPlan.thinkingLevel,
+            extendedThinking: connectionThinking,
+            thinkingLevel: connection.degradedReasoning ? undefined : speedPlan.thinkingLevel,
             firstChunkMs: speedPlan.firstTokenMs,
             fetchImpl: options.fetchImpl,
             onUsage: (usage) => {
@@ -2101,13 +2141,29 @@ export function createChatStream(
                 const lanes = [...chain, ...(builtInLane ? ['builtin' as const] : [])];
                 const roundStart = finalText.length;
                 let emittedAny = false;
+                let degradationAnnounced = false;
 
                 for (let laneIndex = 0; laneIndex < lanes.length; laneIndex += 1) {
                   const lane = lanes[laneIndex]!;
                   const laneConnection = typeof lane === 'string' ? undefined : lane;
+                  // A degraded lane answers without native reasoning, so the
+                  // provider never sees reasoning parameters it may reject.
+                  const degraded = laneConnection?.degradedReasoning === true;
+                  const laneExtendedThinking = request.extendedThinking && !degraded;
                   const isLastLane = laneIndex === lanes.length - 1;
                   let laneEmitted = false;
                   let laneToolCalls: ProviderToolCall[] = [];
+
+                  if (degraded && !degradationAnnounced) {
+                    degradationAnnounced = true;
+                    // Only surfaces on think-longer turns, where the reasoning
+                    // trace is visible: the user is told the depth was reduced
+                    // rather than being handed a silent answer.
+                    emit({
+                      type: 'reasoning',
+                      step: 'Deep reasoning was unavailable upstream. Continuing with the next available model.',
+                    });
+                  }
 
                   try {
                     const chunks = laneConnection
@@ -2116,7 +2172,7 @@ export function createChatStream(
                             maxOutputTokens: plan.maxOutputTokens,
                             temperature: profile.temperature,
                             modelId: request.modelId,
-                            extendedThinking: request.extendedThinking,
+                            extendedThinking: laneExtendedThinking,
                             fetchImpl: options.fetchImpl,
                             onUsage: (usage: ProviderUsage) => {
                               providerUsage = { ...providerUsage, ...definedUsage(usage) };
@@ -2129,7 +2185,10 @@ export function createChatStream(
                               laneToolCalls = calls;
                             },
                           },
-                          ...speedOptions,
+                          // A degraded lane asks for no thinking depth at all.
+                          ...(degraded
+                            ? { ...speedOptions, thinkingLevel: undefined }
+                            : speedOptions),
                         })
                       : streamBuiltInFreeProvider(
                           laneMessages,
@@ -2157,6 +2216,16 @@ export function createChatStream(
                       !emittedAny &&
                       !isLastLane &&
                       now() - startedAt < PROVIDER_FAILOVER_DEADLINE_MS;
+                    // Fixed, credential-free diagnostics: the lane, the exact
+                    // upstream status, and whether the chain has a next lane.
+                    // Upstream bodies and messages are never logged.
+                    console.warn('[chat] provider lane failed', {
+                      provider: laneConnection?.provider ?? 'built-in',
+                      model: laneConnection?.model ?? 'discovered',
+                      ...describeProviderFailure(error),
+                      degraded,
+                      willFailover: canFailOver,
+                    });
                     if (canFailOver) {
                       // Nothing reached the user yet: try the next lane promptly.
                       providerUsage = {};

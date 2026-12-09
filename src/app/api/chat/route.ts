@@ -45,7 +45,25 @@ function readSpeculationId(headers: Headers): string | null {
   if (!raw || !SPECULATION_ID_PATTERN.test(raw)) return null;
   return raw;
 }
+/**
+ * Vercel kills the function at this limit (the maximum every plan supports:
+ * Hobby clamps to 300 s, Pro/Enterprise default to it). A think-longer turn can
+ * legitimately deliberate for minutes, so the value must stay at the ceiling.
+ * `CHAT_ROUTE_BUDGET_MS` stops the work slightly earlier, while the stream can
+ * still be closed with a real error frame instead of a dropped connection.
+ */
 export const maxDuration = 300;
+
+/**
+ * Hard ceiling for one chat turn, kept below `maxDuration` so the route — not
+ * the platform — ends an over-budget turn. Without it a slow deep-reasoning
+ * chain could outlive the function and the browser reported the truncated
+ * connection as "Could not reach the server.".
+ */
+export const CHAT_ROUTE_BUDGET_MS = 270_000;
+
+/** Typed terminal code for a turn stopped by the execution budget. */
+export const CHAT_MODEL_TIMEOUT_CODE = 'model_timeout';
 
 /**
  * Fixed, credential-free text for a turn that the upstream cut off. Upstream
@@ -53,6 +71,19 @@ export const maxDuration = 300;
  */
 const STREAM_INTERRUPTED_MESSAGE =
   'The response was interrupted before it finished. Please try again.';
+
+/** Fixed text for a turn stopped by the route budget (see CHAT_ROUTE_BUDGET_MS). */
+const MODEL_TIMEOUT_MESSAGE = 'The model took too long to think. Please try again.';
+
+/**
+ * A per-turn timer that must never hold a finished invocation (or a test run)
+ * open on its own.
+ */
+function scheduleRouteBudget(callback: () => void, ms: number): ReturnType<typeof setTimeout> {
+  const timer = setTimeout(callback, ms);
+  (timer as { unref?: () => void }).unref?.();
+  return timer;
+}
 
 export const CHAT_MAX_BODY_BYTES = 512_000;
 /**
@@ -186,6 +217,25 @@ export async function POST(request: Request): Promise<Response> {
     webSearch: Boolean(validation.data.webSearch),
   });
 
+  // Trace what the composer actually asked for. The client sends its picker id
+  // (`pro`) while the engine works with the profile id (`kavora-pro`); recording
+  // both is what makes a "Pro + Think longer" report reproducible from logs.
+  // Fixed ids, flags, and numbers only: never message content or credentials.
+  const requestedModelId = (payload as { modelId?: unknown } | null)?.modelId;
+  console.info('[chat] turn', {
+    requestedModel: typeof requestedModelId === 'string' ? requestedModelId : null,
+    model: validation.data.modelId,
+    extendedThinking: Boolean(validation.data.extendedThinking),
+    webSearch: Boolean(validation.data.webSearch),
+    responseStyle: validation.data.responseStyle ?? null,
+    attachments: validation.data.attachments?.length ?? 0,
+    tier: plan.tier,
+    thinkingLevel: plan.thinkingLevel,
+    maxOutputTokens: plan.maxOutputTokens,
+    firstTokenBudgetMs: plan.firstTokenMs,
+    byok: hasByok,
+  });
+
   // Trim redundant historical whitespace and add concise answer style guidance.
   // Short, fast turns skip the long style prompt so the first token arrives sooner.
   // Deep turns (complex queries, extended thinking, Pro) also get the raw
@@ -293,11 +343,35 @@ export async function POST(request: Request): Promise<Response> {
 
   let streamReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let keepAliveTimer: ReturnType<typeof setInterval>;
+  let budgetTimer: ReturnType<typeof setTimeout> | undefined;
   let cancelled = false;
   const immediateStream = new ReadableStream<Uint8Array>({
     start(controller) {
       const encoder = new TextEncoder();
       controller.enqueue(encoder.encode(': ready\n\n'));
+      // The platform ceiling is applied here, below the platform's own kill
+      // switch, so an over-budget deep turn ends with a typed frame instead of
+      // a connection the browser reports as unreachable.
+      let budgetExceeded = false;
+      budgetTimer = scheduleRouteBudget(() => {
+        budgetExceeded = true;
+        workAbortController.abort(new DOMException('Chat turn budget exceeded.', 'TimeoutError'));
+      }, CHAT_ROUTE_BUDGET_MS);
+      // Racing every upstream read against the abort signal keeps the budget
+      // honest even when an upstream never answers and ignores cancellation.
+      let releaseBudgetRace: (() => void) | undefined;
+      const abortedRead = new Promise<never>((_resolve, reject) => {
+        if (workSignal.aborted) {
+          reject(workSignal.reason);
+          return;
+        }
+        const onAbort = () => reject(workSignal.reason ?? new DOMException('Aborted', 'AbortError'));
+        workSignal.addEventListener('abort', onAbort, { once: true });
+        releaseBudgetRace = () => workSignal.removeEventListener('abort', onAbort);
+      });
+      // The race is only awaited inside the producer loop; an early abort must
+      // not surface as an unhandled rejection.
+      void abortedRead.catch(() => undefined);
       /** Push every queued intermediate tool frame, in order, exactly once. */
       const flushToolFrames = () => {
         if (cancelled || pendingToolFrames.length === 0) return;
@@ -324,6 +398,7 @@ export async function POST(request: Request): Promise<Response> {
           clearInterval(keepAliveTimer);
         }
       }, 1_000);
+      const turnStartedAt = Date.now();
       void (async () => {
         try {
           const pluginContext = pluginMayRun ? await pluginContextPromise : null;
@@ -407,7 +482,7 @@ export async function POST(request: Request): Promise<Response> {
             // Any tool frame produced while the model stream was being read is
             // published first, so a `tool_start` never arrives after its text.
             flushToolFrames();
-            const { done, value } = await reader.read();
+            const { done, value } = await Promise.race([reader.read(), abortedRead]);
             if (done) break;
             if (!cancelled) {
               const rewritten = thoughtStream.push(value);
@@ -429,7 +504,17 @@ export async function POST(request: Request): Promise<Response> {
           // connection is released, then send one typed error frame and a clean
           // close. Erroring the controller instead would surface as a transport
           // failure that the client may never report, leaving the turn hanging.
-          console.warn('[chat] upstream stream interrupted');
+          const timedOut = budgetExceeded;
+          const code = timedOut ? CHAT_MODEL_TIMEOUT_CODE : 'stream_error';
+          // Fixed fields only: which turn ran out of time is diagnosable, the
+          // upstream's own text (which may echo the prompt) is not logged.
+          console.warn('[chat] upstream stream interrupted', {
+            code,
+            model: validation.data.modelId,
+            extendedThinking: Boolean(validation.data.extendedThinking),
+            tier: plan.tier,
+            elapsedMs: Date.now() - turnStartedAt,
+          });
           try {
             void streamReader?.cancel().catch(() => undefined);
           } catch {
@@ -442,8 +527,8 @@ export async function POST(request: Request): Promise<Response> {
                 encoder.encode(
                   `data: ${JSON.stringify({
                     type: 'error',
-                    code: 'stream_error',
-                    message: STREAM_INTERRUPTED_MESSAGE,
+                    code,
+                    message: timedOut ? MODEL_TIMEOUT_MESSAGE : STREAM_INTERRUPTED_MESSAGE,
                   })}\n\n`,
                 ),
               );
@@ -453,6 +538,8 @@ export async function POST(request: Request): Promise<Response> {
             }
           }
         } finally {
+          if (budgetTimer !== undefined) clearTimeout(budgetTimer);
+          releaseBudgetRace?.();
           clearInterval(keepAliveTimer);
           try {
             streamReader?.releaseLock();
@@ -464,6 +551,7 @@ export async function POST(request: Request): Promise<Response> {
     },
     cancel(reason) {
       cancelled = true;
+      if (budgetTimer !== undefined) clearTimeout(budgetTimer);
       clearInterval(keepAliveTimer);
       workAbortController.abort(reason);
       // A client that disconnects (Stop, navigation, a dropped tab) can cancel a

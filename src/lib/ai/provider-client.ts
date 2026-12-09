@@ -1475,6 +1475,39 @@ export class ProviderHttpError extends Error {
   }
 }
 
+/** Credential-free classification of one upstream failure, for structured logs. */
+export interface ProviderFailureDescription {
+  /** `http` = non-2xx response, `timeout` = watchdog fired, `network` = fetch threw. */
+  kind: 'http' | 'timeout' | 'aborted' | 'reasoning_unavailable' | 'network' | 'error';
+  /** Upstream status when the provider answered at all. */
+  status?: number;
+  /** Error class name only; upstream messages may echo request content. */
+  name: string;
+}
+
+/**
+ * Describe why a provider lane failed using fixed, credential-free fields.
+ *
+ * Upstream error bodies and messages never reach this shape: a provider can echo
+ * the request (or a key fragment) in its error text, so only the status code and
+ * the error class are safe to log. This is the value the chat route and the
+ * engine write to their `provider lane failed` diagnostics.
+ */
+export function describeProviderFailure(error: unknown): ProviderFailureDescription {
+  if (!(error instanceof Error)) return { kind: 'error', name: typeof error };
+  if (error instanceof ProviderHttpError) {
+    return { kind: 'http', status: error.status, name: error.name };
+  }
+  if (error instanceof ReasoningUnavailableError) {
+    return { kind: 'reasoning_unavailable', name: error.name };
+  }
+  if (error.name === 'TimeoutError') return { kind: 'timeout', name: error.name };
+  if (error.name === 'AbortError') return { kind: 'aborted', name: error.name };
+  // A bare fetch rejection (DNS failure, TLS reset, blocked host) is a TypeError.
+  if (error instanceof TypeError) return { kind: 'network', name: error.name };
+  return { kind: 'error', name: error.name };
+}
+
 /** Loose shape of upstream stream frames; every field is optional and validated before use. */
 interface UpstreamFrame {
   type?: string;

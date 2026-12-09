@@ -79,6 +79,9 @@ jobs:
       - name: Run Playwright E2E (chat plugins picker)
         run: npm run test:chat-plugins:e2e
 
+      - name: Run Playwright E2E (Kavora Pro + Think longer)
+        run: npm run test:pro-think:e2e
+
   dependency-audit:
     name: Dependency audit
     runs-on: ubuntu-latest

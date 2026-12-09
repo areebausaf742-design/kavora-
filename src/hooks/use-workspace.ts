@@ -144,13 +144,80 @@ function initialResearchState(): ResearchState {
 
 /** The chat endpoint answered, but without a usable event stream. */
 class ChatStreamUnavailable extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    failure?: { code: string; message: string },
+  ) {
     super(
-      status > 0
-        ? `The chat service is temporarily unavailable (HTTP ${status}). Please try again.`
-        : 'The chat stream is unavailable. Please try again.',
+      failure?.message ??
+        (status > 0
+          ? `The chat service is temporarily unavailable (HTTP ${status}). Please try again.`
+          : 'The chat stream is unavailable. Please try again.'),
     );
+    this.name = 'ChatStreamUnavailable';
+    this.code = failure?.code ?? (status > 0 ? `HTTP_${status}` : 'network');
   }
+
+  /** Typed reason for the failed turn; `network` when a bare fetch failed. */
+  readonly code: string;
+}
+
+/**
+ * Honest message for a turn the server could not finish in time. A think-longer
+ * turn waits on a reasoning model by design, so the message names the option
+ * that owns the delay instead of blaming the network.
+ */
+const THINK_TIMEOUT_MESSAGE =
+  'The model took too long to think. Please try again, or turn off Think longer.';
+const RESPONSE_TIMEOUT_MESSAGE = 'The model took too long to respond. Please try again.';
+
+function modelTimeoutMessage(extendedThinking: boolean): string {
+  return extendedThinking ? THINK_TIMEOUT_MESSAGE : RESPONSE_TIMEOUT_MESSAGE;
+}
+
+/** Statuses that mean a gateway or the platform stopped the turn, not the prompt. */
+const SERVER_TIMEOUT_STATUSES: ReadonlySet<number> = new Set([408, 504]);
+/** Longest server-authored sentence the client will render verbatim. */
+const MAX_SERVER_ERROR_MESSAGE_CHARS = 280;
+
+/**
+ * Read the one-line reason a non-2xx chat response carries.
+ *
+ * A gateway timeout or a platform timeout page (`text/html`, empty body) has no
+ * JSON to read, so the status alone decides the message. When the route does
+ * answer with JSON, its typed `model_timeout` code wins over the raw text: the
+ * client knows whether Think longer was on and can name it.
+ */
+async function readChatFailureMessage(
+  response: Response,
+  extendedThinking: boolean,
+): Promise<{ code: string; message: string } | undefined> {
+  if (SERVER_TIMEOUT_STATUSES.has(response.status)) {
+    return { code: 'model_timeout', message: modelTimeoutMessage(extendedThinking) };
+  }
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return undefined;
+  }
+  if (!body || typeof body !== 'object') return undefined;
+  const error = (body as { error?: unknown }).error;
+  const errorObject =
+    typeof error === 'object' && error !== null ? (error as Record<string, unknown>) : undefined;
+  const code = typeof errorObject?.code === 'string' ? errorObject.code.trim() : '';
+  if (code === 'model_timeout') {
+    return { code, message: modelTimeoutMessage(extendedThinking) };
+  }
+  const raw =
+    typeof errorObject?.message === 'string'
+      ? errorObject.message
+      : typeof error === 'string'
+        ? error
+        : '';
+  const message = raw.replace(/\s+/g, ' ').trim().slice(0, MAX_SERVER_ERROR_MESSAGE_CHARS);
+  if (!message) return undefined;
+  return { code: code || `HTTP_${response.status}`, message };
 }
 
 /** One short pause before re-sending a request that never opened a stream. */
@@ -1581,7 +1648,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         if (!response.ok || !response.body || !contentType.includes('text/event-stream')) {
           if (webSearch) throw new SearchRequestFailed(await searchRequestFailureCode(response));
           if (deepResearch) throw new DeepResearchRequestFailed(response.ok ? 0 : response.status);
-          throw new ChatStreamUnavailable(response.ok ? 0 : response.status);
+          // A server-side failure explains itself when it can: a model timeout
+          // must read as a timeout, not as an unreachable server.
+          const failure = response.ok
+            ? undefined
+            : await readChatFailureMessage(response, extended);
+          throw new ChatStreamUnavailable(response.ok ? 0 : response.status, failure);
         }
 
         if (webSearch || deepResearch) resetIdleWatchdog();
@@ -1607,12 +1679,16 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                   : typeof raw.error?.code === 'string' && raw.error.code.trim()
                     ? raw.error.code.trim()
                     : 'stream_error';
-              const message =
+              const serverMessage =
                 typeof raw.message === 'string' && raw.message.trim()
                   ? raw.message.trim()
                   : typeof raw.error?.message === 'string' && raw.error.message.trim()
                     ? raw.error.message.trim()
                     : 'Something went wrong while generating the response.';
+              // The route's typed budget code is rendered with the client's
+              // wording, which knows whether Think longer was on this turn.
+              const message =
+                code === 'model_timeout' ? modelTimeoutMessage(extended) : serverMessage;
               const nextError = { code, message };
               // A turn that failed mid-thought keeps its transcript: seal the
               // block first so the trace stays collapsible behind its summary.
@@ -2042,7 +2118,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             ...m,
             status: 'error',
             error: {
-              code: 'network',
+              // A response the server actually sent carries its own typed
+              // reason; only a failed fetch is a network failure.
+              code: error instanceof ChatStreamUnavailable ? error.code : 'network',
               message:
                 error instanceof ChatStreamUnavailable
                   ? error.message
