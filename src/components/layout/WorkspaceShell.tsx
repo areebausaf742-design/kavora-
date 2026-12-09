@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useThemePreference } from '@/features/settings/use-theme-preference';
 import { toast } from 'sonner';
 import { Button, Dialog, Input } from '@/components/ui';
-import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
+import { useWorkspaceContext, WorkspaceProviderBoundary } from './WorkspaceProvider';
 import { isTabletViewport } from '@/lib/utils';
 import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { useShortcuts } from '@/hooks/use-shortcuts';
@@ -30,14 +30,21 @@ const EMPTY_MESSAGES: Message[] = [];
 // WelcomeGreeting renders the accessible product copy: How are you today?
 
 export function WorkspaceShell() {
+  return (
+    <WorkspaceProviderBoundary>
+      <WorkspaceShellContent />
+    </WorkspaceProviderBoundary>
+  );
+}
+
+function WorkspaceShellContent() {
   const { data: preferences, setThemePreference } = useThemePreference();
-  const handleWorkspaceError = useCallback((error: WorkspaceError) => {
-    toast.error(error.message);
-  }, []);
-  const engine = useWorkspace({ onError: handleWorkspaceError });
+  const engine = useWorkspaceContext();
   const {
     state,
     setState,
+    ready,
+    historyReady,
     streaming,
     pendingTool,
     send,
@@ -103,9 +110,7 @@ export function WorkspaceShell() {
       // A turn with files is never speculated: the leading chunk would be
       // generated without the image or document the user is asking about.
       const hit =
-        sendDeepResearch || attachments.length
-          ? null
-          : speculationRef.current.consume(content);
+        sendDeepResearch || attachments.length ? null : speculationRef.current.consume(content);
       const sent = send(
         content,
         sendExtended,
@@ -303,6 +308,7 @@ export function WorkspaceShell() {
     <Sidebar
       threads={threads}
       activeId={activeId}
+      loading={!ready || !historyReady}
       collapsed={isCollapsed}
       toggle={toggle}
       newThread={newThread}
@@ -339,7 +345,8 @@ export function WorkspaceShell() {
 
   const activeThread = threads.find((t) => t.id === activeId);
   const activeThreadTitle =
-    activeThread && (messages.length > 0 || activeThread.title.trim().toLowerCase() !== 'new thread')
+    activeThread &&
+    (messages.length > 0 || activeThread.title.trim().toLowerCase() !== 'new thread')
       ? activeThread.title
       : undefined;
 
@@ -497,7 +504,11 @@ export function WorkspaceShell() {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
-          <Button className="action primary kv-dialog-primary" type="submit" disabled={!title.trim()}>
+          <Button
+            className="action primary kv-dialog-primary"
+            type="submit"
+            disabled={!title.trim()}
+          >
             Save changes
           </Button>
         </form>
