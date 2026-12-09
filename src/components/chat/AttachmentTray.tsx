@@ -254,7 +254,7 @@ export function AttachmentTray({
       <button
         type="button"
         aria-label="Attach file"
-        title="Attach photos, PDFs, Office files, archives, or text (up to 45 MB each)"
+        title="Attach photos, PDFs, Office files, archives, or text (up to 3 MB total)"
         data-testid="attach-button"
         disabled={disabled}
         onClick={() => input.current?.click()}

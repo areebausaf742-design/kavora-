@@ -3,6 +3,7 @@
 import {
   ACCEPTED_ATTACHMENT_EXTENSIONS,
   MAX_ATTACHMENTS,
+  MAX_TOTAL_ATTACHMENT_BYTES,
   type AttachmentMetadata,
   type AttachmentPayload,
   type ProcessedAttachment,
@@ -10,8 +11,11 @@ import {
   validateAttachment,
 } from './contracts';
 
-/** Raw bytes are read in the browser; the server extracts text and normalizes images. */
-export const MAX_UPLOAD_BATCH_BYTES = 20 * 1024 * 1024;
+/**
+ * Raw-byte cap checked before FileReader; its Base64 form fits inside the
+ * shared 4 MiB JSON request limit.
+ */
+export const MAX_UPLOAD_BATCH_BYTES = MAX_TOTAL_ATTACHMENT_BYTES;
 
 export async function fileToAttachment(file: File): Promise<AttachmentPayload> {
   const validation = validateAttachment(file);
@@ -40,8 +44,8 @@ export async function filesToAttachments(files: File[]): Promise<AttachmentPaylo
 }
 
 /**
- * Split a selection into requests small enough to upload reliably. A single
- * 45 MB file still gets its own request (base64 adds ~33%).
+ * Partition raw files into request-sized batches. The complete selection is
+ * validated against the shared limit before any batch is Base64-encoded.
  */
 export function planUploadBatches(files: File[]): File[][] {
   const batches: File[][] = [];
@@ -123,6 +127,8 @@ export async function uploadAttachments(
   files: File[],
   options: { onProgress?: (progress: UploadProgress) => void; signal?: AbortSignal } = {},
 ): Promise<ProcessedAttachment[]> {
+  const errors = validateAttachmentBatch(files);
+  if (errors.length) throw new Error(errors[0] ?? 'Those files cannot be attached together.');
   const batches = planUploadBatches(files.slice(0, MAX_ATTACHMENTS));
   const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
   const processed: ProcessedAttachment[] = [];

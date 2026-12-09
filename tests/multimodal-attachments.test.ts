@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_ATTACHMENT_BYTES,
+  MAX_TOTAL_ATTACHMENT_BYTES,
   MAX_TOTAL_EXTRACTED_TEXT_CHARS,
   isSafeZipEntry,
   mimeTypeFromDataUrl,
@@ -15,9 +16,21 @@ function payload(name: string, mimeType: string, text: string, id = 'file-1') {
 }
 
 describe('multimodal attachment foundation', () => {
-  it('accepts exactly 45 MiB and rejects 45 MiB plus one byte', () => {
+  it('accepts the 3 MB raw-file limit and rejects one byte over it', () => {
+    expect(MAX_ATTACHMENT_BYTES).toBe(3_000_000);
+    expect(MAX_TOTAL_ATTACHMENT_BYTES).toBe(3_000_000);
     expect(validateAttachment({ name: 'photo.jpg', type: 'image/jpeg', size: MAX_ATTACHMENT_BYTES }).ok).toBe(true);
-    expect(validateAttachment({ name: 'photo.jpg', type: 'image/jpeg', size: MAX_ATTACHMENT_BYTES + 1 }).ok).toBe(false);
+    expect(validateAttachment({ name: 'photo.jpg', type: 'image/jpeg', size: MAX_ATTACHMENT_BYTES + 1 })).toEqual({
+      ok: false,
+      message: 'File too large. Kavora currently supports files up to 3MB.',
+    });
+  });
+
+  it('caps the combined raw size before any data-URL encoding', () => {
+    expect(validateAttachmentBatch([
+      { name: 'one.txt', size: 2_000_000 },
+      { name: 'two.txt', size: 1_000_001 },
+    ])).toContain('The combined attachment size must be 3MB or less.');
   });
   it('supports photos, PDF, Office, presentation, ZIP, text and source files', () => {
     for (const name of ['a.png', 'a.pdf', 'a.docx', 'a.xlsx', 'a.pptx', 'a.zip', 'a.md', 'a.ts']) expect(validateAttachment({ name, size: 1 }).ok).toBe(true);

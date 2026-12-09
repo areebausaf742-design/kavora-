@@ -9,7 +9,7 @@ import {
   type ResolvedVisual,
 } from '@/lib/ai/answer-enhancer';
 import { createChatStream, isDefaultLiveEnabled, type PluginToolActivity } from '@/lib/ai/engine';
-import { ATTACHMENT_BODY_HEADER } from '@/features/attachments/contracts';
+import { ATTACHMENT_BODY_HEADER, MAX_ATTACHMENT_REQUEST_BYTES } from '@/features/attachments/contracts';
 import { providers, resolveBuiltInLiveModel } from '@/lib/ai/provider-client';
 import {
   chatRateLimiter,
@@ -56,11 +56,10 @@ const STREAM_INTERRUPTED_MESSAGE =
 
 export const CHAT_MAX_BODY_BYTES = 512_000;
 /**
- * Chat bodies that carry server-processed attachments are larger because image
- * turns include bounded JPEG data URLs (up to 4 MB each, 12 files). The client
- * opts in with `x-kavora-attachments: 1`; ordinary chat keeps the 512 KB cap.
+ * Attachment-bearing chat requests have the same 4 MiB hard cap as direct
+ * attachment uploads. Ordinary chat keeps the smaller 512 KB cap.
  */
-export const CHAT_MAX_ATTACHMENT_BODY_BYTES = 80_000_000;
+export const CHAT_MAX_ATTACHMENT_BODY_BYTES = MAX_ATTACHMENT_REQUEST_BYTES;
 // One definition, shared with the client that has to send the header.
 export { ATTACHMENT_BODY_HEADER };
 
@@ -140,6 +139,8 @@ export async function POST(request: Request): Promise<Response> {
 
   const validation = validateChatRequest(payload, request.headers);
   if (!validation.success) {
+    const oversized = validation.errors.find((issue) => issue.code === 'payload_too_large');
+    if (oversized) return payloadTooLargeResponse(oversized.message);
     return jsonError('Request validation failed.', validation.errors);
   }
 

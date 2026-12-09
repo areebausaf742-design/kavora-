@@ -1,10 +1,13 @@
 import { inflateRawSync } from 'node:zlib';
-import { isSafeZipEntry, MAX_ATTACHMENT_BYTES } from '@/features/attachments/contracts';
+import { isSafeZipEntry } from '@/features/attachments/contracts';
+
+/** Decompressed archive-entry ceiling, separate from the 3 MB upload limit. */
+const MAX_ZIP_ENTRY_BYTES = 45 * 1024 * 1024;
 
 /** Bounds that keep a crafted archive from exhausting memory or time. */
 export const ZIP_LIMITS = {
   maxEntries: 2_000,
-  maxEntryBytes: MAX_ATTACHMENT_BYTES,
+  maxEntryBytes: MAX_ZIP_ENTRY_BYTES,
   maxTotalExpandedBytes: 320 * 1024 * 1024,
   /** Text entries read while summarizing an archive. */
   maxTextEntries: 60,

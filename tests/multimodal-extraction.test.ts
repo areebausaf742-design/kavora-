@@ -17,13 +17,13 @@ describe('document extraction', () => {
 
   it('reads presentation slides in order with slide-level provenance', async () => {
     const bytes = buildPptx([
-      { title: 'Multimodal', bullets: ['Photos up to 45 MB', 'Any document'] },
+      { title: 'Multimodal', bullets: ['Photos up to 3 MB', 'Any document'] },
       { title: 'Vision', bullets: ['Evidence-first answers'] },
     ]);
     const [result] = await processAttachments([attachmentPayload('deck.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes, 'presentation')]);
     expect(result?.slideCount).toBe(2);
     expect(result?.content).toContain('## Slide 1');
-    expect(result?.content).toContain('Photos up to 45 MB');
+    expect(result?.content).toContain('Photos up to 3 MB');
     expect((result?.content ?? '').indexOf('## Slide 1')).toBeLessThan((result?.content ?? '').indexOf('## Slide 2'));
     expect(result?.provenance.map((item) => item.label)).toContain('Slide 2');
   });

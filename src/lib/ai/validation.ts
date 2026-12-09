@@ -184,7 +184,7 @@ export function validateChatRequest(
     if (!prepared.ok) {
       errors.push({
         path: 'attachments',
-        code: 'invalid_attachments',
+        code: prepared.code === 'PAYLOAD_TOO_LARGE' ? 'payload_too_large' : 'invalid_attachments',
         message: prepared.message,
       });
     } else {

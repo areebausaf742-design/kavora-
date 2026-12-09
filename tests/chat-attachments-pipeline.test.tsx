@@ -1,11 +1,11 @@
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { POST } from '@/app/api/chat/route';
+import { CHAT_MAX_ATTACHMENT_BODY_BYTES, POST } from '@/app/api/chat/route';
 import { MessageTurn } from '@/components/chat/MessageTurn';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { parseWorkspace, STORAGE_KEY } from '@/lib/workspace-storage';
-import { resetRateLimitStore } from '@/lib/ai/rate-limit';
-import { ATTACHMENT_BODY_HEADER, type ProcessedAttachment } from '@/features/attachments/contracts';
+import { chatRateLimiter, resetRateLimitStore } from '@/lib/ai/rate-limit';
+import { ATTACHMENT_BODY_HEADER, MAX_TOTAL_ATTACHMENT_BYTES, type ProcessedAttachment } from '@/features/attachments/contracts';
 import type { Message } from '@/types/workspace';
 
 /**
@@ -272,7 +272,7 @@ describe('POST /api/chat accepts the attachment body limit it advertises', () =>
     };
     const body = JSON.stringify(payload);
     expect(new TextEncoder().encode(body).byteLength).toBeGreaterThan(512_000);
-    expect(new TextEncoder().encode(body).byteLength).toBeLessThan(80_000_000);
+    expect(new TextEncoder().encode(body).byteLength).toBeLessThan(CHAT_MAX_ATTACHMENT_BODY_BYTES);
 
     const withoutHeader = await POST(
       new Request('http://localhost/api/chat', {
@@ -353,23 +353,64 @@ describe('POST /api/chat accepts the attachment body limit it advertises', () =>
     expect(JSON.stringify(last.content)).not.toContain('data:image/jpeg;base64');
   });
 
-  it('still rejects a body that claims the header but is over the attachment cap', async () => {
-    const oversized = JSON.stringify({
-      messages: [{ role: 'user', content: 'y'.repeat(1024) }],
-      modelId: 'kavora',
-      extendedThinking: false,
-      padding: 'z'.repeat(80_000_001),
-    });
+  it('caps attachment-bearing chat requests at 4 MiB before rate limiting', async () => {
+    expect(CHAT_MAX_ATTACHMENT_BODY_BYTES).toBe(4 * 1024 * 1024);
+    const limiter = vi.spyOn(chatRateLimiter, 'checkAsync');
     const response = await POST(
       new Request('http://localhost/api/chat', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          'x-forwarded-for': 'attach-oversize',
-          'content-length': String(new TextEncoder().encode(oversized).byteLength),
+          'x-forwarded-for': 'attach-over-body-cap',
+          'content-length': String(CHAT_MAX_ATTACHMENT_BODY_BYTES + 1),
           [ATTACHMENT_BODY_HEADER]: '1',
         },
-        body: '{}',
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'Hello' }] }),
+      }),
+    );
+    expect(response.status).toBe(413);
+    expect(limiter).not.toHaveBeenCalled();
+    await response.body?.cancel();
+  });
+
+  it('returns 413 for an oversized streamed attachment body without a Content-Length header', async () => {
+    const body = `{"padding":"${'x'.repeat(CHAT_MAX_ATTACHMENT_BODY_BYTES + 1)}"}`;
+    const response = await POST(
+      new Request('http://localhost/api/chat', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': 'attach-over-streamed-body-cap',
+          [ATTACHMENT_BODY_HEADER]: '1',
+        },
+        body,
+      }),
+    );
+    expect(response.status).toBe(413);
+    await response.body?.cancel();
+  });
+
+  it('returns 413 when prepared attachments exceed the combined raw-file budget', async () => {
+    const oversizedAttachments = [
+      { ...TEXT_FILE, id: 'large-a', size: Math.floor(MAX_TOTAL_ATTACHMENT_BYTES / 2) + 1 },
+      { ...TEXT_FILE, id: 'large-b', size: Math.floor(MAX_TOTAL_ATTACHMENT_BYTES / 2) },
+    ];
+    const body = JSON.stringify({
+      messages: [{ role: 'user', content: 'Summarize these.' }],
+      modelId: 'kavora',
+      extendedThinking: false,
+      attachments: oversizedAttachments,
+    });
+    expect(new TextEncoder().encode(body).byteLength).toBeLessThan(CHAT_MAX_ATTACHMENT_BODY_BYTES);
+    const response = await POST(
+      new Request('http://localhost/api/chat', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': 'attach-over-total-raw-limit',
+          [ATTACHMENT_BODY_HEADER]: '1',
+        },
+        body,
       }),
     );
     expect(response.status).toBe(413);

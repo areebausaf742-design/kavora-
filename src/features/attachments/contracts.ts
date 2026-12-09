@@ -5,17 +5,23 @@
  */
 export const ATTACHMENT_BODY_HEADER = 'x-kavora-attachments';
 
-export const MAX_ATTACHMENT_BYTES = 45 * 1024 * 1024;
+/**
+ * Raw files are capped at 3,000,000 bytes so their Base64 data (about 4 MB),
+ * plus the JSON envelope, remains comfortably below Vercel's 4.5 MB limit.
+ */
+export const MAX_ATTACHMENT_BYTES = 3_000_000;
 export const MAX_ATTACHMENTS = 12;
-export const MAX_TOTAL_ATTACHMENT_BYTES = 180 * 1024 * 1024;
+export const MAX_TOTAL_ATTACHMENT_BYTES = MAX_ATTACHMENT_BYTES;
+/** Hard cap for JSON request bodies carrying Base64 attachment data. */
+export const MAX_ATTACHMENT_REQUEST_BYTES = 4 * 1024 * 1024;
 
 /** Text extracted from one file and handed to the model. */
 export const MAX_EXTRACTED_TEXT_CHARS = 200_000;
 /** Text extracted across a whole turn; later files are truncated first. */
 export const MAX_TOTAL_EXTRACTED_TEXT_CHARS = 380_000;
 /** A vision-normalized image is re-encoded for a model, never the original bytes. */
-export const MAX_PROCESSED_IMAGE_BYTES = 4 * 1024 * 1024;
-export const MAX_TOTAL_PROCESSED_IMAGE_BYTES = 24 * 1024 * 1024;
+export const MAX_PROCESSED_IMAGE_BYTES = MAX_ATTACHMENT_BYTES;
+export const MAX_TOTAL_PROCESSED_IMAGE_BYTES = MAX_TOTAL_ATTACHMENT_BYTES;
 /** Longest edge sent to a vision model; beyond this models resample anyway. */
 export const MAX_VISION_IMAGE_EDGE = 1568;
 
@@ -165,7 +171,9 @@ export function attachmentKind(name: string, mimeType = ''): AttachmentKind | nu
 export function validateAttachment(input: { name: string; size: number; type?: string }): { ok: true; kind: AttachmentKind; name: string; mimeType: string } | { ok: false; message: string } {
   const name = sanitizeAttachmentName(input.name);
   if (!Number.isSafeInteger(input.size) || input.size < 1) return { ok: false, message: 'The file is empty or its size is invalid.' };
-  if (input.size > MAX_ATTACHMENT_BYTES) return { ok: false, message: `${name} is larger than the 45 MB per-file limit.` };
+  if (input.size > MAX_ATTACHMENT_BYTES) {
+    return { ok: false, message: 'File too large. Kavora currently supports files up to 3MB.' };
+  }
   const kind = attachmentKind(name, input.type ?? '');
   if (!kind) return { ok: false, message: `${name} is not a supported image, PDF, Office document, presentation, spreadsheet, ZIP archive, ebook, text, or code file.` };
   return { ok: true, kind, name, mimeType: normalizedMimeType(name, input.type ?? '') };
@@ -174,12 +182,12 @@ export function validateAttachment(input: { name: string; size: number; type?: s
 export function validateAttachmentBatch(files: Array<{ name: string; size: number; type?: string }>): string[] {
   const errors: string[] = [];
   if (files.length > MAX_ATTACHMENTS) errors.push(`Attach up to ${MAX_ATTACHMENTS} files at once.`);
-  const total = files.reduce((sum, file) => sum + Math.max(0, file.size), 0);
-  if (total > MAX_TOTAL_ATTACHMENT_BYTES) errors.push('The combined attachment size must be 180 MB or less.');
   for (const file of files.slice(0, MAX_ATTACHMENTS)) {
     const result = validateAttachment(file);
     if (!result.ok) errors.push(result.message);
   }
+  const total = files.reduce((sum, file) => sum + Math.max(0, file.size), 0);
+  if (total > MAX_TOTAL_ATTACHMENT_BYTES) errors.push('The combined attachment size must be 3MB or less.');
   return errors;
 }
 
@@ -188,7 +196,9 @@ const PREPARED_IMAGE_DATA_URL = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9
 export function imageBytesFromDataUrl(dataUrl: string): number {
   const match = PREPARED_IMAGE_DATA_URL.exec(dataUrl);
   if (!match) return -1;
-  return Math.floor(match[2]!.replace(/[\r\n]/g, '').length * 0.75);
+  const base64 = match[2]!.replace(/[\r\n]/g, '');
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return Math.floor((base64.length * 3) / 4) - padding;
 }
 
 /** MIME type embedded in a `data:` URL, used so provider payloads match the bytes. */
@@ -205,7 +215,7 @@ export function mimeTypeFromDataUrl(dataUrl: string): string | undefined {
  */
 export function validatePreparedAttachment(value: unknown):
   | { ok: true; attachment: PreparedAttachment }
-  | { ok: false; message: string } {
+  | { ok: false; message: string; code?: 'PAYLOAD_TOO_LARGE' } {
   if (!value || typeof value !== 'object') return { ok: false, message: 'Attachment metadata is malformed.' };
   const input = value as Record<string, unknown>;
   if (typeof input.id !== 'string' || !input.id.trim() || input.id.length > 100) return { ok: false, message: 'Attachment id is invalid.' };
@@ -214,8 +224,15 @@ export function validatePreparedAttachment(value: unknown):
   const mimeType = typeof input.mimeType === 'string' ? normalizedMimeType(name, input.mimeType) : normalizedMimeType(name);
   const kind = attachmentKind(name, mimeType);
   if (!kind) return { ok: false, message: `${name} is not a supported attachment type.` };
-  if (typeof input.size !== 'number' || !Number.isSafeInteger(input.size) || input.size < 1 || input.size > MAX_ATTACHMENT_BYTES) {
+  if (typeof input.size !== 'number' || !Number.isSafeInteger(input.size) || input.size < 1) {
     return { ok: false, message: `${name} has an invalid size.` };
+  }
+  if (input.size > MAX_ATTACHMENT_BYTES) {
+    return {
+      ok: false,
+      message: 'File too large. Kavora currently supports files up to 3MB.',
+      code: 'PAYLOAD_TOO_LARGE',
+    };
   }
   if (input.kind !== undefined && input.kind !== kind) return { ok: false, message: `${name} does not match its declared kind.` };
   const content = input.content;
@@ -227,7 +244,10 @@ export function validatePreparedAttachment(value: unknown):
   if (imageDataUrl !== undefined) {
     if (kind !== 'image' || typeof imageDataUrl !== 'string') return { ok: false, message: `${name} has invalid image data.` };
     const bytes = imageBytesFromDataUrl(imageDataUrl);
-    if (bytes < 1 || bytes > MAX_PROCESSED_IMAGE_BYTES) return { ok: false, message: `${name} image data is too large.` };
+    if (bytes < 1) return { ok: false, message: `${name} image data is invalid.` };
+    if (bytes > MAX_PROCESSED_IMAGE_BYTES) {
+      return { ok: false, message: `${name} image data is too large.`, code: 'PAYLOAD_TOO_LARGE' };
+    }
   }
   if (!content && !imageDataUrl) return { ok: false, message: `${name} has no readable content.` };
   const provenance = Array.isArray(input.provenance)
@@ -261,22 +281,35 @@ export function validatePreparedAttachment(value: unknown):
   };
 }
 
-export function validatePreparedAttachments(values: unknown): { ok: true; attachments: PreparedAttachment[] } | { ok: false; message: string } {
+export function validatePreparedAttachments(values: unknown):
+  | { ok: true; attachments: PreparedAttachment[] }
+  | { ok: false; message: string; code?: 'PAYLOAD_TOO_LARGE' } {
   if (values === undefined) return { ok: true, attachments: [] };
   if (!Array.isArray(values)) return { ok: false, message: 'Attachments must be an array.' };
   if (values.length > MAX_ATTACHMENTS) return { ok: false, message: `Attach no more than ${MAX_ATTACHMENTS} files.` };
   const attachments: PreparedAttachment[] = [];
+  let attachmentTotal = 0;
   let textTotal = 0;
   let imageTotal = 0;
   for (const value of values) {
     const result = validatePreparedAttachment(value);
     if (!result.ok) return result;
+    attachmentTotal += result.attachment.size;
+    if (attachmentTotal > MAX_TOTAL_ATTACHMENT_BYTES) {
+      return {
+        ok: false,
+        message: 'The combined attachment size must be 3MB or less.',
+        code: 'PAYLOAD_TOO_LARGE',
+      };
+    }
     textTotal += result.attachment.content?.length ?? 0;
     imageTotal += result.attachment.imageDataUrl ? Math.max(0, imageBytesFromDataUrl(result.attachment.imageDataUrl)) : 0;
     attachments.push(result.attachment);
   }
   if (textTotal > MAX_TOTAL_EXTRACTED_TEXT_CHARS) return { ok: false, message: 'The combined attachment text is too large.' };
-  if (imageTotal > MAX_TOTAL_PROCESSED_IMAGE_BYTES) return { ok: false, message: 'The combined image data is too large.' };
+  if (imageTotal > MAX_TOTAL_PROCESSED_IMAGE_BYTES) {
+    return { ok: false, message: 'The combined image data is too large.', code: 'PAYLOAD_TOO_LARGE' };
+  }
   return { ok: true, attachments };
 }
 
