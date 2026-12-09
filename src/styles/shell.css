@@ -189,6 +189,9 @@ html.light {
   display: flex;
   height: var(--kavora-vvh, 100dvh);
   overflow: hidden;
+  /* The shell is the scroll boundary: nothing chains past it to the document,
+     so a flick at the end of a thread cannot drag the whole page. */
+  overscroll-behavior: none;
   margin: 0;
   background: var(--bg);
   color: var(--text);
@@ -655,20 +658,25 @@ html.light {
   line-height: 20px;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  /* The snap below grows the menu out of its trigger, not out of the viewport
+     corner; Radix publishes the trigger-relative origin as a custom property. */
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin, top left);
 }
 
 .kv-menu[data-state='open'] {
-  animation: kv-menu-in var(--duration-menu) var(--ease-standard) both;
+  animation: kv-menu-in var(--duration-menu) var(--ease-press) both;
 }
 
+/* Opacity + transform only: the menu is portalled and absolutely positioned,
+   so opening it reflows nothing and the animation stays on the compositor. */
 @keyframes kv-menu-in {
   from {
     opacity: 0;
-    transform: translateY(-4px);
+    transform: scale3d(var(--press-scale), var(--press-scale), 1);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: scale3d(1, 1, 1);
   }
 }
 

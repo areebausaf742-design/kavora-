@@ -18,7 +18,10 @@ function cssRule(source: string, selector: string) {
 
 describe('chat composer layout', () => {
   it('fills the dynamic viewport and gives the message list the available scroll space', () => {
-    expect(workspace).toContain('flex h-dvh');
+    // `h-[100dvh]` is the explicit arbitrary-value form of the dynamic viewport
+    // height: the shell must size to the *visible* area, never to `100vh`,
+    // which on mobile is taller than the screen once browser chrome is shown.
+    expect(workspace).toContain('flex h-[100dvh]');
     expect(shell).toMatch(/\.kv-shell\s*\{[^}]*height:\s*var\(--kavora-vvh, 100dvh\);/);
     expect(chat).toMatch(
       /\.conversation-scroll\s*\{[^}]*overflow:\s*auto;[^}]*flex:\s*1;[^}]*min-height:\s*0;/,

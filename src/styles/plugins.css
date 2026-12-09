@@ -766,6 +766,21 @@ a.kv-plugin-action svg {
   background: var(--elevated);
   box-shadow: var(--shadow-menu);
   color: var(--text);
+  /* Same snap as the + menu it is opened from: absolutely positioned, so the
+     scale grows out of the trigger and reflows nothing. */
+  transform-origin: bottom left;
+  animation: kv-plugin-picker-in var(--duration-fast) var(--ease-press) both;
+}
+
+@keyframes kv-plugin-picker-in {
+  from {
+    opacity: 0;
+    transform: scale3d(var(--press-scale), var(--press-scale), 1);
+  }
+  to {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+  }
 }
 
 .kv-plugin-picker h2 {
@@ -908,9 +923,15 @@ a.kv-plugin-action svg {
   .kv-plugin-action,
   .kv-plugins-search,
   .kv-plugins-filters button,
+  .kv-plugin-picker,
   .kv-plugin-skeleton {
     animation: none;
     transition: none;
+  }
+
+  .kv-plugin-picker {
+    opacity: 1;
+    transform: none;
   }
 }
 

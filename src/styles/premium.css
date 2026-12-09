@@ -269,10 +269,10 @@
   font-weight: 500;
   white-space: nowrap;
   transition:
-    background-color 150ms var(--ease-standard),
-    border-color 150ms var(--ease-standard),
-    color 150ms var(--ease-standard),
-    transform 120ms var(--ease-standard);
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-press);
 }
 .kv-starter-chip svg {
   width: 15px;
@@ -290,7 +290,7 @@
   color: var(--accent);
 }
 .kv-starter-chip:active:not(:disabled) {
-  transform: scale(0.97);
+  transform: scale3d(var(--press-scale), var(--press-scale), 1);
 }
 .kv-starter-chip:disabled {
   opacity: 0.5;
@@ -399,9 +399,15 @@
     margin-top: 6px;
     flex-wrap: nowrap;
   }
+  /* Never a scroll container. `overflow-x: auto` clipped the + menu, and
+     because plugins.css flips the rail to `overflow: visible` while that menu
+     is open, the scrollbar appearing and disappearing shifted the whole rail
+     by a few pixels on every tap. The composer's own container query already
+     hides the secondary pills below 580px, so there is nothing left to swipe. */
   .kv-shell .kv-composer-rail-group:first-child {
     flex: 1 1 auto;
-    overflow-x: auto;
+    min-width: 0;
+    overflow: visible;
   }
   .kv-shell .kv-composer-rail-group:last-child {
     width: auto;
@@ -473,6 +479,10 @@
   display: flex;
   flex: 1;
   flex-direction: column;
+  /* The greeting owns the flexible space above the docked composer and is
+     centered in it on both axes, so it stays optically centered whatever the
+     keyboard, the browser chrome, or the thread length does to that space. */
+  align-items: center;
   justify-content: center;
 }
 .kv-shell .kv-welcome > .kv-welcome-inner {

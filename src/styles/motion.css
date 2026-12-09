@@ -1,0 +1,110 @@
+/* ==========================================================================
+   Kavora motion layer — one press response for every control.
+
+   Imported last in globals.css so interaction motion has a single authority.
+   Three decisions make a tap feel instant instead of merely animated:
+
+   1. `touch-action: manipulation` drops the browser's 300ms double-tap delay
+      and a transparent tap highlight drops iOS's grey flash, so the only thing
+      the user sees on touch-down is our own transform.
+   2. Only `transform` is animated — never width, height, margin or padding —
+      so the press runs on the compositor thread and cannot reflow a neighbour.
+      Popovers are absolutely positioned inside their trigger's stacking
+      context, so opening one shifts nothing either.
+   3. The press lands in 90ms (`--duration-instant`) and releases in 150ms
+      (`--duration-fast`) on `--ease-press`, i.e. Tailwind's
+      `active:scale-95 transition-transform duration-150 ease-out` expressed in
+      tokens so CSS-styled and Tailwind-styled controls press identically.
+
+   Component stylesheets (composer.css, chat.css, premium.css) keep their own
+   press declaration for the same values, so a control still responds when it
+   is rendered outside the shell; this file is what makes the response
+   uniform everywhere else.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Press transition. Declared on the resting state, not on `:active`: a
+      transition that only exists while pressed animates the press and then
+      snaps back the instant the finger lifts.
+   -------------------------------------------------------------------------- */
+.kv-shell button,
+.kv-shell [role='button'],
+.kv-shell a,
+.kv-dialog button,
+.kv-dialog [role='button'],
+.kv-dialog a,
+.kv-menu button,
+.kv-menu-item,
+.kv-feature-page button,
+.kv-feature-page a,
+[data-slot='button'],
+.kv-press {
+  transition:
+    transform var(--duration-fast) var(--ease-press),
+    background-color var(--duration-focus) var(--ease-standard),
+    border-color var(--duration-focus) var(--ease-standard),
+    color var(--duration-focus) var(--ease-standard),
+    opacity var(--duration-focus) var(--ease-standard),
+    box-shadow var(--duration-focus) var(--ease-standard);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* --------------------------------------------------------------------------
+   2. The press itself.
+   -------------------------------------------------------------------------- */
+.kv-shell button:active:not(:disabled),
+.kv-shell [role='button']:active:not([aria-disabled='true']),
+.kv-shell a:active,
+.kv-dialog button:active:not(:disabled),
+.kv-dialog [role='button']:active:not([aria-disabled='true']),
+.kv-menu button:active:not(:disabled),
+.kv-menu-item:active:not([aria-disabled='true']),
+.kv-feature-page button:active:not(:disabled),
+.kv-feature-page a:active,
+[data-slot='button']:active:not(:disabled),
+.kv-press:active:not(:disabled) {
+  transform: scale3d(var(--press-scale), var(--press-scale), 1);
+  transition-duration: var(--duration-instant);
+}
+
+/* --------------------------------------------------------------------------
+   3. Wide rows press subtly. Scaling a full-width row to 0.95 makes 14px text
+      swim across the screen; 0.985 reads as the same press without the swim.
+      Redefining the token (instead of writing a second transform rule) keeps
+      one authority for the transform and works at any specificity.
+   -------------------------------------------------------------------------- */
+.kv-sidebar .action,
+.row-button,
+.sidebar-new-thread,
+.kv-menu-item,
+.kv-composer-menu-item,
+.kv-plugin-menu-item,
+.kv-memory-row,
+.kv-artifact-row,
+.kv-feature-nav a,
+.kv-settings-link {
+  --press-scale: var(--press-scale-row);
+}
+
+/* --------------------------------------------------------------------------
+   4. Rest. shell.css already stops every transition and animation under
+      `prefers-reduced-motion`; the transform below is what that reset cannot
+      reach, so the press becomes a plain state change with no movement.
+   -------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .kv-shell button:active:not(:disabled),
+  .kv-shell [role='button']:active:not([aria-disabled='true']),
+  .kv-shell a:active,
+  .kv-dialog button:active:not(:disabled),
+  .kv-dialog [role='button']:active:not([aria-disabled='true']),
+  .kv-menu button:active:not(:disabled),
+  .kv-menu-item:active:not([aria-disabled='true']),
+  .kv-feature-page button:active:not(:disabled),
+  .kv-feature-page a:active,
+  [data-slot='button']:active:not(:disabled),
+  .kv-press:active:not(:disabled) {
+    transform: none;
+    transition-duration: 0ms;
+  }
+}
