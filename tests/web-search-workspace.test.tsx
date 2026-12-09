@@ -187,6 +187,45 @@ describe('search execution and sources', () => {
     expect(screen.getByLabelText('Your message')).toHaveTextContent('When did solar cycle 25 peak?');
   });
 
+  it('renders the search approach separately from a structured report', async () => {
+    const summary = 'I will compare the sources with established background.';
+    const report = [
+      '## Solar cycles',
+      '- Solar activity varies over time.',
+      `- [NASA](${SOURCES[0]!.url}) reports a peak.`,
+    ].join('\n');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        sse([
+          { type: 'search', status: 'searching' },
+          { type: 'search', status: 'synthesizing', sources: SOURCES },
+          { type: 'thought_delta', content: summary },
+          { type: 'thought_end' },
+          { type: 'text_delta', content: report },
+          { type: 'search', status: 'complete', sources: SOURCES },
+          { type: 'done' },
+        ]),
+      ),
+    );
+    render(<WorkspaceShell />);
+    startThread();
+    fireEvent.click(searchToggle());
+    sendPrompt('Explain solar cycles and compare the latest reports.');
+
+    const heading = await screen.findByRole('heading', { name: 'Solar cycles', level: 2 });
+    const answer = heading.closest('.kv-msg-prose') as HTMLElement;
+    expect(within(answer).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(answer).getByRole('link', { name: 'NASA' })).toHaveAttribute(
+      'href',
+      SOURCES[0]!.url,
+    );
+    expect(answer).not.toHaveTextContent(summary);
+    const thinking = screen.getByRole('button', { name: /Finished thinking/ });
+    fireEvent.click(thinking);
+    expect(screen.getByText(summary)).toBeInTheDocument();
+  });
+
   it('stops an in-flight search without leaving a spinning status behind', async () => {
     vi.stubGlobal(
       'fetch',

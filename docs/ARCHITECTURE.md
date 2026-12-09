@@ -88,11 +88,15 @@ chat request. The server then runs one grounded turn in `src/lib/ai/engine.ts`
    empty titles, strip markup, rank by provider position and query-term overlap, collapse
    equivalent URLs, and keep at most `MAX_WEB_SOURCES` (5).
 4. Emit `search` stream events (`searching`, `synthesizing` with sources, `complete`, or
-   `error` with a typed code) and stream the model answer, grounded in the snippets in a
-   delimited, escaped, untrusted block.
+   `error` with a typed code) and stream the model answer. Snippets are supplied in an
+   unnumbered, delimited, escaped, untrusted block. The model is instructed to attribute
+   supported claims naturally or with descriptive links and supplement incomplete snippets
+   with established background knowledge, while qualifying material uncertainty and avoiding
+   invented sources or current facts. A tagged approach summary streams separately in the
+   Thinking Block, and Markdown headings and lists are preserved in the answer.
 
-Search turns never fall back to an ungrounded answer: any failure ends in an error state
-with a retry action. Searches have their own per-client budget, separate from chat.
+Search failures or empty results never fall back to an ungrounded answer: they end in an
+error state with a retry action. Searches have their own per-client budget, separate from chat.
 The search provider's snippets are passed to the model provider along with the prepared
 chat context. Kavora does not fetch the result pages independently. Separately, Research
 Studio synthesizes submitted URLs and excerpts as supplied; it does not crawl or verify them.

@@ -27,6 +27,22 @@ describe('plain text LaTeX stripping', () => {
     expect(sanitizePlainText(source)).toBe(source);
   });
 
+  it('can preserve report headings and bullet prefixes across streaming chunks', () => {
+    const sanitizer = new PlainTextSanitizer({ preserveMarkdownStructure: true });
+    const chunks = [
+      '## Find',
+      'ings\n- First result\n* Second ',
+      'result\n  + Nested point\nA formula: $x_1$\n',
+      '[Source](https://example.com/a_b)',
+    ];
+    const output = chunks.map((chunk) => sanitizer.push(chunk)).join('') + sanitizer.push('', true);
+    expect(output).toBe(
+      '## Findings\n- First result\n* Second result\n  + Nested point\nA formula: x1\n[Source](https://example.com/a_b)',
+    );
+    // Ordinary, non-search turns keep the existing plain-text behavior.
+    expect(sanitizePlainText('## Findings\n- First result')).toBe('Findings\nFirst result');
+  });
+
   it('keeps citations and markdown links', () => {
     expect(sanitizePlainText('Growth is slowing [1]. See [the report](https://example.com/a_b).')).toBe(
       'Growth is slowing [1]. See [the report](https://example.com/a_b).'

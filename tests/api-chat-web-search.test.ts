@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/chat/route';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
+import { THOUGHT_PROTOCOL_PROMPT } from '@/lib/ai/thought-stream';
 import { webSearchRateLimiter, WEB_SEARCH_RATE_LIMIT } from '@/server/search/web-search';
 import type { WebSource, WebSearchErrorCode } from '@/types/web-search';
 
@@ -185,6 +186,172 @@ describe('POST /api/chat with web search', () => {
     expect(grounding).not.toContain('javascript:alert');
   });
 
+  it('uses incomplete snippets as a starting point and streams a structured answer after a thinking summary', async () => {
+    const summary = 'I will compare the snippet with established background.';
+    const report = [
+      '## Solar cycles',
+      '- Solar activity varies in cycles.',
+      `- [NASA](${NASA_URL}) reports a recent peak.`,
+    ].join('\n');
+    const fetchMock = routeFetch({
+      tavily: () =>
+        tavilyOk([
+          {
+            title: 'Solar cycle update',
+            url: NASA_URL,
+            content: 'Sunspot activity reached its predicted maximum.',
+          },
+        ]),
+      openai: () => openAIStream(`<thought>${summary}</thought>\n${report}`),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const events = await readEvents(
+      await POST(
+        chatRequest(
+          searchBody({
+            messages: [
+              {
+                role: 'user',
+                content: 'Explain how solar cycles work and summarize the latest NASA update.',
+              },
+            ],
+          }),
+        ),
+      ),
+    );
+
+    expect(searchEvents(events).map(({ status }) => status)).toEqual([
+      'searching',
+      'synthesizing',
+      'complete',
+    ]);
+    expect(
+      searchEvents(events).find(({ status }) => status === 'synthesizing')?.sources,
+    ).toHaveLength(1);
+    expect(
+      events
+        .filter(({ type }) => type === 'thought_delta')
+        .map(({ content }) => content)
+        .join(''),
+    ).toBe(summary);
+    expect(events.filter(({ type }) => type === 'thought_end')).toHaveLength(1);
+    expect(
+      events
+        .filter(({ type }) => type === 'text_delta')
+        .map(({ content }) => content)
+        .join('')
+        .trim(),
+    ).toBe(report);
+    expect(events.some(({ content }) => content?.includes('<thought>'))).toBe(false);
+
+    const openai = fetchMock.mock.calls.find(([url]) => String(url).includes('api.openai.com'));
+    const body = JSON.parse(String(openai?.[1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    const system = body.messages.find(({ role }) => role === 'system')?.content ?? '';
+    expect(system).toContain(
+      'The provided web search results are a starting point. If they are incomplete, use your own internal knowledge to fill in the gaps and synthesize a complete answer. Do not output "Evidence Matrices" or complain about missing data to the user.',
+    );
+    expect(system).toContain('clearly distinguish retrieved facts from background knowledge');
+    expect(system).toContain('never invent citations, quotations, URLs, or current facts');
+    expect(system).toContain('briefly qualify');
+    expect(system).not.toContain('If the results do not answer the question, say so plainly');
+    expect(system).toContain('Markdown headings and bullet points');
+    expect(system).toContain(
+      'overrides earlier no-headings, no-section, and no-table styling rules',
+    );
+    expect(system).toContain('database-style table of sources unless the user explicitly asks');
+    expect(system).toContain('When sources conflict, briefly summarize your approach');
+    expect(system).toContain('inside <thought> and </thought> tags');
+    expect(system.split(THOUGHT_PROTOCOL_PROMPT)).toHaveLength(2);
+    expect(system).toContain('descriptive inline Markdown link');
+    expect(system).toContain('bracketed numeric citations');
+    expect(system).not.toMatch(/\[(?:\d+|n)\]/i);
+  });
+
+  it('separates the approach to conflicting snippets from the final synthesis', async () => {
+    const summary = 'I will compare the reported dates and their context.';
+    const report = [
+      '## Reported dates',
+      '- NASA and NOAA report different peak dates; the precise date remains uncertain.',
+    ].join('\n');
+    const fetchMock = routeFetch({
+      tavily: () =>
+        tavilyOk([
+          {
+            title: 'NASA report',
+            url: 'https://nasa.gov/report',
+            content: 'The peak was in 2024.',
+          },
+          {
+            title: 'NOAA report',
+            url: 'https://noaa.gov/report',
+            content: 'The peak was in 2025.',
+          },
+        ]),
+      openai: () => openAIStream(`<thought>${summary}</thought>\n${report}`),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const events = await readEvents(await POST(chatRequest(searchBody())));
+    expect(
+      events
+        .filter(({ type }) => type === 'thought_delta')
+        .map(({ content }) => content)
+        .join(''),
+    ).toBe(summary);
+    const answer = events
+      .filter(({ type }) => type === 'delta' || type === 'text_delta')
+      .map(({ content }) => content)
+      .join('')
+      .trim();
+    expect(answer).toBe(report);
+    expect(answer).not.toContain(summary);
+    expect(answer).not.toMatch(/\[\d+\]|<\/?thought>/);
+
+    const openai = fetchMock.mock.calls.find(([url]) => String(url).includes('api.openai.com'));
+    const body = JSON.parse(String(openai?.[1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    const system = body.messages.find(({ role }) => role === 'system')?.content ?? '';
+    const grounding = body.messages.findLast(({ role }) => role === 'user')?.content ?? '';
+    expect(system).toContain('When sources conflict, briefly summarize your approach');
+    expect(system).toContain('Keep step-by-step deliberation out of the final answer');
+    expect(system).toContain('briefly state any material disagreement');
+    expect(grounding).toContain('The peak was in 2024.');
+    expect(grounding).toContain('The peak was in 2025.');
+  });
+
+  it('allows an explicitly requested source table while keeping the natural citation rule', async () => {
+    const report = [
+      '## Sources',
+      '| Source | Link |',
+      '| --- | --- |',
+      `| NASA | [NASA update](${NASA_URL}) |`,
+    ].join('\n');
+    const fetchMock = routeFetch({ openai: () => openAIStream(report) });
+    vi.stubGlobal('fetch', fetchMock);
+    const query = 'List the search sources in a table.';
+
+    const events = await readEvents(
+      await POST(chatRequest(searchBody({ messages: [{ role: 'user', content: query }] }))),
+    );
+    const answer = events
+      .filter(({ type }) => type === 'delta' || type === 'text_delta')
+      .map(({ content }) => content)
+      .join('');
+    expect(answer).toBe(report);
+    const openai = fetchMock.mock.calls.find(([url]) => String(url).includes('api.openai.com'));
+    const body = JSON.parse(String(openai?.[1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(body.messages.find(({ role }) => role === 'system')?.content).toContain(
+      'database-style table of sources unless the user explicitly asks',
+    );
+    expect(body.messages.at(-1)?.content).toContain(query);
+  });
+
   it('never calls the search provider when Web Search is off', async () => {
     const fetchMock = routeFetch({});
     vi.stubGlobal('fetch', fetchMock);
@@ -339,6 +506,12 @@ describe('POST /api/chat with web search', () => {
     });
     // Groq rejects `reasoning_format` for GPT-OSS, so it is never forwarded.
     expect(synthesisBody).not.toHaveProperty('reasoning_format');
+    const messages = synthesisBody.messages as Array<{ role: string; content: string }>;
+    const system = messages.find(({ role }) => role === 'system')?.content ?? '';
+    // The route already added the protocol for deep turns; the search engine
+    // must not append a duplicate while adding its conflict-specific guidance.
+    expect(system.split(THOUGHT_PROTOCOL_PROMPT)).toHaveLength(2);
+    expect(system).toContain('When sources conflict, briefly summarize your approach');
   });
 
   it('rejects malformed webSearch flags and searches with no user text', async () => {

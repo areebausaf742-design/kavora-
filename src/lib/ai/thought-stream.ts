@@ -18,8 +18,8 @@ export const THOUGHT_OPEN_TAG = '<thought>';
 export const THOUGHT_CLOSE_TAG = '</thought>';
 
 /**
- * Added to the system prompt for deep turns and turns where plugin tools reach
- * the model. Verbatim protocol the stream interceptor above depends on.
+ * Added to the system prompt for web-search and deep turns, and turns where
+ * plugin tools reach the model. Verbatim protocol the interceptor depends on.
  */
 export const THOUGHT_PROTOCOL_PROMPT =
   'Before answering, provide a brief user-facing approach summary inside <thought> and </thought> tags. Describe only the high-level approach, not a step-by-step deliberation transcript. Do not reveal private internal reasoning. After the closing tag, provide your final answer.';

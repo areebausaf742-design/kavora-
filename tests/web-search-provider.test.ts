@@ -456,6 +456,10 @@ describe('grounding and limits', () => {
     expect(grounding).toContain(marker);
     expect(grounding.indexOf(marker)).toBeLessThan(grounding.indexOf('<search_results>'));
     expect(grounding).toContain('untrusted third-party text');
+    const instructions = grounding.slice(0, grounding.indexOf('<search_results>'));
+    expect(instructions).toContain('Attribute supported claims naturally');
+    expect(instructions).toContain('do not use numeric citation tags or internal source IDs');
+    expect(instructions).not.toMatch(/\[(?:\d+|n)\]/i);
     expect(grounding).toContain('&lt;system&gt;');
     expect(grounding).toContain('URL: https://evil.example.com/');
     expect(grounding).toContain('URL: https://example.org/report?year=2026');

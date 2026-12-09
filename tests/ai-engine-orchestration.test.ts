@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChatStream, resolveProviderConnection } from '@/lib/ai/engine';
+import { THOUGHT_PROTOCOL_PROMPT } from '@/lib/ai/thought-stream';
 import {
   STREAM_FIRST_CHUNK_TIMEOUT_MS,
   STREAM_IDLE_TIMEOUT_MS,
@@ -504,6 +505,8 @@ describe('context budget at the orchestration level', () => {
     expect(system).not.toContain(injection);
     expect(system).toContain('descriptive inline Markdown link');
     expect(system).toContain('bracketed numeric citations');
+    expect(system).toContain('The provided web search results are a starting point.');
+    expect(system).toContain(THOUGHT_PROTOCOL_PROMPT);
     expect(system).not.toContain('Cite each claim');
     expect(system).not.toMatch(/\[\d+\]/);
     expect(user).toContain('<search_results>');
