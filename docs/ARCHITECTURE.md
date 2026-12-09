@@ -154,3 +154,42 @@ Redis, used for rate limits and short-lived steering records; there is no job qu
 or cron consumer, and the steering records expire after 15 minutes. Research runs stay
 request-bound in this design. If runs must exceed the platform ceiling, that needs a real
 queue plus a worker (or Vercel Workflows), which is a separate change, not a route tweak.
+
+## Chat turn budget and the deep-reasoning cascade
+
+A "Kavora Pro" + "Think longer" send is the slowest chat turn the product offers: the
+`deep` speed plan gives it a high thinking level, an 8 192-token output cap, and lanes that
+deliberate before the first token. `POST /api/chat` and its provider chain are hardened for
+that shape.
+
+- **The turn is traced, not guessed.** Every accepted turn logs `[chat] turn` with the
+  composer's id (`pro`), the normalized profile id (`kavora-pro`), the think-longer and
+  web-search flags, the plan tier and thinking level, the output cap, the first-token
+  budget, and whether the turn is BYOK. Fixed ids, flags, and numbers only — never message
+  content, upstream text, or credentials.
+- **The route finishes before the platform does.** `maxDuration = 300` is the highest value
+  every Vercel plan honours. `CHAT_ROUTE_BUDGET_MS` (270 s) aborts the work 30 s earlier and
+  closes the stream with a typed `error` frame (`model_timeout`, "The model took too long to
+  think. Please try again."). Without that window a killed function sends nothing and the
+  browser reports the dropped connection as "Could not reach the server.".
+- **A failed heavy lane degrades instead of failing.** `resolveProviderChain` puts the
+  providers with a documented reasoning contract first, then the same providers' general
+  lanes (marked `degradedReasoning`) — so one broken or overloaded reasoning model cascades
+  to Groq/Gemini/OpenAI instead of ending the turn. A degraded lane is asked without any
+  reasoning fields, and the visible trace says the depth was reduced. BYOK stays single-lane:
+  a user's failing key never spends the server's provider quota.
+- **A provider failure is diagnosable.** Every failed lane logs `[chat] provider lane failed`
+  with the provider, model, failure kind (`http`, `timeout`, `network`, `aborted`,
+  `reasoning_unavailable`), the exact upstream HTTP status, whether the lane was degraded,
+  and whether a further lane exists. Upstream bodies and messages are never logged: a
+  provider can echo the prompt or a key fragment in its error text.
+- **The client reports the real cause.** A non-2xx chat response is parsed for its typed
+  error, and gateway timeouts (408/504) and `model_timeout` frames render as "The model took
+  too long to think. Please try again, or turn off Think longer." instead of a bare HTTP
+  sentence.
+
+`tests/api-chat-pro-think-longer.test.ts` pins the backend contract and
+`tests/workspace-pro-think-longer-errors.test.tsx` the client wording.
+`npm run test:pro-think:e2e` drives the real composer (Pro picker + "+" menu → Think
+longer → send) in Chromium and fails on an HTTP 500, a non-SSE response, or the generic
+"Could not reach the server." message.
