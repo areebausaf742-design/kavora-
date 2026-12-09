@@ -41,6 +41,11 @@
     --ease-standard: cubic-bezier(0.2, 0, 0, 1);
     --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+    /* Press motion: `ease-out` for the release, 0.95 for compact controls and
+       a subtler 0.985 for full-width rows (see src/styles/motion.css). */
+    --ease-press: cubic-bezier(0, 0, 0.58, 1);
+    --press-scale: 0.95;
+    --press-scale-row: 0.985;
     --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
     --focus-ring-danger: 0 0 0 2px var(--bg), 0 0 0 4px var(--danger);
     --sidebar-width: 248px;

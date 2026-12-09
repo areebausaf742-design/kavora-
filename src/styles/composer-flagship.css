@@ -50,12 +50,15 @@
 
 .kv-welcome .kv-composer-root {
   opacity: 0;
-  transform: translateY(10px) scale(0.992);
-  animation: kv-flagship-composer-in 520ms 680ms var(--ease-enter) forwards;
+  transform: translate3d(0, 6px, 0) scale3d(0.992, 0.992, 1);
+  /* The docked composer is what the user came to tap, so it arrives one
+     stagger step behind the greeting instead of ~0.7s after it: a long intro
+     delay reads as an unresponsive layout on a phone. */
+  animation: kv-flagship-composer-in var(--duration-base) var(--stagger) var(--ease-enter) forwards;
 }
 
 @keyframes kv-flagship-composer-in {
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
 }
 
 @media (max-width: 767px) {

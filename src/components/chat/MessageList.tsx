@@ -341,9 +341,13 @@ export const MessageList = memo(function MessageList({
 
   return (
     <div className="relative flex flex-1 flex-col min-h-0 w-full">
+      {/* The one scroll region of the shell: it takes the flexible space above
+          the docked composer (`flex-1 min-h-0`), scrolls vertically on its own,
+          and `overscroll-none` keeps a flick at either end from chaining to the
+          document and dragging the whole page. */}
       <div
         ref={scrollRef}
-        className="conversation-scroll kv-msg-scroll flex-1 min-h-0 w-full"
+        className="conversation-scroll kv-msg-scroll flex-1 min-h-0 w-full overflow-y-auto overscroll-none"
         // A scrollable region must be reachable from the keyboard; the label
         // gives screen readers a landmark instead of an anonymous div.
         role="region"

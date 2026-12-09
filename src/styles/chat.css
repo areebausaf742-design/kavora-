@@ -21,7 +21,10 @@
    -------------------------------------------------------------------------- */
 .conversation-scroll {
   overflow: auto;
-  overscroll-behavior: contain;
+  /* `none`, not `contain`: the thread is the only scroll region in the shell,
+     so a flick past either end must not chain to the document (which would
+     drag the docked composer) and must not rubber-band on iOS. */
+  overscroll-behavior: none;
   flex: 1;
   min-height: 0;
   scrollbar-width: thin;
@@ -1373,11 +1376,11 @@
   box-shadow: var(--shadow-sm);
   cursor: pointer;
   transition:
-    color 140ms var(--ease-standard),
-    background-color 140ms var(--ease-standard),
-    border-color 140ms var(--ease-standard),
-    transform 140ms var(--ease-standard);
-  animation: kv-msg-dock-in 140ms var(--ease-standard) both;
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-press);
+  animation: kv-msg-dock-in var(--duration-fast) var(--ease-standard) both;
 }
 
 .jump-to-latest:hover {
@@ -1387,7 +1390,7 @@
 }
 
 .jump-to-latest:active {
-  transform: scale(0.95);
+  transform: scale3d(var(--press-scale), var(--press-scale), 1);
 }
 
 .jump-to-latest svg {

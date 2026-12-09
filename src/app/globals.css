@@ -4,6 +4,8 @@
 @import '../styles/shell.css';
 @import '../styles/premium.css';
 @import '../styles/plugins.css';
+/* Imported last: the motion layer is the single authority for press timing. */
+@import '../styles/motion.css';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -80,12 +82,16 @@
 
   html {
     @apply font-sans;
+    /* The app shell never rubber-bands: each surface owns its own scroll
+       region, so the document itself has nothing to overscroll into. */
+    overscroll-behavior: none;
   }
 
   body {
     @apply bg-background text-foreground;
     font-size: var(--font-size-base);
     line-height: var(--line-height-body);
+    overscroll-behavior: none;
   }
 
   h1,
@@ -104,6 +110,24 @@
     min-width: var(--control-target);
     min-height: var(--control-target);
   }
+}
+
+/* ==========================================================================
+   App-shell scroll containment
+   The chat workspace is a fixed, native-feeling shell: one viewport-height
+   flex column with exactly one scroll region inside it (the message list).
+   The document must never scroll or rubber-band behind that shell — a body
+   that can scroll is what made the whole page drift on mobile, taking the
+   docked composer with it. The lock is scoped to a mounted `.kv-shell`, so
+   document pages (settings, plugins, memory, artifacts, legal) keep normal
+   scrolling and pull-to-refresh behaviour is only given up where the app
+   really is a fixed surface.
+   ========================================================================== */
+html:has(.kv-shell),
+html:has(.kv-shell) body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 /* ==========================================================================

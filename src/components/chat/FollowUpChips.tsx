@@ -104,7 +104,7 @@ export function FollowUpChips({
                 <button
                   key={`${suggestion.category}-${suggestion.prompt}`}
                   type="button"
-                  className={`kv-msg-chip inline-flex h-8 max-w-full touch-manipulation items-center rounded-full border px-3 leading-4 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${FOLLOW_UP_STYLES[suggestion.category]}`}
+                  className={`kv-msg-chip inline-flex h-8 max-w-full touch-manipulation items-center rounded-full border px-3 leading-4 font-medium transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${FOLLOW_UP_STYLES[suggestion.category]}`}
                   data-category={suggestion.category}
                   data-color={color}
                   aria-label={`Ask: ${suggestion.prompt}`}

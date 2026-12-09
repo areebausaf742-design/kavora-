@@ -344,7 +344,12 @@ export function WorkspaceShell() {
       : undefined;
 
   return (
-    <div className="workspace kv-shell flex h-dvh min-h-0 w-full overflow-hidden">
+    // Fixed app shell: one viewport-height (100dvh) flex column that never
+    // scrolls as a document. The message list owns the single scroll region
+    // (`flex-1 overflow-y-auto`), the composer is docked under it without
+    // shrinking, and `overscroll-none` stops iOS rubber-banding the page —
+    // which is what dragged the composer off-screen on mobile.
+    <div className="workspace kv-shell flex h-[100dvh] min-h-0 w-full overflow-hidden overscroll-none">
       <aside
         className={`desktop-sidebar hidden shrink-0 overflow-hidden transition-[width] md:flex ${
           collapsed
@@ -371,6 +376,9 @@ export function WorkspaceShell() {
       >
         {renderSidebar(false)}
       </Dialog>
+      {/* The stage is the flex column the shell scrolls inside: `min-h-0` lets
+          the chat surface shrink to the space the banner and top bar leave, so
+          nothing here can grow the document. */}
       <div className="stage flex flex-1 flex-col min-w-0 min-h-0">
         <OfflineBanner />
         <TopBar
@@ -384,7 +392,7 @@ export function WorkspaceShell() {
           openSearch={openSearchPalette}
         />
         <main
-          className={`chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden ${messages.length ? 'has-messages' : 'is-empty'}`}
+          className={`chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden overscroll-none ${messages.length ? 'has-messages' : 'is-empty'}`}
         >
           {/* Exactly one h1 on the landing page, owned by the brand; the
               active thread stays a heading one level below so screen-reader
@@ -402,7 +410,7 @@ export function WorkspaceShell() {
             </div>
           )}
           <div
-            className={`flex w-full flex-1 flex-col min-w-0 min-h-0 ${messages.length ? 'kv-chat-column' : 'welcome kv-welcome items-center'}`}
+            className={`flex w-full flex-1 flex-col min-w-0 min-h-0 overflow-hidden ${messages.length ? 'kv-chat-column' : 'welcome kv-welcome items-center'}`}
           >
             {messages.length > 0 ? (
               <MessageList
@@ -415,10 +423,16 @@ export function WorkspaceShell() {
                 onSteerResearch={steerResearch}
               />
             ) : (
-              <div className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-stretch">
+              /* Empty state: the greeting takes the whole flexible area above
+                 the dock and is centered in it on both axes, so it stays
+                 optically centered whatever the keyboard or viewport does. */
+              <div className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-center justify-center">
                 <WelcomeGreeting animate={!hasEverSent} />
               </div>
             )}
+            {/* Docked composer: `mt-auto` + `shrink-0` pin it to the bottom of
+                the flex column and keep the thread length from ever pushing it
+                off-screen or squeezing it. */}
             <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">
               <div
                 className={`w-full ${!messages.length && !hasEverSent ? 'kv-intro-reveal' : ''}`}
