@@ -13,12 +13,6 @@ jobs:
     name: Lint, typecheck, test & build
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      KAVORA_OWNER_SECRET: ci-dummy-owner-secret-at-least-32-characters
-      NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
-      SUPABASE_SERVICE_ROLE_KEY: ci-dummy-service-role-key-not-real
-      UPSTASH_REDIS_REST_URL: https://ci-placeholder.upstash.io
-      UPSTASH_REDIS_REST_TOKEN: ci-dummy-upstash-token-not-real
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,12 +36,24 @@ jobs:
         run: npm test
 
       - name: Production build
+        env:
+          KAVORA_OWNER_SECRET: ci-dummy-owner-secret-at-least-32-characters
+          NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ci-dummy-service-role-key-not-real
+          UPSTASH_REDIS_REST_URL: https://ci-placeholder.upstash.io
+          UPSTASH_REDIS_REST_TOKEN: ci-dummy-upstash-token-not-real
         run: npm run build
 
       - name: Install Playwright browser dependencies
         run: npx playwright install --with-deps chromium
 
       - name: Start Next.js server
+        env:
+          KAVORA_OWNER_SECRET: ci-dummy-owner-secret-at-least-32-characters
+          NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ci-dummy-service-role-key-not-real
+          UPSTASH_REDIS_REST_URL: https://ci-placeholder.upstash.io
+          UPSTASH_REDIS_REST_TOKEN: ci-dummy-upstash-token-not-real
         run: |
           npm run start > /tmp/next-start.log 2>&1 &
           SERVER_PID=$!
