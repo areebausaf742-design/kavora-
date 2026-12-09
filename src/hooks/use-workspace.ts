@@ -654,6 +654,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
   const [cleanMode, setCleanModeState] = useState(false);
   const [ready, setReady] = useState(false);
+  // `ready` gates persistence after local hydration. History gets its own flag
+  // so a slow database read cannot flash a false "No conversations yet" state.
+  const [historyReady, setHistoryReady] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [streaming, setStreaming] = useState(false);
   /**
@@ -862,11 +865,17 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       setReady(true);
       if (syncEnabled && typeof fetch === 'function') {
         apiRef.current = createWorkspaceApiSync();
-        void hydrateRemote().catch(() => {
-          // A 429/503 or network error never blocks the locally hydrated UI.
-          // Retry hydration on the next online event, rather than treating an
-          // unknown server state as empty and writing local rows over it.
-        });
+        void hydrateRemote()
+          .catch(() => {
+            // A 429/503 or network error never blocks the locally hydrated UI.
+            // Retry hydration on the next online event, rather than treating an
+            // unknown server state as empty and writing local rows over it.
+          })
+          .finally(() => {
+            if (!disposed) setHistoryReady(true);
+          });
+      } else {
+        setHistoryReady(true);
       }
     });
 
@@ -2376,6 +2385,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     state,
     setState,
     ready,
+    historyReady,
     storageError,
     streaming,
     pendingTool,

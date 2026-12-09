@@ -37,6 +37,7 @@ export function ThemeToggle({ setTheme }: { setTheme: (theme: ThemePreference) =
 export const Sidebar = memo(function Sidebar({
   threads,
   activeId,
+  loading = false,
   collapsed = false,
   toggle,
   newThread,
@@ -53,13 +54,15 @@ export const Sidebar = memo(function Sidebar({
 }: {
   threads: Thread[];
   activeId: string | null;
+  /** True until local and remote history hydration has settled. */
+  loading?: boolean;
   collapsed?: boolean;
   toggle: () => void;
   newThread: () => void;
   /**
    * Opens the chat search palette.
    *
-   * Omitted on surfaces that have no chat list to search (the Plugins
+   * Omitted on surfaces that do not own the chat search palette (the Plugins
    * workspace): the "Search chats" row is then not rendered at all instead of
    * sitting there as a button that does nothing.
    */
@@ -154,7 +157,11 @@ export const Sidebar = memo(function Sidebar({
         </Button>
       )}
       <ScrollArea>
-        {!collapsed && visibleThreads.length === 0 && <p className="empty">No conversations yet</p>}
+        {!collapsed && visibleThreads.length === 0 && (
+          <p className="empty" role={loading ? 'status' : undefined}>
+            {loading ? 'Loading conversations…' : 'No conversations yet'}
+          </p>
+        )}
         {!collapsed &&
           (['Pinned', 'Today', 'Previous 7 Days'] as const).map((group) => {
             const items = visibleThreads.filter((t) => t.group === group);
@@ -210,11 +217,7 @@ export const Sidebar = memo(function Sidebar({
           }`}
         >
           <ThemeToggle setTheme={setTheme} />
-          <Button
-            className="icon kv-icon-button"
-            aria-label="Settings"
-            onClick={openSettings}
-          >
+          <Button className="icon kv-icon-button" aria-label="Settings" onClick={openSettings}>
             <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
           </Button>
         </div>

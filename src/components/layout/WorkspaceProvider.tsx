@@ -1,0 +1,47 @@
+'use client';
+
+import { createContext, useCallback, useContext, type ReactNode } from 'react';
+import { toast } from 'sonner';
+import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
+
+type WorkspaceEngine = ReturnType<typeof useWorkspace>;
+
+const WorkspaceContext = createContext<WorkspaceEngine | null>(null);
+
+/**
+ * Owns the workspace engine above the route segment so chat history, selection,
+ * persistence, and any in-flight generation survive navigation between Chat
+ * and Plugins.
+ */
+export function WorkspaceProvider({
+  children,
+  sync,
+}: {
+  children: ReactNode;
+  /** Allows isolated tests to exercise the same database hydration as the browser. */
+  sync?: boolean;
+}) {
+  const handleError = useCallback((error: WorkspaceError) => {
+    toast.error(error.message);
+  }, []);
+  const workspace = useWorkspace({ onError: handleError, ...(sync === undefined ? {} : { sync }) });
+
+  return <WorkspaceContext.Provider value={workspace}>{children}</WorkspaceContext.Provider>;
+}
+
+export function useWorkspaceContext(): WorkspaceEngine {
+  const workspace = useContext(WorkspaceContext);
+  if (!workspace) {
+    throw new Error('useWorkspaceContext must be used inside a WorkspaceProvider.');
+  }
+  return workspace;
+}
+
+/**
+ * Route components remain usable on their own (including isolated tests),
+ * while the app-level provider is the single owner during real navigation.
+ */
+export function WorkspaceProviderBoundary({ children }: { children: ReactNode }) {
+  const workspace = useContext(WorkspaceContext);
+  return workspace ? <>{children}</> : <WorkspaceProvider>{children}</WorkspaceProvider>;
+}
