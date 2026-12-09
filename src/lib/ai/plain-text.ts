@@ -3,6 +3,8 @@ export class PlainTextSanitizer {
   private inFence = false;
   private inMath = false;
 
+  constructor(private readonly options: { preserveMarkdownStructure?: boolean } = {}) {}
+
   push(chunk: string, final = false): string {
     this.pending += chunk;
     const output: string[] = [];
@@ -32,7 +34,16 @@ export class PlainTextSanitizer {
       return '';
     }
     if (/^\s*(?:---+|\*\*\*+)\s*$/.test(body)) return ending;
-    let text = body.replace(/^(\s*)#+\s*/, '$1').replace(/^(\s*)>\s?/, '$1').replace(/^(\s*)[*-]\s+/, '$1');
+    // Web Search reports need Markdown headings and list markers to survive
+    // streaming. Keep just the structural prefix; the usual text and math
+    // cleanup still applies to the content of each line.
+    const prefix = this.options.preserveMarkdownStructure
+      ? (/^(\s*(?:#{1,6}|[-*+])\s+)/.exec(body)?.[0] ?? '')
+      : '';
+    let text = (prefix ? body.slice(prefix.length) : body)
+      .replace(/^(\s*)#+\s*/, '$1')
+      .replace(/^(\s*)>\s?/, '$1')
+      .replace(/^(\s*)[*-]\s+/, '$1');
     // Protect citations and markdown links/images while stripping emphasis markers.
     const protectedParts: string[] = [];
     text = text.replace(/!?\[[^\]]*\]\([^)]*\)|\[\d+\]/g, (match) => {
@@ -44,7 +55,7 @@ export class PlainTextSanitizer {
     text = this.stripLatexBlocks(text);
     text = text.replace(/\*\*|__/g, '').replace(/(?<!\w)_|_(?!\w)|(?<!\d)\*(?!\d)|(?<!\d)\*(?=\s)|(?<=\s)\*(?!\d)/g, '').replace(/`/g, '');
     text = text.replace(/\u0000(\d+)\u0000/g, (_, index: string) => protectedParts[Number(index)] ?? '');
-    return text + ending;
+    return prefix + text + ending;
   }
 
   private stripLatexBlocks(text: string): string {

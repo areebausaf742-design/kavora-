@@ -16,12 +16,14 @@ This document describes how Kavora assembles, budgets, streams, and grounds live
 1. The client-supplied `system` messages are checked against `systemInstructions`. Duplicates are dropped, so a preference is sent once.
 2. The ReAct loop runs. Its output has two channels:
    - **Trusted observations** (calculator, code analysis, curated index): placed in the system prompt, as before.
-   - **Retrieved evidence** (`fetch_live_intelligence`): formatted by `src/lib/ai/evidence.ts` as numbered, delimited sources `[S1]`, `[S2]`, with URL, provider, mode, retrieval time, and confidence. It is attached to the latest **user** turn, not the system prompt.
+   - **Retrieved evidence** (`fetch_live_intelligence`): formatted by `src/lib/ai/evidence.ts` as unnumbered, delimited source summaries with titles, URLs, and retrieval times. It is attached to the latest **user** turn, not the system prompt.
 3. `src/lib/ai/context-budget.ts` builds the transcript within the input budget (see below).
 4. The provider is streamed with the profile's output cap and temperature. Usage and stop reasons are read from the provider's frames.
 5. On failure, the engine explains the cause in the reasoning trace and falls back to the synthesizer, as before. The meta event reports provider usage only when the provider supplied both counts.
 
-**Web Search turns** (`webSearch: true`) follow the same pipeline. `runWebSearchTurn` searches (Tavily, through `src/server/search/web-search.ts`), then answers only from the snippets. The `<search_results>` block (numbered `[1]`, `[2]`, and so on) travels in the latest user turn, under the same budget and untrusted-content rules. The search-specific rules (cite `[n]`, do not claim to have opened a page) stay in the system prompt. Failures end the turn with a typed `search` error and never produce an ungrounded answer.
+**Web Search turns** (`webSearch: true`) use `runWebSearchTurn` to search Tavily through `src/server/search/web-search.ts`. The unnumbered `<search_results>` block travels in the latest user turn under the same budget and untrusted-content rules. Search-specific system instructions ask the model to use partial snippets as a starting point, supplement them with established background knowledge, and distinguish that knowledge from sourced facts. Supported claims are attributed naturally or linked with descriptive text, not numeric markers; the model must not claim to have opened a page, invent sources or current facts, or dwell on missing snippets. Material uncertainty is qualified briefly.
+
+The search prompt requests headings and lists rather than an evidence matrix or unsolicited source table. The legacy `<thought>` protocol is included for every Web Search turn, including fast turns: it requests a brief public approach summary (not private deliberation). When the model emits the tags, `/api/chat` streams the summary separately from the final answer. Heading and list markers are preserved in the search stream. Provider failures and empty result sets still end the turn with a typed `search` error rather than a silent, ungrounded fallback. Deep Research is a separate mode with its own verified-claim and citation contract.
 
 ## Answer depth tiers (everyday vs deep)
 
