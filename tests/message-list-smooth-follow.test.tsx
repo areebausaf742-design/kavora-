@@ -15,7 +15,12 @@ const noop = vi.fn();
 
 const conversation: Message[] = [
   { id: 'u1', role: 'user', content: 'Explain scroll anchoring.' },
-  { id: 'a1', role: 'assistant', content: 'Anchoring keeps the viewport stable.', status: 'complete' },
+  {
+    id: 'a1',
+    role: 'assistant',
+    content: 'Anchoring keeps the viewport stable.',
+    status: 'complete',
+  },
   { id: 'u2', role: 'user', content: 'And during streaming?' },
   { id: 'a2', role: 'assistant', content: 'The view follows the tail.', status: 'streaming' },
 ];
@@ -153,46 +158,61 @@ describe('followDecisionForScroll — user intent vs programmatic echoes', () =>
 });
 
 describe('MessageList smooth auto-follow wiring', () => {
-  it('releases auto-follow on an upward wheel tick and offers Jump to latest', () => {
-    renderList();
+  it('releases auto-follow on an upward wheel tick even near the bottom without prematurely showing Jump to latest', () => {
+    const { rerender } = renderList();
     const region = scrollRegion();
     mockGeometry(region, 1000, 400);
+    region.scrollTop = 600;
     expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
     fireEvent.wheel(region, { deltaY: -120 });
-    expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeInTheDocument();
+    // Near the bottom (distance = 0 <= 200px): button stays hidden,
+    // yet auto-follow is released so streaming will not yank the viewport.
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
+
+    region.scrollTop = 550; // 50px from bottom: still <= 200px
+    const grown: Message[] = [
+      ...conversation.slice(0, 3),
+      { ...conversation[3]!, content: 'Streaming more text while user reads nearby.' },
+    ];
+    rerender(<MessageList messages={grown} busy onRevise={noop} onBranch={noop} />);
+    expect(region.scrollTop).toBe(550);
   });
 
-  it('releases on touch drag and on PageUp inside the conversation region', () => {
+  it('releases on touch drag and PageUp, and offers Jump to latest once scrolled > 200px from bottom', () => {
     renderList();
     const region = scrollRegion();
     mockGeometry(region, 1000, 400);
+    region.scrollTop = 350; // 250px from bottom (> 200px)
     fireEvent.touchMove(region);
+    fireEvent.scroll(region);
     expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Jump to latest' }));
     expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
+    region.scrollTop = 200; // 400px from bottom (> 200px)
     fireEvent.keyDown(region, { key: 'PageUp' });
+    fireEvent.scroll(region);
     expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeInTheDocument();
   });
 
-  it('Jump to latest re-locks the follow and pins the region to the bottom', () => {
-    renderList();
-    const region = scrollRegion();
-    mockGeometry(region, 1000, 400);
-    fireEvent.wheel(region, { deltaY: -240 });
-    fireEvent.click(screen.getByRole('button', { name: 'Jump to latest' }));
-    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
-    // Test runtime has no animation frames: the pin is synchronous.
-    expect(region.scrollTop).toBe(600);
-  });
-
-  it('a user scrollbar drag away releases, and dragging back to the bottom re-locks', () => {
+  it('Jump to latest re-locks the follow and smoothly scrolls the region to the bottom', () => {
     renderList();
     const region = scrollRegion();
     mockGeometry(region, 1000, 400);
     region.scrollTop = 200;
     fireEvent.scroll(region);
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to latest' }));
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
+    expect(region.scrollTop).toBe(600);
+  });
+
+  it('a user scrollbar drag > 200px away shows Jump to latest, and scrolling back to the bottom hides it', () => {
+    renderList();
+    const region = scrollRegion();
+    mockGeometry(region, 1000, 400);
+    region.scrollTop = 200; // distance = 400px (> 200px)
+    fireEvent.scroll(region);
     expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeInTheDocument();
-    region.scrollTop = 595;
+    region.scrollTop = 600; // distance = 0px
     fireEvent.scroll(region);
     expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
   });

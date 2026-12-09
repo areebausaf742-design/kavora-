@@ -77,8 +77,7 @@
   margin-right: auto;
   /* Mirrors the `pb-40` utility on the container: the tall tail pad (10rem)
      is the clearance that keeps the last line of a long answer — and the
-     floating jump/scroll pills — above the composer dock instead of
-     underneath it. */
+     floating jump button — above the composer dock instead of underneath it. */
   padding: 24px 24px 10rem;
   gap: 32px;
 }
@@ -1341,14 +1340,13 @@
 }
 
 /* --------------------------------------------------------------------------
-   Jump to latest / Scroll to top
+   Jump to latest
    -------------------------------------------------------------------------- */
-/* Positioning (absolute, `bottom-24` / `top-3`, z-20) is owned by the
-   component's utility classes; these rules keep the zero-height centered
-   line each pill hangs from. The anchors stay above the composer dock's
-   z-10 layer so neither control can be painted over by the input box. */
-.jump-to-latest-anchor,
-.scroll-to-top-anchor {
+/* Positioning (absolute, `bottom-3`, z-20) is owned by the component's
+   utility classes; this zero-height centered line hovers just above the
+   composer dock (z-10) outside .conversation-scroll so the fade mask never
+   touches the button. */
+.jump-to-latest-anchor {
   height: 0;
   display: flex;
   justify-content: center;
@@ -1356,46 +1354,45 @@
   pointer-events: none;
 }
 
-/* One pill, two ends of the thread: the jump sits 12px above its anchor
-   line at the tail, the scroll-to-top hangs 12px below its line at the
-   head. Both live outside .conversation-scroll so the fade mask never
-   touches them. */
-.jump-to-latest,
-.scroll-to-top {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 14px;
-  pointer-events: auto;
-  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  border-radius: 999px;
-  background: var(--elevated);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  box-shadow: var(--shadow-md);
-  animation: kv-msg-dock-in 160ms var(--ease-standard) both;
-}
-
+/* Small, subtle circular button (ChatGPT/Claude style) hovering slightly
+   above the composer input box rather than floating mid-conversation. */
 .jump-to-latest {
-  bottom: 12px;
+  position: absolute;
+  bottom: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  pointer-events: auto;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 9999px;
+  background: var(--elevated);
+  color: var(--text-muted);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition:
+    color 140ms var(--ease-standard),
+    background-color 140ms var(--ease-standard),
+    border-color 140ms var(--ease-standard),
+    transform 140ms var(--ease-standard);
+  animation: kv-msg-dock-in 140ms var(--ease-standard) both;
 }
 
-.scroll-to-top {
-  top: 12px;
+.jump-to-latest:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--elevated) 90%, var(--text) 10%);
+  border-color: var(--border);
 }
 
-.jump-to-latest:hover,
-.scroll-to-top:hover {
-  background: color-mix(in srgb, var(--elevated) 92%, var(--text) 8%);
+.jump-to-latest:active {
+  transform: scale(0.95);
 }
 
-.jump-to-latest svg,
-.scroll-to-top svg {
-  width: 14px;
-  height: 14px;
+.jump-to-latest svg {
+  width: 16px;
+  height: 16px;
 }
 
 @keyframes kv-msg-dock-in {
@@ -1475,11 +1472,6 @@
   .kv-src-row {
     min-height: 56px;
   }
-
-  .jump-to-latest,
-  .scroll-to-top {
-    height: 40px;
-  }
 }
 
 /* --------------------------------------------------------------------------
@@ -1512,10 +1504,16 @@
   }
 
   .text-action,
-  .search-error.kv-src-error .kv-src-retry,
-  .jump-to-latest,
-  .scroll-to-top {
+  .search-error.kv-src-error .kv-src-retry {
     min-height: 44px;
+  }
+
+  .kv-shell .jump-to-latest,
+  .jump-to-latest {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
   }
 
   .thought-process.kv-msg-reasoning .kv-msg-reasoning-toggle {
@@ -1707,8 +1705,7 @@
   .workbench,
   .response-actions,
   .message-turn,
-  .jump-to-latest,
-  .scroll-to-top {
+  .jump-to-latest {
     animation: none;
     transition: none;
   }

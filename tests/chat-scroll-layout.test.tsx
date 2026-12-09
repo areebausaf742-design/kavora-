@@ -2,25 +2,22 @@
 /**
  * Chat scroll & dock clearance contract.
  *
- * Regression: on mobile a long AI answer (web-search results especially)
- * ended up underneath the composer — the tail of the thread and the
- * "Jump to latest" pill were hidden behind the input box, and long threads
- * had no way back to the first message.
- *
- * The fix has four parts, each pinned here:
+ * The layout and scroll navigation contract pins:
  *   1. a `pb-40` tail pad on the message list so the last line clears the
  *      dock,
  *   2. a stacking ladder of message list (0) < composer (10) < floating
- *      pills (20), with the jump pill lifted to `bottom-24`,
- *   3. a "Scroll to top" pill that appears once the user scrolls down,
- *   4. a dock that stays anchored to the bottom of the viewport no matter
- *      how much text the thread holds.
+ *      jump button (20), hovering subtly just above the composer input box,
+ *   3. no floating "Scroll to top" pill cluttering the reading column,
+ *   4. a small, circular icon-only "Jump to latest" button that only appears
+ *      after scrolling more than 200px from the bottom, hides immediately at
+ *      the bottom, and smoothly scrolls back to the newest message.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MessageList } from '@/components/chat/MessageList';
+import { JUMP_TO_LATEST_REVEAL_PX } from '@/components/chat/scroll-follow';
 import type { Message } from '@/types/workspace';
 
 const noop = vi.fn();
@@ -59,20 +56,19 @@ describe('message list clearance (bottom padding)', () => {
 });
 
 describe('stacking ladder & composer docking', () => {
-  it('lifts the jump pill to bottom-24, clear of the input box', () => {
-    expect(listSource).toContain('bottom-24');
-    expect(listSource).not.toContain('bottom-3 ');
+  it('anchors the jump button just above the composer dock (not floating in the middle of text)', () => {
+    expect(listSource).toContain('bottom-3');
+    expect(listSource).not.toContain('bottom-24');
   });
 
-  it('orders the layers: message list (0) < composer (10) < floating pills (20)', () => {
+  it('orders the layers: message list (0) < composer (10) < floating jump button (20)', () => {
     // Composer dock: sticky at the bottom of the viewport, above the list.
     expect(shellCss).toMatch(/^\.kv-dock \{[^}]*position: sticky;/m);
     expect(shellCss).toMatch(/^\.kv-dock \{[^}]*z-index: 10;/m);
     expect(shellCss).toMatch(/^\.kv-dock \{[^}]*margin-top: auto;[^}]*flex-shrink: 0;/m);
-    // The pills keep their own layer above the composer.
-    expect(chatCss).toMatch(
-      /\.jump-to-latest-anchor,\s*\.scroll-to-top-anchor\s*\{[^}]*z-index:\s*20;/,
-    );
+    // The jump anchor keeps its own layer above the composer.
+    expect(chatCss).toMatch(/\.jump-to-latest-anchor\s*\{[^}]*z-index:\s*20;/);
+    expect(chatCss).not.toContain('.scroll-to-top');
     expect(listSource).toContain('z-20');
   });
 
@@ -81,54 +77,102 @@ describe('stacking ladder & composer docking', () => {
   });
 });
 
-describe('Scroll to top control', () => {
-  it('stays hidden at the head of the thread', () => {
-    renderList();
-    expect(screen.queryByRole('button', { name: 'Scroll to top' })).not.toBeInTheDocument();
-  });
-
-  it('appears once the user scrolls down and returns to the first message when tapped', () => {
+describe('Scroll to top removal & circular Jump to latest UX', () => {
+  it('completely removes the Scroll to top floating button regardless of scroll position', () => {
     renderList();
     const region = scrollRegion();
     mockGeometry(region, 4000, 400);
+
+    expect(screen.queryByRole('button', { name: /scroll to top/i })).not.toBeInTheDocument();
 
     region.scrollTop = 900;
     fireEvent.scroll(region);
-    const pill = screen.getByRole('button', { name: 'Scroll to top' });
-    expect(pill.className).toContain('scroll-to-top');
-
-    fireEvent.click(pill);
-    expect(region.scrollTop).toBe(0);
-    expect(screen.queryByRole('button', { name: 'Scroll to top' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /scroll to top/i })).not.toBeInTheDocument();
+    expect(listSource).not.toContain('Scroll to top');
+    expect(listSource).not.toContain('scroll-to-top');
   });
 
-  it('stays hidden for a thread that does not scroll', () => {
+  it('renders Jump to latest as a small, circular icon-only button without text', () => {
     renderList();
     const region = scrollRegion();
-    mockGeometry(region, 400, 400);
+    mockGeometry(region, 2000, 500);
+
+    // Scrolled 400px from bottom (> 200px threshold)
+    region.scrollTop = 1100;
     fireEvent.scroll(region);
-    expect(screen.queryByRole('button', { name: 'Scroll to top' })).not.toBeInTheDocument();
+
+    const button = screen.getByRole('button', { name: 'Jump to latest' });
+    expect(button.className).toContain('jump-to-latest');
+    expect(button.textContent).toBe('');
+    expect(button.querySelector('svg')).not.toBeNull();
+    expect(chatCss).toMatch(/\.jump-to-latest\s*\{[^}]*width:\s*32px;[^}]*height:\s*32px;/);
+    expect(chatCss).toMatch(/\.jump-to-latest\s*\{[^}]*border-radius:\s*9999?px;/);
   });
 
-  it('releases the auto-follow so a live stream cannot drag the view back to the tail', () => {
+  it('only shows Jump to latest when scrolled more than 200px from bottom and hides immediately at bottom', () => {
+    renderList();
+    const region = scrollRegion();
+    mockGeometry(region, 2000, 500); // max scrollTop = 1500
+
+    // At bottom (distance = 0) -> hidden
+    region.scrollTop = 1500;
+    fireEvent.scroll(region);
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
+
+    // Scrolled up 150px from bottom (distance = 150 <= 200) -> still hidden
+    region.scrollTop = 1350;
+    fireEvent.scroll(region);
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
+
+    // Exact boundary: 200px from bottom (distance = 200, not > 200) -> hidden
+    region.scrollTop = 1500 - JUMP_TO_LATEST_REVEAL_PX;
+    fireEvent.scroll(region);
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
+
+    // Scrolled up 201px from bottom (distance = 201 > 200) -> visible
+    region.scrollTop = 1500 - JUMP_TO_LATEST_REVEAL_PX - 1;
+    fireEvent.scroll(region);
+    expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeInTheDocument();
+
+    // Scroll back to the bottom -> instantly disappears
+    region.scrollTop = 1500;
+    fireEvent.scroll(region);
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
+  });
+
+  it('smoothly scrolls back to the newest message and hides immediately when clicked', () => {
+    renderList();
+    const region = scrollRegion();
+    mockGeometry(region, 2000, 500);
+    const scrollToSpy = vi.fn();
+    region.scrollTo = scrollToSpy;
+
+    region.scrollTop = 600;
+    fireEvent.scroll(region);
+    const button = screen.getByRole('button', { name: 'Jump to latest' });
+
+    fireEvent.click(button);
+    expect(scrollToSpy).toHaveBeenCalledWith({ top: 1500, behavior: 'smooth' });
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
+  });
+
+  it('reveals Jump to latest if streaming content pushes the bottom more than 200px away after user detached', () => {
     const { rerender } = renderList();
     const region = scrollRegion();
-    mockGeometry(region, 4000, 400);
+    mockGeometry(region, 1000, 400); // max scrollTop = 600
 
-    // Park at the bottom of the thread: the follow is still locked in.
-    region.scrollTop = 3600;
-    fireEvent.scroll(region);
-    expect(screen.getByRole('button', { name: 'Scroll to top' })).toBeInTheDocument();
+    // User nudges up slightly (50px from bottom: <= 200px, so button stays hidden)
+    region.scrollTop = 550;
+    fireEvent.wheel(region, { deltaY: -40 });
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Scroll to top' }));
-    expect(region.scrollTop).toBe(0);
-
-    // A streaming delta (same message count) must not re-pin the viewport.
+    // Streaming grows scrollHeight so user is now 350px from bottom (> 200px)
+    mockGeometry(region, 1300, 400);
     const grown: Message[] = [
       conversation[0]!,
-      { ...conversation[1]!, content: `${conversation[1]!.content} still growing…` },
+      { ...conversation[1]!, content: `${conversation[1]!.content}\nMore streamed lines.` },
     ];
     rerender(<MessageList messages={grown} busy onRevise={noop} onBranch={noop} />);
-    expect(region.scrollTop).toBe(0);
+    expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeInTheDocument();
   });
 });
