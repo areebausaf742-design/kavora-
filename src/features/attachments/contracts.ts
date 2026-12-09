@@ -105,7 +105,9 @@ export type AttachmentProvenance = { label: string; index?: number; kind?: strin
 
 /**
  * A server-processed attachment. Images carry a bounded, vision-normalized data
- * URL; documents carry extracted text. Original bytes never travel to a model.
+ * URL; documents carry extracted text. PDFs additionally retain their validated
+ * source bytes as Base64 for Gemini's native document input. These payloads are
+ * kept in memory for the active turn and are never persisted to the workspace.
  */
 export type ProcessedAttachment = {
   id: string;
@@ -116,6 +118,8 @@ export type ProcessedAttachment = {
   sha256: string;
   content?: string;
   imageDataUrl?: string;
+  /** Original PDF bytes, Base64-encoded for Gemini inlineData. */
+  pdfBase64?: string;
   width?: number;
   height?: number;
   pageCount?: number;
@@ -211,6 +215,28 @@ export function mimeTypeFromDataUrl(dataUrl: string): string | undefined {
   return mime || undefined;
 }
 
+/** Return decoded bytes for strict, unwrapped Base64, or -1 for malformed input. */
+function base64ByteLength(value: string): number {
+  if (
+    value.length === 0 ||
+    value.length % 4 !== 0 ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
+  ) {
+    return -1;
+  }
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+  return (value.length / 4) * 3 - padding;
+}
+
+/** Check the file signature without decoding or allocating the complete PDF. */
+function hasPdfBase64Signature(value: string): boolean {
+  try {
+    return atob(value.slice(0, 8)).startsWith('%PDF-');
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Validate a client-supplied processed attachment before it reaches a model.
  * The upload route already produced these values; this is the chat boundary's
@@ -252,7 +278,26 @@ export function validatePreparedAttachment(value: unknown):
       return { ok: false, message: `${name} image data is too large.`, code: 'PAYLOAD_TOO_LARGE' };
     }
   }
-  if (!content && !imageDataUrl) return { ok: false, message: `${name} has no readable content.` };
+  const pdfBase64 = input.pdfBase64;
+  if (pdfBase64 !== undefined) {
+    if (kind !== 'pdf' || typeof pdfBase64 !== 'string') {
+      return { ok: false, message: `${name} has invalid PDF data.` };
+    }
+    if (pdfBase64.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4) {
+      return { ok: false, message: `${name} PDF data is too large.`, code: 'PAYLOAD_TOO_LARGE' };
+    }
+    const pdfBytes = base64ByteLength(pdfBase64);
+    if (
+      pdfBytes !== input.size ||
+      pdfBytes > MAX_ATTACHMENT_BYTES ||
+      !hasPdfBase64Signature(pdfBase64)
+    ) {
+      return { ok: false, message: `${name} PDF data is invalid.` };
+    }
+  }
+  if (!content && !imageDataUrl && !pdfBase64) {
+    return { ok: false, message: `${name} has no readable content.` };
+  }
   const provenance = Array.isArray(input.provenance)
     ? input.provenance.slice(0, 64).flatMap((entry) => {
         if (!entry || typeof entry !== 'object') return [];
@@ -272,6 +317,7 @@ export function validatePreparedAttachment(value: unknown):
       ...(typeof input.sha256 === 'string' && /^[a-f0-9]{64}$/.test(input.sha256) ? { sha256: input.sha256 } : {}),
       ...(typeof content === 'string' ? { content } : {}),
       ...(typeof imageDataUrl === 'string' ? { imageDataUrl } : {}),
+      ...(typeof pdfBase64 === 'string' ? { pdfBase64 } : {}),
       ...(typeof input.width === 'number' && Number.isFinite(input.width) ? { width: Math.round(input.width) } : {}),
       ...(typeof input.height === 'number' && Number.isFinite(input.height) ? { height: Math.round(input.height) } : {}),
       ...(typeof input.pageCount === 'number' && Number.isFinite(input.pageCount) ? { pageCount: Math.round(input.pageCount) } : {}),

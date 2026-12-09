@@ -67,6 +67,8 @@ type ProviderMessage = {
   role: ProviderRole;
   content: string;
   images?: Array<{ mimeType: string; data: string }>;
+  /** Raw PDFs are kept separate from images and serialized only for Gemini. */
+  pdfs?: Array<{ data: string }>;
 };
 
 export interface ChatEngineOptions {
@@ -342,6 +344,22 @@ export function resolveProviderChain(
   const needsVision = Boolean(
     request.attachments?.some((item) => item.kind === 'image' && item.imageDataUrl),
   );
+  const needsNativePdf = Boolean(request.attachments?.some((item) => item.kind === 'pdf'));
+  if (needsNativePdf) {
+    const config = request.providerConfig;
+    const geminiByok = config?.provider === 'gemini' ? config.apiKey?.trim() : undefined;
+    const serverGemini = allowServerProviders ? process.env.GEMINI_API_KEY?.trim() : undefined;
+    const apiKey = geminiByok || serverGemini;
+    if (!apiKey) return [];
+    const model =
+      config?.provider === 'gemini' && config.upstreamModel
+        ? config.upstreamModel
+        : request.extendedThinking
+          ? (documentedReasoningModel('gemini') ?? modelAt('gemini', modelIndex[request.modelId]))
+          : modelAt('gemini', modelIndex[request.modelId]);
+    if (request.extendedThinking && !supportsDocumentedReasoning('gemini', model)) return [];
+    return [{ provider: 'gemini', apiKey, model }];
+  }
   const byok = request.providerConfig?.apiKey?.trim();
   if (byok) {
     const config = request.providerConfig!;
@@ -543,6 +561,10 @@ function attachAttachmentsToTurn(
     if (omitted > 0) {
       latest.content += `\n[${omitted} attached image(s) were omitted to fit the model context window.]`;
     }
+  }
+  const nativePdfs = attachments.filter((item) => item.kind === 'pdf' && item.pdfBase64);
+  if (nativePdfs.length) {
+    latest.pdfs = nativePdfs.map((item) => ({ data: item.pdfBase64! }));
   }
   return { messages: next, estimatedTokens };
 }
@@ -1989,6 +2011,7 @@ export function createChatStream(
           modelId: request.modelId,
           webSearch: Boolean(request.webSearch),
         });
+        const hasPdfAttachment = request.attachments?.some((item) => item.kind === 'pdf') === true;
         let finalText = '';
         const chain = resolveProviderChain(request, plan, options.allowServerProviders !== false);
         const credentials = chain[0];
@@ -2003,7 +2026,19 @@ export function createChatStream(
         );
 
         try {
-          if (plan.tier === 'instant') {
+          if (hasPdfAttachment && !credentials) {
+            emit(
+              providerError(new Error('Gemini is not configured for this PDF turn.'), {
+                provider: 'gemini',
+                model: modelAt('gemini', modelIndex[request.modelId]),
+                apiKey: '',
+              }),
+            );
+            emit({ type: 'done' });
+            return;
+          }
+
+          if (plan.tier === 'instant' && !hasPdfAttachment) {
             // Pleasantries never touch a provider: answer immediately. Every
             // message still opens with its <thought> block, even a bare "hi".
             const thanks = instantKind(request.messages) === 'thanks';
@@ -2025,6 +2060,7 @@ export function createChatStream(
           }
 
           const builtInReasoningFallback =
+            !hasPdfAttachment &&
             isDefaultLiveEnabled(options.headers) &&
             (!request.webSearch || !request.providerConfig?.apiKey?.trim());
           if (request.extendedThinking && chain.length === 0 && !builtInReasoningFallback) {
@@ -2036,7 +2072,9 @@ export function createChatStream(
           if (request.webSearch) {
             // Search-grounded turns never fall back to ungrounded synthesis.
             const builtInSearchLive =
-              !request.providerConfig?.apiKey?.trim() && isDefaultLiveEnabled(options.headers);
+              !hasPdfAttachment &&
+              !request.providerConfig?.apiKey?.trim() &&
+              isDefaultLiveEnabled(options.headers);
             liveAttempted = Boolean(credentials) || builtInSearchLive;
             const turn = await runWebSearchTurn(request, {
               signal: abortController.signal,
@@ -2044,7 +2082,9 @@ export function createChatStream(
               messages,
               connections: chain,
               builtInLive: builtInSearchLive,
-              byok: Boolean(request.providerConfig?.apiKey?.trim()),
+              byok: hasPdfAttachment
+                ? Boolean(credentials)
+                : Boolean(request.providerConfig?.apiKey?.trim()),
               fetchImpl: options.fetchImpl,
             });
             if (abortController.signal.aborted) return;
@@ -2073,7 +2113,7 @@ export function createChatStream(
             return;
           }
 
-          const builtInLane = isDefaultLiveEnabled(options.headers);
+          const builtInLane = !hasPdfAttachment && isDefaultLiveEnabled(options.headers);
           const builtInLive = chain.length === 0 && builtInLane;
 
           if (chain.length > 0 || builtInLane) {
@@ -2142,6 +2182,7 @@ export function createChatStream(
                 role: 'system' | ProviderRole;
                 content: string;
                 images?: ProviderMessage['images'];
+                pdfs?: ProviderMessage['pdfs'];
               };
               type LaneOutcome =
                 | { status: 'streamed' }

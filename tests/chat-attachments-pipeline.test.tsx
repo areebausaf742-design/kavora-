@@ -39,6 +39,19 @@ const IMAGE_FILE: ProcessedAttachment = {
   provenance: [{ label: 'whiteboard.png' }],
 };
 
+const PDF_BASE64 = Buffer.from('%PDF-1.4\n1 0 obj <</Type /Catalog>> endobj\n%%EOF', 'latin1').toString('base64');
+const PDF_FILE: ProcessedAttachment = {
+  id: 'a1b2c3d4-0000-4000-8000-000000000003',
+  name: 'report.pdf',
+  mimeType: 'application/pdf',
+  size: Buffer.from(PDF_BASE64, 'base64').length,
+  kind: 'pdf',
+  sha256: 'c'.repeat(64),
+  content: 'Private extracted PDF text should not be duplicated into the chat request.',
+  pdfBase64: PDF_BASE64,
+  provenance: [{ label: 'Page 1', index: 1, kind: 'pdf-page' }],
+};
+
 function sseResponse(events: readonly unknown[]): Response {
   return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
     headers: { 'Content-Type': 'text/event-stream' },
@@ -106,6 +119,37 @@ describe('attachments survive the composer -> model -> thread pipeline', () => {
     expect(body.attachments?.map((attachment) => attachment.id)).toEqual([TEXT_FILE.id, IMAGE_FILE.id]);
     expect(body.attachments?.[0]?.content).toContain('Ship attachments.');
     expect(body.attachments?.[1]?.imageDataUrl).toBe(IMAGE_FILE.imageDataUrl);
+  });
+
+  it('sends native PDF bytes without duplicate extracted text and never persists the payload', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([{ type: 'delta', content: 'Read.' }, { type: 'done' }]));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useWorkspace({ transport: 'sse' }));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await act(async () => {
+      expect(result.current.send('Read this PDF', false, false, undefined, false, [PDF_FILE])).toBe(true);
+    });
+    await waitFor(() => expect(result.current.streaming).toBe(false));
+
+    const requestBody = JSON.parse(
+      String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body),
+    ) as { attachments: Array<Record<string, unknown>> };
+    expect(requestBody.attachments[0]?.pdfBase64).toBe(PDF_BASE64);
+    expect(requestBody.attachments[0]).not.toHaveProperty('content');
+    expect(JSON.stringify(requestBody)).not.toContain('Private extracted PDF text');
+    expect(userTurn(result).attachments?.[0]).toMatchObject({
+      id: PDF_FILE.id,
+      name: PDF_FILE.name,
+      kind: 'pdf',
+    });
+
+    await waitFor(() => expect(localStorage.getItem(STORAGE_KEY)).toContain('report.pdf'), {
+      timeout: 3000,
+    });
+    const stored = localStorage.getItem(STORAGE_KEY)!;
+    expect(stored).not.toContain(PDF_BASE64);
+    expect(stored).not.toContain('Private extracted PDF text');
   });
 
   it('does not claim the larger body when a turn carries no files', async () => {
