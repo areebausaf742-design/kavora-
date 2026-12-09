@@ -1548,8 +1548,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       if (speculativeHit) {
         Object.assign(requestHeaders, speculationHeaders(speculativeHit));
       }
-      // Processed attachments (bounded image data URLs) exceed the ordinary chat
-      // body cap; the route only raises it when this header asks for it.
+      // Processed attachments (image previews and native PDF bytes) exceed the
+      // ordinary chat body cap; the route only raises it for this request.
       if (attachments.length) requestHeaders[ATTACHMENT_BODY_HEADER] = '1';
       // The plugin runtime only binds credentials to a verified Supabase user.
       // Guest turns remain anonymous; an expired session is refreshed by the
@@ -1584,6 +1584,21 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       try {
         if (webSearch || deepResearch) resetIdleWatchdog();
         else startFirstByteWatchdog();
+        // Native PDFs are read directly by Gemini; omit the duplicate extracted
+        // text from this network payload to leave room for the original Base64.
+        const chatAttachments = attachments.map((attachment) => {
+          if (attachment.kind !== 'pdf' || !attachment.pdfBase64) return attachment;
+          return {
+            id: attachment.id,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            size: attachment.size,
+            kind: attachment.kind,
+            pdfBase64: attachment.pdfBase64,
+            ...(attachment.pageCount === undefined ? {} : { pageCount: attachment.pageCount }),
+            ...(attachment.truncated ? { truncated: true } : {}),
+          };
+        });
         // Deep research runs on its own SSE endpoint; single-turn chat stays on /api/chat.
         const endpoint = deepResearch ? '/api/research' : '/api/chat';
         const requestBody = deepResearch
@@ -1603,8 +1618,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 ? { systemInstructions: combinedSystemInstructions }
                 : {}),
               // The chat boundary re-validates every field; images become
-              // provider-native vision parts and documents become context.
-              ...(attachments.length ? { attachments } : {}),
+              // provider-native vision parts, PDFs go to Gemini, and other
+              // documents become extracted-text context.
+              ...(chatAttachments.length ? { attachments: chatAttachments } : {}),
             };
         const chatInit: RequestInit = {
           method: 'POST',
@@ -2227,7 +2243,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         for (const [id, kept] of retained) {
           bytes += kept.reduce(
             (sum, attachment) =>
-              sum + (attachment.imageDataUrl?.length ?? attachment.content?.length ?? 0),
+              sum +
+              (attachment.pdfBase64?.length ??
+                attachment.imageDataUrl?.length ??
+                attachment.content?.length ??
+                0),
             0,
           );
           if (bytes > ATTACHMENT_REPLAY_BYTES) retained.delete(id);
