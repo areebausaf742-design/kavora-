@@ -322,28 +322,6 @@ export async function POST(request: Request): Promise<Response> {
       durationMs: startedAt === undefined ? 0 : Math.max(0, Date.now() - startedAt),
     });
   };
-  const pluginContextPromise = pluginMayRun
-    ? runChatPluginContext(request, latestUserText, workSignal, {
-        onToolActivity: streamToolActivity,
-      }).catch(() => null)
-    : Promise.resolve(null);
-  // Ordinary guest/BYOK chats retain the original eager upstream start. Only
-  // authenticated plugin turns defer model creation until their context is ready.
-  const eagerStream = pluginMayRun
-    ? null
-    : createChatStream(enhancedRequest, {
-        signal: workSignal,
-        headers: request.headers,
-        fetchImpl,
-        allowServerProviders: isServerProvidersEnabled(),
-      });
-  const visualPromise: Promise<ResolvedVisual | null> = visualEnabled
-    ? prepareVisualContext(latestUserText, {
-        signal: workSignal,
-        fetchImpl,
-      }).then((context) => context?.visual ?? null)
-    : Promise.resolve(null);
-
   let streamReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let keepAliveTimer: ReturnType<typeof setInterval>;
   let budgetTimer: ReturnType<typeof setTimeout> | undefined;
@@ -351,7 +329,32 @@ export async function POST(request: Request): Promise<Response> {
   const immediateStream = new ReadableStream<Uint8Array>({
     start(controller) {
       const encoder = new TextEncoder();
+      // Immediately flush an initial SSE frame before starting or awaiting any
+      // plugin discovery, visual lookup, or LLM provider call so Vercel opens
+      // the streaming connection right away without buffering.
       controller.enqueue(encoder.encode(': ready\n\n'));
+      const pluginContextPromise = pluginMayRun
+        ? runChatPluginContext(request, latestUserText, workSignal, {
+            onToolActivity: streamToolActivity,
+          }).catch(() => null)
+        : Promise.resolve(null);
+      // Ordinary guest/BYOK chats retain eager upstream start right after the
+      // initial SSE flush. Only authenticated plugin turns defer model creation
+      // until their context is ready.
+      const eagerStream = pluginMayRun
+        ? null
+        : createChatStream(enhancedRequest, {
+            signal: workSignal,
+            headers: request.headers,
+            fetchImpl,
+            allowServerProviders: isServerProvidersEnabled(),
+          });
+      const visualPromise: Promise<ResolvedVisual | null> = visualEnabled
+        ? prepareVisualContext(latestUserText, {
+            signal: workSignal,
+            fetchImpl,
+          }).then((context) => context?.visual ?? null)
+        : Promise.resolve(null);
       // The platform ceiling is applied here, below the platform's own kill
       // switch, so an over-budget deep turn ends with a typed frame instead of
       // a connection the browser reports as unreachable.

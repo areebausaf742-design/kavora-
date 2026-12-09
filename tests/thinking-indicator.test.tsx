@@ -43,20 +43,21 @@ function renderList(messages: Message[]) {
 const countActiveIndicators = (container: HTMLElement) =>
   container.querySelectorAll('[data-streaming-indicator="true"]').length;
 
-const thinkingIndicator = (container: HTMLElement) => container.querySelector('.kv-msg-thinking');
+const thinkingIndicator = (container: HTMLElement) => container.querySelector('.kv-msg-thought');
 
 describe('MessageTurn thinking indicator', () => {
-  it('renders the thinking label as plain, readable content before the first token', () => {
+  it('renders an expanded ThinkingBlock with pulsing "Thinking..." before the first token', () => {
     const { container } = renderTurn(streamingMessage());
 
     const indicator = thinkingIndicator(container);
     expect(indicator).not.toBeNull();
     expect(indicator).toHaveAttribute('data-streaming-indicator', 'true');
     expect(indicator).toHaveAttribute('data-active', 'true');
-    expect(indicator).toHaveTextContent('Kavora is thinking…');
-    expect(indicator!.children).toHaveLength(1);
-    expect(container.querySelector('.kv-msg-thinking-label')).toHaveTextContent(
-      'Kavora is thinking…',
+    expect(indicator).toHaveAttribute('data-open', 'true');
+    expect(indicator).toHaveTextContent('Thinking Process');
+    expect(indicator).toHaveTextContent('Thinking...');
+    expect(container.querySelector('[data-thinking-skeleton="true"]')).toHaveTextContent(
+      'Thinking...',
     );
 
     // Not a second live region (MessageList's sr-only status owns that), and
@@ -65,14 +66,14 @@ describe('MessageTurn thinking indicator', () => {
     expect(indicator).not.toHaveAttribute('aria-live');
     expect(indicator).not.toHaveAttribute('aria-hidden');
 
-    // The animated dots are gone and nothing interactive lives in the indicator.
+    // Legacy dots/sweep elements are not rendered.
     expect(container.querySelectorAll('.kv-msg-thinking-dot')).toHaveLength(0);
     expect(container.querySelectorAll('.kv-msg-thinking-dots')).toHaveLength(0);
-    expect(indicator!.querySelectorAll('button, a, input, [tabindex]')).toHaveLength(0);
+    expect(container.querySelector('.kv-msg-thinking')).toBeNull();
     expect(countActiveIndicators(container)).toBe(1);
   });
 
-  it('removes the sweep as soon as the first answer text arrives', () => {
+  it('removes the optimistic placeholder as soon as the first answer text arrives without thought', () => {
     const { container, rerender } = renderTurn(streamingMessage());
     expect(thinkingIndicator(container)).not.toBeNull();
     expect(countActiveIndicators(container)).toBe(1);
@@ -158,7 +159,8 @@ describe('thinking indicator across a generation', () => {
     // Phase 1: request sent, no assistant message yet (pending placeholder).
     const { container, rerender } = renderList([user]);
     expect(thinkingIndicator(container)).not.toBeNull();
-    expect(thinkingIndicator(container)).toHaveTextContent('Kavora is thinking…');
+    expect(thinkingIndicator(container)).toHaveAttribute('data-open', 'true');
+    expect(thinkingIndicator(container)).toHaveTextContent('Thinking...');
     expect(countActiveIndicators(container)).toBe(1);
     expect(screen.getAllByRole('status')).toHaveLength(1);
     expect(screen.getByRole('status')).toHaveTextContent('Kavora is responding');
@@ -174,11 +176,12 @@ describe('thinking indicator across a generation', () => {
       }),
     );
     expect(thinkingIndicator(container)).not.toBeNull();
-    expect(thinkingIndicator(container)!.children).toHaveLength(1);
+    expect(thinkingIndicator(container)).toHaveAttribute('data-open', 'true');
+    expect(thinkingIndicator(container)).toHaveTextContent('Thinking...');
     expect(countActiveIndicators(container)).toBe(1);
     expect(screen.getAllByRole('status')).toHaveLength(1);
 
-    // Phase 3: first answer text arrives — the indicator is gone for good.
+    // Phase 3: first answer text arrives without thought — optimistic placeholder unmounts.
     rerender(
       createElement(MessageList, {
         messages: [user, streamingMessage({ content: 'Hello there' })],
@@ -190,7 +193,7 @@ describe('thinking indicator across a generation', () => {
     );
     expect(thinkingIndicator(container)).toBeNull();
     expect(countActiveIndicators(container)).toBe(1);
-    expect(screen.queryByText('Kavora is thinking…')).not.toBeInTheDocument();
+    expect(screen.queryByText('Thinking...')).not.toBeInTheDocument();
   });
 });
 

@@ -4,6 +4,7 @@ import type { ComponentProps, ReactElement, UIEvent } from 'react';
 import { ArrowDown } from 'lucide-react';
 import type { Message, MessageToolActivity } from '@/types/workspace';
 import { MessageTurn } from './MessageTurn';
+import { ThinkingBlock } from './ThinkingBlock';
 import { ToolActivityLine } from './ToolActivity';
 import {
   JUMP_TO_LATEST_REVEAL_PX,
@@ -374,21 +375,14 @@ export const MessageList = memo(function MessageList({
                   className="message-turn assistant-turn w-full bg-transparent border-0 text-left"
                   aria-label="Kavora response"
                 >
-                  {/* One readable label (the sweep is a clipped CSS
-                      pseudo-element), replaced by the named provider line the
-                      moment a plugin tool really starts. The sr-only status
-                      region below owns the announcement. */}
+                  {/* Instant optimistic ThinkingBlock the millisecond Send is
+                      clicked, replaced by the named provider line the moment a
+                      plugin tool really starts. The sr-only status region below
+                      owns the live-region announcement. */}
                   {pendingActivity ? (
                     <ToolActivityLine activity={pendingActivity} />
                   ) : (
-                    <div
-                      className="kv-msg-thinking"
-                      data-active="true"
-                      data-thinking-state="pending"
-                      data-streaming-indicator="true"
-                    >
-                      <span className="kv-msg-thinking-label">Kavora is thinking…</span>
-                    </div>
+                    <ThinkingBlock text="" active streaming />
                   )}
                 </div>
               )}

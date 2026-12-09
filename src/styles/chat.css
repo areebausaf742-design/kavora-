@@ -734,7 +734,8 @@
     opacity: 0;
   }
 
-  .kv-msg-thought[data-active='true'] .kv-msg-thought-summary {
+  .kv-msg-thought[data-active='true'] .kv-msg-thought-summary,
+  .kv-msg-thought-skeleton {
     animation: none;
   }
 

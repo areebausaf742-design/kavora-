@@ -1725,6 +1725,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               return;
             }
             switch (event.type) {
+              case 'thought_start':
+                if (thoughtStartedAt === null) thoughtStartedAt = Date.now();
+                break;
               case 'thought_delta':
                 // Reasoning transcript: keep it separate from the answer.
                 flushPendingDelta();

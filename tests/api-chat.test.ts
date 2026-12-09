@@ -55,13 +55,44 @@ function mockOpenAIStream(text: string) {
 }
 
 describe('POST /api/chat', () => {
-  it('writes the ready comment before the first chat event', async () => {
+  it('writes the ready comment immediately before awaiting a slow or hanging upstream LLM provider', async () => {
+    let releaseUpstream: (value: Response) => void = () => undefined;
+    const upstreamCalled = vi.fn();
+    const upstream = vi.fn<typeof fetch>(() => {
+      upstreamCalled();
+      return new Promise<Response>((resolve) => {
+        releaseUpstream = resolve;
+      });
+    });
+    vi.stubGlobal('fetch', upstream);
+
     const response = await POST(
-      chatRequest({ messages: [{ role: 'user', content: 'Hello.' }] }, 'ready-comment-client'),
+      chatRequest(
+        {
+          messages: [{ role: 'user', content: 'Explain binary search.' }],
+          providerConfig: {
+            provider: 'groq',
+            apiKey: 'groq-test-key-0001',
+            upstreamModel: 'openai/gpt-oss-120b',
+          },
+        },
+        'ready-comment-client',
+      ),
     );
     const reader = response.body!.getReader();
+    // Even while the upstream LLM provider promise has NOT resolved yet, the
+    // initial SSE flush arrives immediately on the response stream.
     const first = await reader.read();
     expect(new TextDecoder().decode(first.value)).toBe(': ready\n\n');
+    expect(upstreamCalled).toHaveBeenCalledTimes(1);
+
+    releaseUpstream(
+      new Response(
+        `data: ${JSON.stringify({ choices: [{ delta: { content: '<thought>Check.</thought>Done.' } }] })}\n\ndata: [DONE]\n\n`,
+      ),
+    );
+    const second = await reader.read();
+    expect(new TextDecoder().decode(second.value)).toContain('thought_delta');
     await reader.cancel();
   });
 

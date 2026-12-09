@@ -299,11 +299,11 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
       expect(countActiveIndicators(pending.container)).toBe(1);
-      expect(pending.container.querySelectorAll('.kv-msg-thinking')).toHaveLength(1);
+      expect(pending.container.querySelectorAll('.kv-msg-thought')).toHaveLength(1);
       expect(pending.container.querySelectorAll('.is-streaming')).toHaveLength(0);
       pending.unmount();
 
-      // Phase 2: streaming assistant message with empty content (thinking)
+      // Phase 2: streaming assistant message with empty content (optimistic ThinkingBlock)
       const thinking = render(
         createElement(MessageList, {
           messages: [
@@ -317,11 +317,11 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
       expect(countActiveIndicators(thinking.container)).toBe(1);
-      expect(thinking.container.querySelectorAll('.kv-msg-thinking')).toHaveLength(1);
+      expect(thinking.container.querySelectorAll('.kv-msg-thought')).toHaveLength(1);
       expect(thinking.container.querySelectorAll('.is-streaming')).toHaveLength(0);
       thinking.unmount();
 
-      // Phase 3: streaming assistant message with tokens arriving
+      // Phase 3: streaming assistant message with tokens arriving (no thought)
       const streamingText = render(
         createElement(MessageList, {
           messages: [
@@ -335,7 +335,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
       expect(countActiveIndicators(streamingText.container)).toBe(1);
-      expect(streamingText.container.querySelectorAll('.kv-msg-thinking')).toHaveLength(0);
+      expect(streamingText.container.querySelectorAll('.kv-msg-thought')).toHaveLength(0);
       expect(streamingText.container.querySelectorAll('.is-streaming')).toHaveLength(0);
       streamingText.unmount();
 
@@ -356,7 +356,7 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
         }),
       );
       expect(countActiveIndicators(searching.container)).toBe(1);
-      expect(searching.container.querySelectorAll('.kv-msg-thinking')).toHaveLength(0);
+      expect(searching.container.querySelectorAll('.kv-msg-thought')).toHaveLength(0);
       expect(searching.container.querySelectorAll('.is-streaming')).toHaveLength(0);
     });
   });

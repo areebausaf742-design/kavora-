@@ -23,6 +23,28 @@ function turn(message: Message) {
 }
 
 describe('ThinkingBlock', () => {
+  it('shows an optimistic skeleton shimmer saying "Thinking..." when empty and active, then replaces it on the first thought_delta', () => {
+    const { container, rerender } = render(
+      block({ text: '', active: true, streaming: true }),
+    );
+
+    const root = container.querySelector('.kv-msg-thought')!;
+    expect(root).toHaveAttribute('data-open', 'true');
+    expect(root).toHaveAttribute('data-active', 'true');
+    expect(root).toHaveAttribute('data-streaming-indicator', 'true');
+
+    const placeholder = container.querySelector('[data-thinking-skeleton="true"]');
+    expect(placeholder).not.toBeNull();
+    expect(placeholder!.textContent).toBe('Thinking...');
+    expect(placeholder!.className).toContain('animate-pulse');
+
+    rerender(block({ text: 'Analyzing the user intent', active: true, streaming: true }));
+
+    expect(container.querySelector('[data-thinking-skeleton="true"]')).toBeNull();
+    const body = container.querySelector('.kv-msg-thought-body')!;
+    expect(body.textContent).toBe('Analyzing the user intent');
+  });
+
   it('streams the raw thought live in grey monospace while thinking', async () => {
     const { container } = render(
       block({ text: 'Check edge cases first.', active: true, streaming: true }),
@@ -153,11 +175,33 @@ describe('MessageTurn thinking block', () => {
     expect(container.querySelectorAll('[data-streaming-indicator="true"]')).toHaveLength(1);
   });
 
-  it('keeps the original sweep for turns without a thought block', () => {
-    const { container } = render(
+  it('immediately injects an expanded ThinkingBlock with "Thinking..." before the first thought_delta arrives, and replaces it on first thought_delta', () => {
+    const { container, rerender } = render(
       turn({ id: 'a1', role: 'assistant', content: '', status: 'streaming' }),
     );
-    expect(container.querySelector('.kv-msg-thought')).toBeNull();
-    expect(container.querySelector('.kv-msg-thinking')).not.toBeNull();
+    const root = container.querySelector('.kv-msg-thought')!;
+    expect(root).not.toBeNull();
+    expect(root).toHaveAttribute('data-open', 'true');
+    expect(root).toHaveAttribute('data-active', 'true');
+    expect(root).toHaveAttribute('data-streaming-indicator', 'true');
+    expect(container.querySelector('[data-thinking-skeleton="true"]')?.textContent).toBe(
+      'Thinking...',
+    );
+    expect(container.querySelector('.kv-msg-thinking')).toBeNull();
+    expect(container.querySelectorAll('[data-streaming-indicator="true"]')).toHaveLength(1);
+
+    rerender(
+      turn({
+        id: 'a1',
+        role: 'assistant',
+        content: '',
+        thought: 'First token of reasoning',
+        status: 'streaming',
+      }),
+    );
+    expect(container.querySelector('[data-thinking-skeleton="true"]')).toBeNull();
+    expect(container.querySelector('.kv-msg-thought-body')!.textContent).toBe(
+      'First token of reasoning',
+    );
   });
 });
