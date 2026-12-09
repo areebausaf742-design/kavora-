@@ -34,7 +34,11 @@ import {
   runChatPluginToolCall,
   type ChatPluginToolActivity,
 } from '@/server/plugins/chat';
-import { THOUGHT_PROTOCOL_PROMPT, ThoughtStreamInterceptor } from '@/lib/ai/thought-stream';
+import {
+  STRUCTURED_THOUGHT_JSON_PROMPT,
+  THOUGHT_PROTOCOL_PROMPT,
+  ThoughtStreamInterceptor,
+} from '@/lib/ai/thought-stream';
 import { hasBearerAuthorization } from '@/server/plugins/connections/auth';
 
 export const runtime = 'nodejs';
@@ -241,10 +245,13 @@ export async function POST(request: Request): Promise<Response> {
 
   // Trim redundant historical whitespace and add concise answer style guidance.
   // Short, fast turns skip the long style prompt so the first token arrives sooner.
-  // Every turn — deep, fast, or a bare greeting — carries the raw
-  // chain-of-thought protocol: the model deliberates in <thought> tags that the
-  // stream interceptor below surfaces as the live reasoning trace.
-  const thoughtProtocol = THOUGHT_PROTOCOL_PROMPT;
+  // Think Longer (`extendedThinking`) enforces strict JSON `{"thought","answer"}`
+  // structured output so reasoning and final answers never malform; standard
+  // turns keep the `<thought>…</thought>` block protocol.
+  const thoughtProtocol =
+    validation.data.extendedThinking && !validation.data.webSearch
+      ? STRUCTURED_THOUGHT_JSON_PROMPT
+      : THOUGHT_PROTOCOL_PROMPT;
   const enhancedRequest: ValidatedChatRequest = {
     ...validation.data,
     messages: trimRedundantContext(validation.data.messages),

@@ -28,6 +28,8 @@ export interface DictationBarProps {
   lowConfidence: boolean;
   /** Language tag of the active recognition session, for the screen reader. */
   languageLabel: string;
+  /** Optimistic Whisper transcription state right after VAD detects speech end. */
+  transcribing?: boolean;
   onStop: () => void;
 }
 
@@ -36,16 +38,18 @@ export const DictationBar = memo(function DictationBar({
   level,
   lowConfidence,
   languageLabel,
+  transcribing = false,
   onStop,
 }: DictationBarProps) {
-  const clamped = Math.min(1, Math.max(0, level));
+  const clamped = Math.min(1, Math.max(0, transcribing ? 0.35 : level));
   return (
     <div
       className="kv-composer-dictation-bar"
       role="status"
       aria-live="polite"
       data-testid="dictation-bar"
-      data-listening="true"
+      data-listening={transcribing ? 'false' : 'true'}
+      data-transcribing={transcribing ? 'true' : 'false'}
     >
       <span className="kv-composer-dictation-wave" aria-hidden="true">
         {Array.from({ length: WAVE_BAR_COUNT }, (_, index) => {
@@ -62,7 +66,11 @@ export const DictationBar = memo(function DictationBar({
         })}
       </span>
       <span className="kv-composer-dictation-caption" dir="auto">
-        {interim.trim() ? (
+        {transcribing ? (
+          <span className="kv-composer-dictation-caption-idle">
+            Transcribing with Whisper — sending automatically…
+          </span>
+        ) : interim.trim() ? (
           interim
         ) : (
           <span className="kv-composer-dictation-caption-idle">

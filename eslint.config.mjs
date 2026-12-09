@@ -14,6 +14,7 @@ const eslintConfig = defineConfig([
     '.agents/**',
     '.claude/**',
     'agent/**',
+    'public/vad/**',
     'next-env.d.ts',
   ]),
 ]);

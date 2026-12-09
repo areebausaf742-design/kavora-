@@ -332,13 +332,48 @@ export const ComposerDock = memo(function ComposerDock({
   const mutateDictationDraft = useCallback((updater: (current: string) => string) => {
     const next = updater(draftBufferRef.current).slice(0, MAX_DRAFT_LENGTH);
     draftBufferRef.current = next;
+    draftRef.current = next;
     setDraft(next);
     onDraftChangeRef.current?.(next);
   }, []);
 
+  const handleDictationAutoSend = useCallback(
+    (fullDraft: string) => {
+      if (streamingRef.current || attachmentsBusyRef.current) return;
+      const text = fullDraft.trim();
+      if (!text) return;
+      if (text.length > MAX_TOTAL_SEND_LENGTH) {
+        toast.error('Shorten the message before sending.');
+        return;
+      }
+      const active = attachmentsRef.current;
+      if (
+        onSendRef.current(
+          text,
+          extendedRef.current,
+          webSearchRef.current,
+          deepResearchRef.current,
+          active,
+        )
+      ) {
+        draftBufferRef.current = '';
+        draftRef.current = '';
+        setDraft('');
+        onDraftChangeRef.current?.('');
+        setAttachments([]);
+        setAttachmentReset((value) => value + 1);
+        if (!isMobileInputContext()) {
+          textarea.current?.focus();
+        }
+      }
+    },
+    [],
+  );
+
   const dictation = useDictation({
     mutateDraft: mutateDictationDraft,
     readDraft: () => draftBufferRef.current,
+    onAutoSend: handleDictationAutoSend,
     onCommit: () => {
       // Commits already mutated the draft; nothing else to do per segment.
     },
@@ -455,12 +490,13 @@ export const ComposerDock = memo(function ComposerDock({
 
   return (
     <div ref={wrapRef} className="kv-composer-root">
-      {dictation.status === 'listening' && (
+      {(dictation.status === 'listening' || dictation.status === 'transcribing') && (
         <DictationBar
           interim={dictation.interim}
           level={dictation.level}
           lowConfidence={dictationLowConfidence}
           languageLabel={dictationLanguageLabel}
+          transcribing={dictation.status === 'transcribing'}
           onStop={dictation.stop}
         />
       )}
@@ -614,8 +650,8 @@ export const ComposerDock = memo(function ComposerDock({
           </div>
           <div className="kv-composer-rail-group">
             <DictationButton
-              disabled={streaming}
-              listening={dictation.status === 'listening'}
+              disabled={streaming || dictation.status === 'transcribing'}
+              listening={dictation.status === 'listening' || dictation.status === 'transcribing'}
               supported={dictation.supported}
               errorCode={dictation.errorCode}
               onToggle={dictation.toggle}

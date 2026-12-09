@@ -982,6 +982,7 @@ export async function* streamBuiltInFreeProvider(
     noRetry?: boolean;
     reasoningEffort?: 'low' | 'medium' | 'high';
     requireReasoning?: boolean;
+    structuredOutput?: boolean;
     /** Select a catalogue model that advertises image input. */
     requireVision?: boolean;
     onFinish?: (reason: 'length' | 'stop' | 'other') => void;
@@ -1018,17 +1019,21 @@ export async function* streamBuiltInFreeProvider(
     (message) => message.role !== 'system' && message.content.trim().length > 0,
   );
   // `timeoutMs` overrides the per-chunk idle window (not the total ceiling).
+  const builtInFirstChunkMs = requireReasoning
+    ? Math.max(1_000, options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS)
+    : Math.max(options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS);
   const watchdog = createStreamWatchdog(
     signal,
     Math.max(options.timeoutMs ?? STREAM_IDLE_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS),
     STREAM_TOTAL_CEILING_MS,
-    Math.max(options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS),
+    builtInFirstChunkMs,
   );
   // Tools are only proposed to a model whose live catalogue entry advertises
   // function calling; anything else keeps the previous tool-free request.
   const tools =
     options.tools?.length && discovered.supportsTools ? options.tools : undefined;
-  const send = (withTools: boolean): Promise<Response> =>
+  const wantStructuredJson = Boolean(options.structuredOutput && !tools);
+  const send = (withTools: boolean, withJsonFormat: boolean): Promise<Response> =>
     fetchUpstreamWithRetry(
       fetchImpl,
       BUILT_IN_LIVE_ENDPOINT,
@@ -1045,6 +1050,7 @@ export async function* streamBuiltInFreeProvider(
           ]),
           stream: true,
           ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+          ...(withJsonFormat ? { response_format: { type: 'json_object' } } : {}),
           ...(withTools && tools ? { tools: openAiTools(tools), tool_choice: 'auto' } : {}),
         }),
         signal: watchdog.signal,
@@ -1055,11 +1061,15 @@ export async function* streamBuiltInFreeProvider(
       !options.noRetry,
     );
   try {
-    let response = await send(true);
+    let response = await send(true, wantStructuredJson);
     if (tools && !response.ok && isToolUnsupportedStatus(response.status)) {
       // The upstream rejected the tools field: degrade to the tool-free request.
       await response.body?.cancel().catch(() => undefined);
-      response = await send(false);
+      response = await send(false, wantStructuredJson);
+    }
+    if (wantStructuredJson && !response.ok && isToolUnsupportedStatus(response.status)) {
+      await response.body?.cancel().catch(() => undefined);
+      response = await send(false, false);
     }
     if (!response.ok || !response.body) {
       await response.body?.cancel().catch(() => undefined);
@@ -1367,13 +1377,29 @@ export function openAiTools(tools: readonly ProviderToolDefinition[]): object[] 
   }));
 }
 
-/** Anthropic `tools` array. */
-export function anthropicTools(tools: readonly ProviderToolDefinition[]): object[] {
-  return tools.map((tool) => ({
+/** Anthropic `tools` array (optionally marking the final tool with ephemeral prompt caching). */
+export function anthropicTools(
+  tools: readonly ProviderToolDefinition[],
+  cacheLast = false,
+): object[] {
+  return tools.map((tool, index) => ({
     name: tool.name,
     description: tool.description,
     input_schema: tool.parameters,
+    ...(cacheLast && index === tools.length - 1
+      ? { cache_control: { type: 'ephemeral' } }
+      : {}),
   }));
+}
+
+/** Deterministic FNV-1a 32-bit hash for non-secret static prompt prefix cache keys. */
+function computeStaticPromptCacheKey(prefix: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < prefix.length; i += 1) {
+    hash ^= prefix.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `kavora-prefix-${hash.toString(16).padStart(8, '0')}`;
 }
 
 /**
@@ -1441,6 +1467,22 @@ function withoutTools(body: object): object {
   );
 }
 
+function withoutStructuredOutput(body: object): object {
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
+    if (key === 'response_format' || key === 'prompt_cache_key') continue;
+    if (key === 'generationConfig' && value && typeof value === 'object') {
+      const cfg = { ...(value as Record<string, unknown>) };
+      delete cfg.responseMimeType;
+      delete cfg.responseSchema;
+      next[key] = cfg;
+      continue;
+    }
+    next[key] = value;
+  }
+  return next;
+}
+
 export interface ProviderStreamOptions {
   /** Output cap sent upstream (`max_tokens` / `max_output_tokens` / `maxOutputTokens`). */
   maxOutputTokens?: number;
@@ -1452,6 +1494,8 @@ export interface ProviderStreamOptions {
   fetchImpl?: typeof fetch;
   modelId?: 'kavora' | 'kavora-pro' | 'kavora-light';
   extendedThinking?: boolean;
+  /** Enforce strict JSON `{"thought","answer"}` structured output on final synthesis. */
+  structuredOutput?: boolean;
   thinkingLevel?: 'minimal' | 'low' | 'high';
   firstChunkMs?: number;
   noRetry?: boolean;
@@ -1627,6 +1671,18 @@ export async function* streamProvider(
     throw new ReasoningUnavailableError();
   }
   const tools = options.tools?.length ? options.tools : undefined;
+  const useStructuredJson = Boolean(options.structuredOutput && !tools);
+  const anthropicPromptCaching = Boolean(
+    provider === 'anthropic' && options.extendedThinking && (system || tools),
+  );
+  const staticCacheSeed =
+    options.extendedThinking && (system || tools)
+      ? `${model}:${system}:${tools ? JSON.stringify(tools.map((t) => t.name)) : ''}`
+      : '';
+  const openAiCacheFields =
+    staticCacheSeed && (provider === 'openai' || provider === 'openrouter')
+      ? { prompt_cache_key: computeStaticPromptCacheKey(staticCacheSeed) }
+      : {};
   let path = '/chat/completions';
   let body: object = {
     model,
@@ -1635,6 +1691,8 @@ export async function* streamProvider(
     ...(maxOutputTokens === undefined ? {} : { max_tokens: maxOutputTokens }),
     ...sampling,
     ...reasoningFields,
+    ...openAiCacheFields,
+    ...(useStructuredJson ? { response_format: { type: 'json_object' } } : {}),
     ...(tools ? { tools: openAiTools(tools), tool_choice: 'auto' } : {}),
   };
   if (provider === 'anthropic') {
@@ -1642,13 +1700,19 @@ export async function* streamProvider(
     body = {
       model,
       messages: anthropicWireMessages(turns),
-      ...(system ? { system } : {}),
+      ...(system
+        ? {
+            system: anthropicPromptCaching
+              ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }]
+              : system,
+          }
+        : {}),
       stream: true,
       // Anthropic requires an explicit output cap; 4096 is the historical default.
       max_tokens: maxOutputTokens ?? 4096,
       ...sampling,
       ...reasoningFields,
-      ...(tools ? { tools: anthropicTools(tools) } : {}),
+      ...(tools ? { tools: anthropicTools(tools, anthropicPromptCaching) } : {}),
     };
   } else if (provider === 'gemini') {
     path = `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
@@ -1667,20 +1731,39 @@ export async function* streamProvider(
             ? Math.max(8192, maxOutputTokens ?? 0)
             : Math.max(2048, maxOutputTokens ?? 0),
         ...(reasoningFields ?? { thinkingConfig: { thinkingLevel } }),
+        ...(useStructuredJson
+          ? {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: 'OBJECT',
+                properties: {
+                  thought: { type: 'STRING' },
+                  answer: { type: 'STRING' },
+                },
+                required: ['thought', 'answer'],
+              },
+            }
+          : {}),
       },
       ...(tools ? { tools: geminiTools(tools) } : {}),
     };
   }
+  const effectiveFirstChunkMs = options.extendedThinking
+    ? Math.max(1_000, options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS)
+    : Math.max(options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS);
   const watchdog = createStreamWatchdog(
     signal,
     STREAM_IDLE_TIMEOUT_MS,
     STREAM_TOTAL_CEILING_MS,
-    Math.max(options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS),
+    effectiveFirstChunkMs,
   );
   try {
+    const extraHeaders: Record<string, string> = anthropicPromptCaching
+      ? { 'anthropic-beta': 'prompt-caching-2024-07-31' }
+      : {};
     const makeRequest = (requestBody: object) => ({
       method: 'POST',
-      headers: { ...auth(connection), 'Content-Type': 'application/json' },
+      headers: { ...auth(connection), ...extraHeaders, 'Content-Type': 'application/json' },
       body: JSON.stringify(requestBody),
       signal: watchdog.signal,
       redirect: 'error' as const,
@@ -1701,6 +1784,20 @@ export async function* streamProvider(
         fetchImpl,
         `${providers[provider].base}${path}`,
         makeRequest(withoutTools(body)),
+        !options.noRetry,
+      );
+    }
+    if (
+      (useStructuredJson || Object.keys(openAiCacheFields).length > 0) &&
+      !response.ok &&
+      isToolUnsupportedStatus(response.status)
+    ) {
+      // Degrade cleanly if an upstream rejects `response_format` alongside reasoning.
+      await response.body?.cancel().catch(() => undefined);
+      response = await fetchUpstreamWithRetry(
+        fetchImpl,
+        `${providers[provider].base}${path}`,
+        makeRequest(withoutStructuredOutput(tools ? withoutTools(body) : body)),
         !options.noRetry,
       );
     }

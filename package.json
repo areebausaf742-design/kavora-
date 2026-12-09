@@ -28,6 +28,7 @@
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@fontsource/instrument-serif": "^5.3.0",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@ricky0123/vad-web": "0.0.31",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "heic-decode": "^2.1.0",

@@ -267,6 +267,7 @@ async function searchRequestFailureCode(response: Response): Promise<WebSearchEr
 const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
 const CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS = 50_000;
 const CLIENT_STREAM_IDLE_TIMEOUT_MS = 30_000;
+const CLIENT_EXTENDED_THINKING_IDLE_TIMEOUT_MS = 90_000;
 /**
  * Deep Research is a multi-stage server run. The route emits a heartbeat every
  * 8 s, but a cold serverless start, a slow planning model, or a network blip can
@@ -1319,7 +1320,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           () => {
             abortForTimeout('Stream timed out waiting for data.');
           },
-          deepResearchActive ? CLIENT_DEEP_RESEARCH_IDLE_TIMEOUT_MS : CLIENT_STREAM_IDLE_TIMEOUT_MS,
+          deepResearchActive
+            ? CLIENT_DEEP_RESEARCH_IDLE_TIMEOUT_MS
+            : extended
+              ? CLIENT_EXTENDED_THINKING_IDLE_TIMEOUT_MS
+              : CLIENT_STREAM_IDLE_TIMEOUT_MS,
         );
       };
 
@@ -1998,6 +2003,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           },
           () => {
             if (hasFirstFrame || webSearch || deepResearch) resetIdleWatchdog();
+            else if (extended) startFirstByteWatchdog();
           },
         );
 

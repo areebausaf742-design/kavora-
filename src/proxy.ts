@@ -65,7 +65,9 @@ const CONNECT_SRC = [
 function buildCsp(nonce: string, isDev: boolean): string {
   // React needs eval() in development to rebuild server-side stacks in the
   // browser. Neither React nor Next.js use eval() in a production build.
-  const scriptExtra = isDev ? " 'unsafe-eval'" : '';
+  // `'wasm-unsafe-eval'` allows WebAssembly module compilation (Silero VAD
+  // ONNX runtime) without permitting arbitrary JS `eval()` / `new Function()`.
+  const scriptExtra = isDev ? " 'wasm-unsafe-eval' 'unsafe-eval'" : " 'wasm-unsafe-eval'";
   // Inline style attributes are never emitted by the app itself, but the theme
   // script and third-party shims have historically needed them; keeping
   // style-src permissive with unsafe-inline while scripts stay nonce-gated is
@@ -113,7 +115,7 @@ export const config = {
        * (robots.txt, sitemap.xml, manifest.webmanifest).
        */
       source:
-        '/((?!api|_next/static|_next/image|favicon.ico|icon.svg|apple-icon.png|robots.txt|sitemap.xml|manifest.webmanifest).*)',
+        '/((?!api|_next/static|_next/image|vad/|favicon.ico|icon.svg|apple-icon.png|robots.txt|sitemap.xml|manifest.webmanifest).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },
