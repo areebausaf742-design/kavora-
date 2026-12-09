@@ -50,11 +50,11 @@ export type ChatStreamEvent =
   | { type: 'delta'; content: string }
   /**
    * Answer text that follows a `<thought>` block. Same payload as `delta`; the
-   * rename marks it as the clean post-reasoning answer stream.
+   * rename marks it as the clean post-summary answer stream.
    */
   | { type: 'text_delta'; content: string }
   /**
-   * Raw chain-of-thought text streamed while the model deliberates inside its
+   * Brief user-facing approach summary (never private internal reasoning) in a
    * `<thought>…</thought>` block. Rendered in the collapsible ThinkingBlock.
    */
   | { type: 'thought_delta'; content: string }

@@ -1,12 +1,4 @@
-/**
- * The raw chain-of-thought ThinkingBlock.
- *
- * While the model thinks, the block is expanded by default and streams the raw
- * transcript in grey monospace, auto-scrolling to the newest thought. When the
- * `<thought>` phase ends it collapses to a "Thought for N seconds" summary and
- * the clean answer renders below it. Nothing is faked: the pane shows exactly
- * the tokens the stream delivered.
- */
+/** Live public summary rendering; no simulated or delayed tokens. */
 import { createElement, type ReactElement } from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -50,20 +42,26 @@ describe('ThinkingBlock', () => {
     expect(body.className).toContain('font-mono');
     expect(body.className).toContain('text-sm');
     expect(body.className).toContain('text-gray-500');
-    // The transcript is revealed progressively until it is complete.
-    await waitFor(() => expect(body.textContent).toBe('Check edge cases first.'), {
-      timeout: 3000,
-    });
+    expect(body.textContent).toBe('Check edge cases first.');
   });
 
   it('auto-scrolls the pane to the newest thought', async () => {
-    const { container } = render(
-      block({ text: 'thinking one two three four five six', active: true }),
+    const { container, rerender } = render(
+      block({ text: 'A brief approach summary.', active: true }),
     );
     const body = container.querySelector('.kv-msg-thought-body')!;
     Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => 320 });
     Object.defineProperty(body, 'clientHeight', { configurable: true, get: (): number => 80 });
-    await waitFor(() => expect(body.scrollTop).toBe(320), { timeout: 3000 });
+    rerender(block({ text: 'A brief approach summary. More context.', active: true }));
+    expect(body.scrollTop).toBe(320);
+  });
+
+  it('renders large bursts and updates synchronously without a paced reveal', () => {
+    const text = 'Summary context. '.repeat(1000);
+    const { container, rerender } = render(block({ text, active: true }));
+    expect(container.querySelector('.kv-msg-thought-body')!.textContent).toBe(text);
+    rerender(block({ text: text + 'Done.', active: true }));
+    expect(container.querySelector('.kv-msg-thought-body')!.textContent).toBe(text + 'Done.');
   });
 
   it('auto-collapses to a duration summary once the thought phase ends', async () => {
@@ -79,7 +77,7 @@ describe('ThinkingBlock', () => {
     const root = container.querySelector('.kv-msg-thought')!;
     expect(root).toHaveAttribute('data-open', 'false');
     expect(root).not.toHaveAttribute('data-streaming-indicator');
-    expect(root.textContent).toContain('Thought for 4 seconds');
+    expect(root.textContent).toContain('Finished thinking · 4 seconds');
     expect(container.querySelector('.kv-msg-thought-body')).toBeNull();
 
     // Re-expanding shows the transcript again on demand.
@@ -97,7 +95,7 @@ describe('ThinkingBlock', () => {
   });
 });
 
-describe('MessageTurn raw chain-of-thought', () => {
+describe('MessageTurn approach summary', () => {
   it('shows the collapsed summary above the answer once the turn finished', () => {
     const { container } = render(
       turn({
@@ -110,7 +108,7 @@ describe('MessageTurn raw chain-of-thought', () => {
       }),
     );
     expect(container.querySelector('.kv-msg-thought')!).toHaveAttribute('data-open', 'false');
-    expect(container.textContent).toContain('Thought for 3 seconds');
+    expect(container.textContent).toContain('Finished thinking · 3 seconds');
     expect(container.textContent).toContain('The answer is 42.');
     // The raw transcript never renders inline with the answer.
     expect(container.textContent).not.toContain('edge cases');

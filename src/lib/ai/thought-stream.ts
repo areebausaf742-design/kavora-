@@ -1,8 +1,8 @@
 /**
- * Raw chain-of-thought protocol for the `/api/chat` SSE stream.
+ * User-facing approach-summary protocol for the `/api/chat` SSE stream.
  *
- * When the model deliberates inside `<thought>…</thought>` tags the interceptor
- * rewrites the engine's `delta` frames so the UI can stream the raw reasoning
+ * When the model provides a brief public summary inside `<thought>…</thought>` tags the interceptor
+ * rewrites the engine's `delta` frames so the UI can stream the public summary
  * live: text inside the block becomes `thought_delta` frames, the closing tag
  * emits exactly one `thought_end`, and answer text after the block is renamed
  * to `text_delta`. Turns that never open a thought block pass through
@@ -22,7 +22,7 @@ export const THOUGHT_CLOSE_TAG = '</thought>';
  * the model. Verbatim protocol the stream interceptor above depends on.
  */
 export const THOUGHT_PROTOCOL_PROMPT =
-  'Before answering, you must think step-by-step. Enclose your internal reasoning inside <thought> and </thought> tags. After the closing tag, provide your final answer.';
+  'Before answering, provide a brief user-facing approach summary inside <thought> and </thought> tags. Describe only the high-level approach, not a step-by-step deliberation transcript. Do not reveal private internal reasoning. After the closing tag, provide your final answer.';
 
 type ContentEventType = 'delta' | 'text_delta' | 'thought_delta';
 
@@ -51,8 +51,6 @@ export class ThoughtStreamInterceptor {
   private frameBuffer = '';
   /** Undecided trailing tag fragment (`<tho`, `</th`, …) awaiting more content. */
   private held = '';
-  /** The content run adjacent to {@link held}, delayed so it can merge with its resolution. */
-  private tailOut: { type: ContentEventType; content: string } | null = null;
   private mode: 'text' | 'thought' = 'text';
   private sawThought = false;
 
@@ -123,13 +121,7 @@ export class ThoughtStreamInterceptor {
 
   /** A delta that needs no rewriting: no pending state, no tags, no rename. */
   private canPassThrough(content: string): boolean {
-    return (
-      this.mode === 'text' &&
-      !this.sawThought &&
-      !this.held &&
-      this.tailOut === null &&
-      !content.includes('<')
-    );
+    return this.mode === 'text' && !this.sawThought && !this.held && !content.includes('<');
   }
 
   private textType(): ContentEventType {
@@ -140,26 +132,17 @@ export class ThoughtStreamInterceptor {
     return this.mode === 'thought' ? 'thought_delta' : this.textType();
   }
 
-  /**
-   * Settle the delayed trailing run and the undecided tag fragment as literal
-   * content of the run's own type.
-   */
+  /** Settle only the undecided tag fragment as literal content. */
   private flushPending(): string {
-    const content = (this.tailOut?.content ?? '') + this.held;
-    const type = this.tailOut?.type ?? this.currentContentType();
-    this.tailOut = null;
+    const content = this.held;
     this.held = '';
-    return content ? frameText({ type, content }) : '';
+    return content ? frameText({ type: this.currentContentType(), content }) : '';
   }
 
   private processContent(content: string): string {
     const buf = this.held + content;
     this.held = '';
     const segments: Segment[] = [];
-    if (this.tailOut) {
-      segments.push({ kind: 'content', ...this.tailOut });
-      this.tailOut = null;
-    }
     const pushContent = (type: ContentEventType, text: string) => {
       if (!text) return;
       const last = segments.at(-1);
@@ -197,16 +180,7 @@ export class ThoughtStreamInterceptor {
       }
     }
 
-    // While an undecided fragment is pending, delay the run next to it so the
-    // two land in one frame once the fragment resolves (tag or literal text).
-    if (this.held) {
-      const last = segments.at(-1);
-      if (last && last.kind === 'content') {
-        segments.pop();
-        this.tailOut = { type: last.type, content: last.content };
-      }
-    }
-
+    // Hold only an ambiguous tag suffix; emit all available summary text now.
     return segments
       .map((segment) =>
         segment.kind === 'content'

@@ -60,7 +60,7 @@ export type Message = {
   content: string;
   thoughts?: string[];
   /**
-   * Assistant turns: the raw chain-of-thought transcript streamed between the
+   * Assistant turns: a brief public approach summary streamed between the
    * model's `<thought>` tags (`thought_delta` frames). Rendered live in the
    * collapsible ThinkingBlock; never part of the answer.
    */

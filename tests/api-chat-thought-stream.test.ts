@@ -129,7 +129,7 @@ describe('POST /api/chat raw chain-of-thought', () => {
 
     // A complex turn carries the <thought> protocol in the upstream system prompt.
     expect(upstreamBodies(upstream).join('\n')).toContain('<thought>');
-    expect(upstreamBodies(upstream).join('\n')).toContain('think step-by-step');
+    expect(upstreamBodies(upstream).join('\n')).toContain('brief user-facing approach summary');
   });
 
   it('keeps plain delta frames and a slim prompt for a simple turn', async () => {
@@ -240,11 +240,12 @@ describe('POST /api/chat raw chain-of-thought', () => {
     const body = upstreamBodies(upstream).join('\n');
     expect(body).toContain('<untrusted_plugin_context>');
     expect(body).toContain('<thought>');
-    expect(body).toContain('think step-by-step');
+    expect(body).toContain('brief user-facing approach summary');
   });
 
-  it('exports the protocol prompt with the specified wording', () => {
-    expect(THOUGHT_PROTOCOL_PROMPT).toContain('think step-by-step');
+  it('requests a public summary rather than private internal reasoning', () => {
+    expect(THOUGHT_PROTOCOL_PROMPT).toContain('brief user-facing approach summary');
+    expect(THOUGHT_PROTOCOL_PROMPT).toContain('Do not reveal private internal reasoning');
     expect(THOUGHT_PROTOCOL_PROMPT).toContain('<thought>');
     expect(THOUGHT_PROTOCOL_PROMPT).toContain('</thought>');
     expect(THOUGHT_PROTOCOL_PROMPT).toContain('After the closing tag, provide your final answer.');

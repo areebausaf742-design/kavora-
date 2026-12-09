@@ -35,6 +35,17 @@ function run(chunks: string[], { flush = true }: { flush?: boolean } = {}) {
 }
 
 describe('ThoughtStreamInterceptor', () => {
+  it('emits available summary text immediately while holding only an ambiguous tag suffix', () => {
+    const interceptor = new ThoughtStreamInterceptor();
+    const first = interceptor.push(encoder.encode(delta('<thought>Public summary</tho')));
+    expect(frames(first)).toEqual([{ type: 'thought_delta', content: 'Public summary' }]);
+    const second = interceptor.push(encoder.encode(delta('ught>Answer')));
+    expect(frames(second)).toEqual([
+      { type: 'thought_end' },
+      { type: 'text_delta', content: 'Answer' },
+    ]);
+  });
+
   it('passes a turn without thought tags through unchanged', () => {
     const input =
       ': ready\n\n' +
@@ -105,7 +116,10 @@ describe('ThoughtStreamInterceptor', () => {
   it('renders a tag fragment the stream never completes as literal text', () => {
     const out = run([delta('trailing <tho')]);
     const events = frames(encoder.encode(out));
-    expect(events).toEqual([{ type: 'delta', content: 'trailing <tho' }]);
+    expect(events).toEqual([
+      { type: 'delta', content: 'trailing ' },
+      { type: 'delta', content: '<tho' },
+    ]);
   });
 
   it('closes an open thought block at stream end', () => {

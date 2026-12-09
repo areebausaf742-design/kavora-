@@ -1314,25 +1314,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         }
       };
 
-      /**
-       * Raw chain-of-thought tokens: appended to `message.thought` in the same
-       * rAF-coalesced way as answer deltas so a fast stream cannot flood React.
-       */
+      /** Append received public summary text directly, without a reveal queue. */
       const scheduleThought = (chunk: string) => {
-        if (!chunk || controller.signal.aborted) return;
+        if (!chunk || errored || controller.signal.aborted) return;
         if (thoughtStartedAt === null) thoughtStartedAt = Date.now();
         pendingThought += chunk;
-        if (!canBatchRaf) {
-          flushPendingThought();
-          return;
-        }
-        if (rafId === null) {
-          rafId = requestAnimationFrame(() => {
-            rafId = null;
-            flushPendingDelta();
-            flushPendingThought();
-          });
-        }
+        flushPendingThought();
       };
 
       const history: ChatMessage[] = [
@@ -1654,7 +1641,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             }
             switch (event.type) {
               case 'thought_delta':
-                // Raw chain-of-thought: keep it out of the answer entirely.
+                // Public approach summary: keep it separate from the answer.
                 flushPendingDelta();
                 scheduleThought(event.content);
                 break;
