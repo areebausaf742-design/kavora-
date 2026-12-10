@@ -2134,27 +2134,6 @@ export function createChatStream(
         };
 
         try {
-          if (plan.tier === 'instant' && !hasPdfAttachment) {
-            // Pleasantries never touch a provider: answer immediately. Every
-            // message still opens with its <thought> block, even a bare "hi".
-            const thanks = instantKind(request.messages) === 'thanks';
-            emitThought(thanks ? THANKS_THOUGHT : GREETING_THOUGHT, emit);
-            finalText = thanks ? 'Anytime. What else can I help with?' : KAVORA_GREETING;
-            await emitText(finalText, abortController.signal, emit);
-            if (abortController.signal.aborted) return;
-            emit({
-              type: 'meta',
-              usage: usageEvent({
-                mode: 'synthesizer',
-                latencyMs: Math.max(0, now() - startedAt),
-                estimatedPromptTokens,
-                finalText,
-              }),
-            });
-            emit({ type: 'done' });
-            return;
-          }
-
           for (;;) {
             const passHasNativePdf = Boolean(
               activeRequest.attachments?.some((item) => item.kind === 'pdf' && item.pdfBase64),
