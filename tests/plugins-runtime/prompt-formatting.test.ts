@@ -12,15 +12,8 @@ import { buildEvidenceBlock } from '@/lib/ai/evidence';
 import { buildPromptBlock, extractFindings } from '@/server/plugins/runtime/verification';
 
 describe('natural AI writing contract', () => {
-  it('requires conversational prose, clean bullets, and no bracketed citations', () => {
-    expect(KAVORA_SYSTEM_PROMPT).toContain('Write in a natural, conversational tone.');
-    expect(KAVORA_SYSTEM_PROMPT).toContain(
-      'Never output raw JSON, source IDs, or bracketed citations like [F1] in your final response.',
-    );
-    expect(KAVORA_SYSTEM_PROMPT).toContain(
-      'If listing items (like repositories), format them cleanly using bullet points.',
-    );
-    expect(KAVORA_SYSTEM_PROMPT).toContain('Based on your connected GitHub account');
+  it('keeps the core system prompt concise and preserves longform formatting rules', () => {
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Respond naturally and directly');
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('use clean Markdown bullet points for lists');
     expect(KAVORA_LONGFORM_WRITING_RULES).not.toContain('plain-text-only contract');
     expect(KAVORA_SYSTEM_PROMPT).not.toMatch(/Cite sources with the identifiers/i);

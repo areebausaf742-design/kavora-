@@ -63,8 +63,8 @@ describe('GitHub plugin failure handling', () => {
     expect(result).toMatchObject({ ok: false, error: { code: 'RATE_LIMITED', retryable: true } });
   });
 
-  it('instructs the model to use available GitHub results and report authentication failures', () => {
-    expect(KAVORA_SYSTEM_PROMPT).toContain('reconnect the plugin');
-    expect(KAVORA_SYSTEM_PROMPT).toContain('GitHub');
+  it('keeps the core system prompt concise and free of canned-reply instructions', () => {
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Kavora');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Never give generic or canned replies');
   });
 });
