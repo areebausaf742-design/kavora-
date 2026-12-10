@@ -3,7 +3,7 @@ import { useId, useState } from 'react';
 import { ChevronDown, Globe } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { safeSourceUrl, sourceAnchorId } from '@/lib/web-search-client';
-import type { SearchState, WebSearchErrorCode, WebSource } from '@/types/web-search';
+import type { WebSearchErrorCode, WebSource } from '@/types/web-search';
 
 const ERROR_HINTS: Partial<Record<WebSearchErrorCode, string>> = {
   empty: 'Rephrase the question, or turn off Web Search to answer without live sources.',
@@ -48,16 +48,20 @@ export function SearchErrorNotice({
   error,
   busy,
   onRetry,
+  showCode = false,
 }: {
-  error: NonNullable<SearchState['error']>;
+  error: { code: string; message: string };
   busy: boolean;
   /** Omitted when the failure cannot be fixed by retrying (for example, an invalid query). */
   onRetry?: () => void;
+  /** Show backend codes for assistant-stream errors without changing search notices. */
+  showCode?: boolean;
 }) {
-  const hint = ERROR_HINTS[error.code];
+  const hint = showCode ? undefined : ERROR_HINTS[error.code as WebSearchErrorCode];
   return (
     <div className="search-error kv-src-error" role="alert">
       <div className="search-error-copy">
+        {showCode && <code className="kv-src-error-code">{error.code}</code>}
         <p className="kv-src-error-text">{error.message}</p>
         {hint && <p className="search-error-hint kv-src-error-hint">{hint}</p>}
       </div>

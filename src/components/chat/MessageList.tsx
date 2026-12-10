@@ -414,7 +414,9 @@ export const MessageList = memo(function MessageList({
           region now reports the turn's real outcome.
         */}
         {actions.busy
-          ? 'Kavora is responding'
+          ? last?.role === 'assistant' && last.pdfReading
+            ? 'Gemini is reading the PDF... this may take a minute.'
+            : 'Kavora is responding'
           : last?.role !== 'assistant'
             ? 'Ready'
             : last.status === 'error'

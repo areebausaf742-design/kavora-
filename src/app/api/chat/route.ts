@@ -72,8 +72,8 @@ export const CHAT_ROUTE_BUDGET_MS = 270_000;
 /** Typed terminal code for a turn stopped by the execution budget. */
 export const CHAT_MODEL_TIMEOUT_CODE = 'model_timeout';
 
-/** PDF ingestion gets its own shorter, user-actionable first-token budget. */
-export const CHAT_PDF_READ_TIMEOUT_MS = 60_000;
+/** Native PDF OCR may take minutes; keep its first-token budget below Vercel's 300s ceiling. */
+export const CHAT_PDF_READ_TIMEOUT_MS = 240_000;
 export const CHAT_PDF_TIMEOUT_CODE = 'gemini_pdf_timeout';
 const PDF_READ_TIMEOUT_MESSAGE = 'Gemini took too long to read the PDF';
 
@@ -383,9 +383,7 @@ export async function POST(request: Request): Promise<Response> {
     if (!hasPdfAttachment || pdfReadTimer !== undefined || pdfReadTimedOut) return;
     pdfReadTimer = scheduleRouteBudget(() => {
       pdfReadTimedOut = true;
-      workAbortController.abort(
-        new DOMException(PDF_READ_TIMEOUT_MESSAGE, 'TimeoutError'),
-      );
+      workAbortController.abort(new DOMException(PDF_READ_TIMEOUT_MESSAGE, 'TimeoutError'));
     }, CHAT_PDF_READ_TIMEOUT_MS);
   };
   const immediateStream = new ReadableStream<Uint8Array>({

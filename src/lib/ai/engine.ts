@@ -204,7 +204,8 @@ async function runPluginToolCalls(
           });
         }
         const content = String(result.content ?? '').slice(0, MAX_PLUGIN_TOOL_RESULT_CHARS);
-        blocksBySlot[slotIndex] = `<plugin_tool_result name="${safeName}">\n${content}\n</plugin_tool_result>`;
+        blocksBySlot[slotIndex] =
+          `<plugin_tool_result name="${safeName}">\n${content}\n</plugin_tool_result>`;
       }),
     );
   }
@@ -326,6 +327,10 @@ export function resolveProviderConnection(
     }
   }
 }
+
+/** Native PDF OCR can stay silent until Gemini finishes ingestion. Keep its first-chunk
+ * window aligned with the route-level PDF read deadline instead of normal model budgets. */
+const PDF_FIRST_CHUNK_TIMEOUT_MS = 240_000;
 
 /** Lane order per speed tier: fastest providers first for `fast`, best first for `deep`. */
 const SPEED_LANE_ORDER: Record<'fast' | 'deep', Provider[]> = {
@@ -2199,13 +2204,16 @@ export function createChatStream(
               const profile = MODEL_PROFILES[request.modelId];
               // Speed options are spread in so this compiles before provider-client
               // ships `thinkingLevel`, `firstChunkMs`, and `noRetry`.
+              const firstChunkMs = hasPdfAttachment
+                ? PDF_FIRST_CHUNK_TIMEOUT_MS
+                : plan.firstTokenMs;
               const speedOptions = {
                 thinkingLevel: plan.thinkingLevel,
-                firstChunkMs: plan.firstTokenMs,
+                firstChunkMs,
                 noRetry: plan.tier === 'fast',
               };
               const builtInSpeedOptions = {
-                firstChunkMs: plan.firstTokenMs,
+                firstChunkMs,
                 noRetry: plan.tier === 'fast',
                 reasoningEffort: plan.thinkingLevel === 'high' ? ('high' as const) : undefined,
                 requireReasoning: request.extendedThinking,

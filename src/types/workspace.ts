@@ -71,6 +71,8 @@ export type Message = {
   status?: 'complete' | 'streaming' | 'stopped' | 'error';
   /** Structured error attached when a turn fails. */
   error?: MessageError;
+  /** Transient assistant activity shown while Gemini ingests a native PDF. */
+  pdfReading?: boolean;
   /** User turns: the Web Search mode the turn was sent with (restored on edit/retry). */
   webSearch?: boolean;
   /** User turns: the Deep Research mode the turn was sent with (restored on edit/retry). */

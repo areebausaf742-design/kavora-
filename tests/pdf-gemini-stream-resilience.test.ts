@@ -2,8 +2,9 @@
 /**
  * PDF turns are Gemini-only and can spend a long time silently reading the
  * document before the first model token. The route must keep the SSE connection
- * alive every five seconds, then stop a silent PDF read at sixty seconds with a
- * specific, safe error instead of letting the platform drop the connection.
+ * alive every five seconds, bypass ordinary first-token budgets for up to four
+ * minutes, then stop a silent PDF read with a specific, safe error instead of
+ * letting the platform drop the connection.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,7 +19,7 @@ vi.mock('@/lib/ai/engine', async (importOriginal) => {
   };
 });
 
-import { maxDuration, POST } from '@/app/api/chat/route';
+import { CHAT_PDF_READ_TIMEOUT_MS, maxDuration, POST } from '@/app/api/chat/route';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
 import { buildPdf } from './helpers/fixtures';
 
@@ -113,7 +114,7 @@ describe('PDF Gemini stream resilience', () => {
     }
   });
 
-  it('aborts a silent PDF read after sixty seconds and emits the specific Gemini error', async () => {
+  it('waits the full 240 seconds before aborting a silent PDF read with the specific Gemini error', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     let upstreamSignal: AbortSignal | undefined;
     createChatStreamMock.mockImplementation((_request, options) => {
@@ -122,12 +123,22 @@ describe('PDF Gemini stream resilience', () => {
     });
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
+    expect(CHAT_PDF_READ_TIMEOUT_MS).toBe(240_000);
     const response = await POST(chatRequest('pdf-timeout-client'));
     const reader = response.body!.getReader();
     try {
       await readReady(reader);
-      await vi.advanceTimersByTimeAsync(60_000);
-      const { raw } = await drainAvailable(reader);
+      await vi.advanceTimersByTimeAsync(CHAT_PDF_READ_TIMEOUT_MS - 1);
+      expect(upstreamSignal?.aborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      const decoder = new TextDecoder();
+      let raw = '';
+      while (!raw.includes(PDF_TIMEOUT_CODE)) {
+        const next = await reader.read();
+        if (next.done) break;
+        raw += decoder.decode(next.value, { stream: true });
+      }
       const events = raw
         .split(/\r?\n\r?\n/)
         .filter((frame) => frame.startsWith('data: '))

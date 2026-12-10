@@ -7,6 +7,7 @@ import {
   Copy,
   GitBranch,
   Globe,
+  Loader2,
   Microscope,
   Paperclip,
   Pencil,
@@ -196,6 +197,7 @@ export const MessageTurn = memo(function MessageTurn({
     );
 
   const streaming = message.status === 'streaming' && isActiveStream;
+  const pdfReading = streaming && message.pdfReading === true;
   const hasContent = message.content.trim().length > 0;
   const activeSearch =
     search?.status === 'searching' || search?.status === 'synthesizing' ? search.status : null;
@@ -228,13 +230,14 @@ export const MessageTurn = memo(function MessageTurn({
     streaming &&
     !hasContent &&
     !hasThought &&
+    !pdfReading &&
     !showSearchIndicator &&
     !researchInFlight &&
     !showToolActivity;
   const showThinkingBlock = hasThought || showOptimisticThought;
   const thoughtActive =
     showOptimisticThought || (streaming && hasThought && message.thoughtMs === undefined);
-  const showProseStreaming = streaming && hasContent;
+  const showProseStreaming = streaming && hasContent && !pdfReading;
   // Exactly one active indicator per turn: while the answer has not started,
   // the ThinkingBlock owns the slot instead of the sweep or the prose marker.
   const thoughtOwnsIndicator =
@@ -280,6 +283,16 @@ export const MessageTurn = memo(function MessageTurn({
         </div>
       )}
       {showToolActivity && runningTool && <ToolActivityLine activity={runningTool} />}
+      {pdfReading && (
+        <div className="kv-pdf-reading" data-streaming-indicator="true">
+          <Loader2
+            className="kv-pdf-reading-spinner animate-spin"
+            aria-hidden="true"
+            focusable="false"
+          />
+          <span>Gemini is reading the PDF... this may take a minute.</span>
+        </div>
+      )}
       {showThinkingBlock && (
         <ThinkingBlock text={thoughtText} active={thoughtActive} streaming={thoughtOwnsIndicator} />
       )}
@@ -327,9 +340,10 @@ export const MessageTurn = memo(function MessageTurn({
       {showMessageError && messageError && (
         <SearchErrorNotice
           error={{
-            code: (messageError.code ?? 'provider_error') as WebSearchErrorCode,
+            code: messageError.code ?? 'provider_error',
             message: messageError.message ?? 'Something went wrong.',
           }}
+          showCode
           busy={busy}
           onRetry={isRetryableCode(messageError.code) ? () => onRevise(message.id) : undefined}
         />
