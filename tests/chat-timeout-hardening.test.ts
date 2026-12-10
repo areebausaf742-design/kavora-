@@ -224,4 +224,107 @@ describe('instant greetings', () => {
     expect(textOf(events)).not.toBe('');
     expect(events.at(-1)?.type).toBe('done');
   });
+
+  it.each([
+    ['Hii', "Hey! I'm Kavora."],
+    ['Thanks!', "You're welcome!"],
+  ])(
+    'answers the pleasantry %j locally even when a provider is configured',
+    async (content, expected) => {
+      vi.stubEnv('GROQ_API_KEY', 'gsk-instant-greeting-test-0001');
+      vi.stubEnv('GEMINI_API_KEY', '');
+      vi.stubEnv('NVIDIA_API_KEY', '');
+      vi.stubEnv('OPENAI_API_KEY', '');
+      vi.stubEnv('ANTHROPIC_API_KEY', '');
+      vi.stubEnv('OPENROUTER_API_KEY', '');
+
+      const upstream = vi.fn<typeof fetch>(async () => sseResponse([textFrame('Remote answer.')]));
+      const messages = [{ role: 'user' as const, content }];
+      const events = await drain(
+        createChatStream(
+          { messages, modelId: 'kavora', extendedThinking: false },
+          { fetchImpl: upstream },
+        ),
+      );
+
+      expect(upstream).not.toHaveBeenCalled();
+      expect(textOf(events)).toContain(expected);
+      expect(events.at(-1)?.type).toBe('done');
+      const usage = events.find((event) => event.type === 'meta')?.usage as
+        Record<string, unknown> | undefined;
+      expect(usage).toMatchObject({ mode: 'synthesizer' });
+      expect(usage).not.toHaveProperty('provider');
+    },
+  );
+
+  it('does not query the built-in live lane for an instant greeting', async () => {
+    for (const key of [
+      'GROQ_API_KEY',
+      'GEMINI_API_KEY',
+      'NVIDIA_API_KEY',
+      'OPENAI_API_KEY',
+      'ANTHROPIC_API_KEY',
+      'OPENROUTER_API_KEY',
+    ]) {
+      vi.stubEnv(key, '');
+    }
+    const upstream = vi.fn<typeof fetch>();
+    const events = await drain(
+      createChatStream(
+        {
+          messages: [{ role: 'user', content: 'Hii' }],
+          modelId: 'kavora',
+          extendedThinking: false,
+        },
+        {
+          headers: new Headers({ 'x-kavora-default-live': 'true' }),
+          fetchImpl: upstream,
+        },
+      ),
+    );
+
+    expect(upstream).not.toHaveBeenCalled();
+    expect(textOf(events)).toContain("Hey! I'm Kavora.");
+  });
+
+  it('keeps an attached image on the model path instead of treating its caption as a greeting', async () => {
+    vi.stubEnv('GROQ_API_KEY', '');
+    vi.stubEnv('GEMINI_API_KEY', '');
+    vi.stubEnv('NVIDIA_API_KEY', 'nvapi-instant-image-test-0001');
+    vi.stubEnv('OPENAI_API_KEY', '');
+    vi.stubEnv('ANTHROPIC_API_KEY', '');
+    vi.stubEnv('OPENROUTER_API_KEY', '');
+
+    const upstream = vi.fn<typeof fetch>(async () =>
+      sseResponse([textFrame('Remote image answer.')]),
+    );
+    const events = await drain(
+      createChatStream(
+        {
+          messages: [{ role: 'user', content: 'Hii' }],
+          modelId: 'kavora',
+          extendedThinking: false,
+          attachments: [
+            {
+              id: 'photo-1',
+              name: 'photo.png',
+              mimeType: 'image/png',
+              size: 1,
+              kind: 'image',
+              imageDataUrl: 'data:image/png;base64,AA==',
+              provenance: [{ label: 'photo.png', kind: 'image' }],
+            },
+          ],
+        },
+        { fetchImpl: upstream },
+      ),
+    );
+    const sent = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body)) as {
+      max_tokens?: number;
+    };
+
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(sent.max_tokens).toBeGreaterThan(0);
+    expect(textOf(events)).toBe('Remote image answer.');
+  });
 });

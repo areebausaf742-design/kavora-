@@ -65,6 +65,14 @@ describe('instant pleasantries', () => {
     const result = plan('Hello there.', { extendedThinking: true });
     expect(result).toMatchObject({ tier: 'deep', thinkingLevel: 'high' });
   });
+
+  it('does not choose an instant plan when an attachment accompanies a greeting', () => {
+    expect(plan('Hii', { hasAttachments: true })).toMatchObject({
+      tier: 'fast',
+      firstTokenMs: 9_000,
+      maxOutputTokens: 1_536,
+    });
+  });
 });
 
 describe('web search turns keep their plan', () => {

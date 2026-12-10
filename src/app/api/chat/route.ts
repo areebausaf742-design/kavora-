@@ -262,6 +262,7 @@ export async function POST(request: Request): Promise<Response> {
     extendedThinking: Boolean(validation.data.extendedThinking),
     modelId: validation.data.modelId,
     webSearch: Boolean(validation.data.webSearch),
+    hasAttachments: Boolean(validation.data.attachments?.length),
   });
 
   // Trace what the composer actually asked for. The client sends its picker id

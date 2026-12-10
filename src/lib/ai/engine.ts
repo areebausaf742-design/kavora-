@@ -1905,6 +1905,7 @@ async function runWebSearchTurn(
     extendedThinking: request.extendedThinking,
     modelId: request.modelId,
     webSearch: true,
+    hasAttachments: Boolean(request.attachments?.length),
   });
   const providerMessages = [
     { role: 'system' as const, content: prepared.systemPrompt },
@@ -2097,6 +2098,7 @@ export function createChatStream(
           extendedThinking: request.extendedThinking,
           modelId: request.modelId,
           webSearch: Boolean(request.webSearch),
+          hasAttachments: Boolean(request.attachments?.length),
         });
         const hasPdfAttachment = request.attachments?.some((item) => item.kind === 'pdf') === true;
         let finalText = '';
@@ -2105,8 +2107,12 @@ export function createChatStream(
         // sent as ordinary attachment context to the standard chain, so a PDF
         // never hard-fails.
         let activeRequest = request;
-        let chain = resolveProviderChain(activeRequest, plan, options.allowServerProviders !== false);
-        let credentials = chain[0];
+        let chain = resolveProviderChain(
+          activeRequest,
+          plan,
+          options.allowServerProviders !== false,
+        );
+        let credentials: ProviderLane | undefined = chain[0];
         let pdfTextFallbackPending = Boolean(
           request.attachments?.some((item) => item.kind === 'pdf' && item.pdfBase64),
         );
@@ -2120,6 +2126,13 @@ export function createChatStream(
         let estimatedPromptTokens = estimateTokens(
           [systemPromptFor(request), ...messages.map((message) => message.content)].join('\n'),
         );
+        const instantReplyKind =
+          plan.tier === 'instant' &&
+          !request.extendedThinking &&
+          !request.webSearch &&
+          !request.attachments?.length
+            ? instantKind(request.messages)
+            : null;
 
         /** Switch the turn to the extracted-text fallback chain (at most once). */
         const retryWithExtractedPdfText = async (): Promise<boolean> => {
@@ -2134,7 +2147,18 @@ export function createChatStream(
         };
 
         try {
-          for (;;) {
+          if (instantReplyKind) {
+            mode = 'synthesizer';
+            credentials = undefined;
+            finalText =
+              instantReplyKind === 'thanks'
+                ? "You're welcome! I'm here if you'd like help with anything else."
+                : KAVORA_GREETING;
+            emitThought(instantReplyKind === 'thanks' ? THANKS_THOUGHT : GREETING_THOUGHT, emit);
+            await emitText(finalText, abortController.signal, emit);
+          }
+
+          while (!instantReplyKind) {
             const passHasNativePdf = Boolean(
               activeRequest.attachments?.some((item) => item.kind === 'pdf' && item.pdfBase64),
             );
@@ -2174,7 +2198,8 @@ export function createChatStream(
 
               // A PDF search turn that failed or answered empty gets one
               // extracted-text retry before surfacing the search error.
-              if ((turn.providerError || !turn.text) && (await retryWithExtractedPdfText())) continue;
+              if ((turn.providerError || !turn.text) && (await retryWithExtractedPdfText()))
+                continue;
               if (turn.providerError) {
                 emit({ type: 'done' });
                 return;
@@ -2307,9 +2332,9 @@ export function createChatStream(
                  * round: the follow-up round must answer, not loop.
                  */
                 const attemptLanePass = async (
-                    laneMessages: LaneMessage[],
-                    toolDefinitions: readonly ProviderToolDefinition[] | undefined,
-                  ): Promise<LaneOutcome> => {
+                  laneMessages: LaneMessage[],
+                  toolDefinitions: readonly ProviderToolDefinition[] | undefined,
+                ): Promise<LaneOutcome> => {
                   const lanes = [...chain, ...(builtInLane ? (['builtin'] as const) : [])];
                   const runs: LaneRun[] = [];
                   let winner: LaneRun | undefined;
@@ -2420,7 +2445,11 @@ export function createChatStream(
                     run.settled = true;
                     if (error !== undefined) run.error = error;
                     run.detachTurnAbort?.();
-                    if (run.error !== undefined && !run.superseded && !abortController.signal.aborted) {
+                    if (
+                      run.error !== undefined &&
+                      !run.superseded &&
+                      !abortController.signal.aborted
+                    ) {
                       const canFailOver =
                         !run.emitted &&
                         !emittedAny &&
@@ -2465,8 +2494,10 @@ export function createChatStream(
                     nextLaneIndex += 1;
                     const controller = new AbortController();
                     const onTurnAbort = () => controller.abort(abortController.signal.reason);
-                    if (abortController.signal.aborted) controller.abort(abortController.signal.reason);
-                    else abortController.signal.addEventListener('abort', onTurnAbort, { once: true });
+                    if (abortController.signal.aborted)
+                      controller.abort(abortController.signal.reason);
+                    else
+                      abortController.signal.addEventListener('abort', onTurnAbort, { once: true });
                     const run: LaneRun = {
                       lane,
                       connection: typeof lane === 'string' ? undefined : lane,
@@ -2616,7 +2647,11 @@ export function createChatStream(
                   allowPdfFallback: boolean,
                 ): Promise<boolean> => {
                   if (abortController.signal.aborted) return false;
-                  if (allowPdfFallback && !finalText.trim() && (await retryWithExtractedPdfText())) {
+                  if (
+                    allowPdfFallback &&
+                    !finalText.trim() &&
+                    (await retryWithExtractedPdfText())
+                  ) {
                     return true;
                   }
                   mode = 'live';

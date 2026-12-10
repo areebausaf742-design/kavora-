@@ -156,10 +156,12 @@ const OFFLINE_WORK_PATTERN =
   /\b(?:write|implement|refactor|debug|rewrite|convert|translate|summarize|summarise|proofread|rephrase|compose|draft|paraphrase|fix|rename|format|reformat|generate)\b/i;
 
 /** Short imperative requests that delegate the lookup to a connected tool. */
-const TOOL_PROVIDER_PATTERN = /\b(?:github|git\s*hub|repos?itories?|repos?|linear|supabase|vercel|figma)\b/i;
+const TOOL_PROVIDER_PATTERN =
+  /\b(?:github|git\s*hub|repos?itories?|repos?|linear|supabase|vercel|figma)\b/i;
 const TOOL_COMMAND_PATTERN =
   /^\s*(?:(?:please|can\s+you|could\s+you)\s+)?(?:check|list|show|find|fetch|get|search|look\s+up|open|summari[sz]e|what\s+are\s+my)\b/i;
-const WEB_SEARCH_COMMAND_PATTERN = /^\s*(?:(?:please|can\s+you|could\s+you)\s+)?search\s+(?:the\s+)?web\b/i;
+const WEB_SEARCH_COMMAND_PATTERN =
+  /^\s*(?:(?:please|can\s+you|could\s+you)\s+)?search\s+(?:the\s+)?web\b/i;
 const TOOL_COMMAND_MAX_WORDS = 24;
 
 // ----------------------------------------------------------------------------
@@ -403,13 +405,15 @@ export interface PlanSpeedInput {
   extendedThinking: boolean;
   modelId: string;
   webSearch?: boolean;
+  /** Prevent a text-only instant reply when the current turn also carries files. */
+  hasAttachments?: boolean;
 }
 
 /**
  * Decide the speed plan for one turn.
  *
- * Precedence: web search > instant pleasantries > explicit extended thinking or
- * the Pro profile (the user asked for the deep model) > prompt complexity.
+ * Precedence: web search > attachment-free instant pleasantries > explicit
+ * extended thinking or the Pro profile (the user asked for the deep model) > prompt complexity.
  * Everything else stays on the fast lane, with the output budget and thinking
  * depth scaled to how hard the turn actually is.
  *
@@ -439,9 +443,9 @@ export function planSpeed(input: PlanSpeedInput): SpeedPlan {
 
   const classification = classifySpeed(input.messages);
 
-  // Pleasantries never touch a provider unless the user explicitly asked for
-  // extended thinking on this turn.
-  if (!input.extendedThinking && classification.instantKind) {
+  // A text-only pleasantry can be answered locally, but an attachment needs a
+  // model even when the accompanying text is just a greeting.
+  if (!input.extendedThinking && !input.hasAttachments && classification.instantKind) {
     return {
       tier: 'instant',
       firstTokenMs: 0,
