@@ -63,9 +63,7 @@ describe('P2.1 — the + menu opens above the composer', () => {
     expect(composerCss).toMatch(
       /\.kv-composer-more:has\(> \.kv-composer-menu\)\s*\{\s*position:\s*static/,
     );
-    expect(composerCss).toMatch(
-      /\.kv-composer-menu\s*\{[^}]*bottom:\s*calc\(100% \+ 8px\)/,
-    );
+    expect(composerCss).toMatch(/\.kv-composer-menu\s*\{[^}]*bottom:\s*calc\(100% \+ 8px\)/);
     // The box is positioned, so it becomes that containing block.
     expect(composerCss).toMatch(/^\.kv-composer-box\s*\{[^}]*position:\s*relative/m);
   });
@@ -109,9 +107,7 @@ describe('P2.2 — the empty state mounts chips and the subtitle', () => {
     expect(screen.getByRole('region', { name: 'Starter prompts' })).toBeInTheDocument();
     expect(screen.getByText(/Ask anything/i)).toBeInTheDocument();
     // The subtitle is no longer display:none'd by the premium layer.
-    expect(premiumCss).not.toMatch(
-      /\.kv-shell \.kv-welcome-subtitle\s*\{[^}]*display:\s*none/,
-    );
+    expect(premiumCss).not.toMatch(/\.kv-shell \.kv-welcome-subtitle\s*\{[^}]*display:\s*none/);
   });
 
   it('fills the composer with the chosen starter prompt', () => {
@@ -158,11 +154,15 @@ describe('P2.3 — assistant identity and quiet action row', () => {
   });
 });
 
-describe('P2.4 — no static typewriter bar after the greeting', () => {
-  it('drops the caret once the greeting is complete', () => {
+describe('P2.4 — welcome greeting entrance', () => {
+  it('keeps one accessible sentence while rendering individual liquid-reveal glyphs', () => {
     const { container } = render(createElement(WelcomeGreeting, { animate: false }));
     const greeting = container.querySelector('.kv-typewriter-greeting');
     expect(greeting).not.toBeNull();
+    expect(greeting?.getAttribute('aria-label')).toBe('How are you today?');
+    expect(greeting?.getAttribute('data-animated')).toBe('false');
+    expect(greeting?.querySelector('.kv-greeting-letters')?.textContent).toBe('How are you today?');
+    expect(greeting?.querySelectorAll('.kv-greeting-letter')).toHaveLength(15);
     expect(greeting?.getAttribute('data-complete')).toBe('true');
     expect(container.querySelector('.kv-typewriter-cursor')).toBeNull();
   });

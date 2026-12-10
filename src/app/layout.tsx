@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
-import { Instrument_Serif, Newsreader } from 'next/font/google';
+import localFont from 'next/font/local';
 import type { ReactNode } from 'react';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
@@ -27,23 +27,18 @@ import {
 import './globals.css';
 
 /**
- * Display + reading faces served by `next/font/google`: self-hosted at build
- * time with `display: swap`, and paired with next/font's metric-adjusted
- * (`size-adjust`) fallback so swapping in the real face cannot shift the
- * headline. The variables are declared on `<html>` so every `var()`
- * reference — including `--font-display` in the premium layer — resolves.
+ * Self-host the display face from the already-installed Instrument Serif
+ * package. `next/font/local` bundles it with the app, so builds and visitors
+ * never need a Google Fonts request. The variable is declared on `<html>` so
+ * the premium display token resolves everywhere.
  */
-const instrumentSerif = Instrument_Serif({
+const instrumentSerif = localFont({
+  src: '../../node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2',
   weight: '400',
-  subsets: ['latin'],
+  style: 'normal',
   display: 'swap',
   variable: '--font-instrument-serif',
-});
-
-const newsreader = Newsreader({
-  subsets: ['latin'],
-  display: 'swap',
-  variable: '--font-newsreader',
+  adjustFontFallback: 'Times New Roman',
 });
 
 // A nonce-based CSP (see src/proxy.ts) can only be applied while a document is
@@ -130,11 +125,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   // theme script simply renders without a nonce.
   const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
-    <html
-      lang="en"
-      className={`${instrumentSerif.variable} ${newsreader.variable}`}
-      suppressHydrationWarning
-    >
+    <html lang="en" className={instrumentSerif.variable} suppressHydrationWarning>
       <body>
         {/* Schema.org SoftwareApplication graph so crawlers know exactly what
             Kavora AI is. Carries the request nonce: the CSP in src/proxy.ts

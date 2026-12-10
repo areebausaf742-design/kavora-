@@ -15,6 +15,9 @@
     --accent-hover: #e2cca9;
     --accent-contrast: #201a13;
     --accent-subtle: #30291f;
+    --kv-aurora-rose: #d991a8;
+    --kv-aurora-violet: #a89af3;
+    --kv-aurora-blue: #86c3d8;
     /* Warm gold brand: focus rings, active nav, and links (P1). */
     --brand: #d8be98;
     /* Intro shader target opacity (P0.4). */
@@ -116,7 +119,6 @@
     --space-24: 96px;
     --font-inter: 'Inter Variable';
     --font-jetbrains: 'JetBrains Mono Variable';
-    /* --font-newsreader ships from next/font (see app/layout.tsx). */
     --font-ui: var(--font-inter), sans-serif;
     --font-code: var(--font-jetbrains), monospace;
     --font-greeting: var(--font-ui);
@@ -188,7 +190,7 @@
     --duration-menu: 140ms;
   }
 
-  [data-theme="light"],
+  [data-theme='light'],
   .light {
     color-scheme: light;
     --bg: #f6f5f1;
@@ -205,6 +207,9 @@
     --accent-hover: #382e23;
     --accent-contrast: #f6f5f1;
     --accent-subtle: #e8e3d9;
+    --kv-aurora-rose: #b86f82;
+    --kv-aurora-violet: #7968c3;
+    --kv-aurora-blue: #438da5;
     --brand: #a8763c;
     --kv-shader-opacity: 0.35;
     --kv-shader-base: #f6f5f1;

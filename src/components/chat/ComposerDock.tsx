@@ -350,38 +350,35 @@ export const ComposerDock = memo(function ComposerDock({
     onDraftChangeRef.current?.(next);
   }, []);
 
-  const handleDictationAutoSend = useCallback(
-    (fullDraft: string) => {
-      if (streamingRef.current || attachmentsBusyRef.current) return;
-      const text = fullDraft.trim();
-      if (!text) return;
-      if (text.length > MAX_TOTAL_SEND_LENGTH) {
-        toast.error('Shorten the message before sending.');
-        return;
+  const handleDictationAutoSend = useCallback((fullDraft: string) => {
+    if (streamingRef.current || attachmentsBusyRef.current) return;
+    const text = fullDraft.trim();
+    if (!text) return;
+    if (text.length > MAX_TOTAL_SEND_LENGTH) {
+      toast.error('Shorten the message before sending.');
+      return;
+    }
+    const active = attachmentsRef.current;
+    if (
+      onSendRef.current(
+        text,
+        extendedRef.current,
+        webSearchRef.current,
+        deepResearchRef.current,
+        active,
+      )
+    ) {
+      draftBufferRef.current = '';
+      draftRef.current = '';
+      setDraft('');
+      onDraftChangeRef.current?.('');
+      setAttachments([]);
+      setAttachmentReset((value) => value + 1);
+      if (!isMobileInputContext()) {
+        textarea.current?.focus();
       }
-      const active = attachmentsRef.current;
-      if (
-        onSendRef.current(
-          text,
-          extendedRef.current,
-          webSearchRef.current,
-          deepResearchRef.current,
-          active,
-        )
-      ) {
-        draftBufferRef.current = '';
-        draftRef.current = '';
-        setDraft('');
-        onDraftChangeRef.current?.('');
-        setAttachments([]);
-        setAttachmentReset((value) => value + 1);
-        if (!isMobileInputContext()) {
-          textarea.current?.focus();
-        }
-      }
-    },
-    [],
-  );
+    }
+  }, []);
 
   const dictation = useDictation({
     mutateDraft: mutateDictationDraft,
@@ -528,6 +525,7 @@ export const ComposerDock = memo(function ComposerDock({
           send();
         }}
       >
+        <span className="kv-composer-aurora" aria-hidden="true" />
         <label className="sr-only" htmlFor="composer-message">
           Message Kavora
         </label>
