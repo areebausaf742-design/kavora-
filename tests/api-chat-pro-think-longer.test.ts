@@ -206,8 +206,11 @@ describe('POST /api/chat with Kavora Pro + Think longer', () => {
       ),
     );
 
-    expect(upstream).toHaveBeenCalledOnce();
+    // The failing BYOK lane is retried as a whole chain once (a 5xx earns one
+    // retry), but the turn never cascades onto the server's Gemini key.
+    expect(upstream).toHaveBeenCalledTimes(2);
     expect(String(upstream.mock.calls[0]?.[0])).not.toContain('generativelanguage');
+    expect(String(upstream.mock.calls[1]?.[0])).not.toContain('generativelanguage');
     expect(events.some(({ type }) => type === 'error')).toBe(true);
   });
 

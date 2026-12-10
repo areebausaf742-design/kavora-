@@ -87,7 +87,7 @@ describe('NVIDIA NIM provider registry', () => {
     expect(resolveProviderConnection()?.provider).toBe('gemini');
   });
 
-  it('leads both the fast and deep lane chains when the key is configured', () => {
+  it('leads the deep lane chain and trails the quick lanes on the fast chain', () => {
     vi.stubEnv('NVIDIA_API_KEY', NVIDIA_KEY);
     vi.stubEnv('GROQ_API_KEY', 'gsk_test_key_0000000001');
     const request = { messages: user('Hello there.'), modelId: 'kavora' as const };
@@ -100,7 +100,10 @@ describe('NVIDIA NIM provider registry', () => {
       }),
       true,
     );
-    expect(fast[0]?.provider).toBe('nvidia');
+    // Groq and Gemini lead the fast tier: a hung NVIDIA lane is the common
+    // stall, so it must not sit in front of the quick lanes.
+    expect(fast[0]?.provider).toBe('groq');
+    expect(fast.map((lane) => lane.provider)).toContain('nvidia');
 
     const deep = resolveProviderChain(
       { ...request, extendedThinking: false },

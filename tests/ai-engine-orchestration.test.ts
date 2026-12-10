@@ -5,7 +5,6 @@ import {
   STREAM_FIRST_CHUNK_TIMEOUT_MS,
   STREAM_IDLE_TIMEOUT_MS,
   STREAM_RETRYABLE_STATUSES,
-  STREAM_STEP_TIMEOUT_MS,
 } from '@/lib/ai/provider-client';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 
@@ -129,13 +128,13 @@ describe('retries and duplicate generation', () => {
     expect(STREAM_RETRYABLE_STATUSES.has(504)).toBe(true);
   });
 
-  it('falls back from NVIDIA after a 504 response to the Groq instant model', async () => {
+  it('falls back to the NVIDIA lane after a Groq 504 response', async () => {
     vi.stubEnv('NVIDIA_API_KEY', 'nvapi-orchestration-test-0001');
     vi.stubEnv('GROQ_API_KEY', 'gsk-orchestration-test-0001');
     const upstream = vi.fn<typeof fetch>(async (input) =>
-      String(input).startsWith('https://integrate.api.nvidia.com')
+      String(input).startsWith('https://api.groq.com')
         ? new Response('queued', { status: 504 })
-        : sseResponse([textFrame('Groq fallback answered.')]),
+        : sseResponse([textFrame('NVIDIA fallback answered.')]),
     );
     vi.stubGlobal('fetch', upstream);
     const events = await drain(
@@ -148,30 +147,32 @@ describe('retries and duplicate generation', () => {
         { fetchImpl: upstream },
       ),
     );
-    expect(textOf(events)).toBe('Groq fallback answered.');
+    expect(textOf(events)).toBe('NVIDIA fallback answered.');
     expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({
-      model: 'meta/llama-3.1-8b-instruct',
-    });
-    expect(JSON.parse(String(upstream.mock.calls[1]?.[1]?.body))).toMatchObject({
       model: 'llama-3.1-8b-instant',
     });
+    expect(JSON.parse(String(upstream.mock.calls[1]?.[1]?.body))).toMatchObject({
+      model: 'meta/llama-3.1-8b-instruct',
+    });
+    // Groq and Gemini lead the fast tier: a hung NVIDIA lane is the common
+    // stall, so it must not sit in front of the quick lanes.
     expect(upstream.mock.calls.map(([url]) => String(url))).toEqual([
-      'https://integrate.api.nvidia.com/v1/chat/completions',
       'https://api.groq.com/openai/v1/chat/completions',
+      'https://integrate.api.nvidia.com/v1/chat/completions',
     ]);
   });
 
-  it('falls back to Groq when NVIDIA does not produce the first step within 60 seconds', async () => {
+  it('hedges a lane that produces no chunk within 2.5 seconds to the next lane', async () => {
     vi.useFakeTimers();
     vi.stubEnv('NVIDIA_API_KEY', 'nvapi-timeout-test-0001');
     vi.stubEnv('GROQ_API_KEY', 'gsk-timeout-test-0001');
-    let markNvidiaStarted!: () => void;
-    const nvidiaStarted = new Promise<void>((resolve) => {
-      markNvidiaStarted = resolve;
+    let markGroqStarted!: () => void;
+    const groqStarted = new Promise<void>((resolve) => {
+      markGroqStarted = resolve;
     });
     const upstream = vi.fn<typeof fetch>(async (input, init) => {
-      if (String(input).startsWith('https://integrate.api.nvidia.com')) {
-        markNvidiaStarted();
+      if (String(input).startsWith('https://api.groq.com')) {
+        markGroqStarted();
         return await new Promise<Response>((_resolve, reject) => {
           init?.signal?.addEventListener(
             'abort',
@@ -180,7 +181,7 @@ describe('retries and duplicate generation', () => {
           );
         });
       }
-      return sseResponse([textFrame('Groq handled the NVIDIA timeout.')]);
+      return sseResponse([textFrame('NVIDIA handled the silent Groq lane.')]);
     });
     vi.stubGlobal('fetch', upstream);
     const draining = drain(
@@ -193,13 +194,14 @@ describe('retries and duplicate generation', () => {
         { fetchImpl: upstream },
       ),
     );
-    await nvidiaStarted;
-    await vi.advanceTimersByTimeAsync(STREAM_STEP_TIMEOUT_MS);
+    await groqStarted;
+    // The hedge window is 2.5s — far inside the old 60s first-step wait.
+    await vi.advanceTimersByTimeAsync(2_600);
     const events = await draining;
-    expect(textOf(events)).toBe('Groq handled the NVIDIA timeout.');
+    expect(textOf(events)).toBe('NVIDIA handled the silent Groq lane.');
     expect(upstream.mock.calls.map(([url]) => String(url))).toEqual([
-      'https://integrate.api.nvidia.com/v1/chat/completions',
       'https://api.groq.com/openai/v1/chat/completions',
+      'https://integrate.api.nvidia.com/v1/chat/completions',
     ]);
   });
 
@@ -240,7 +242,7 @@ describe('retries and duplicate generation', () => {
     expect(textOf(events)).toBe('Recovered after gateway timeout.');
   });
 
-  it('does not retry a 500, so a failing provider is charged at most once per turn', async () => {
+  it('retries the whole chain once on a persistent 500 before surfacing the provider error', async () => {
     const upstream = vi.fn<typeof fetch>(async () => new Response('down', { status: 500 }));
     vi.stubGlobal('fetch', upstream);
     const events = await drain(
@@ -251,7 +253,9 @@ describe('retries and duplicate generation', () => {
         }),
       ),
     );
-    expect(upstream).toHaveBeenCalledTimes(1);
+    // Every lane failed with a 5xx before emitting anything: the whole chain is
+    // retried once, and only then is the error frame emitted.
+    expect(upstream).toHaveBeenCalledTimes(2);
     expect(events.find((event) => event.type === 'error')).toMatchObject({
       code: 'provider_unavailable',
       message: 'Groq is temporarily unavailable. Try again shortly.',

@@ -72,7 +72,7 @@ describe('web search turns keep their plan', () => {
     const result = plan('What is new in solar physics?', { webSearch: true });
     expect(result).toEqual({
       tier: 'fast',
-      firstTokenMs: 12_000,
+      firstTokenMs: 15_000,
       firstTokenTargetMs: 6_000,
       totalTargetMs: 45_000,
       maxOutputTokens: 3_072,
@@ -169,7 +169,7 @@ describe('follow-ups inherit the weight of the answer they build on', () => {
     expect(planned).toMatchObject({
       tier: 'deep',
       thinkingLevel: 'low',
-      firstTokenMs: 12_000,
+      firstTokenMs: 18_000,
       maxOutputTokens: 8_192,
       slimPrompt: false,
     });
@@ -220,7 +220,7 @@ describe('tier, thinking depth, and first-token budgets', () => {
   it('keeps simple turns on the fast lane with a slim prompt and a tight first-token budget', () => {
     expect(plan('Write a haiku about rain')).toEqual({
       tier: 'fast',
-      firstTokenMs: 6_000,
+      firstTokenMs: 9_000,
       firstTokenTargetMs: 1_500,
       totalTargetMs: 12_000,
       maxOutputTokens: 1_536,
@@ -235,7 +235,7 @@ describe('tier, thinking depth, and first-token budgets', () => {
       tier: 'fast',
       thinkingLevel: 'low',
       maxOutputTokens: 3_072,
-      firstTokenMs: 6_000,
+      firstTokenMs: 9_000,
       slimPrompt: true,
     });
   });
@@ -247,7 +247,7 @@ describe('tier, thinking depth, and first-token budgets', () => {
     expect(result).toMatchObject({
       tier: 'deep',
       thinkingLevel: 'low',
-      firstTokenMs: 12_000,
+      firstTokenMs: 18_000,
       maxOutputTokens: 8_192,
       slimPrompt: false,
     });
@@ -274,13 +274,13 @@ describe('tier, thinking depth, and first-token budgets', () => {
       expect(result.tier).toBe('deep');
       // Deep Reasoning is allowed a longer silent think (35s) than the old 25s
       // failover ceiling, but the budget stays a hard bound under the 45s
-      // first-chunk watchdog, and untoggled deep turns keep 12s.
+      // first-chunk watchdog, and untoggled deep turns keep 18s.
       expect(result.firstTokenMs).toBeLessThanOrEqual(35_000);
       expect(result.firstTokenMs).toBeLessThan(45_000);
       if (result.thinkingLevel === 'high') {
         expect(result.firstTokenMs).toBe(35_000);
       } else {
-        expect(result.firstTokenMs).toBe(12_000);
+        expect(result.firstTokenMs).toBe(18_000);
       }
     }
   });
@@ -316,7 +316,7 @@ describe('model profiles', () => {
     expect(plan("What's the capital of France?", { modelId: 'kavora-pro' })).toMatchObject({
       tier: 'deep',
       thinkingLevel: 'low',
-      firstTokenMs: 12_000,
+      firstTokenMs: 18_000,
       maxOutputTokens: 8_192,
       allowNetworkTools: false,
     });
@@ -332,7 +332,7 @@ describe('model profiles', () => {
       tier: 'deep',
       thinkingLevel: 'low',
       maxOutputTokens: 4_096,
-      firstTokenMs: 12_000,
+      firstTokenMs: 18_000,
     });
     expect(plan(complexPrompt, { modelId: 'kavora-light', extendedThinking: true })).toMatchObject({
       tier: 'deep',

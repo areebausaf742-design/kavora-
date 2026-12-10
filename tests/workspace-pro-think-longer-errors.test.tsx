@@ -61,7 +61,9 @@ afterEach(() => {
 
 describe('think-longer turn failures', () => {
   it('shows the model took too long when the server reports a model timeout', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    // A fresh Response per call: the error card's silent auto-retry reads the
+    // body again on its second attempt.
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       new Response(
         JSON.stringify({
           error: { code: 'model_timeout', message: 'The model took too long to think.' },
@@ -81,8 +83,8 @@ describe('think-longer turn failures', () => {
   });
 
   it('maps a bare 504 gateway timeout to the same specific message', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response('', { status: 504, headers: { 'Content-Type': 'text/html' } }),
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () => new Response('', { status: 504, headers: { 'Content-Type': 'text/html' } }),
     );
 
     const assistant = await sendThinkTurn('Explain the CAP theorem trade-offs.');
@@ -92,14 +94,15 @@ describe('think-longer turn failures', () => {
   });
 
   it('maps a streamed model_timeout frame to the same specific message', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
-        sseStream([
-          'data: {"type":"error","code":"model_timeout","message":"The model took too long to think."}\n\n',
-          'data: {"type":"done"}\n\n',
-        ]),
-        { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
-      ),
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(
+          sseStream([
+            'data: {"type":"error","code":"model_timeout","message":"The model took too long to think."}\n\n',
+            'data: {"type":"done"}\n\n',
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        ),
     );
 
     const assistant = await sendThinkTurn('Compare two replication strategies.');
@@ -109,11 +112,12 @@ describe('think-longer turn failures', () => {
   });
 
   it('keeps the honest status message for a 500 that is not a timeout', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response('<html>Internal Server Error</html>', {
-        status: 500,
-        headers: { 'Content-Type': 'text/html' },
-      }),
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response('<html>Internal Server Error</html>', {
+          status: 500,
+          headers: { 'Content-Type': 'text/html' },
+        }),
     );
 
     const assistant = await sendThinkTurn('Summarize this architecture.');

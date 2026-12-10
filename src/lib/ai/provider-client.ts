@@ -1119,9 +1119,10 @@ export async function* streamBuiltInFreeProvider(
     (message) => message.role !== 'system' && message.content.trim().length > 0,
   );
   // `timeoutMs` overrides the per-chunk idle window (not the total ceiling).
-  const builtInFirstChunkMs = requireReasoning
-    ? Math.max(1_000, options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS)
-    : Math.max(options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS);
+  // Every turn gets exactly the requested first-chunk window (floored at 1s):
+  // there is no 60-second step-timeout floor, so a hung lane surfaces quickly
+  // and the engine can fail over instead of stalling the whole message.
+  const builtInFirstChunkMs = Math.max(1_000, options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS);
   const watchdog = createStreamWatchdog(
     signal,
     Math.max(options.timeoutMs ?? STREAM_IDLE_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS),
@@ -1850,9 +1851,11 @@ export async function* streamProvider(
       ...(tools ? { tools: geminiTools(tools) } : {}),
     };
   }
-  const effectiveFirstChunkMs = options.extendedThinking
-    ? Math.max(1_000, options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS)
-    : Math.max(options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS);
+  // Every turn (thinking or not) gets exactly the requested first-chunk window,
+  // floored at 1s. The old 60s step-timeout floor kept a hung lane alive long
+  // enough to show the user a timeout error; gaps after the first chunk still
+  // use the 60s idle window below.
+  const effectiveFirstChunkMs = Math.max(1_000, options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS);
   const watchdog = createStreamWatchdog(
     signal,
     STREAM_IDLE_TIMEOUT_MS,
