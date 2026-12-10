@@ -332,6 +332,53 @@ describe('streamed tool states', () => {
     }
   });
 
+  it('flushes plugin-context tool_start immediately without waiting for the keep-alive timer', async () => {
+    vi.useFakeTimers();
+    let releaseContext: (() => void) | undefined;
+    const contextGate = new Promise<void>((resolve) => {
+      releaseContext = resolve;
+    });
+    runChatPluginContext.mockImplementationOnce(
+      async (
+        _request: Request,
+        _message: string,
+        _signal?: AbortSignal,
+        options?: { onToolActivity?: (activity: unknown) => void },
+      ) => {
+        options?.onToolActivity?.({
+          phase: 'start',
+          name: 'github.issues.list',
+          provider: 'github',
+          label: 'GitHub · issues list',
+        });
+        await contextGate;
+        return pluginContext();
+      },
+    );
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(sse(textFrames('Done.'))));
+
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+      const response = await POST(chatRequest(true));
+      reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      const first = await reader.read();
+      expect(decoder.decode(first.value)).toContain(': ready');
+
+      // No fake timer is advanced: the context task is deliberately gated, so
+      // only an immediate flush can make this read resolve with the activity.
+      const activityRead = reader.read();
+      const { value } = await activityRead;
+      const activity = decoder.decode(value);
+      expect(activity).toContain('"type":"tool_start"');
+      expect(activity).toContain('"name":"github.issues.list"');
+    } finally {
+      releaseContext?.();
+      await reader?.cancel().catch(() => undefined);
+      vi.useRealTimers();
+    }
+  });
+
   it('streams a failed tool_result and still completes the answer', async () => {
     runChatPluginToolCall.mockImplementation(progressDouble('failed'));
     const upstream = vi.fn<typeof fetch>(async (_input, init) =>

@@ -340,6 +340,7 @@ export async function POST(request: Request): Promise<Response> {
    * show for the whole pre-execution pass.
    */
   const pendingToolFrames: string[] = [];
+  let flushToolFramesNow: (() => void) | undefined;
   const queueToolFrame = (frame: unknown) => {
     const encoded = `data: ${JSON.stringify(frame)}\n\n`;
     if (pendingToolFrames.push(encoded) > 32) {
@@ -357,6 +358,7 @@ export async function POST(request: Request): Promise<Response> {
         provider: activity.provider,
         label: activity.label,
       });
+      flushToolFramesNow?.();
       return;
     }
     const startedAt = contextToolStartedAt.get(activity.name);
@@ -368,6 +370,7 @@ export async function POST(request: Request): Promise<Response> {
       state: activity.state,
       durationMs: startedAt === undefined ? 0 : Math.max(0, Date.now() - startedAt),
     });
+    flushToolFramesNow?.();
   };
   let streamReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let keepAliveTimer: ReturnType<typeof setInterval>;
@@ -453,6 +456,13 @@ export async function POST(request: Request): Promise<Response> {
           }
         }
       };
+      // Publish activity from plugin discovery/execution in the same event-loop
+      // turn it is reported, rather than waiting for the keep-alive interval.
+      flushToolFramesNow = flushToolFrames;
+      // A mocked or cached context provider may report progress synchronously
+      // from `start()` before this writer callback is assigned; drain that
+      // small initial queue now, too.
+      flushToolFrames();
       // Context frames are queued while discovery runs, so they must not wait
       // for the first model token: flush on a fast tick. The SSE comment ping
       // runs every five seconds so Vercel and other proxies keep a silent Gemini

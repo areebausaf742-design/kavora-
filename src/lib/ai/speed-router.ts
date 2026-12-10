@@ -52,6 +52,8 @@ export interface SpeedPlan {
   allowNetworkTools: boolean;
   /** Skip the long style-enhancer system prompt. */
   slimPrompt: boolean;
+  /** Force a short connected-tool command onto the fast provider lane. */
+  fastRoute?: true;
 }
 
 export interface SpeedClassification {
@@ -66,6 +68,8 @@ export interface SpeedClassification {
   complexity: ComplexityBand;
   /** Lexical signals that fired, for telemetry and focused tests. */
   signals: string[];
+  /** A short direct request to use a connected app or web search tool. */
+  isToolCommand: boolean;
   instantKind: 'greeting' | 'thanks' | null;
   hasCodeBlock: boolean;
   hasUrl: boolean;
@@ -150,6 +154,13 @@ const LIVE_FACTS_PATTERN =
 /** Work a model does entirely offline; a network lookup only delays it. */
 const OFFLINE_WORK_PATTERN =
   /\b(?:write|implement|refactor|debug|rewrite|convert|translate|summarize|summarise|proofread|rephrase|compose|draft|paraphrase|fix|rename|format|reformat|generate)\b/i;
+
+/** Short imperative requests that delegate the lookup to a connected tool. */
+const TOOL_PROVIDER_PATTERN = /\b(?:github|git\s*hub|repos?itories?|repos?|linear|supabase|vercel|figma)\b/i;
+const TOOL_COMMAND_PATTERN =
+  /^\s*(?:(?:please|can\s+you|could\s+you)\s+)?(?:check|list|show|find|fetch|get|search|look\s+up|open|summari[sz]e|what\s+are\s+my)\b/i;
+const WEB_SEARCH_COMMAND_PATTERN = /^\s*(?:(?:please|can\s+you|could\s+you)\s+)?search\s+(?:the\s+)?web\b/i;
+const TOOL_COMMAND_MAX_WORDS = 24;
 
 // ----------------------------------------------------------------------------
 // Thresholds
@@ -267,8 +278,19 @@ export function classifySpeed(messages: ChatMessage[]): SpeedClassification {
   const offlineWork = OFFLINE_WORK_PATTERN.test(text);
   const currentFacts = CURRENT_FACTS_PATTERN.test(text);
   const liveFacts = LIVE_FACTS_PATTERN.test(text);
+  const isToolCommand =
+    wordCount > 0 &&
+    wordCount <= TOOL_COMMAND_MAX_WORDS &&
+    !hasCodeBlock &&
+    !hasUrl &&
+    !codeIntent &&
+    !analyticalHit &&
+    (!explanatoryHit || /^\s*what\s+are\s+my\b/i.test(text)) &&
+    (WEB_SEARCH_COMMAND_PATTERN.test(text) ||
+      (TOOL_PROVIDER_PATTERN.test(text) && TOOL_COMMAND_PATTERN.test(text)));
 
   if (instant) signals.push(instant === 'thanks' ? 'thanks' : 'greeting');
+  if (isToolCommand) signals.push('tool-command');
   if (hasCodeBlock) signals.push('code-block');
   else if (languageHit || (codeVerbHit && codeNounHit)) signals.push('code');
   if (mathHit) signals.push(proofHit ? 'proof' : 'math');
@@ -354,6 +376,7 @@ export function classifySpeed(messages: ChatMessage[]): SpeedClassification {
     turnScore,
     complexity,
     signals: [...new Set(signals)],
+    isToolCommand,
     instantKind: instant,
     hasCodeBlock,
     hasUrl,
@@ -428,6 +451,24 @@ export function planSpeed(input: PlanSpeedInput): SpeedPlan {
       thinkingLevel: 'minimal',
       allowNetworkTools: false,
       slimPrompt: true,
+    };
+  }
+
+  // A short tool request delegates the expensive lookup to the provider tool;
+  // the language model only needs to select that tool and summarize its result.
+  // Honor an explicit deep-thinking request, but do not route a routine command
+  // through the Pro/deep lane just because the user's profile is set to Pro.
+  if (!input.extendedThinking && classification.isToolCommand) {
+    return {
+      tier: 'fast',
+      firstTokenMs: FIRST_TOKEN_BUDGET_MS.fast,
+      firstTokenTargetMs: TARGETS.fastSimple.firstTokenMs,
+      totalTargetMs: TARGETS.fastSimple.totalMs,
+      maxOutputTokens: OUTPUT_TOKENS.fastSimple,
+      thinkingLevel: 'minimal',
+      allowNetworkTools: classification.needsCurrentFacts,
+      slimPrompt: true,
+      fastRoute: true,
     };
   }
 
