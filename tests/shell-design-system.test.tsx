@@ -94,10 +94,11 @@ describe('shell palette tokens', () => {
     expect(darkBlock).toContain('--pill-radius: 999px;');
   });
 
-  it('updates the browser theme colors to the new backgrounds', () => {
+  it('updates the browser theme colors to the real body backgrounds', () => {
     expect(viewport.themeColor).toEqual([
       { media: '(prefers-color-scheme: dark)', color: '#111110' },
-      { media: '(prefers-color-scheme: light)', color: '#F6F5F1' },
+      // Matches the effective light --bg from the premium layer (#f6f7f4).
+      { media: '(prefers-color-scheme: light)', color: '#F6F7F4' },
     ]);
   });
 });

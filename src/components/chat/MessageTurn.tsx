@@ -264,6 +264,14 @@ export const MessageTurn = memo(function MessageTurn({
       aria-label="Kavora response"
       data-status={message.status}
     >
+      {/* Quiet identity: an avatar initial + name so an authored turn reads
+          as an answer from Kavora without competing with the prose (P2.3). */}
+      <div className="kv-msg-identity">
+        <span className="kv-msg-avatar" aria-hidden="true">
+          K
+        </span>
+        <span className="kv-msg-identity-name">Kavora</span>
+      </div>
       {showSearchIndicator && activeSearch && (
         <div data-streaming-indicator="true">
           <SearchStatusLine status={activeSearch} sourceCount={sources.length} />

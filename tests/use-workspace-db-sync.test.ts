@@ -52,22 +52,11 @@ describe('owner-scoped workspace sync', () => {
           ],
           nextCursor: null,
         });
+      // Hydration reads artifacts from the thread detail (the route's
+      // contract); the standalone `/api/artifacts?limit=100` list fetch was
+      // dead code and must never fire.
       if (path.startsWith('/api/artifacts?'))
-        return reply({
-          items: [
-            {
-              id: 'remote-artifact',
-              title: 'example.ts',
-              language: 'typescript',
-              code: 'export {}',
-              revision: 1,
-              threadId: 'remote',
-              messageId: 'remote-message',
-              updatedAt: '2026-01-01T00:00:00.000Z',
-            },
-          ],
-          nextCursor: null,
-        });
+        throw new Error(`Unexpected fetch ${path}`);
       if (path === '/api/threads/remote')
         return reply({
           thread: {
@@ -87,7 +76,18 @@ describe('owner-scoped workspace sync', () => {
               sequence: 1,
             },
           ],
-          artifacts: [],
+          artifacts: [
+            {
+              id: 'remote-artifact',
+              title: 'example.ts',
+              language: 'typescript',
+              code: 'export {}',
+              revision: 1,
+              threadId: 'remote',
+              messageId: 'remote-message',
+              updatedAt: '2026-01-01T00:00:00.000Z',
+            },
+          ],
         });
       if (path === '/api/threads' && init?.method === 'POST')
         return reply(
@@ -336,23 +336,10 @@ describe('owner-scoped workspace sync', () => {
           items: [{ ...thread('remote-thread'), version: 1, modelId: 'kavora-pro' }],
           nextCursor: null,
         });
+      // Hydration reads artifacts from the thread detail — the standalone
+      // list fetch is dead code and must never fire.
       if (path.startsWith('/api/artifacts?'))
-        return reply({
-          items: remoteArtifactExists
-            ? [
-                {
-                  id: 'remote-artifact',
-                  title: 'spec.ts',
-                  language: 'typescript',
-                  code: 'export {}',
-                  threadId: 'remote-thread',
-                  messageId: 'remote-message',
-                  revision: 1,
-                },
-              ]
-            : [],
-          nextCursor: null,
-        });
+        throw new Error(`Unexpected fetch ${path}`);
       if (path === '/api/threads/remote-thread')
         return reply({
           thread: { ...thread('remote-thread'), version: 1, modelId: 'kavora-pro' },
@@ -367,7 +354,19 @@ describe('owner-scoped workspace sync', () => {
               artifactId: remoteArtifactExists ? 'remote-artifact' : null,
             },
           ],
-          artifacts: [],
+          artifacts: remoteArtifactExists
+            ? [
+                {
+                  id: 'remote-artifact',
+                  title: 'spec.ts',
+                  language: 'typescript',
+                  code: 'export {}',
+                  threadId: 'remote-thread',
+                  messageId: 'remote-message',
+                  revision: 1,
+                },
+              ]
+            : [],
         });
       if (path === '/api/artifacts/remote-artifact' && init?.method === 'DELETE') {
         if (unavailable) return reply({ error: { code: 'PERSISTENCE_UNAVAILABLE' } }, 503);

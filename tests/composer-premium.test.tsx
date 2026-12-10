@@ -22,19 +22,22 @@ describe('premium composer', () => {
     expect(css).not.toMatch(/gradient\(|ring-sweep|rgb\(204 105 127/);
   });
 
-  it('keeps visible focus, light theme, reduced motion, and mobile layout', () => {
+  it('keeps visible focus, reduced motion, and the unified content column', () => {
     expect(css).toMatch(
       /\.kv-composer-box:focus-within\s*\{[^}]*border-color: var\(--accent\);/,
     );
+    // Focus rings moved to the dedicated brand token (WCAG contrast).
     expect(css).toMatch(
-      /\.kv-composer-send:focus-visible,[^{]*\{[^}]*outline: 2px solid var\(--accent\);[^}]*outline-offset: 2px;/,
+      /\.kv-composer-send:focus-visible,[^{]*\{[^}]*outline: 2px solid var\(--brand\);[^}]*outline-offset: 2px;/,
     );
-    expect(css).toContain(":where([data-theme='light'], .light) .kv-composer-box {");
-    expect(css).toContain(":where([data-theme='light'], .light) .kv-composer-box:focus-within {");
+    // The five conflicting box rules collapsed into one flagship rule, so the
+    // light-theme duplicates are gone.
+    expect(css).not.toContain(":where([data-theme='light'], .light) .kv-composer-box {");
+    expect(css).not.toContain(":where([data-theme='light'], .light) .kv-composer-box:focus-within {");
     expect(css).toMatch(
       /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.kv-composer-box,\s*\.kv-composer-send/,
     );
-    expect(css).toContain('max-width: 760px');
+    expect(css).toContain('max-width: var(--content-width)');
   });
 
   it('preserves mode controls, send and stop interactions', () => {

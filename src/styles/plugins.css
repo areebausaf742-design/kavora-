@@ -24,7 +24,7 @@
 .kv-sidebar .sidebar-plugin-link:hover,
 .kv-sidebar .sidebar-plugin-link.active {
   background: var(--active);
-  color: var(--text);
+  color: var(--brand);
 }
 
 .kv-plugins-stage {

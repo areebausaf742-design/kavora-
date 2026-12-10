@@ -135,9 +135,11 @@ const CommandMenu = memo(function CommandMenu({
           focusable="false"
         />
         <span>Web Search</span>
-        {webSearch && (
-          <Check className="kv-composer-menu-check h-4 w-4" aria-hidden="true" focusable="false" />
-        )}
+        <Check
+          className={`kv-composer-menu-check h-4 w-4${webSearch ? '' : ' kv-composer-menu-check-off'}`}
+          aria-hidden="true"
+          focusable="false"
+        />
       </button>
       <button
         type="button"
@@ -154,9 +156,11 @@ const CommandMenu = memo(function CommandMenu({
           focusable="false"
         />
         <span>Deep Research</span>
-        {deepResearch && (
-          <Check className="kv-composer-menu-check h-4 w-4" aria-hidden="true" focusable="false" />
-        )}
+        <Check
+          className={`kv-composer-menu-check h-4 w-4${deepResearch ? '' : ' kv-composer-menu-check-off'}`}
+          aria-hidden="true"
+          focusable="false"
+        />
       </button>
       <button
         type="button"
@@ -173,9 +177,11 @@ const CommandMenu = memo(function CommandMenu({
           focusable="false"
         />
         <span>Think longer</span>
-        {extended && (
-          <Check className="kv-composer-menu-check h-4 w-4" aria-hidden="true" focusable="false" />
-        )}
+        <Check
+          className={`kv-composer-menu-check h-4 w-4${extended ? '' : ' kv-composer-menu-check-off'}`}
+          aria-hidden="true"
+          focusable="false"
+        />
       </button>
     </div>
   );
@@ -186,6 +192,7 @@ export const ComposerDock = memo(function ComposerDock({
   onSend,
   onStop,
   initialDraft = '',
+  draftInjection = null,
   extended,
   onExtendedChange,
   webSearch = false,
@@ -207,6 +214,12 @@ export const ComposerDock = memo(function ComposerDock({
   ) => boolean;
   onStop: () => void;
   initialDraft?: string;
+  /**
+   * Shell-driven draft hand-off (e.g. a starter chip): adopts the text as the
+   * draft and focuses the input. `nonce` bumps per fill so re-selecting the
+   * same prompt re-applies it.
+   */
+  draftInjection?: { text: string; nonce: number } | null;
   extended: boolean;
   onExtendedChange: (extended: boolean) => void;
   webSearch?: boolean;
@@ -425,6 +438,12 @@ export const ComposerDock = memo(function ComposerDock({
     setDraft(next);
     onDraftChangeRef.current?.(next);
   }, []);
+
+  useEffect(() => {
+    if (!draftInjection) return;
+    updateDraft(draftInjection.text);
+    textarea.current?.focus();
+  }, [draftInjection, updateDraft]);
 
   const send = useCallback(() => {
     if (attachmentsBusyRef.current) return;

@@ -3,9 +3,8 @@
   --sidebar-width: 260px;
   --header-height: 52px;
   --kv-sidebar-header-height: 52px;
-  --composer-width: 760px;
   --radius-composer: 20px;
-  --font-display: 'Instrument Serif', 'Iowan Old Style', Georgia, serif;
+  --font-display: var(--font-instrument-serif);
   --kv-greeting-size: 46px;
   --kv-greeting-leading: 50px;
   --kv-elev-composer:
@@ -65,8 +64,9 @@
   background: var(--hover);
 }
 
-/* ---------- Sidebar: New chat ---------- */
-.kv-shell .sidebar-new-thread {
+/* ---------- Sidebar: New chat (shared by /chat and /plugins) ---------- */
+.kv-shell .sidebar-new-thread,
+.kv-plugins-shell .sidebar-new-thread {
   height: 36px;
   gap: 10px;
   padding-inline: 7px;
@@ -77,10 +77,12 @@
   color: var(--text);
   font-weight: 600;
 }
-.kv-shell .sidebar-new-thread:hover {
+.kv-shell .sidebar-new-thread:hover,
+.kv-plugins-shell .sidebar-new-thread:hover {
   background: var(--hover);
 }
-.kv-shell .sidebar-new-thread svg {
+.kv-shell .sidebar-new-thread svg,
+.kv-plugins-shell .sidebar-new-thread svg {
   width: 22px;
   height: 22px;
   padding: 4px;
@@ -99,7 +101,7 @@
   );
 }
 .kv-shell .kv-welcome {
-  max-width: calc(var(--composer-width) + 48px);
+  max-width: var(--content-width);
   padding: 32px 24px 72px;
   transform: translateY(-4vh);
 }
@@ -115,26 +117,9 @@
   text-align: center;
   color: var(--text);
 }
-.kv-shell .kv-welcome-subtitle {
-  display: none;
-}
-
-/* ---------- Composer ---------- */
-.kv-shell .kv-composer-root {
-  max-width: var(--composer-width);
-  padding-bottom: 0;
-}
-.kv-shell .kv-composer-box,
-.kv-shell .kv-composer-box:hover {
-  padding: 14px 10px 10px 16px;
-  border: 0;
-  border-radius: var(--radius-composer);
-  background: var(--elevated);
-  box-shadow: var(--kv-composer-inset);
-  /* Own stacking context so the negative-z shadow layers sit above the dock
-     background but below the box itself. */
-  isolation: isolate;
-}
+/* ---------- Composer ----------
+   The box itself is one flagship rule in composer.css (P0.2); this layer
+   only owns the pre-rendered elevation pseudo-layers below. */
 /* Resting and focused elevation are pre-rendered once; focus crossfades their
    opacity on the compositor — no per-frame box-shadow repaint. */
 .kv-shell .kv-composer-box::before,
@@ -336,7 +321,7 @@
     flex: 1;
     flex-direction: column;
   }
-  .kv-shell .kv-welcome .kv-greeting {
+  .kv-shell .kv-welcome .kv-greeting-anchor {
     order: 0;
     margin: auto 0;
     padding: 24px 16px;
@@ -385,8 +370,7 @@
     scroll-snap-align: start;
   }
 
-  .kv-shell .kv-composer-box,
-  .kv-shell .kv-composer-box:hover {
+  .kv-shell .kv-composer-box {
     padding: 12px 8px 8px 14px;
     border-radius: 22px;
   }
@@ -468,10 +452,10 @@
   display: flex;
   flex: 1 1 0%;
   width: 100%;
-  max-width: none;
+  max-width: var(--content-width);
   min-width: 0;
   min-height: 0;
-  margin: 0;
+  margin: 0 auto;
   padding: 0;
   transform: none;
 }
@@ -487,33 +471,4 @@
 }
 .kv-shell .kv-welcome > .kv-welcome-inner {
   padding-inline: 24px;
-}
-.kv-shell .kv-composer-root {
-  max-width: 560px;
-}
-.kv-shell .kv-composer-box,
-.kv-shell .kv-composer-box:hover {
-  min-height: 64px;
-  padding: 8px 8px 8px 20px;
-  border: 1px solid var(--border);
-  border-radius: 32px;
-  background: var(--bg);
-  box-shadow: 0 14px 20px -6px rgb(0 0 0 / 0.3);
-}
-.kv-shell .kv-composer-box:focus-within {
-  border-color: var(--text-muted);
-}
-.kv-shell .kv-composer-input {
-  min-height: 24px;
-  padding: 0;
-}
-.kv-shell .kv-composer-icon-btn,
-.kv-shell .kv-composer-send {
-  width: 40px;
-  min-width: 40px;
-  height: 40px;
-  min-height: 40px;
-  border-radius: 50%;
-  background: var(--elevated);
-  color: var(--text-muted);
 }

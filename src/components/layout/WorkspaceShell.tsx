@@ -12,6 +12,7 @@ import { copyShareLink, downloadThreadMarkdown } from '@/lib/share-actions';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { IntroShader } from '@/components/chat/IntroShader';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
+import { StarterPrompts, type StarterPrompt } from '@/components/chat/StarterPrompts';
 import { MessageList } from '@/components/chat/MessageList';
 import type { Message, Thread } from '@/types/workspace';
 import type { ProcessedAttachment } from '@/features/attachments/contracts';
@@ -75,6 +76,11 @@ function WorkspaceShellContent() {
   const [extended, setExtended] = useState(settings.defaultExtendedThinking);
   const [webSearch, setWebSearch] = useState(false);
   const [deepResearch, setDeepResearch] = useState(false);
+  // A starter chip fills the composer by handing the shell's draft to the
+  // dock (the textarea only reads its initial value once).
+  const [draftInjection, setDraftInjection] = useState<{ text: string; nonce: number } | null>(
+    null,
+  );
   const [trackedDefault, setTrackedDefault] = useState(settings.defaultExtendedThinking);
   const [hasEverSent, setHasEverSent] = useState(() => messages.length > 0);
 
@@ -161,6 +167,17 @@ function WorkspaceShellContent() {
     setDeepResearch(value);
     if (value) setWebSearch(false);
   }, []);
+
+  const handleStarterSelect = useCallback(
+    (starter: StarterPrompt) => {
+      // Deep Research and extended thinking are the mutually-exclusive
+      // modes the chips advertise; plain starters leave the modes alone.
+      if (starter.deepResearch) handleDeepResearchChange(true);
+      else if (starter.extended) setExtended(true);
+      setDraftInjection((prev) => ({ text: starter.prompt, nonce: (prev?.nonce ?? 0) + 1 }));
+    },
+    [handleDeepResearchChange],
+  );
 
   const newThread = useCallback(() => {
     createThread();
@@ -340,6 +357,7 @@ function WorkspaceShellContent() {
       onDeepResearchChange={handleDeepResearchChange}
       modelId={modelId}
       onSelectModel={selectModel}
+      draftInjection={draftInjection}
     />
   );
 
@@ -411,11 +429,6 @@ function WorkspaceShellContent() {
               Local storage is unavailable or unreadable. Keep this tab open to retain your changes.
             </p>
           )}
-          {!messages.length && !hasEverSent && (
-            <div className="kv-empty-stage" aria-hidden="true">
-              <IntroShader active={!messages.length && !hasEverSent} />
-            </div>
-          )}
           <div
             className={`flex w-full flex-1 flex-col min-w-0 min-h-0 overflow-hidden ${messages.length ? 'kv-chat-column' : 'welcome kv-welcome items-center'}`}
           >
@@ -434,7 +447,16 @@ function WorkspaceShellContent() {
                  the dock and is centered in it on both axes, so it stays
                  optically centered whatever the keyboard or viewport does. */
               <div className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-center justify-center">
-                <WelcomeGreeting animate={!hasEverSent} />
+                {/* The shader shares the greeting's stacking context so the
+                    glow sits exactly behind the headline (P0.4). */}
+                <div className="kv-greeting-anchor">
+                  <IntroShader active={!messages.length && !hasEverSent} />
+                  <WelcomeGreeting animate={!hasEverSent} />
+                </div>
+                <p className="kv-welcome-subtitle">
+                  Ask anything, or start with one of the prompts below.
+                </p>
+                <StarterPrompts onSelect={handleStarterSelect} />
               </div>
             )}
             {/* Docked composer: `mt-auto` + `shrink-0` pin it to the bottom of

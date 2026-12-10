@@ -2,22 +2,27 @@
 
 .kv-composer-root {
   width: 100%;
-  max-width: 760px;
+  max-width: var(--content-width);
   margin-inline: auto;
   container-type: inline-size;
 }
 
+/* The flagship box: ONE rule owns the surface so the composer never drifts
+   from itself across layers (P0.2). Elevated background + a solid 1px border
+   separate it from the page; the premium ::before/::after layers own the
+   resting/focused elevation crossfade, so this box stays flat. */
 .kv-composer-box {
   position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   min-height: 120px;
-  border-radius: var(--radius-composer);
+  padding: 14px 10px 10px 16px;
   background: var(--elevated);
-  padding: 12px;
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-md);
+  border-radius: var(--radius-composer);
+  box-shadow: var(--kv-composer-inset);
   transition:
     border-color 160ms cubic-bezier(0.2, 0, 0, 1),
     box-shadow 160ms cubic-bezier(0.2, 0, 0, 1);
@@ -29,17 +34,7 @@
 
 .kv-composer-box:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent);
-}
-
-:where([data-theme='light'], .light) .kv-composer-box {
-  border-color: var(--border);
-  box-shadow: var(--shadow-sm);
-}
-
-:where([data-theme='light'], .light) .kv-composer-box:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent);
+  box-shadow: 0 0 0 2px var(--brand);
 }
 
 .kv-composer-input {
@@ -443,7 +438,7 @@
 .kv-composer-menu-item:focus-visible,
 .kv-composer-context-remove:focus-visible,
 .kv-composer-error-btn:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--brand);
   outline-offset: 2px;
   box-shadow: none;
 }
@@ -451,6 +446,14 @@
 .kv-composer-more {
   position: relative;
   display: inline-flex;
+}
+
+/* While the command menu is open, re-anchor it to the composer box (which is
+   position: relative) so it opens 8px above the whole composer instead of
+   over the input. The trigger stays in the DOM; only its containing block
+   changes, and the plugin picker never matches, so it keeps its own anchor. */
+.kv-composer-more:has(> .kv-composer-menu) {
+  position: static;
 }
 
 .kv-composer-menu {
@@ -519,7 +522,7 @@
 }
 
 .kv-composer-menu-item[aria-checked='true'] {
-  background: var(--active);
+  background: color-mix(in srgb, var(--brand) 16%, transparent);
 }
 
 .kv-composer-menu-item:disabled {
@@ -530,7 +533,13 @@
 .kv-composer-menu-check {
   margin-left: auto;
   flex-shrink: 0;
-  color: var(--accent);
+  color: var(--brand);
+}
+
+/* The check column always occupies its slot so labels never jump when a
+   mode toggles; off-state checks simply stay invisible. */
+.kv-composer-menu-check-off {
+  visibility: hidden;
 }
 
 .kv-composer-secondary-tool {
@@ -552,11 +561,6 @@
 }
 
 @media (max-width: 767px) {
-  .kv-composer-box {
-    min-height: 112px;
-    padding: 12px;
-  }
-
   .kv-composer-input {
     font-size: 16px;
     line-height: 24px;
@@ -578,7 +582,7 @@
 
 @media (max-width: 479px) {
   .kv-composer-menu {
-    left: -52px;
+    left: 0;
     width: min(248px, calc(100vw - 48px));
   }
 
