@@ -272,6 +272,8 @@ const PDF_READ_TIMEOUT_ERROR = {
   message: 'Gemini took too long to read the PDF.',
 } as const;
 const CLIENT_STREAM_IDLE_TIMEOUT_MS = 30_000;
+/** Keep a connected tool's progress stream alive while an upstream call runs. */
+const CLIENT_TOOL_ACTIVE_IDLE_TIMEOUT_MS = 60_000;
 const CLIENT_EXTENDED_THINKING_IDLE_TIMEOUT_MS = 90_000;
 /**
  * Deep Research is a multi-stage server run. The route emits a heartbeat every
@@ -1274,6 +1276,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       let rafId: number | null = null;
       let firstByteTimer: ReturnType<typeof setTimeout> | null = null;
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      // Track live tool calls independently: one settled tool must not shorten
+      // the watchdog while another call in the same parallel batch is running.
+      const activeToolNames = new Set<string>();
       // Collected through the event callback; read back after the stream ends.
       const metas: StreamTelemetry[] = [];
       // Deep Research: citation-ordered sources accumulated from source_read events.
@@ -1342,11 +1347,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           () => {
             abortForTimeout('Stream timed out waiting for data.');
           },
-          deepResearchActive
-            ? CLIENT_DEEP_RESEARCH_IDLE_TIMEOUT_MS
-            : extended
-              ? CLIENT_EXTENDED_THINKING_IDLE_TIMEOUT_MS
-              : CLIENT_STREAM_IDLE_TIMEOUT_MS,
+          activeToolNames.size > 0
+            ? CLIENT_TOOL_ACTIVE_IDLE_TIMEOUT_MS
+            : deepResearchActive
+              ? CLIENT_DEEP_RESEARCH_IDLE_TIMEOUT_MS
+              : extended
+                ? CLIENT_EXTENDED_THINKING_IDLE_TIMEOUT_MS
+                : CLIENT_STREAM_IDLE_TIMEOUT_MS,
         );
       };
 
@@ -1798,6 +1805,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 const activity = readToolStart(event);
                 if (!activity) break;
                 flushPendingDelta();
+                activeToolNames.add(activity.name);
+                resetIdleWatchdog();
                 setPendingTool(activity);
                 patchMessage(threadId, replyId, (m) => ({
                   ...m,
@@ -1812,6 +1821,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 const result = readToolResult(event);
                 if (!result) break;
                 flushPendingDelta();
+                activeToolNames.delete(result.name);
+                resetIdleWatchdog();
                 setPendingTool((current) =>
                   current && current.name === result.name && result.state !== 'running'
                     ? null
@@ -2044,8 +2055,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             }
           },
           () => {
+            // SSE comments (`: ready`, `: ping`) are intentionally not data
+            // frames, but prove the server is alive while plugins are being
+            // discovered. Extend the first-byte deadline on every received
+            // chunk until the first data event, then refresh the idle window.
             if (hasFirstFrame || webSearch || deepResearch) resetIdleWatchdog();
-            else if (extended && !hasPdfAttachment) startFirstByteWatchdog();
+            else startFirstByteWatchdog();
           },
         );
 

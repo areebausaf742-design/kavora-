@@ -240,6 +240,60 @@ describe('tool activity', () => {
     expect(assistant?.content).toContain('Two issues are open.');
   });
 
+  it('replaces the thinking skeleton with GitHub activity as soon as tool_start arrives', async () => {
+    let release: (() => void) | null = null;
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({
+              type: 'tool_start',
+              name: 'plugin_github_issues_list',
+              provider: 'github',
+              label: 'GitHub · List issues',
+            })}\n\n`,
+          ),
+        );
+        release = () => {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done' })}\n\n`));
+          controller.close();
+        };
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () =>
+        new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }),
+      ),
+    );
+
+    const { result } = await freshWorkspace();
+    act(() => {
+      expect(result.current.send('Check my repo GitHub', false)).toBe(true);
+    });
+    await waitFor(() => {
+      const assistant = activeMessages(result).find((message) => message.role === 'assistant');
+      expect(assistant?.tools?.[0]?.state).toBe('running');
+    });
+
+    const view = render(
+      createElement(MessageList, {
+        messages: activeMessages(result) as never,
+        busy: result.current.streaming,
+        onOpen: () => {},
+        onRevise: () => {},
+        onBranch: () => {},
+      }),
+    );
+    expect(view.container.textContent).toContain('GitHub');
+    expect(view.container.querySelector('[data-thinking-skeleton="true"]')).toBeNull();
+
+    await act(async () => release?.());
+    await waitFor(() => expect(result.current.streaming).toBe(false));
+    view.unmount();
+  });
+
   it('ignores malformed tool frames instead of breaking the turn', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () =>
       sseResponse([
