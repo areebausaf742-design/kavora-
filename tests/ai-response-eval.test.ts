@@ -300,7 +300,7 @@ describe('AI response evaluation (mock upstream)', () => {
     expect(report.E6.markedAsTruncated).toBe(true);
   });
 
-  it('E7 transient failures: one retry for 429, none for 500', async () => {
+  it('E7 transient failures: one retry for 429, one whole-chain retry for 500', async () => {
     const ok = () => sse([{ choices: [{ delta: { content: 'Recovered.' } }] }]);
     const flaky = vi
       .fn<typeof fetch>()
@@ -319,7 +319,9 @@ describe('AI response evaluation (mock upstream)', () => {
       attemptsOn500: hard.mock.calls.length,
     };
     expect(report.E7.recoveredText).toBe(true);
-    expect(report.E7.attemptsOn500).toBe(1);
+    // A lane that fails with a 5xx before emitting anything earns one
+    // whole-chain retry; only then is the error surfaced.
+    expect(report.E7.attemptsOn500).toBe(2);
   });
 
   it('E8 cancellation: aborting the client stream stops the upstream request', async () => {

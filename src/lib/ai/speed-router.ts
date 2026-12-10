@@ -94,7 +94,7 @@ export interface SpeedClassification {
 // ----------------------------------------------------------------------------
 
 const INSTANT_PATTERN =
-  /^\s*(?:(?:hi+|hello+|hey+|yo+|hola|namaste)(?:\s+(?:kavora|there))?|good\s+(?:morning|afternoon|evening|night)(?:\s+kavora)?|thanks?(?:\s+(?:you|a\s+lot|so\s+much|very\s+much|again))*|thx|who\s+are\s+you|what\s+are\s+you|what\s+can\s+you\s+do)\s*[!?.]*\s*$/i;
+  /^\s*(?:(?:hi+|hello+|hey+|yo+|hola|namaste)(?:\s+(?:kavora|there|bro|sir|bhai|buddy|dude|man|boss|dear|friend|yaar))*|good\s+(?:morning|afternoon|evening|night)(?:\s+kavora)?|thanks?(?:\s+(?:you|a\s+lot|so\s+much|very\s+much|again))*|thx|who\s+are\s+you|what\s+are\s+you|what\s+can\s+you\s+do)\s*[!?.]*\s*$/i;
 const THANKS_PATTERN = /^\s*(?:thanks?|thx)/i;
 
 const FENCED_CODE_PATTERN = /(?:^|\n)\s*(?:```|~~~)/;
@@ -173,11 +173,11 @@ const COMPLEXITY_VERY_COMPLEX_AT = 0.75;
 
 /** Per-lane first-chunk budgets (ms). A healthy lane answers well inside these. */
 const FIRST_TOKEN_BUDGET_MS = {
-  fast: 6_000,
-  deepStandardThinking: 12_000,
+  fast: 9_000,
+  deepStandardThinking: 18_000,
   // Explicit Deep Reasoning may spend time deliberating before its first token.
   deepHighThinking: 35_000,
-  webSearch: 12_000,
+  webSearch: 15_000,
 } as const;
 
 /** Output caps (tokens). Caps guard against truncation/runaway; they never slow a healthy answer. */

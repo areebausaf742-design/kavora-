@@ -73,7 +73,9 @@ describe('thought streaming into the workspace state', () => {
 
   it('keeps the transcript on the message when the turn ends mid-thought', async () => {
     const errors: WorkspaceError[] = [];
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    // A fresh Response per call: the error card's silent auto-retry streams the
+    // same empty answer again on its second attempt.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       sseResponse([
         'data: {"type":"thought_delta","content":"Still weighing options"}\n\n',
         'data: {"type":"thought_end"}\n\n',

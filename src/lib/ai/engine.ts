@@ -40,6 +40,7 @@ import {
   attachmentContext,
   VISUAL_ACCURACY_INSTRUCTIONS,
 } from '@/server/attachments/process';
+import { extractPdf } from '@/server/attachments/pdf';
 import { mimeTypeFromDataUrl, type PreparedAttachment } from '@/features/attachments/contracts';
 import { sanitizePlainText } from '@/lib/ai/plain-text';
 import { THOUGHT_PROTOCOL_PROMPT, ThoughtContentSanitizer } from '@/lib/ai/thought-stream';
@@ -328,13 +329,57 @@ export function resolveProviderConnection(
   }
 }
 
-/** Native PDF OCR can stay silent until Gemini finishes ingestion. Keep its first-chunk
- * window aligned with the route-level PDF read deadline instead of normal model budgets. */
-const PDF_FIRST_CHUNK_TIMEOUT_MS = 240_000;
+/** Native PDF OCR can stay silent until Gemini finishes ingestion. Keep the first-chunk
+ * window wider than any normal model budget, but inside the route-level PDF read
+ * deadline so a silent read that runs out of time still leaves room for the
+ * extracted-text retry before the route ends the turn. */
+const PDF_FIRST_CHUNK_TIMEOUT_MS = 180_000;
+/** A lane that has not produced a chunk within this window is shadowed by the next lane. */
+const LANE_HEDGE_AFTER_MS = 2_500;
+/** At most two lanes run at once: the silent lane plus its hedge. */
+const MAX_PARALLEL_LANES = 2;
+
+/** Lane failures that earn one whole-chain retry: timeouts and 429/5xx responses. */
+function isRetryableLaneFailure(error: unknown): boolean {
+  const failure = describeProviderFailure(error);
+  if (failure.kind === 'timeout') return true;
+  return failure.kind === 'http' && (failure.status === 429 || (failure.status ?? 0) >= 500);
+}
+
+/**
+ * PDF resilience fallback: drop the native PDF payloads, extract the document
+ * text server-side, and return a request whose PDFs are ordinary extracted-text
+ * attachments. The standard provider chain can then answer the turn, so a PDF
+ * never hard-fails on a Gemini outage or timeout.
+ */
+async function buildPdfTextFallbackRequest(
+  request: ValidatedChatRequest,
+): Promise<ValidatedChatRequest> {
+  const attachments = await Promise.all(
+    (request.attachments ?? []).map(async (item): Promise<PreparedAttachment> => {
+      if (item.kind !== 'pdf' || !item.pdfBase64) return item;
+      const textOnly: PreparedAttachment = { ...item };
+      delete textOnly.pdfBase64;
+      if (textOnly.content && textOnly.content.trim()) return textOnly;
+      try {
+        const extracted = await extractPdf(Buffer.from(item.pdfBase64, 'base64'));
+        textOnly.content =
+          extracted.content.trim() ||
+          `[No selectable text was found in ${item.name}. It may be a scanned or image-only PDF.]`;
+      } catch {
+        textOnly.content = `[The text of ${item.name} could not be extracted.]`;
+      }
+      return textOnly;
+    }),
+  );
+  return { ...request, attachments };
+}
 
 /** Lane order per speed tier: fastest providers first for `fast`, best first for `deep`. */
 const SPEED_LANE_ORDER: Record<'fast' | 'deep', Provider[]> = {
-  fast: ['nvidia', 'groq', 'gemini', 'openai', 'openrouter', 'anthropic'],
+  // Groq and Gemini lead the fast tier: a hung NVIDIA lane is the common stall,
+  // so it must not sit in front of the quick lanes.
+  fast: ['groq', 'gemini', 'nvidia', 'openai', 'openrouter', 'anthropic'],
   deep: ['nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
 };
 
@@ -364,7 +409,9 @@ export function resolveProviderChain(
   const needsVision = Boolean(
     request.attachments?.some((item) => item.kind === 'image' && item.imageDataUrl),
   );
-  const needsNativePdf = Boolean(request.attachments?.some((item) => item.kind === 'pdf'));
+  const needsNativePdf = Boolean(
+    request.attachments?.some((item) => item.kind === 'pdf' && item.pdfBase64),
+  );
   if (needsNativePdf) {
     const config = request.providerConfig;
     const geminiByok = config?.provider === 'gemini' ? config.apiKey?.trim() : undefined;
@@ -2053,10 +2100,19 @@ export function createChatStream(
         });
         const hasPdfAttachment = request.attachments?.some((item) => item.kind === 'pdf') === true;
         let finalText = '';
-        const chain = resolveProviderChain(request, plan, options.allowServerProviders !== false);
-        const credentials = chain[0];
+        // PDF resilience: a native-PDF turn that fails or times out is retried once
+        // without the native PDF. The document text is extracted server-side and
+        // sent as ordinary attachment context to the standard chain, so a PDF
+        // never hard-fails.
+        let activeRequest = request;
+        let chain = resolveProviderChain(activeRequest, plan, options.allowServerProviders !== false);
+        let credentials = chain[0];
+        let pdfTextFallbackPending = Boolean(
+          request.attachments?.some((item) => item.kind === 'pdf' && item.pdfBase64),
+        );
         let liveAttempted = false;
         let mode: EngineMode = 'synthesizer';
+        let builtInLive = false;
         let liveReAct: ReActLoopResult | undefined;
         let providerUsage: ProviderUsage = {};
         let providerFinish: 'length' | 'stop' | 'other' | undefined;
@@ -2065,19 +2121,19 @@ export function createChatStream(
           [systemPromptFor(request), ...messages.map((message) => message.content)].join('\n'),
         );
 
-        try {
-          if (hasPdfAttachment && !credentials) {
-            emit(
-              providerError(new Error('Gemini is not configured for this PDF turn.'), {
-                provider: 'gemini',
-                model: modelAt('gemini', modelIndex[request.modelId]),
-                apiKey: '',
-              }),
-            );
-            emit({ type: 'done' });
-            return;
-          }
+        /** Switch the turn to the extracted-text fallback chain (at most once). */
+        const retryWithExtractedPdfText = async (): Promise<boolean> => {
+          if (!pdfTextFallbackPending || abortController.signal.aborted) return false;
+          pdfTextFallbackPending = false;
+          activeRequest = await buildPdfTextFallbackRequest(request);
+          chain = resolveProviderChain(activeRequest, plan, options.allowServerProviders !== false);
+          credentials = chain[0];
+          providerUsage = {};
+          providerFinish = undefined;
+          return true;
+        };
 
+        try {
           if (plan.tier === 'instant' && !hasPdfAttachment) {
             // Pleasantries never touch a provider: answer immediately. Every
             // message still opens with its <thought> block, even a bare "hi".
@@ -2099,176 +2155,224 @@ export function createChatStream(
             return;
           }
 
-          const builtInReasoningFallback =
-            !hasPdfAttachment &&
-            isDefaultLiveEnabled(options.headers) &&
-            (!request.webSearch || !request.providerConfig?.apiKey?.trim());
-          if (request.extendedThinking && chain.length === 0 && !builtInReasoningFallback) {
-            emit(providerError(new ReasoningUnavailableError()));
-            emit({ type: 'done' });
-            return;
-          }
+          for (;;) {
+            const passHasNativePdf = Boolean(
+              activeRequest.attachments?.some((item) => item.kind === 'pdf' && item.pdfBase64),
+            );
+            const builtInLane = !passHasNativePdf && isDefaultLiveEnabled(options.headers);
+            builtInLive = chain.length === 0 && builtInLane;
 
-          if (request.webSearch) {
-            // Search-grounded turns never fall back to ungrounded synthesis.
-            const builtInSearchLive =
-              !hasPdfAttachment &&
-              !request.providerConfig?.apiKey?.trim() &&
-              isDefaultLiveEnabled(options.headers);
-            liveAttempted = Boolean(credentials) || builtInSearchLive;
-            const turn = await runWebSearchTurn(request, {
-              signal: abortController.signal,
-              emit,
-              messages,
-              connections: chain,
-              builtInLive: builtInSearchLive,
-              byok: hasPdfAttachment
-                ? Boolean(credentials)
-                : Boolean(request.providerConfig?.apiKey?.trim()),
-              fetchImpl: options.fetchImpl,
-            });
-            if (abortController.signal.aborted) return;
-
-            if (turn.providerError) {
+            const builtInReasoningFallback =
+              !passHasNativePdf &&
+              isDefaultLiveEnabled(options.headers) &&
+              (!request.webSearch || !request.providerConfig?.apiKey?.trim());
+            if (request.extendedThinking && chain.length === 0 && !builtInReasoningFallback) {
+              if (await retryWithExtractedPdfText()) continue;
+              emit(providerError(new ReasoningUnavailableError()));
               emit({ type: 'done' });
               return;
             }
-            for (const artifact of artifactsFromResponse(turn.text)) {
-              emit({ type: 'artifact', artifact });
-            }
-            emit({
-              type: 'meta',
-              usage: usageEvent({
-                mode: turn.mode,
-                latencyMs: Math.max(0, now() - startedAt),
-                estimatedPromptTokens: turn.promptTokens ?? estimatedPromptTokens,
-                finalText: turn.text,
-                providerUsage: turn.providerUsage,
-                ...(credentials
-                  ? { provider: credentials.provider, model: credentials.model }
-                  : {}),
-              }),
-            });
-            emit({ type: 'done' });
-            return;
-          }
 
-          const builtInLane = !hasPdfAttachment && isDefaultLiveEnabled(options.headers);
-          const builtInLive = chain.length === 0 && builtInLane;
-
-          if (chain.length > 0 || builtInLane) {
-            mode = 'live';
-            liveAttempted = true;
-
-            // Kavora's ReAct tool loop always runs before the model answers, so live
-            // replies are grounded in verified math, code, and research observations.
-            liveReAct = await runReActLoop(request, {
-              signal: abortController.signal,
-              isLiveProvider: true,
-              allowLiveIntelligence: builtInLive && plan.allowNetworkTools,
-              fetchImpl: options.fetchImpl,
-              onReasoningStep: (step) => emit({ type: 'reasoning', step }),
-            });
-
-            let prepared: PreparedLiveRequest | undefined;
-            try {
-              prepared = prepareLiveRequest(
-                request,
+            if (request.webSearch) {
+              // Search-grounded turns never fall back to ungrounded synthesis.
+              const builtInSearchLive =
+                !passHasNativePdf &&
+                !request.providerConfig?.apiKey?.trim() &&
+                isDefaultLiveEnabled(options.headers);
+              liveAttempted = Boolean(credentials) || builtInSearchLive;
+              const turn = await runWebSearchTurn(activeRequest, {
+                signal: abortController.signal,
+                emit,
                 messages,
-                liveReAct,
-                credentials ? 'byok' : 'built-in',
-              );
-            } catch (error) {
-              if (!(error instanceof ContextBudgetError)) throw error;
-              if (liveAttempted) {
-                emit(providerError(error, credentials));
+                connections: chain,
+                builtInLive: builtInSearchLive,
+                byok: passHasNativePdf
+                  ? Boolean(credentials)
+                  : Boolean(request.providerConfig?.apiKey?.trim()),
+                fetchImpl: options.fetchImpl,
+              });
+              if (abortController.signal.aborted) return;
+
+              // A PDF search turn that failed or answered empty gets one
+              // extracted-text retry before surfacing the search error.
+              if ((turn.providerError || !turn.text) && (await retryWithExtractedPdfText())) continue;
+              if (turn.providerError) {
                 emit({ type: 'done' });
                 return;
               }
-              mode = 'synthesizer';
+              for (const artifact of artifactsFromResponse(turn.text)) {
+                emit({ type: 'artifact', artifact });
+              }
+              emit({
+                type: 'meta',
+                usage: usageEvent({
+                  mode: turn.mode,
+                  latencyMs: Math.max(0, now() - startedAt),
+                  estimatedPromptTokens: turn.promptTokens ?? estimatedPromptTokens,
+                  finalText: turn.text,
+                  providerUsage: turn.providerUsage,
+                  ...(credentials
+                    ? { provider: credentials.provider, model: credentials.model }
+                    : {}),
+                }),
+              });
+              emit({ type: 'done' });
+              return;
             }
 
-            if (prepared) {
-              const { stats } = prepared.transcript;
-              estimatedPromptTokens = stats.estimatedInputTokens;
-              if (stats.omittedMessages > 0) {
-                emit({
-                  type: 'reasoning',
-                  step: `Trimmed ${stats.omittedMessages} earlier message(s) to fit the context budget; the latest request and your instructions were kept, with a labelled digest of earlier user messages.`,
-                });
+            if (chain.length > 0 || builtInLane) {
+              mode = 'live';
+              liveAttempted = true;
+
+              // Kavora's ReAct tool loop always runs before the model answers, so live
+              // replies are grounded in verified math, code, and research observations.
+              // It runs once per turn: a PDF text retry reuses its verified evidence.
+              liveReAct ??= await runReActLoop(request, {
+                signal: abortController.signal,
+                isLiveProvider: true,
+                allowLiveIntelligence: builtInLive && plan.allowNetworkTools,
+                fetchImpl: options.fetchImpl,
+                onReasoningStep: (step) => emit({ type: 'reasoning', step }),
+              });
+
+              let prepared: PreparedLiveRequest | undefined;
+              try {
+                prepared = prepareLiveRequest(
+                  activeRequest,
+                  messages,
+                  liveReAct,
+                  credentials ? 'byok' : 'built-in',
+                );
+              } catch (error) {
+                if (!(error instanceof ContextBudgetError)) throw error;
+                if (liveAttempted) {
+                  emit(providerError(error, credentials));
+                  emit({ type: 'done' });
+                  return;
+                }
+                mode = 'synthesizer';
               }
-              const providerMessages = [
-                { role: 'system' as const, content: prepared.systemPrompt },
-                ...prepared.messages,
-              ];
-              const profile = MODEL_PROFILES[request.modelId];
-              // Speed options are spread in so this compiles before provider-client
-              // ships `thinkingLevel`, `firstChunkMs`, and `noRetry`.
-              const firstChunkMs = hasPdfAttachment
-                ? PDF_FIRST_CHUNK_TIMEOUT_MS
-                : plan.firstTokenMs;
-              const speedOptions = {
-                thinkingLevel: plan.thinkingLevel,
-                firstChunkMs,
-                noRetry: plan.tier === 'fast',
-              };
-              const builtInSpeedOptions = {
-                firstChunkMs,
-                noRetry: plan.tier === 'fast',
-                reasoningEffort: plan.thinkingLevel === 'high' ? ('high' as const) : undefined,
-                requireReasoning: request.extendedThinking,
-                requireVision: Boolean(
-                  request.attachments?.some((item) => item.kind === 'image' && item.imageDataUrl),
-                ),
-              };
-              type LaneMessage = {
-                role: 'system' | ProviderRole;
-                content: string;
-                images?: ProviderMessage['images'];
-                pdfs?: ProviderMessage['pdfs'];
-              };
-              type LaneOutcome =
-                | { status: 'streamed' }
-                | { status: 'tool-calls'; calls: ProviderToolCall[] }
-                | { status: 'failed' };
 
-              // One pass over the lane chain. `toolDefinitions` is present only
-              // for the first round: the follow-up round must answer, not loop.
-              const runLanes = async (
-                laneMessages: LaneMessage[],
-                toolDefinitions: readonly ProviderToolDefinition[] | undefined,
-              ): Promise<LaneOutcome> => {
-                const lanes = [...chain, ...(builtInLane ? ['builtin' as const] : [])];
-                const roundStart = finalText.length;
-                let emittedAny = false;
-                let degradationAnnounced = false;
+              if (prepared) {
+                const { stats } = prepared.transcript;
+                estimatedPromptTokens = stats.estimatedInputTokens;
+                if (stats.omittedMessages > 0) {
+                  emit({
+                    type: 'reasoning',
+                    step: `Trimmed ${stats.omittedMessages} earlier message(s) to fit the context budget; the latest request and your instructions were kept, with a labelled digest of earlier user messages.`,
+                  });
+                }
+                const providerMessages = [
+                  { role: 'system' as const, content: prepared.systemPrompt },
+                  ...prepared.messages,
+                ];
+                const profile = MODEL_PROFILES[request.modelId];
+                // Speed options are spread in so this compiles before provider-client
+                // ships `thinkingLevel`, `firstChunkMs`, and `noRetry`.
+                const firstChunkMs = passHasNativePdf
+                  ? PDF_FIRST_CHUNK_TIMEOUT_MS
+                  : plan.firstTokenMs;
+                const speedOptions = {
+                  thinkingLevel: plan.thinkingLevel,
+                  firstChunkMs,
+                  noRetry: plan.tier === 'fast',
+                };
+                const builtInSpeedOptions = {
+                  firstChunkMs,
+                  noRetry: plan.tier === 'fast',
+                  reasoningEffort: plan.thinkingLevel === 'high' ? ('high' as const) : undefined,
+                  requireReasoning: request.extendedThinking,
+                  requireVision: Boolean(
+                    request.attachments?.some((item) => item.kind === 'image' && item.imageDataUrl),
+                  ),
+                };
+                type LaneMessage = {
+                  role: 'system' | ProviderRole;
+                  content: string;
+                  images?: ProviderMessage['images'];
+                  pdfs?: ProviderMessage['pdfs'];
+                };
+                type LaneOutcome =
+                  | { status: 'streamed' }
+                  | { status: 'tool-calls'; calls: ProviderToolCall[] }
+                  | {
+                      status: 'failed';
+                      error?: unknown;
+                      connection?: ProviderLane;
+                      /** Every lane failed with timeout/429/5xx before emitting: retry once. */
+                      retryChain?: boolean;
+                    };
 
-                for (let laneIndex = 0; laneIndex < lanes.length; laneIndex += 1) {
-                  const lane = lanes[laneIndex]!;
-                  const laneConnection = typeof lane === 'string' ? undefined : lane;
-                  // A degraded lane answers without native reasoning, so the
-                  // provider never sees reasoning parameters it may reject.
-                  const degraded = laneConnection?.degradedReasoning === true;
-                  const laneExtendedThinking = request.extendedThinking && !degraded;
-                  const isLastLane = laneIndex === lanes.length - 1;
-                  let laneEmitted = false;
-                  let laneToolCalls: ProviderToolCall[] = [];
+                type LaneRun = {
+                  lane: ProviderLane | 'builtin';
+                  connection: ProviderLane | undefined;
+                  controller: AbortController;
+                  detachTurnAbort?: () => void;
+                  iterator: AsyncIterator<string>;
+                  settled: boolean;
+                  superseded: boolean;
+                  emitted: boolean;
+                  toolCalls: ProviderToolCall[];
+                  error?: unknown;
+                };
+                type LaneTick =
+                  | { ok: true; run: LaneRun; result: IteratorResult<string> }
+                  | { ok: false; run: LaneRun; error: unknown };
 
-                  if (degraded && !degradationAnnounced) {
-                    degradationAnnounced = true;
-                    // Only surfaces on think-longer turns, where the reasoning
-                    // trace is visible: the user is told the depth was reduced
-                    // rather than being handed a silent answer.
-                    emit({
-                      type: 'reasoning',
-                      step: 'Deep reasoning was unavailable upstream. Continuing with the next available model.',
-                    });
-                  }
+                /**
+                 * One hedged pass over the lane chain. A lane that has not produced
+                 * a chunk within LANE_HEDGE_AFTER_MS is shadowed by the next lane
+                 * (at most MAX_PARALLEL_LANES run at once), and the first lane to
+                 * emit a chunk wins while the others are aborted with their own
+                 * AbortController. `toolDefinitions` is present only for the first
+                 * round: the follow-up round must answer, not loop.
+                 */
+                const attemptLanePass = async (
+                    laneMessages: LaneMessage[],
+                    toolDefinitions: readonly ProviderToolDefinition[] | undefined,
+                  ): Promise<LaneOutcome> => {
+                  const lanes = [...chain, ...(builtInLane ? (['builtin'] as const) : [])];
+                  const runs: LaneRun[] = [];
+                  let winner: LaneRun | undefined;
+                  let nextLaneIndex = 0;
+                  let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+                  let emittedAny = false;
+                  let degradationAnnounced = false;
 
-                  try {
+                  const clearHedgeTimer = () => {
+                    if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
+                    hedgeTimer = undefined;
+                  };
+                  const activeCount = () =>
+                    runs.reduce((count, run) => count + (run.settled ? 0 : 1), 0);
+
+                  const openLaneStream = (
+                    run: LaneRun,
+                    laneSignal: AbortSignal,
+                  ): AsyncGenerator<string> => {
+                    const laneConnection = run.connection;
+                    // A degraded lane answers without native reasoning, so the
+                    // provider never sees reasoning parameters it may reject.
+                    const degraded = laneConnection?.degradedReasoning === true;
+                    const laneExtendedThinking = request.extendedThinking && !degraded;
+
+                    if (degraded && !degradationAnnounced) {
+                      degradationAnnounced = true;
+                      // Only surfaces on think-longer turns, where the reasoning
+                      // trace is visible: the user is told the depth was reduced
+                      // rather than being handed a silent answer.
+                      emit({
+                        type: 'reasoning',
+                        step: 'Deep reasoning was unavailable upstream. Continuing with the next available model.',
+                      });
+                    }
+
                     const useStructuredJson = Boolean(laneExtendedThinking && !toolDefinitions);
-                    const chunks = laneConnection
-                      ? streamProvider(laneConnection, laneMessages, abortController.signal, {
+                    const onToolCall = (calls: ProviderToolCall[]) => {
+                      run.toolCalls.push(...calls);
+                    };
+                    return laneConnection
+                      ? streamProvider(laneConnection, laneMessages, laneSignal, {
                           ...{
                             maxOutputTokens: plan.maxOutputTokens,
                             temperature: profile.temperature,
@@ -2283,9 +2387,7 @@ export function createChatStream(
                               providerFinish = reason;
                             },
                             ...(toolDefinitions ? { tools: toolDefinitions } : {}),
-                            onToolCall: (calls: ProviderToolCall[]) => {
-                              laneToolCalls = calls;
-                            },
+                            onToolCall,
                           },
                           // A degraded lane asks for no thinking depth at all.
                           ...(degraded
@@ -2295,127 +2397,332 @@ export function createChatStream(
                       : streamBuiltInFreeProvider(
                           laneMessages,
                           prepared!.systemPrompt,
-                          abortController.signal,
+                          laneSignal,
                           {
                             fetchImpl: options.fetchImpl,
                             ...builtInSpeedOptions,
                             structuredOutput: useStructuredJson,
                             ...(toolDefinitions ? { tools: toolDefinitions } : {}),
-                            onToolCall: (calls: ProviderToolCall[]) => {
-                              laneToolCalls = calls;
-                            },
+                            onToolCall,
                           },
                         );
-                    for await (const content of chunks) {
-                      laneEmitted = true;
-                      emittedAny = true;
-                      finalText += content;
-                      emit({ type: 'delta', content });
+                  };
+
+                  // Ticks from every lane (including lanes started later by the
+                  // hedge) flow through one queue so the merge loop can await
+                  // whichever lane moves first.
+                  const tickQueue: LaneTick[] = [];
+                  let tickWaiter: ((tick: LaneTick) => void) | undefined;
+                  const deliverTick = (tick: LaneTick) => {
+                    if (tickWaiter) {
+                      const waiter = tickWaiter;
+                      tickWaiter = undefined;
+                      waiter(tick);
+                    } else {
+                      tickQueue.push(tick);
                     }
-                  } catch (error) {
-                    if (abortController.signal.aborted) return { status: 'failed' };
-                    const canFailOver =
-                      !laneEmitted &&
-                      !emittedAny &&
-                      !isLastLane &&
-                      now() - startedAt < PROVIDER_FAILOVER_DEADLINE_MS;
-                    // Fixed, credential-free diagnostics: the lane, the exact
-                    // upstream status, and whether the chain has a next lane.
-                    // Upstream bodies and messages are never logged.
-                    console.warn('[chat] provider lane failed', {
-                      provider: laneConnection?.provider ?? 'built-in',
-                      model: laneConnection?.model ?? 'discovered',
-                      ...describeProviderFailure(error),
-                      degraded,
-                      willFailover: canFailOver,
+                  };
+                  const nextLaneTick = (): Promise<LaneTick> => {
+                    const queued = tickQueue.shift();
+                    if (queued) return Promise.resolve(queued);
+                    return new Promise<LaneTick>((resolve) => {
+                      tickWaiter = resolve;
                     });
-                    if (canFailOver) {
-                      // Nothing reached the user yet: try the next lane promptly.
-                      providerUsage = {};
+                  };
+
+                  const pull = (run: LaneRun) => {
+                    void run.iterator.next().then(
+                      (result) => deliverTick({ ok: true, run, result }),
+                      (error: unknown) => deliverTick({ ok: false, run, error }),
+                    );
+                  };
+
+                  const settleRun = (run: LaneRun, error?: unknown) => {
+                    run.settled = true;
+                    if (error !== undefined) run.error = error;
+                    run.detachTurnAbort?.();
+                    if (run.error !== undefined && !run.superseded && !abortController.signal.aborted) {
+                      const canFailOver =
+                        !run.emitted &&
+                        !emittedAny &&
+                        nextLaneIndex < lanes.length &&
+                        now() - startedAt < PROVIDER_FAILOVER_DEADLINE_MS;
+                      // Fixed, credential-free diagnostics: the lane, the exact
+                      // upstream status, and whether the chain has a next lane.
+                      // Upstream bodies and messages are never logged.
+                      console.warn('[chat] provider lane failed', {
+                        provider: run.connection?.provider ?? 'built-in',
+                        model: run.connection?.model ?? 'discovered',
+                        ...describeProviderFailure(run.error),
+                        degraded: run.connection?.degradedReasoning === true,
+                        willFailover: canFailOver,
+                      });
+                    }
+                  };
+
+                  const abortRun = (run: LaneRun, reason: string) => {
+                    if (run.settled) return;
+                    run.superseded = true;
+                    try {
+                      run.controller.abort(new DOMException(reason, 'AbortError'));
+                    } catch {
+                      // Already aborted.
+                    }
+                  };
+
+                  const declareWinner = (run: LaneRun) => {
+                    winner = run;
+                    clearHedgeTimer();
+                    // The first lane to emit a chunk wins; the others are aborted
+                    // with their own AbortController so the turn keeps streaming.
+                    for (const other of runs) {
+                      if (other !== run) abortRun(other, 'Superseded by a faster provider lane.');
+                    }
+                  };
+
+                  const startLane = () => {
+                    if (nextLaneIndex >= lanes.length) return;
+                    const lane = lanes[nextLaneIndex]!;
+                    nextLaneIndex += 1;
+                    const controller = new AbortController();
+                    const onTurnAbort = () => controller.abort(abortController.signal.reason);
+                    if (abortController.signal.aborted) controller.abort(abortController.signal.reason);
+                    else abortController.signal.addEventListener('abort', onTurnAbort, { once: true });
+                    const run: LaneRun = {
+                      lane,
+                      connection: typeof lane === 'string' ? undefined : lane,
+                      controller,
+                      detachTurnAbort: () =>
+                        abortController.signal.removeEventListener('abort', onTurnAbort),
+                      iterator: undefined as unknown as AsyncIterator<string>,
+                      settled: false,
+                      superseded: false,
+                      emitted: false,
+                      toolCalls: [],
+                    };
+                    run.iterator = openLaneStream(run, controller.signal);
+                    runs.push(run);
+                    pull(run);
+                  };
+
+                  const startNextLane = () => {
+                    if (winner || nextLaneIndex >= lanes.length) return;
+                    if (activeCount() >= MAX_PARALLEL_LANES) return;
+                    if (now() - startedAt >= PROVIDER_FAILOVER_DEADLINE_MS) return;
+                    startLane();
+                    armHedgeTimer();
+                  };
+
+                  const armHedgeTimer = () => {
+                    clearHedgeTimer();
+                    if (winner || nextLaneIndex >= lanes.length) return;
+                    // A lane that has not produced a chunk within the hedge window
+                    // is shadowed by the next lane while a parallel slot is free.
+                    hedgeTimer = setTimeout(() => {
+                      hedgeTimer = undefined;
+                      startNextLane();
+                    }, LANE_HEDGE_AFTER_MS);
+                    if (
+                      typeof hedgeTimer === 'object' &&
+                      hedgeTimer !== null &&
+                      'unref' in hedgeTimer
+                    ) {
+                      (hedgeTimer as unknown as { unref: () => void }).unref();
+                    }
+                  };
+
+                  startLane();
+                  armHedgeTimer();
+
+                  while (activeCount() > 0) {
+                    const tick = await nextLaneTick();
+                    const run = tick.run;
+                    if (run.settled) continue;
+
+                    if (tick.ok && !tick.result.done) {
+                      if (!winner) declareWinner(run);
+                      if (run === winner) {
+                        run.emitted = true;
+                        emittedAny = true;
+                        const content = tick.result.value;
+                        finalText += content;
+                        emit({ type: 'delta', content });
+                      }
+                      // Keep pulling even for a losing lane: its next tick is
+                      // what surfaces the supersede abort so it can settle.
+                      pull(run);
                       continue;
                     }
-                    mode = 'live';
-                    emit(providerError(error, laneConnection ?? credentials));
-                    emit({ type: 'done' });
-                    return { status: 'failed' };
-                  }
 
-                  if (laneToolCalls.length > 0) {
-                    return { status: 'tool-calls', calls: laneToolCalls };
+                    if (!tick.ok) {
+                      settleRun(run, tick.error);
+                      // Nothing reached the user yet: try the next lane promptly.
+                      if (!winner) startNextLane();
+                      continue;
+                    }
+
+                    settleRun(run);
+                    if (run.toolCalls.length > 0) {
+                      // A tool-call answer ends the round for everyone.
+                      if (!winner) declareWinner(run);
+                      continue;
+                    }
+                    // The lane ended without text: try the next lane promptly.
+                    if (!winner) startNextLane();
                   }
-                  if (!finalText.slice(roundStart).trim() && !isLastLane) {
+                  clearHedgeTimer();
+
+                  if (winner && winner.toolCalls.length > 0) {
+                    return { status: 'tool-calls', calls: winner.toolCalls };
+                  }
+                  if (winner && winner.error !== undefined) {
+                    // The winning lane broke mid-stream: its partial text is already
+                    // out, so surface the failure instead of failing over.
+                    return {
+                      status: 'failed',
+                      error: winner.error,
+                      connection: winner.connection,
+                    };
+                  }
+                  if (!winner) {
+                    const failures = runs.filter(
+                      (run) => run.error !== undefined && !run.superseded,
+                    );
+                    if (failures.length > 0) {
+                      const lastFailure = failures[failures.length - 1]!;
+                      // Every lane failed with timeout/429/5xx before emitting
+                      // anything: earn one whole-chain retry.
+                      const retryChain =
+                        !emittedAny &&
+                        failures.length === lanes.length &&
+                        failures.every((run) => isRetryableLaneFailure(run.error));
+                      return {
+                        status: 'failed',
+                        error: lastFailure.error,
+                        connection: lastFailure.connection,
+                        retryChain,
+                      };
+                    }
+                  }
+                  return { status: 'streamed' };
+                };
+
+                const runLanes = async (
+                  laneMessages: LaneMessage[],
+                  toolDefinitions: readonly ProviderToolDefinition[] | undefined,
+                ): Promise<LaneOutcome> => {
+                  const outcome = await attemptLanePass(laneMessages, toolDefinitions);
+                  if (
+                    outcome.status === 'failed' &&
+                    outcome.retryChain &&
+                    !passHasNativePdf &&
+                    !abortController.signal.aborted
+                  ) {
+                    // If every lane fails with timeout/429/5xx before emitting
+                    // anything, retry the whole chain once before any error frame.
                     providerUsage = {};
-                    continue;
+                    providerFinish = undefined;
+                    return attemptLanePass(laneMessages, toolDefinitions);
                   }
-                  break;
+                  return outcome;
+                };
+
+                /**
+                 * Emit the terminal error for a failed lane round, or (for a PDF
+                 * turn with nothing shown yet) switch to the extracted-text chain.
+                 * Returns true when the caller should re-run the live pass.
+                 */
+                const handleLaneFailure = async (
+                  failure: Extract<LaneOutcome, { status: 'failed' }>,
+                  allowPdfFallback: boolean,
+                ): Promise<boolean> => {
+                  if (abortController.signal.aborted) return false;
+                  if (allowPdfFallback && !finalText.trim() && (await retryWithExtractedPdfText())) {
+                    return true;
+                  }
+                  mode = 'live';
+                  emit(providerError(failure.error, failure.connection ?? credentials));
+                  emit({ type: 'done' });
+                  return false;
+                };
+
+                const pluginTools = options.pluginTools?.length ? options.pluginTools : undefined;
+                const firstRound = await runLanes(providerMessages, pluginTools);
+                if (firstRound.status === 'failed') {
+                  if (await handleLaneFailure(firstRound, true)) continue;
+                  return;
                 }
-                return { status: 'streamed' };
-              };
 
-              const pluginTools = options.pluginTools?.length ? options.pluginTools : undefined;
-              const firstRound = await runLanes(providerMessages, pluginTools);
-              if (firstRound.status === 'failed') return;
-
-              if (firstRound.status === 'tool-calls' && options.executePluginTool) {
-                emit({
-                  type: 'reasoning',
-                  step: `Running ${Math.min(firstRound.calls.length, MAX_PLUGIN_TOOL_CALLS_PER_TURN)} connected plugin tool call(s).`,
-                });
-                // Streamed intermediate states: the client shows "Checking
-                // GitHub…" from the moment a call starts until it settles,
-                // instead of freezing until the follow-up text arrives.
-                const startedAt = new Map<string, number>();
-                const toolActivity = (activity: PluginToolActivity) => {
-                  if (abortController.signal.aborted) return;
-                  if (activity.phase === 'start') {
-                    startedAt.set(activity.name, now());
+                if (firstRound.status === 'tool-calls' && options.executePluginTool) {
+                  emit({
+                    type: 'reasoning',
+                    step: `Running ${Math.min(firstRound.calls.length, MAX_PLUGIN_TOOL_CALLS_PER_TURN)} connected plugin tool call(s).`,
+                  });
+                  // Streamed intermediate states: the client shows "Checking
+                  // GitHub…" from the moment a call starts until it settles,
+                  // instead of freezing until the follow-up text arrives.
+                  const startedAt = new Map<string, number>();
+                  const toolActivity = (activity: PluginToolActivity) => {
+                    if (abortController.signal.aborted) return;
+                    if (activity.phase === 'start') {
+                      startedAt.set(activity.name, now());
+                      emit({
+                        type: 'tool_start',
+                        name: activity.name,
+                        provider: activity.provider,
+                        label: activity.label,
+                      });
+                      return;
+                    }
                     emit({
-                      type: 'tool_start',
+                      type: 'tool_result',
                       name: activity.name,
                       provider: activity.provider,
-                      label: activity.label,
+                      state: activity.state,
+                      durationMs: Math.max(0, now() - (startedAt.get(activity.name) ?? now())),
                     });
+                    startedAt.delete(activity.name);
+                  };
+                  const transcript = await runPluginToolCalls(
+                    firstRound.calls,
+                    options.executePluginTool,
+                    abortController.signal,
+                    toolActivity,
+                  );
+                  if (abortController.signal.aborted) return;
+                  // Exactly one follow-up round, without tools, carrying the
+                  // untrusted results on the latest user turn.
+                  const followUp = await runLanes(
+                    [providerMessages[0]!, ...attachEvidence(prepared.messages, transcript)],
+                    undefined,
+                  );
+                  if (followUp.status === 'failed') {
+                    if (await handleLaneFailure(followUp, false)) continue;
                     return;
                   }
-                  emit({
-                    type: 'tool_result',
-                    name: activity.name,
-                    provider: activity.provider,
-                    state: activity.state,
-                    durationMs: Math.max(0, now() - (startedAt.get(activity.name) ?? now())),
-                  });
-                  startedAt.delete(activity.name);
-                };
-                const transcript = await runPluginToolCalls(
-                  firstRound.calls,
-                  options.executePluginTool,
-                  abortController.signal,
-                  toolActivity,
-                );
-                if (abortController.signal.aborted) return;
-                // Exactly one follow-up round, without tools, carrying the
-                // untrusted results on the latest user turn.
-                const followUp = await runLanes(
-                  [providerMessages[0]!, ...attachEvidence(prepared.messages, transcript)],
-                  undefined,
-                );
-                if (followUp.status === 'failed') return;
-              }
+                }
 
-              if (!finalText.trim()) {
-                emit(providerError(undefined, credentials, true));
-                emit({ type: 'done' });
-                return;
-              }
+                if (!finalText.trim()) {
+                  if (await retryWithExtractedPdfText()) continue;
+                  emit(providerError(undefined, credentials, true));
+                  emit({ type: 'done' });
+                  return;
+                }
 
-              if (mode === 'live' && finalText && providerFinish === 'length') {
-                // The provider stopped at the output cap: say so instead of presenting a cut-off answer as complete.
-                const limitNote =
-                  '\n\n*The response reached the model’s output limit and may be incomplete.*';
-                finalText += limitNote;
-                emit({ type: 'delta', content: limitNote });
+                if (mode === 'live' && finalText && providerFinish === 'length') {
+                  // The provider stopped at the output cap: say so instead of presenting a cut-off answer as complete.
+                  const limitNote =
+                    '\n\n*The response reached the model’s output limit and may be incomplete.*';
+                  finalText += limitNote;
+                  emit({ type: 'delta', content: limitNote });
+                }
               }
+            } else if (await retryWithExtractedPdfText()) {
+              // No lane could be resolved for this pass: a PDF turn still gets its
+              // extracted-text retry on the standard chain before falling back.
+              continue;
             }
+            break;
           }
 
           if (mode === 'synthesizer' && !finalText) {

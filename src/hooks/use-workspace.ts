@@ -1197,20 +1197,27 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     [setState],
   );
 
+  // The silent auto-retry re-enters `runSseStream` after a failed attempt fully
+  // unwinds; a ref keeps the self-reference stable across renders.
+  const runSseStreamRef = useRef<
+    ((args: StartGenerationArgs, isSilentRetry?: boolean) => Promise<void>) | null
+  >(null);
+
   /** Live POST /api/chat SSE streaming with a clean local fallback. */
   const runSseStream = useCallback(
-    async ({
-      threadId,
-      prompt,
-      extended,
-      base,
-      modelId,
-      systemInstructions,
-      webSearch = false,
-      deepResearch = false,
-      attachments = [],
-      speculativeHit,
-    }: StartGenerationArgs) => {
+    async (generationArgs: StartGenerationArgs, isSilentRetry = false) => {
+      const {
+        threadId,
+        prompt,
+        extended,
+        base,
+        modelId,
+        systemInstructions,
+        webSearch = false,
+        deepResearch = false,
+        attachments = [],
+        speculativeHit,
+      } = generationArgs;
       const gen = ++generationRef.current;
       const controller = new AbortController();
       abortRef.current = controller;
@@ -1264,6 +1271,19 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       let errored = false;
       let timedOut = false;
       let openedArtifact = false;
+      // The error card's "Try again" runs once silently before any error is
+      // shown: a normal chat turn that fails with nothing visible is re-run
+      // once, and only a second failure surfaces the retryable error card.
+      let pendingSilentRetry = false;
+      const canSilentRetry = () =>
+        !isSilentRetry &&
+        !webSearch &&
+        !deepResearch &&
+        !hasPdfAttachment &&
+        !receivedText &&
+        (isBrowserRuntime() || hasRealErrorSurface) &&
+        canRetryRequest() &&
+        generationRef.current === gen;
       let accumulatedText = speculativePrefix;
       // Everything the server sent, kept verbatim so a diverging answer can replace the speculative prefix exactly.
       let providerText = '';
@@ -1448,6 +1468,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
        * response is now an explicit, retryable error instead.
        */
       const finishEmpty = () => {
+        if (canSilentRetry()) {
+          // The error card's "Try again" runs once silently before the card is
+          // shown; only a second empty answer surfaces it.
+          pendingSilentRetry = true;
+          clearJob();
+          return;
+        }
         if (isBrowserRuntime() || hasRealErrorSurface) {
           // Keep the turn, but as an explicit error: the user keeps the
           // surrounding conversation and gets a message they can act on.
@@ -1750,6 +1777,14 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               const message =
                 code === 'model_timeout' ? modelTimeoutMessage(extended) : serverMessage;
               const nextError = { code, message };
+              if (canSilentRetry()) {
+                // The error card's "Try again" runs once silently before the
+                // card is shown; only a second failure surfaces it.
+                pendingSilentRetry = true;
+                clearJob();
+                controller.abort(new DOMException(message, 'AbortError'));
+                return;
+              }
               // A turn that failed mid-thought keeps its transcript: seal the
               // block first so the trace stays visible behind its header.
               sealThought();
@@ -2057,8 +2092,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           () => {
             // SSE comments (`: ready`, `: ping`) are intentionally not data
             // frames, but prove the server is alive while plugins are being
-            // discovered. Extend the first-byte deadline on every received
-            // chunk until the first data event, then refresh the idle window.
+            // discovered. Every received comment frame resets the active
+            // watchdog — the first-byte deadline before the first data event,
+            // then the idle window (also for non-thinking turns) afterwards.
             if (hasFirstFrame || webSearch || deepResearch) resetIdleWatchdog();
             else startFirstByteWatchdog();
           },
@@ -2076,6 +2112,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           return;
         }
         if (timedOut) {
+          if (canSilentRetry()) {
+            // The error card's "Try again" runs once silently before the card
+            // is shown; only a second timeout surfaces it.
+            pendingSilentRetry = true;
+            clearJob();
+            return;
+          }
           const researchTimeout = {
             code: 'timeout',
             message: DEEP_RESEARCH_TIMEOUT_MESSAGE,
@@ -2199,6 +2242,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           return;
         }
         if (isBrowserRuntime()) {
+          if (canSilentRetry()) {
+            // The error card's "Try again" runs once silently before the card
+            // is shown; only a second failure surfaces it.
+            pendingSilentRetry = true;
+            clearJob();
+            return;
+          }
           patchMessage(threadId, replyId, (m) => ({
             ...m,
             status: 'error',
@@ -2244,10 +2294,16 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         if (generationRef.current === gen && flushStreamRef.current === flushPendingDelta) {
           flushStreamRef.current = null;
         }
+        if (pendingSilentRetry) {
+          // The silent retry starts only after this attempt fully unwinds, so
+          // the old attempt's cleanup can never clear the new attempt's job.
+          void runSseStreamRef.current?.(generationArgs, true);
+        }
       }
     },
     [clearJob, patchMessage, runLocalStream, setState],
   );
+  runSseStreamRef.current = runSseStream;
 
   const startGeneration = useCallback(
     (args: StartGenerationArgs) => {

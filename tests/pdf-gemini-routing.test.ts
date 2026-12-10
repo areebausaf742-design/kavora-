@@ -2,11 +2,14 @@
 /**
  * Spec — PDF attachment request flow:
  * - A validated PDF keeps its original bytes for native Gemini document input.
- * - Any PDF turn resolves to a Gemini-only provider chain, never NVIDIA or the
- *   built-in fallback, and Gemini receives camelCase inlineData with the exact
- *   application/pdf MIME and raw Base64 bytes.
- * - Gemini's first-token watchdog does not use the normal 35-second reasoning
- *   budget for a PDF, so OCR can continue until the route's four-minute limit.
+ * - A PDF turn starts Gemini-only (never NVIDIA or the built-in fallback), and
+ *   Gemini receives camelCase inlineData with the exact application/pdf MIME
+ *   and raw Base64 bytes.
+ * - Gemini's first-token watchdog does not use the normal reasoning budget for
+ *   a PDF, so OCR can continue until the route's four-minute limit.
+ * - A PDF never hard-fails: if the native-PDF turn fails or times out (or
+ *   Gemini is not configured), the text is extracted server-side and the turn
+ *   is retried once without the native PDF on the standard provider chain.
  * - Malformed PDF payloads, cross-origin requests, and exhausted rate limits
  *   are rejected before provider work; Gemini 400/403/429 bodies are logged
  *   server-side without exposing credentials or echoing the body to the client.
@@ -251,22 +254,29 @@ describe('native PDF attachment routing', () => {
     expect(events.at(-1)?.type).toBe('done');
   });
 
-  it('does not fall back to NVIDIA or the keyless model when Gemini is not configured', async () => {
+  it('answers from server-extracted text on the standard chain when Gemini is not configured', async () => {
     vi.stubEnv('GEMINI_API_KEY', '');
-    const upstream = vi.fn<typeof fetch>();
+    const upstream = vi.fn<typeof fetch>(async (input) => {
+      expect(String(input)).toContain('integrate.api.nvidia.com');
+      return sseResponse({ choices: [{ delta: { content: 'The reported total is 725.' } }] });
+    });
 
     const events = await readEvents(
       createChatStream(pdfRequest(), {
         fetchImpl: upstream,
-        headers: new Headers({ 'x-kavora-default-live': 'true' }),
       }),
     );
 
-    expect(upstream).not.toHaveBeenCalled();
-    expect(events.find((event) => event.type === 'error')).toMatchObject({
-      code: 'provider_unavailable',
-      message: 'Gemini is temporarily unavailable. Try again shortly.',
-    });
+    // The PDF never hard-fails: one retry runs without the native PDF, sending
+    // the server-extracted text as ordinary attachment context.
+    expect(upstream).toHaveBeenCalledTimes(1);
+    const [, init] = upstream.mock.calls[0] as unknown as [string, RequestInit];
+    const body = String(init.body);
+    expect(body).not.toContain('inlineData');
+    expect(body).toContain('The reported total is 725.');
+    expect(events.some((event) => event.type === 'delta')).toBe(true);
+    expect(events.find((event) => event.type === 'error')).toBeUndefined();
+    expect(events.at(-1)?.type).toBe('done');
   });
 });
 
@@ -317,12 +327,13 @@ describe('PDF chat boundary and provider errors', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     let caught: unknown;
     try {
-      for await (const _chunk of streamProvider(
+      for await (const chunk of streamProvider(
         { provider: 'gemini', apiKey: GEMINI_KEY, model: 'gemini-3.8-flash' },
         [{ role: 'user', content: 'Summarize the PDF.' }],
         undefined,
         { fetchImpl: upstream, noRetry: true },
       )) {
+        void chunk;
         // The provider rejects before streaming any output.
       }
     } catch (error) {
@@ -346,12 +357,13 @@ describe('PDF chat boundary and provider errors', () => {
 
       let caught: unknown;
       try {
-        for await (const _chunk of streamProvider(
+        for await (const chunk of streamProvider(
           { provider: 'gemini', apiKey: GEMINI_KEY, model: 'gemini-3.8-flash' },
           [{ role: 'user', content: 'Summarize the PDF.' }],
           undefined,
           { fetchImpl: upstream, noRetry: true },
         )) {
+        void chunk;
           // The provider rejects before streaming any output.
         }
       } catch (error) {

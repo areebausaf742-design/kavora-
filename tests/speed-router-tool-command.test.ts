@@ -73,7 +73,7 @@ describe('tool-command fast routing', () => {
   it('routes "Check my repo GitHub" to the fast lane with a slim prompt and no thinking', () => {
     expect(plan('Check my repo GitHub')).toEqual({
       tier: 'fast',
-      firstTokenMs: 6_000,
+      firstTokenMs: 9_000,
       firstTokenTargetMs: 1_500,
       totalTargetMs: 12_000,
       maxOutputTokens: 1_536,
