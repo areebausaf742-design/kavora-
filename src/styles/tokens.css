@@ -190,7 +190,7 @@
     --duration-menu: 140ms;
   }
 
-  [data-theme='light'],
+  [data-theme="light"],
   .light {
     color-scheme: light;
     --bg: #f6f5f1;
