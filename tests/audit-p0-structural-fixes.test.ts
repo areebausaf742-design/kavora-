@@ -5,9 +5,9 @@ import { describe, expect, it } from 'vitest';
 /**
  * P0 structural defects from the professional UI/UX audit:
  *
- * 1. `--font-display` / `--font-newsreader` fell back to Georgia because the
- *    families were never loaded — they must come from `next/font/google` with
- *    `display: swap` and a metric-adjusted (`size-adjust`) fallback.
+ * 1. The display family must be self-hosted through `next/font/local` so
+ *    production builds and visitors do not depend on Google Fonts network access.
+ *    Keep `display: swap` and a metric-adjusted fallback to avoid layout shift.
  * 2. Five conflicting `.kv-composer-box` rules fought over the surface until
  *    the box painted the page background (`--bg`) — zero contrast. Exactly one
  *    flagship rule must own the box.
@@ -37,8 +37,7 @@ const tokenValue = (block: string, name: string) =>
   new RegExp(`--${name}:\\s*([^;]+);`).exec(block)?.[1].trim();
 
 /** Line-anchored count of bare `.kv-composer-box {` base rules. */
-const baseRuleCount = (css: string) =>
-  (css.match(/(^|\n)\s*\.kv-composer-box\s*\{/g) ?? []).length;
+const baseRuleCount = (css: string) => (css.match(/(^|\n)\s*\.kv-composer-box\s*\{/g) ?? []).length;
 
 /** The declaration block of the single flagship `.kv-composer-box` rule. */
 const flagshipBoxRule = (): string => {
@@ -47,29 +46,21 @@ const flagshipBoxRule = (): string => {
   return match[1];
 };
 
-describe('P0.1 — Instrument Serif and Newsreader load through next/font/google', () => {
-  it('imports both families from next/font/google with display swap', () => {
+describe('P0.1 — Instrument Serif is self-hosted through next/font/local', () => {
+  it('loads the existing local font asset with swap and a metric-adjusted fallback', () => {
+    expect(layout).toMatch(/import\s+localFont\s+from\s+'next\/font\/local'/);
     expect(layout).toMatch(
-      /import\s*\{[^}]*Instrument_Serif[^}]*\}\s*from\s*'next\/font\/google'/,
+      /@fontsource\/instrument-serif\/files\/instrument-serif-latin-400-normal\.woff2/,
     );
-    expect(layout).toMatch(/import\s*\{[^}]*Newsreader[^}]*\}\s*from\s*'next\/font\/google'/);
-    expect(layout).toMatch(/Instrument_Serif\(\{[^}]*display:\s*'swap'/);
-    expect(layout).toMatch(/Newsreader\(\{[^}]*display:\s*'swap'/);
-  });
-
-  it('exposes both CSS variables and never disables the size-adjust fallback', () => {
+    expect(layout).toMatch(/display:\s*'swap'/);
     expect(layout).toMatch(/variable:\s*'--font-instrument-serif'/);
-    expect(layout).toMatch(/variable:\s*'--font-newsreader'/);
-    // `adjustFontFallback` emits the size-adjusted @font-face fallback that
-    // prevents the Georgia swap from shifting the headline.
-    expect(layout).not.toMatch(/adjustFontFallback:\s*false/);
+    expect(layout).toMatch(/adjustFontFallback:\s*'Times New Roman'/);
+    expect(layout).not.toMatch(/next\/font\/google|Newsreader/);
   });
 
-  it('wires --font-display to the loaded Instrument Serif variable', () => {
+  it('wires --font-display to the local Instrument Serif variable', () => {
     expect(premium).toMatch(/--font-display:\s*var\(--font-instrument-serif\)\s*;/);
-    // The hardcoded Georgia-first stack is what fell back to Georgia.
     expect(premium).not.toMatch(/--font-display:\s*'Instrument Serif'/);
-    // The dead family-name declaration is replaced by the next/font variable.
     expect(tokens).not.toContain("--font-newsreader: 'Newsreader Variable'");
   });
 });
@@ -85,7 +76,9 @@ describe('P0.2 — one flagship .kv-composer-box rule with real surface contrast
       /\.kv-shell \.kv-composer-box,\s*\.kv-shell \.kv-composer-box:hover\s*\{/,
     );
     // The light-theme duplicate is folded into the flagship rule.
-    expect(composer).not.toMatch(/:where\(\[data-theme='light'\], \.light\) \.kv-composer-box\s*\{/);
+    expect(composer).not.toMatch(
+      /:where\(\[data-theme='light'\], \.light\) \.kv-composer-box\s*\{/,
+    );
   });
 
   it('separates the box from the page with an elevated surface and a solid border', () => {
@@ -109,7 +102,9 @@ describe('P0.3 — one 680px content column for list, welcome, and composer', ()
   });
 
   it('reads the shared width on all three surfaces', () => {
-    expect(chat).toMatch(/\.message-list\.kv-msg-list\s*\{[^}]*max-width:\s*var\(--content-width\)/);
+    expect(chat).toMatch(
+      /\.message-list\.kv-msg-list\s*\{[^}]*max-width:\s*var\(--content-width\)/,
+    );
     expect(premium).toMatch(
       /\.kv-shell main:has\(> \.kv-welcome\) \.kv-welcome\s*\{[^}]*max-width:\s*var\(--content-width\)/,
     );

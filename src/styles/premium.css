@@ -8,8 +8,8 @@
   --kv-greeting-size: 46px;
   --kv-greeting-leading: 50px;
   --kv-elev-composer:
-    0 0 0 1px rgb(255 255 255 / 0.07),
-    0 2px 4px rgb(0 0 0 / 0.2), 0 18px 40px -18px rgb(0 0 0 / 0.65);
+    0 0 0 1px rgb(255 255 255 / 0.07), 0 2px 4px rgb(0 0 0 / 0.2),
+    0 18px 40px -18px rgb(0 0 0 / 0.65);
   --kv-elev-composer-focus:
     0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), 0 2px 4px rgb(0 0 0 / 0.2),
     0 22px 48px -18px rgb(0 0 0 / 0.7);
@@ -432,6 +432,76 @@
   .kv-shell .kv-composer-icon-btn {
     transition: none;
     transform: none;
+  }
+}
+
+/* Welcome-stage rhythm: bring the headline, guidance, and starter actions into
+   one intentional sequence without moving the docked composer. */
+.kv-shell .kv-welcome .kv-typewriter-greeting {
+  margin-bottom: 18px;
+}
+
+.kv-shell .kv-welcome .kv-welcome-subtitle {
+  max-width: 56ch;
+  margin: 0 auto;
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 24px;
+  letter-spacing: 0.005em;
+}
+
+.kv-shell .kv-welcome .kv-starter-chips {
+  margin-top: 24px;
+}
+
+.kv-shell .kv-welcome .kv-starter-chip-row {
+  gap: 10px;
+}
+
+.kv-shell .kv-welcome .kv-starter-chip {
+  min-height: 40px;
+  height: auto;
+  padding-inline: 15px;
+  border-color: color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 34%, transparent);
+  font-size: 13px;
+  letter-spacing: 0.005em;
+  transition:
+    transform var(--duration-fast) var(--ease-press),
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.kv-shell .kv-welcome .kv-starter-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 9%, var(--elevated));
+  box-shadow: 0 8px 24px -18px color-mix(in srgb, var(--accent) 54%, transparent);
+}
+
+.kv-shell .kv-welcome .kv-starter-chip:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+
+@media (pointer: coarse) {
+  .kv-shell .kv-welcome .kv-starter-chip {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 767px) {
+  .kv-shell .kv-welcome .kv-welcome-subtitle {
+    max-width: 36ch;
+    padding-inline: 8px;
+    font-size: 14px;
+    line-height: 22px;
+  }
+
+  .kv-shell .kv-welcome .kv-starter-chips {
+    margin: 24px -10px 10px;
   }
 }
 

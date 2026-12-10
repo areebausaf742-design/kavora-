@@ -13,6 +13,7 @@ export default defineConfig({
       // next/font/google's package entry is an empty build-time placeholder;
       // tests that import app/layout need the API shape, not the SWC rewrite.
       'next/font/google': path.resolve(__dirname, './tests/mocks/next-font-google.ts'),
+      'next/font/local': path.resolve(__dirname, './tests/mocks/next-font-local.ts'),
     },
   },
   test: {

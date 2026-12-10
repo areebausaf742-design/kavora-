@@ -1,3 +1,5 @@
+# Kavora agent rules
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
@@ -8,16 +10,22 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-## Principal Backend & Security Architecture (Strict Rules)
+## Truth and quality
 
-1. **Zero New Routes**: NEVER create new files or endpoints under `src/app/api/**`. Only harden, optimize, and fix existing routes.
+- Do not invent APIs, behavior, sources, or test results. Inspect the current code and installed-version documentation before making claims or changes; state uncertainty when it remains.
+- Avoid generic UI templates, filler, fake metrics, and decorative AI slop. Make product-specific, accessible, responsive choices and use the `ui-ux-pro-max` skill as the primary UI reference.
+- Before UI changes, inspect Kavora's existing design tokens and components. Keep visual and interaction patterns coherent with the product; verify important screens in a browser when available.
 
-2. **Spec-First + Red-Green-Refactor TDD (`superpowers`)**: Before modifying any route, write a concise spec and add/update Vitest tests in `tests/` covering normal flow, malformed inputs, auth failures, rate limits, and upstream provider failures. Watch each new regression test fail for the intended reason before changing production code, then make the smallest fix and refactor with tests green.
+## Backend and security
 
-3. **Version-Exact Knowledge**: Inspect `node_modules/next/dist/docs/` and installed TypeScript `.d.ts` definitions before calling Next.js 16, Supabase, Upstash Redis, or Gemini/AI SDK APIs. Do not rely on remembered APIs or model names.
+- Do not add API routes under `src/app/api/**` unless the user explicitly authorizes a new route.
+- Keep secrets server-side. Never place service-role keys, owner secrets, provider keys, or other credentials in client bundles, URLs, or logs. Sanitize upstream errors.
+- Enforce owner-scoped authorization and fail closed when required auth or persistence configuration is missing. Preserve Supabase RLS and least-privilege grants.
+- Keep multi-table writes atomic through the existing reviewed Postgres RPC/transaction pattern; do not split them into independent PostgREST writes.
+- Read the installed Next.js/Supabase documentation before using version-sensitive APIs. Use the Supabase skills in `.agents/skills/` for Supabase and Postgres work.
 
-4. **Zero Secret Leakage (`trailofbits`)**: Never expose `SUPABASE_SERVICE_ROLE_KEY`, `KAVORA_OWNER_SECRET`, `UPSTASH_REDIS_REST_TOKEN`, `TAVILY_SEARCH_API_KEY`, or any `*_API_KEY` in client bundles (`NEXT_PUBLIC_*`) or error logs. Sanitize all upstream error messages before returning JSON/SSE; log only fixed, credential-free diagnostics.
+## Changes and verification
 
-5. **Fail-Closed Auth & Persistence**: All owner-scoped routes (`/api/threads`, `/api/artifacts`, `/api/rag/*`, `/api/live-token`) must verify the signed `kavora_owner` cookie via `getOwner()` and fail closed (`401`/`503`) in production if `KAVORA_OWNER_SECRET` or Supabase persistence is unconfigured. Never fall back to a shared owner or anonymous persistence in production.
-
-6. **Atomic Postgres & Forced RLS (`supabase-postgres-best-practices`)**: All multi-table writes must run atomically through the `kavora_replace_thread_records` Postgres RPC (or another explicitly reviewed transaction-scoped RPC) with forced RLS and zero `anon`/`authenticated` grants. Never emulate a multi-table transaction with independent PostgREST writes.
+- For route, auth, database, or provider changes, write/update focused tests first, then implement the smallest safe change.
+- Run the relevant tests and checks before saying work is complete. Report exactly what was run and any failures; never claim unrun checks passed.
+- Do not change production data, secrets, or deployment configuration without explicit user authorization.
