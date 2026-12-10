@@ -280,6 +280,7 @@ function isMessage(value: unknown): value is Message {
     (m.thought === undefined || text(m.thought)) &&
     (m.thoughtMs === undefined ||
       (typeof m.thoughtMs === 'number' && Number.isFinite(m.thoughtMs) && m.thoughtMs >= 0)) &&
+    (m.pdfReading === undefined || typeof m.pdfReading === 'boolean') &&
     (m.tools === undefined || sanitizeToolActivities(m.tools) !== undefined) &&
     (m.webSearch === undefined || typeof m.webSearch === 'boolean') &&
     (m.deepResearch === undefined || typeof m.deepResearch === 'boolean') &&
@@ -366,6 +367,7 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
           ...m,
           status: m.status === 'streaming' ? 'stopped' : m.status,
         };
+        if (restored.pdfReading) restored.pdfReading = false;
         if (m.attachments !== undefined) {
           const attachments = sanitizeMessageAttachments(m.attachments);
           if (attachments) restored.attachments = attachments;

@@ -73,6 +73,50 @@ describe('MessageTurn thinking indicator', () => {
     expect(countActiveIndicators(container)).toBe(1);
   });
 
+  it('shows a dedicated Gemini PDF reading status instead of the generic Thinking placeholder', () => {
+    const { container } = renderTurn(streamingMessage({ pdfReading: true }));
+
+    expect(
+      screen.getByText('Gemini is reading the PDF... this may take a minute.'),
+    ).toBeInTheDocument();
+    expect(thinkingIndicator(container)).toBeNull();
+    expect(countActiveIndicators(container)).toBe(1);
+  });
+
+  it('does not add the generic provider-slow hint to backend chat timeout errors', () => {
+    renderTurn(
+      streamingMessage({
+        status: 'error',
+        error: {
+          code: 'timeout',
+          message: 'Gemini took too long to read the PDF',
+        },
+      }),
+    );
+
+    const notice = screen.getByRole('alert');
+    expect(notice).toHaveTextContent('timeout');
+    expect(notice).not.toHaveTextContent('The provider was slow');
+  });
+
+  it('shows the exact backend PDF timeout code and message in the error notice', () => {
+    renderTurn(
+      streamingMessage({
+        status: 'error',
+        pdfReading: false,
+        error: {
+          code: 'gemini_pdf_timeout',
+          message: 'Gemini took too long to read the PDF',
+        },
+      }),
+    );
+
+    const notice = screen.getByRole('alert');
+    expect(notice).toHaveTextContent('gemini_pdf_timeout');
+    expect(notice).toHaveTextContent('Gemini took too long to read the PDF');
+    expect(notice).not.toHaveTextContent('The provider was slow');
+  });
+
   it('removes the optimistic placeholder as soon as the first answer text arrives without thought', () => {
     const { container, rerender } = renderTurn(streamingMessage());
     expect(thinkingIndicator(container)).not.toBeNull();
@@ -153,6 +197,20 @@ describe('MessageTurn thinking indicator', () => {
 });
 
 describe('thinking indicator across a generation', () => {
+  it('announces that Gemini is reading the attached PDF in the single status region', () => {
+    const user: Message = {
+      id: 'u-pdf',
+      role: 'user',
+      content: 'Summarize this textbook',
+    };
+    renderList([user, streamingMessage({ pdfReading: true })]);
+
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Gemini is reading the PDF... this may take a minute.',
+    );
+  });
+
   it('is shown from send until the first token and keeps a single live region throughout', () => {
     const user: Message = { id: 'u1', role: 'user', content: 'Hi' };
 

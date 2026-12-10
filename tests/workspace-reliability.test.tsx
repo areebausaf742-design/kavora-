@@ -7,6 +7,18 @@ import {
   clearLiveIntelligenceCache,
   fetchLiveIntelligence,
 } from '@/server/tools/live-intelligence';
+import type { ProcessedAttachment } from '@/features/attachments/contracts';
+
+const PDF_ATTACHMENT: ProcessedAttachment = {
+  id: 'pdf-watchdog-test',
+  name: 'textbook.pdf',
+  mimeType: 'application/pdf',
+  size: 16,
+  kind: 'pdf',
+  sha256: 'a'.repeat(64),
+  pdfBase64: Buffer.from('%PDF-1.4').toString('base64'),
+  provenance: [],
+};
 
 function createSseStream(chunks: string[], delayMs = 0) {
   const encoder = new TextEncoder();
@@ -229,7 +241,12 @@ describe('Network & runtime reliability hardening', () => {
 
   it('bounds rate-limiter client map growth via maxClients eviction', () => {
     let now = 1000;
-    const limiter = createRateLimiter({ limit: 5, windowMs: 60_000, maxClients: 2, now: () => now });
+    const limiter = createRateLimiter({
+      limit: 5,
+      windowMs: 60_000,
+      maxClients: 2,
+      now: () => now,
+    });
 
     expect(limiter.check('client-a').allowed).toBe(true);
     now += 10;
@@ -248,16 +265,17 @@ describe('Network & runtime reliability hardening', () => {
   });
 
   it('caches successful live-public-api intelligence responses within TTL and skips caching failures', async () => {
-    const okFetch = vi.fn<typeof fetch>(async () =>
-      new Response(
-        JSON.stringify({
-          title: 'Raft',
-          description: 'Consensus algorithm',
-          extract: 'Raft is a consensus algorithm designed as an alternative to Paxos.',
-          content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Raft_(algorithm)' } },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
+    const okFetch = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            title: 'Raft',
+            description: 'Consensus algorithm',
+            extract: 'Raft is a consensus algorithm designed as an alternative to Paxos.',
+            content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Raft_(algorithm)' } },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
     );
 
     const first = await fetchLiveIntelligence('What is Raft consensus', {
@@ -386,6 +404,69 @@ describe('Network & runtime reliability hardening', () => {
     const assistant = result.current.state.conversations[activeId]?.at(-1);
     expect(assistant?.status).toBe('complete');
     expect(assistant?.content).toBe('Recovered reply.');
+  });
+
+  it('waits up to 240 seconds for Gemini to read a PDF and reports the typed timeout', async () => {
+    const encoder = new TextEncoder();
+    const requestSignal: { current: AbortSignal | null } = { current: null };
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      requestSignal.current = init?.signal ?? null;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(': ready\n\n'));
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+      );
+    });
+
+    const { result } = renderHook(() => useWorkspace({ transport: 'sse', sync: false }));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    vi.useFakeTimers();
+
+    await act(async () => {
+      expect(
+        result.current.send('Summarize this textbook', false, false, undefined, false, [
+          PDF_ATTACHMENT,
+        ]),
+      ).toBe(true);
+      await Promise.resolve();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(requestSignal.current?.aborted).toBe(false);
+
+    const assistant = () => {
+      const activeId = result.current.state.activeId!;
+      return result.current.state.conversations[activeId]?.at(-1);
+    };
+    expect(assistant()?.pdfReading).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(35_000);
+    });
+    expect(result.current.streaming).toBe(true);
+    expect(requestSignal.current?.aborted).toBe(false);
+    expect(assistant()?.pdfReading).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(240_000 - 35_000 - 1);
+    });
+    expect(result.current.streaming).toBe(true);
+    expect(requestSignal.current?.aborted).toBe(false);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+      await Promise.resolve();
+    });
+    expect(result.current.streaming).toBe(false);
+    expect(requestSignal.current?.aborted).toBe(true);
+    expect(assistant()?.status).toBe('error');
+    expect(assistant()?.pdfReading).toBe(false);
+    expect(assistant()?.error).toEqual({
+      code: 'gemini_pdf_timeout',
+      message: 'Gemini took too long to read the PDF',
+    });
   });
 
   it('aborts non-search turns after 50s without a first SSE frame and transitions to 30s idle timeout afterwards', async () => {

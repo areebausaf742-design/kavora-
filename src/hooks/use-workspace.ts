@@ -266,6 +266,11 @@ async function searchRequestFailureCode(response: Response): Promise<WebSearchEr
 
 const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
 const CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS = 50_000;
+const CLIENT_PDF_READ_TIMEOUT_MS = 240_000;
+const PDF_READ_TIMEOUT_ERROR = {
+  code: 'gemini_pdf_timeout',
+  message: 'Gemini took too long to read the PDF',
+} as const;
 const CLIENT_STREAM_IDLE_TIMEOUT_MS = 30_000;
 const CLIENT_EXTENDED_THINKING_IDLE_TIMEOUT_MS = 90_000;
 /**
@@ -1009,6 +1014,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           return {
             ...m,
             status: 'stopped' as const,
+            ...(m.pdfReading ? { pdfReading: false } : {}),
             ...(settledSpeculativeText !== null ? { content: settledSpeculativeText } : {}),
             ...(searchPending && m.search
               ? {
@@ -1208,6 +1214,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       abortRef.current = controller;
       const startedAt = Date.now();
       const replyId = crypto.randomUUID();
+      const hasPdfAttachment = attachments.some((attachment) => attachment.kind === 'pdf');
       job.current = { threadId, messageId: replyId };
       // Speculative pre-execution: the leading chunk computed while the user was
       // typing is shown immediately; the live stream then has that prefix (and
@@ -1232,6 +1239,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               role: 'assistant' as const,
               content: speculativePrefix,
               status: 'streaming' as const,
+              ...(hasPdfAttachment ? { pdfReading: true } : {}),
               ...(webSearch ? { search: { status: 'searching' as const } } : {}),
               ...(deepResearch ? { research: initialResearchState() } : {}),
             },
@@ -1299,6 +1307,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         clearIdleWatchdog();
       };
 
+      const clearPdfReading = () => {
+        if (!hasPdfAttachment) return;
+        patchMessage(threadId, replyId, (message) =>
+          message.pdfReading ? { ...message, pdfReading: false } : message,
+        );
+      };
+
       const abortForTimeout = (reason: string) => {
         if (controller.signal.aborted || errored) return;
         timedOut = true;
@@ -1309,9 +1324,16 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       const startFirstByteWatchdog = () => {
         if (webSearch || deepResearchActive || hasFirstFrame) return;
         clearFirstByteWatchdog();
-        firstByteTimer = setTimeout(() => {
-          abortForTimeout('Stream timed out waiting for the first event.');
-        }, CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS);
+        firstByteTimer = setTimeout(
+          () => {
+            abortForTimeout(
+              hasPdfAttachment
+                ? PDF_READ_TIMEOUT_ERROR.message
+                : 'Stream timed out waiting for the first event.',
+            );
+          },
+          hasPdfAttachment ? CLIENT_PDF_READ_TIMEOUT_MS : CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS,
+        );
       };
 
       const resetIdleWatchdog = () => {
@@ -1427,6 +1449,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             content: '',
             status: 'error',
             error: emptyResponseError,
+            ...(hasPdfAttachment ? { pdfReading: false } : {}),
             ...(webSearch
               ? {
                   search: {
@@ -1728,6 +1751,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 ...m,
                 status: 'error',
                 error: nextError,
+                ...(hasPdfAttachment ? { pdfReading: false } : {}),
                 ...(deepResearch
                   ? {
                       research: {
@@ -1751,6 +1775,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 break;
               case 'thought_delta':
                 // Reasoning transcript: keep it separate from the answer.
+                clearPdfReading();
                 flushPendingDelta();
                 scheduleThought(event.content);
                 break;
@@ -1801,6 +1826,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               case 'delta': {
                 const content = event.content;
                 if (!content) break;
+                clearPdfReading();
                 providerText += content;
                 if (prefixFilter) {
                   const visible = prefixFilter(content);
@@ -2019,7 +2045,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           },
           () => {
             if (hasFirstFrame || webSearch || deepResearch) resetIdleWatchdog();
-            else if (extended) startFirstByteWatchdog();
+            else if (extended && !hasPdfAttachment) startFirstByteWatchdog();
           },
         );
 
@@ -2029,6 +2055,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         flushPendingDelta();
         sealThought();
         if (generationRef.current !== gen) return;
+        clearPdfReading();
         if (errored) {
           clearJob();
           return;
@@ -2061,6 +2088,15 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             patchMessage(threadId, replyId, (m) => ({
               ...m,
               status: 'stopped',
+              ...(hasPdfAttachment ? { pdfReading: false } : {}),
+              ...(prefixFilter ? { content: providerText } : {}),
+            }));
+          } else if (hasPdfAttachment) {
+            patchMessage(threadId, replyId, (m) => ({
+              ...m,
+              status: 'error',
+              error: PDF_READ_TIMEOUT_ERROR,
+              pdfReading: false,
               ...(prefixFilter ? { content: providerText } : {}),
             }));
           } else if (webSearch) {

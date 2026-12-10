@@ -5,6 +5,8 @@
  * - Any PDF turn resolves to a Gemini-only provider chain, never NVIDIA or the
  *   built-in fallback, and Gemini receives camelCase inlineData with the exact
  *   application/pdf MIME and raw Base64 bytes.
+ * - Gemini's first-token watchdog does not use the normal 35-second reasoning
+ *   budget for a PDF, so OCR can continue until the route's four-minute limit.
  * - Malformed PDF payloads, cross-origin requests, and exhausted rate limits
  *   are rejected before provider work; Gemini 400/403/429 bodies are logged
  *   server-side without exposing credentials or echoing the body to the client.
@@ -55,7 +57,9 @@ function sseResponse(frame: unknown): Response {
   });
 }
 
-async function readEvents(stream: ReadableStream<Uint8Array>): Promise<Array<Record<string, unknown>>> {
+async function readEvents(
+  stream: ReadableStream<Uint8Array>,
+): Promise<Array<Record<string, unknown>>> {
   return (await new Response(stream).text())
     .split(/\r?\n\r?\n/)
     .filter((frame) => frame.startsWith('data: '))
@@ -94,6 +98,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -132,7 +137,9 @@ describe('native PDF attachment routing', () => {
   it('sends the original PDF as Gemini inlineData, not as an image, and never contacts NVIDIA', async () => {
     const upstream = vi.fn<typeof fetch>(async (input) => {
       expect(String(input)).toContain('generativelanguage.googleapis.com');
-      return sseResponse({ candidates: [{ content: { parts: [{ text: 'The report total is 725.' }] } }] });
+      return sseResponse({
+        candidates: [{ content: { parts: [{ text: 'The report total is 725.' }] } }],
+      });
     });
 
     vi.stubGlobal('fetch', upstream);
@@ -155,6 +162,36 @@ describe('native PDF attachment routing', () => {
     expect(events.some((event) => event.type === 'delta')).toBe(true);
   });
 
+  it('lets Gemini spend longer than the normal 35-second first-token budget reading a PDF', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let upstreamSignal: AbortSignal | undefined;
+    let signalProviderStarted!: () => void;
+    const providerStarted = new Promise<void>((resolve) => {
+      signalProviderStarted = resolve;
+    });
+    const upstream = vi.fn<typeof fetch>(async (input, init) => {
+      expect(String(input)).toContain('generativelanguage.googleapis.com');
+      upstreamSignal = init?.signal ?? undefined;
+      signalProviderStarted();
+      return new Response(new ReadableStream<Uint8Array>({}), {
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+    const reader = createChatStream(
+      pdfRequest(PDF_ATTACHMENT, { modelId: 'kavora-pro', extendedThinking: true }),
+      { fetchImpl: upstream },
+    ).getReader();
+
+    try {
+      await providerStarted;
+      await vi.advanceTimersByTimeAsync(36_000);
+      expect(upstreamSignal?.aborted).toBe(false);
+      expect(upstream).toHaveBeenCalledTimes(1);
+    } finally {
+      await reader.cancel();
+    }
+  });
+
   it('emits the first Gemini <thought> token before the rest of the PDF answer arrives', async () => {
     const encoder = new TextEncoder();
     const geminiFrame = (text: string) =>
@@ -166,8 +203,8 @@ describe('native PDF attachment routing', () => {
         controller.enqueue(encoder.encode(geminiFrame('<thought>Reading page one.')));
       },
     });
-    const upstream = vi.fn<typeof fetch>(async () =>
-      new Response(upstreamBody, { headers: { 'content-type': 'text/event-stream' } }),
+    const upstream = vi.fn<typeof fetch>(
+      async () => new Response(upstreamBody, { headers: { 'content-type': 'text/event-stream' } }),
     );
     vi.stubGlobal('fetch', upstream);
 
@@ -185,8 +222,7 @@ describe('native PDF attachment routing', () => {
 
     upstreamController!.enqueue(
       encoder.encode(
-        geminiFrame(' Then page two.</thought>The reported total is 725.') +
-          'data: [DONE]\n\n',
+        geminiFrame(' Then page two.</thought>The reported total is 725.') + 'data: [DONE]\n\n',
       ),
     );
     upstreamController!.close();
@@ -299,31 +335,36 @@ describe('PDF chat boundary and provider errors', () => {
     expect(String(caught)).not.toContain(GEMINI_KEY);
   });
 
-  it.each([400, 403, 429])('logs Gemini HTTP %s response bodies without sending them to the client', async (status) => {
-    const body = JSON.stringify({ error: { code: status, message: 'Invalid PDF inlineData payload.' } });
-    const upstream = vi.fn<typeof fetch>(async () => new Response(body, { status }));
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  it.each([400, 403, 429])(
+    'logs Gemini HTTP %s response bodies without sending them to the client',
+    async (status) => {
+      const body = JSON.stringify({
+        error: { code: status, message: 'Invalid PDF inlineData payload.' },
+      });
+      const upstream = vi.fn<typeof fetch>(async () => new Response(body, { status }));
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    let caught: unknown;
-    try {
-      for await (const _chunk of streamProvider(
-        { provider: 'gemini', apiKey: GEMINI_KEY, model: 'gemini-3.8-flash' },
-        [{ role: 'user', content: 'Summarize the PDF.' }],
-        undefined,
-        { fetchImpl: upstream, noRetry: true },
-      )) {
-        // The provider rejects before streaming any output.
+      let caught: unknown;
+      try {
+        for await (const _chunk of streamProvider(
+          { provider: 'gemini', apiKey: GEMINI_KEY, model: 'gemini-3.8-flash' },
+          [{ role: 'user', content: 'Summarize the PDF.' }],
+          undefined,
+          { fetchImpl: upstream, noRetry: true },
+        )) {
+          // The provider rejects before streaming any output.
+        }
+      } catch (error) {
+        caught = error;
       }
-    } catch (error) {
-      caught = error;
-    }
 
-    expect(caught).toBeInstanceOf(ProviderHttpError);
-    expect((caught as ProviderHttpError).status).toBe(status);
-    expect(log).toHaveBeenCalled();
-    const loggedBodies = log.mock.calls.map(([, details]) => (details as { body: string }).body);
-    expect(loggedBodies).toContain(body);
-    expect(JSON.stringify(log.mock.calls)).not.toContain(GEMINI_KEY);
-    expect(String(caught)).not.toContain(body);
-  });
+      expect(caught).toBeInstanceOf(ProviderHttpError);
+      expect((caught as ProviderHttpError).status).toBe(status);
+      expect(log).toHaveBeenCalled();
+      const loggedBodies = log.mock.calls.map(([, details]) => (details as { body: string }).body);
+      expect(loggedBodies).toContain(body);
+      expect(JSON.stringify(log.mock.calls)).not.toContain(GEMINI_KEY);
+      expect(String(caught)).not.toContain(body);
+    },
+  );
 });
