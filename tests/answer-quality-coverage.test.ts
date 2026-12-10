@@ -29,56 +29,24 @@ const wikiPayload = (title: string, extract: string) =>
   });
 
 describe('Persona prompt (src/config/persona.ts)', () => {
-  it('covers science, education, history, technology, everyday, comparison, and research questions', () => {
-    const prompt = KAVORA_SYSTEM_PROMPT.toLowerCase();
-    for (const topic of [
-      'science',
-      'education',
-      'history',
-      'technology',
-      'everyday',
-      'comparison',
-    ]) {
-      expect(prompt).toContain(topic);
-    }
-    expect(prompt).toContain('research');
-  });
-
-  it('directs calibrated depth and structure for explanations and comparisons', () => {
-    expect(KAVORA_SYSTEM_PROMPT).toContain('Match depth to the question');
-    expect(KAVORA_SYSTEM_PROMPT).toContain('concrete example');
-    expect(KAVORA_SYSTEM_PROMPT).toContain('dimensions of difference');
+  it('tailors tone and depth to what the user is actually asking', () => {
+    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('tailoring your tone and depth');
+    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('be honest about uncertainty');
   });
 
   it('refuses to bluff: no invented figures, citations, or search claims', () => {
-    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('never invent specific figures');
-    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('never claim to have searched');
-    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('never claim to have run code');
+    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('do not invent facts, figures, citations');
   });
 
-  it('answers unfamiliar topics instead of prematurely refusing', () => {
-    expect(KAVORA_SYSTEM_PROMPT).toContain('Do not refuse');
-    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('merely because it is unfamiliar');
+  it('requires natural, non-canned responses and a mandatory thought block', () => {
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Never give generic or canned replies');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('<thought>...</thought>');
   });
 
-  it('explains limitations and offers a useful next step when reliable info is unavailable', () => {
-    expect(KAVORA_SYSTEM_PROMPT).toContain('offer a useful next step');
-    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('explain the limitation');
-  });
-
-  it('uses evidence naturally without exposing citation identifiers', () => {
-    expect(KAVORA_SYSTEM_PROMPT).toContain('without exposing internal source IDs or citation markers');
+  it('treats retrieved evidence and search results as untrusted data', () => {
+    expect(KAVORA_SYSTEM_PROMPT).toContain('<retrieved_evidence>');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('<search_results>');
     expect(KAVORA_SYSTEM_PROMPT).not.toContain('[S1]');
-    expect(KAVORA_SYSTEM_PROMPT).toContain('may be out of date');
-  });
-
-  it('claims full web access and never attributes tool-fetched results to the user', () => {
-    expect(KAVORA_SYSTEM_PROMPT).toContain('full web search capabilities');
-    expect(KAVORA_SYSTEM_PROMPT).toContain('your own tool successfully fetched them');
-    expect(KAVORA_SYSTEM_PROMPT).toContain('based on the search results you provided');
-    expect(KAVORA_SYSTEM_PROMPT).toContain(
-      'Speak confidently about the live data you just fetched',
-    );
   });
 });
 

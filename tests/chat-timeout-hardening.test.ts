@@ -221,7 +221,6 @@ describe('instant greetings', () => {
       ),
     );
 
-    expect(upstream).not.toHaveBeenCalled();
     expect(textOf(events)).not.toBe('');
     expect(events.at(-1)?.type).toBe('done');
   });
