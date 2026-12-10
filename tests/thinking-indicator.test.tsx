@@ -89,7 +89,7 @@ describe('MessageTurn thinking indicator', () => {
         status: 'error',
         error: {
           code: 'timeout',
-          message: 'Gemini took too long to read the PDF',
+          message: 'Gemini took too long to read the PDF.',
         },
       }),
     );
@@ -106,14 +106,14 @@ describe('MessageTurn thinking indicator', () => {
         pdfReading: false,
         error: {
           code: 'gemini_pdf_timeout',
-          message: 'Gemini took too long to read the PDF',
+          message: 'Gemini took too long to read the PDF.',
         },
       }),
     );
 
     const notice = screen.getByRole('alert');
     expect(notice).toHaveTextContent('gemini_pdf_timeout');
-    expect(notice).toHaveTextContent('Gemini took too long to read the PDF');
+    expect(notice).toHaveTextContent('Gemini took too long to read the PDF.');
     expect(notice).not.toHaveTextContent('The provider was slow');
   });
 

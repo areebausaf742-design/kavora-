@@ -465,7 +465,7 @@ describe('Network & runtime reliability hardening', () => {
     expect(assistant()?.pdfReading).toBe(false);
     expect(assistant()?.error).toEqual({
       code: 'gemini_pdf_timeout',
-      message: 'Gemini took too long to read the PDF',
+      message: 'Gemini took too long to read the PDF.',
     });
   });
 

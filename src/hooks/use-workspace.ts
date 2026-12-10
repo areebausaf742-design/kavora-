@@ -269,7 +269,7 @@ const CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS = 50_000;
 const CLIENT_PDF_READ_TIMEOUT_MS = 240_000;
 const PDF_READ_TIMEOUT_ERROR = {
   code: 'gemini_pdf_timeout',
-  message: 'Gemini took too long to read the PDF',
+  message: 'Gemini took too long to read the PDF.',
 } as const;
 const CLIENT_STREAM_IDLE_TIMEOUT_MS = 30_000;
 const CLIENT_EXTENDED_THINKING_IDLE_TIMEOUT_MS = 90_000;

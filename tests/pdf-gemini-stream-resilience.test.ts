@@ -36,7 +36,7 @@ const PDF_ATTACHMENT = {
 };
 
 const PDF_TIMEOUT_CODE = 'gemini_pdf_timeout';
-const PDF_TIMEOUT_MESSAGE = 'Gemini took too long to read the PDF';
+const PDF_TIMEOUT_MESSAGE = 'Gemini took too long to read the PDF.';
 
 function chatRequest(clientKey: string): Request {
   return new Request('http://localhost/api/chat', {
