@@ -75,7 +75,7 @@ export const CHAT_MODEL_TIMEOUT_CODE = 'model_timeout';
 /** Native PDF OCR may take minutes; keep its first-token budget below Vercel's 300s ceiling. */
 export const CHAT_PDF_READ_TIMEOUT_MS = 240_000;
 export const CHAT_PDF_TIMEOUT_CODE = 'gemini_pdf_timeout';
-const PDF_READ_TIMEOUT_MESSAGE = 'Gemini took too long to read the PDF';
+const PDF_READ_TIMEOUT_MESSAGE = 'Gemini took too long to read the PDF.';
 
 /** Tool activity is flushed every second; SSE comments are sent every fifth tick. */
 const KEEP_ALIVE_TICK_MS = 1_000;
