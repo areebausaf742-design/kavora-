@@ -8,7 +8,7 @@
    Design contract
    ---------------
    Matte, neutral, editorial. No gradients, glows, glass or accent badges.
-   Assistant answers stay open text in a 720px column — only the user prompt
+   Assistant answers stay open text in the shared 680px column — only the user prompt
    and the code block are allowed a surface.
 */
 
@@ -17,7 +17,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   Reading column — 720px centered, 24px side padding (16px on phones)
+   Reading column — 680px (--content-width) centered, 24px side padding (16px on phones)
    -------------------------------------------------------------------------- */
 .conversation-scroll {
   overflow: auto;
@@ -75,7 +75,7 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 720px;
+  max-width: var(--content-width);
   margin-left: auto;
   margin-right: auto;
   /* Mirrors the `pb-40` utility on the container: the tall tail pad (10rem)
@@ -491,6 +491,7 @@
 }
 
 .editorial-prose.kv-msg-prose a {
+  color: var(--brand);
   text-decoration-line: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 0.18em;
@@ -940,6 +941,41 @@
 }
 
 /* --------------------------------------------------------------------------
+   Assistant identity — a quiet avatar + name so authored turns read as
+   answers from Kavora, without competing with the prose (P2.3)
+   -------------------------------------------------------------------------- */
+.kv-msg-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.kv-msg-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--elevated);
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.kv-msg-identity-name {
+  color: var(--text);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+/* --------------------------------------------------------------------------
    Response action toolbar — 32px desktop, 44px on touch, quiet until needed
    -------------------------------------------------------------------------- */
 .response-actions.kv-msg-actions {
@@ -955,10 +991,6 @@
 
 .assistant-turn:hover .response-actions.kv-msg-actions,
 .assistant-turn:focus-within .response-actions.kv-msg-actions {
-  opacity: 1;
-}
-
-.response-actions.kv-msg-actions.is-latest {
   opacity: 1;
 }
 

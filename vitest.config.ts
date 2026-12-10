@@ -10,6 +10,9 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+      // next/font/google's package entry is an empty build-time placeholder;
+      // tests that import app/layout need the API shape, not the SWC rewrite.
+      'next/font/google': path.resolve(__dirname, './tests/mocks/next-font-google.ts'),
     },
   },
   test: {

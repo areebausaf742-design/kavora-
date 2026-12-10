@@ -54,7 +54,8 @@ export const WelcomeGreeting = memo(function WelcomeGreeting({ animate }: { anim
       data-testid="welcome-greeting"
     >
       <span aria-hidden="true">{GREETING.slice(0, visibleCharacters)}</span>
-      <span className="kv-typewriter-cursor" aria-hidden="true" />
+      {/* No static caret once the greeting has finished typing (P2.4). */}
+      {!complete && <span className="kv-typewriter-cursor" aria-hidden="true" />}
     </h2>
   );
 });

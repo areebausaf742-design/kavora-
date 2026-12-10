@@ -59,7 +59,13 @@ const request = async <T>(url: string, init?: RequestInit, keepalive = false): P
     ...init,
     ...(keepalive && safeKeepalive(body) ? { keepalive: true } : {}),
   });
-  if (!response.ok) throw new Error(`Workspace database unavailable: ${response.status}`);
+  if (!response.ok) {
+    const error = new Error(
+      `Workspace database unavailable: ${response.status}`,
+    ) as Error & { status?: number };
+    error.status = response.status;
+    throw error;
+  }
   return response.json() as Promise<T>;
 };
 const write = <T>(url: string, method: string, body: unknown, keepalive = false): Promise<T> =>
@@ -166,11 +172,10 @@ export function createWorkspaceApiSync() {
     // Record local deletions before fetching; a remote artifact must not
     // reappear even when the delete request is still pending offline.
     markRemovedArtifacts(readCurrent());
-    // Fetch both lists before changing state: a 503 must leave the local cache untouched.
-    const [threads, artifacts] = await Promise.all([
-      pages<RemoteThread>('/api/threads'),
-      pages<RemoteArtifact>('/api/artifacts'),
-    ]);
+    // Fetch the thread list before changing state: a 503 must leave the
+    // local cache untouched. Attached artifacts arrive with each thread
+    // detail (the route contract), so no separate artifact list is needed.
+    const threads = await pages<RemoteThread>('/api/threads');
     const details = await Promise.all(threads.map((thread) => request<Detail>(urlFor(thread.id))));
     const current = readCurrent();
     const local = new Map(current.threads.map((t) => [t.id, t]));
@@ -178,7 +183,9 @@ export function createWorkspaceApiSync() {
     const remoteIds = new Map(
       Object.entries(links.threads).map(([id, link]) => [link.remoteId, id]),
     );
-    const artifactById = new Map(artifacts.map((a) => [a.id, a]));
+    const artifactById = new Map<string, RemoteArtifact>();
+    for (const detail of details)
+      for (const artifact of detail.artifacts) artifactById.set(artifact.id, artifact);
     let changed = false;
     for (const detail of details) {
       if (detail.messages.length === 0) continue;
@@ -268,12 +275,16 @@ export function createWorkspaceApiSync() {
       changed = true;
     }
     save();
-    if (!changed) return current;
-    // Replace the transient welcome placeholder once real remote rows exist.
-    if (local.size > 1 && (conversations['new-thread'] ?? []).length === 0) {
+    // Replace the transient welcome placeholder once real remote rows exist —
+    // even when nothing merged, so a junk "New thread" row can never wedge the
+    // sidebar behind the `changed` early return (P3.2).
+    const droppedPlaceholder =
+      local.size > 1 && (conversations['new-thread'] ?? []).length === 0;
+    if (droppedPlaceholder) {
       local.delete('new-thread');
       delete conversations['new-thread'];
     }
+    if (!changed && !droppedPlaceholder) return current;
     const merged = [...local.values()].sort(
       (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id),
     );
@@ -298,7 +309,15 @@ export function createWorkspaceApiSync() {
     const present = new Set(snapshot.threads.map((t) => t.id));
     for (const [id, link] of Object.entries(links.threads)) {
       if (present.has(id)) continue;
-      await request(urlFor(link.remoteId), { method: 'DELETE' }, keepalive);
+      try {
+        await request(urlFor(link.remoteId), { method: 'DELETE' }, keepalive);
+      } catch (error) {
+        // The row is already gone — a previous delete lost its response, or
+        // the server never saw the thread. 404 is the idempotent completion
+        // of that pending tombstone (same contract as artifact deletes);
+        // anything else still surfaces as a real failure.
+        if ((error as { status?: number }).status !== 404) throw error;
+      }
       delete links.threads[id];
       save();
     }

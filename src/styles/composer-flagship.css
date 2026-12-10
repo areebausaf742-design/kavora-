@@ -21,24 +21,8 @@
   transform: scale(1.012);
 }
 
-.kv-composer-box {
-  overflow: visible;
-  background: color-mix(in srgb, var(--elevated) 94%, transparent);
-  backdrop-filter: blur(18px) saturate(1.08);
-  -webkit-backdrop-filter: blur(18px) saturate(1.08);
-  box-shadow: 0 1px 0 color-mix(in srgb, white 8%, transparent) inset, var(--shadow-md);
-  transform: translateZ(0);
-}
-
-.kv-composer-box:hover {
-  box-shadow: 0 1px 0 color-mix(in srgb, white 10%, transparent) inset, 0 18px 48px -30px rgb(0 0 0 / 0.58);
-}
-
-.kv-composer-box:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 72%, var(--border));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 68%, transparent), 0 20px 58px -32px color-mix(in srgb, var(--accent) 45%, rgb(0 0 0 / 0.5));
-}
-
+/* The box surface itself is the single flagship rule in composer.css (P0.2);
+   this layer only keeps the per-mode glow contract below. */
 .kv-composer-box[data-composer-mode='web'] { --composer-mode-glow: var(--kv-web); }
 .kv-composer-box[data-composer-mode='research'] { --composer-mode-glow: #8b7cf6; }
 .kv-composer-box[data-composer-mode='deep'] { --composer-mode-glow: var(--kv-think); }
@@ -63,7 +47,6 @@
 
 @media (max-width: 767px) {
   .kv-composer-root::before { inset: -10px -8px -14px; filter: blur(14px); }
-  .kv-composer-box { backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 }
 
 @media (prefers-reduced-motion: reduce) {

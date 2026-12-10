@@ -15,6 +15,10 @@
     --accent-hover: #e2cca9;
     --accent-contrast: #201a13;
     --accent-subtle: #30291f;
+    /* Warm gold brand: focus rings, active nav, and links (P1). */
+    --brand: #d8be98;
+    /* Intro shader target opacity (P0.4). */
+    --kv-shader-opacity: 0.5;
     --kv-shader-base: #111110;
     --kv-shader-mid: #28251f;
     --kv-shader-warm: #4a3d2e;
@@ -46,7 +50,7 @@
     --ease-press: cubic-bezier(0, 0, 0.58, 1);
     --press-scale: 0.95;
     --press-scale-row: 0.985;
-    --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+    --focus-ring: 0 0 0 2px var(--brand);
     --focus-ring-danger: 0 0 0 2px var(--bg), 0 0 0 4px var(--danger);
     --sidebar-width: 248px;
     --sidebar-rail-width: 64px;
@@ -89,6 +93,9 @@
     --z-toast: 80;
     --z-lightbox: 90;
     --reading-width: 720px;
+    /* Single content column shared by the message list, welcome stage, and
+       composer so the three never drift apart (P0.3). */
+    --content-width: 680px;
     --modal-max-width: 480px;
     --page-max-width: 1152px;
     --tooltip-max-width: 320px;
@@ -109,7 +116,7 @@
     --space-24: 96px;
     --font-inter: 'Inter Variable';
     --font-jetbrains: 'JetBrains Mono Variable';
-    --font-newsreader: 'Newsreader Variable';
+    /* --font-newsreader ships from next/font (see app/layout.tsx). */
     --font-ui: var(--font-inter), sans-serif;
     --font-code: var(--font-jetbrains), monospace;
     --font-greeting: var(--font-ui);
@@ -153,7 +160,6 @@
     --overlay: rgb(0 0 0 / 0.5);
     --composer-shadow: 0 8px 40px rgb(0 0 0 / 0.08), 0 2px 8px rgb(0 0 0 / 0.04);
     --composer-max-height: 200px;
-    --workbench-width: clamp(440px, 42vw, 720px);
     --chat-leading: 1.75;
     --greeting-size: clamp(32px, 4vw, 48px);
     --kv-greeting-size: 48px;
@@ -199,6 +205,8 @@
     --accent-hover: #382e23;
     --accent-contrast: #f6f5f1;
     --accent-subtle: #e8e3d9;
+    --brand: #a8763c;
+    --kv-shader-opacity: 0.35;
     --kv-shader-base: #f6f5f1;
     --kv-shader-mid: #e6dfd3;
     --kv-shader-warm: #d4c4ae;
@@ -237,11 +245,13 @@
   }
 
   :focus-visible {
-    outline: none;
-    box-shadow: var(--focus-ring);
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+    box-shadow: none;
   }
 
   [aria-invalid='true']:focus-visible {
+    outline-color: var(--danger);
     box-shadow: var(--focus-ring-danger);
   }
 

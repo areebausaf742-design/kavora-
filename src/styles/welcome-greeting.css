@@ -20,8 +20,9 @@
   animation: kv-cursor-blink 920ms steps(1, end) infinite;
 }
 
+/* No static caret once the greeting has finished typing (P2.4). */
 .kv-typewriter-greeting[data-complete='true'] .kv-typewriter-cursor {
-  opacity: 0.62;
+  display: none;
 }
 
 @keyframes kv-cursor-blink {

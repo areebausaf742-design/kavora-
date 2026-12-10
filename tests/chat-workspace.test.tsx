@@ -57,14 +57,15 @@ describe('editorial conversation workspace', () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByRole('complementary', { name: 'Artifact Panel' })).not.toBeInTheDocument();
   });
-  it('shows the focused composer without starter prompts in an empty thread', () => {
+  it('shows the focused composer with starter prompts in an empty thread', () => {
     render(<WorkspaceShell />);
     startThread();
     expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toHaveAttribute(
       'placeholder',
       'Message Kavora…',
     );
-    expect(screen.queryByRole('region', { name: 'Starter prompts' })).not.toBeInTheDocument();
+    // The audit mounted the starter chips on the welcome screen (P2.2).
+    expect(screen.getByRole('region', { name: 'Starter prompts' })).toBeInTheDocument();
     expect(screen.queryByText(/Responses stream from Kavora/)).not.toBeInTheDocument();
     expect(screen.queryByText(/tokens$/)).not.toBeInTheDocument();
   });

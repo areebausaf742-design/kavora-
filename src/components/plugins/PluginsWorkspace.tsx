@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
@@ -15,6 +15,12 @@ import { useThemePreference } from '@/features/settings/use-theme-preference';
 import type { Thread } from '@/types/workspace';
 
 const noOp = () => {};
+
+/* The palette is owned by the chat route; lazy-load the same module so the
+   plugins sidebar's "Search chats" row opens the identical experience. */
+const CommandPalette = lazy(() =>
+  import('../layout/CommandPalette').then((module) => ({ default: module.CommandPalette })),
+);
 
 export function PluginsWorkspace() {
   return (
@@ -36,6 +42,7 @@ function PluginsWorkspaceContent() {
     stop,
   } = useWorkspaceContext();
   const [mobileNav, setMobileNav] = useState(false);
+  const [palette, setPalette] = useState(false);
   const [editing, setEditing] = useState<Thread | null>(null);
   const [title, setTitle] = useState('');
 
@@ -80,6 +87,14 @@ function PluginsWorkspaceContent() {
     setTitle(thread.title);
   };
 
+  const stepThread = (delta: number) => {
+    const threads = state.threads;
+    if (threads.length === 0) return;
+    const index = threads.findIndex((thread) => thread.id === state.activeId);
+    const target = threads[(Math.max(index, 0) + delta + threads.length) % threads.length];
+    if (target) select(target.id);
+  };
+
   const remove = (id: string) => {
     stop();
     setState((current) => {
@@ -104,8 +119,8 @@ function PluginsWorkspaceContent() {
       pluginsActive
       toggle={() => setMobileNav((open) => !open)}
       newThread={newThread}
-      // Search remains a Chat-workspace action because its palette is owned by
-      // that route; conversation selection itself is shared on both surfaces.
+      // Same search row as /chat — it opens the shared command palette.
+      search={() => setPalette(true)}
       select={select}
       pin={pin}
       rename={rename}
@@ -118,6 +133,23 @@ function PluginsWorkspaceContent() {
 
   return (
     <div className="kv-plugins-shell">
+      {palette && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open
+            close={() => setPalette(false)}
+            threads={state.threads}
+            select={select}
+            newThread={newThread}
+            toggle={noOp}
+            setTheme={setThemePreference}
+            openSettings={() => router.push('/settings')}
+            openShortcuts={noOp}
+            nextThread={() => stepThread(1)}
+            previousThread={() => stepThread(-1)}
+          />
+        </Suspense>
+      )}
       <aside className="kv-plugins-sidebar">{sidebar}</aside>
       {mobileNav && (
         <>

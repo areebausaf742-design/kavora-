@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
+import { Instrument_Serif, Newsreader } from 'next/font/google';
 import type { ReactNode } from 'react';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
@@ -24,6 +25,26 @@ import {
 } from '@/lib/seo';
 
 import './globals.css';
+
+/**
+ * Display + reading faces served by `next/font/google`: self-hosted at build
+ * time with `display: swap`, and paired with next/font's metric-adjusted
+ * (`size-adjust`) fallback so swapping in the real face cannot shift the
+ * headline. The variables are declared on `<html>` so every `var()`
+ * reference — including `--font-display` in the premium layer — resolves.
+ */
+const instrumentSerif = Instrument_Serif({
+  weight: '400',
+  subsets: ['latin'],
+  display: 'swap',
+  variable: '--font-instrument-serif',
+});
+
+const newsreader = Newsreader({
+  subsets: ['latin'],
+  display: 'swap',
+  variable: '--font-newsreader',
+});
 
 // A nonce-based CSP (see src/proxy.ts) can only be applied while a document is
 // rendered per request; a prerendered document is written at build time, when
@@ -97,7 +118,8 @@ export const viewport: Viewport = {
   interactiveWidget: 'resizes-content',
   themeColor: [
     { media: '(prefers-color-scheme: dark)', color: '#111110' },
-    { media: '(prefers-color-scheme: light)', color: '#F6F5F1' },
+    // Matches the effective light body background (premium `--bg: #f6f7f4`).
+    { media: '(prefers-color-scheme: light)', color: '#F6F7F4' },
   ],
   colorScheme: 'light dark',
 };
@@ -108,7 +130,11 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   // theme script simply renders without a nonce.
   const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html
+      lang="en"
+      className={`${instrumentSerif.variable} ${newsreader.variable}`}
+      suppressHydrationWarning
+    >
       <body>
         {/* Schema.org SoftwareApplication graph so crawlers know exactly what
             Kavora AI is. Carries the request nonce: the CSP in src/proxy.ts
