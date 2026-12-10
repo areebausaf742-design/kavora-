@@ -10,6 +10,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Superpowers workflow
+
+- Before starting a task, read `.agents/skills/using-superpowers/SKILL.md` and load the applicable Superpowers skill(s) from `.agents/skills/`. Follow the parts that fit this Arena environment and repository; do not claim unavailable tools (such as subagents) or override higher-priority instructions.
+- For a task with an existing implementation plan, use `.agents/skills/executing-plans/SKILL.md`; for implementation, use the relevant TDD/debugging and verification skills.
+
 ## Truth and quality
 
 - Do not invent APIs, behavior, sources, or test results. Inspect the current code and installed-version documentation before making claims or changes; state uncertainty when it remains.
