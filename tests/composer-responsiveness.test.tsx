@@ -50,7 +50,8 @@ describe('Composer & streaming UI responsiveness contracts', () => {
       />,
     );
     expect(screen.getByLabelText('Choose photos and files')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Attach file' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Attach file' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'More options' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toBeInTheDocument();
   });
 

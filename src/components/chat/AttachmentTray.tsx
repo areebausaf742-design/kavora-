@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, File, FileArchive, FileImage, FileSpreadsheet, FileText, Loader2, Paperclip, Presentation, RotateCcw, X } from 'lucide-react';
+import { CheckCircle2, File, FileArchive, FileImage, FileSpreadsheet, FileText, Loader2, Presentation, RotateCcw, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   attachmentInputAccept,
@@ -251,17 +251,6 @@ export function AttachmentTray({
           event.currentTarget.value = '';
         }}
       />
-      <button
-        type="button"
-        aria-label="Attach file"
-        title="Attach photos, PDFs, Office files, archives, or text (up to 4 MiB total; 3 MB per file)"
-        data-testid="attach-button"
-        disabled={disabled}
-        onClick={() => input.current?.click()}
-        className="kv-composer-tool"
-      >
-        <Paperclip aria-hidden="true" />
-      </button>
       {items.length > 0 && (
         <div aria-label="Attached files" className="flex max-w-full gap-2 overflow-x-auto px-1 py-2">
           {items.map((item) => (

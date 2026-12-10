@@ -47,7 +47,10 @@ describe('P1.1 — dedicated --brand token per theme', () => {
 
   it('uses --brand for focus rings, active nav, and links', () => {
     expect(tokenValue(darkBlock, 'focus-ring')).toContain('var(--brand)');
-    // Active nav: the current Plugins route indicator.
+    // Plugins remains legible as a normal sidebar item, with brand color when active.
+    expect(plugins).toMatch(
+      /\.kv-sidebar \.sidebar-plugin-link\s*\{[^}]*color:\s*var\(--text\)/,
+    );
     expect(plugins).toMatch(
       /\.kv-sidebar \.sidebar-plugin-link\.active\s*\{[^}]*color:\s*var\(--brand\)/,
     );
