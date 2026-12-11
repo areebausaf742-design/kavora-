@@ -695,3 +695,83 @@
 @media (prefers-reduced-motion: reduce) {
   .kv-shell .kv-composer-box[data-composer-mode='web']:focus-within { animation: none; }
 }
+
+/* Follow-up corrections for the home column and sidebar geometry. */
+.kv-shell main:has(> .kv-welcome) .kv-welcome {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 100%;
+  max-width: 760px;
+  transform: translateY(-6vh);
+}
+.kv-shell .kv-welcome-inner {
+  min-height: 100%;
+  flex: 1 0 100%;
+  flex-direction: column;
+  justify-content: center;
+  row-gap: 0;
+  gap: 0;
+}
+.kv-shell .kv-greeting-anchor { margin: 0; }
+.kv-shell .kv-greeting,
+.kv-shell .kv-welcome .kv-greeting {
+  margin: 0;
+  letter-spacing: -0.01em;
+  word-spacing: 0.04em;
+}
+.kv-shell .kv-welcome .kv-welcome-subtitle {
+  margin: 12px 0 0;
+  padding: 0;
+}
+.kv-shell .kv-welcome .kv-empty-composer { margin: 32px 0 0; }
+.kv-shell .kv-welcome .kv-starter-chips { margin: 16px 0 0; }
+
+.kv-shell > .desktop-sidebar:not(.collapsed) {
+  box-sizing: border-box;
+  width: 280px !important;
+  min-width: 280px;
+  flex: 0 0 280px;
+}
+.kv-shell .kv-sidebar {
+  box-sizing: border-box;
+  width: 280px;
+  min-width: 280px;
+  flex: 0 0 280px;
+}
+.kv-shell .kv-sidebar[data-collapsed='true'] {
+  width: var(--sidebar-rail-width);
+  min-width: var(--sidebar-rail-width);
+  flex-basis: var(--sidebar-rail-width);
+}
+.kv-shell > .stage { flex: 1 1 0%; min-width: 0; }
+.kv-sidebar .sidebar-new-thread,
+.kv-sidebar .sidebar-plugin-link,
+.kv-sidebar > button.action.quiet {
+  box-sizing: border-box;
+  width: calc(100% - 32px);
+  height: 40px;
+  min-height: 40px;
+  gap: 12px;
+  margin: 0 16px 2px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.kv-sidebar .sidebar-new-thread svg,
+.kv-sidebar .sidebar-plugin-link svg,
+.kv-sidebar > button.action.quiet svg {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: currentColor;
+}
+@media (max-width: 767px) {
+  .kv-shell main:has(> .kv-welcome) .kv-welcome { transform: translateY(-6vh); }
+}
