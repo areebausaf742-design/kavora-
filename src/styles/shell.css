@@ -1883,3 +1883,69 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
   color: var(--accent);
   text-decoration: underline;
 }
+
+/* Empty-state entrance and idle focus. Animations fill backwards only, so
+   the focus transitions regain control as soon as each entrance finishes. */
+.kv-empty-screen {
+  --kv-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --kv-word-delay: 200ms;
+  --kv-word-stagger: 60ms;
+  --kv-glow-delay: 500ms;
+  --kv-subtitle-delay: 900ms;
+  --kv-composer-delay: 1000ms;
+  --kv-chip-delay: 1200ms;
+  --kv-chip-stagger: 50ms;
+}
+.kv-empty-screen .chat-main { background: #0B0B0C; }
+.kv-empty-screen .kv-welcome .kv-welcome-inner > * { animation: none; }
+.kv-greeting-word { display: inline-block; }
+.kv-glow-streak {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  width: 420px;
+  max-width: 90vw;
+  height: 28px;
+  margin-left: -210px;
+  pointer-events: none;
+  z-index: -1;
+  background: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(217,185,140,0.38) 0%, rgba(217,185,140,0.12) 45%, transparent 75%);
+  filter: blur(10px);
+  transform-origin: center;
+}
+.kv-empty-screen:not(.kv-opening) .kv-glow-streak { animation: kv-glow-breathe 4s ease-in-out infinite; }
+.kv-opening .desktop-sidebar > .kv-sidebar { animation: kv-open-fade 400ms var(--kv-ease) backwards; }
+.kv-opening .kv-greeting-word { animation: kv-open-word 500ms var(--kv-ease) backwards; }
+.kv-opening .kv-glow-streak {
+  animation: kv-open-glow 700ms var(--kv-ease) var(--kv-glow-delay) backwards, kv-glow-breathe 4s ease-in-out calc(var(--kv-glow-delay) + 700ms) infinite;
+}
+.kv-opening .kv-welcome-subtitle { animation: kv-open-small 400ms var(--kv-ease) var(--kv-subtitle-delay) backwards !important; }
+.kv-opening .kv-composer-reveal { animation: kv-open-composer 500ms var(--kv-ease) var(--kv-composer-delay) backwards; }
+.kv-opening .kv-starter-chip { animation: kv-open-chip 400ms var(--kv-ease) backwards; }
+.kv-opening .kv-starter-chip:nth-child(1) { animation-delay: var(--kv-chip-delay); }
+.kv-opening .kv-starter-chip:nth-child(2) { animation-delay: calc(var(--kv-chip-delay) + var(--kv-chip-stagger)); }
+.kv-opening .kv-starter-chip:nth-child(3) { animation-delay: calc(var(--kv-chip-delay) + 2 * var(--kv-chip-stagger)); }
+.kv-opening .kv-starter-chip:nth-child(4) { animation-delay: calc(var(--kv-chip-delay) + 3 * var(--kv-chip-stagger)); }
+.kv-empty-screen .kv-welcome-subtitle,
+.kv-empty-screen .kv-starter-chips,
+.kv-empty-screen .kv-composer-reveal { transition: opacity 200ms ease, transform 200ms ease; }
+.kv-focus-mode .kv-welcome-subtitle,
+.kv-focus-mode .kv-starter-chips { opacity: 0; transform: translateY(6px); pointer-events: none; transition-duration: 600ms; }
+.kv-focus-mode .kv-composer-reveal { opacity: .55; transition-duration: 600ms; }
+@keyframes kv-open-fade { from { opacity: 0; will-change: opacity; } to { opacity: 1; will-change: opacity; } }
+@keyframes kv-open-word { from { opacity: 0; transform: translateY(8px); will-change: transform, opacity; } to { opacity: 1; transform: translateY(0); will-change: transform, opacity; } }
+@keyframes kv-open-small { from { opacity: 0; transform: translateY(6px); will-change: transform, opacity; } to { opacity: 1; transform: translateY(0); will-change: transform, opacity; } }
+@keyframes kv-open-chip { from { opacity: 0; transform: translateY(6px); will-change: transform, opacity; } to { opacity: 1; transform: translateY(0); will-change: transform, opacity; } }
+@keyframes kv-open-composer { from { opacity: 0; transform: translateY(12px); will-change: transform, opacity; } to { opacity: 1; transform: translateY(0); will-change: transform, opacity; } }
+@keyframes kv-open-glow { from { opacity: 0; transform: scaleX(0); will-change: transform, opacity; } to { opacity: 1; transform: scaleX(1); will-change: transform, opacity; } }
+@keyframes kv-glow-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .75; } }
+@media (max-width: 767px) {
+  .kv-empty-screen { --kv-word-delay: 140ms; --kv-word-stagger: 42ms; --kv-glow-delay: 350ms; --kv-subtitle-delay: 630ms; --kv-composer-delay: 700ms; --kv-chip-delay: 840ms; --kv-chip-stagger: 35ms; }
+  .kv-glow-streak { width: min(420px, 90vw); margin-left: 0; left: max(calc((100% - 420px) / 2), calc((100% - 90vw) / 2)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kv-opening .desktop-sidebar > .kv-sidebar, .kv-opening .kv-greeting-word, .kv-opening .kv-glow-streak,
+  .kv-opening .kv-welcome-subtitle, .kv-opening .kv-composer-reveal, .kv-opening .kv-starter-chip,
+  .kv-empty-screen:not(.kv-opening) .kv-glow-streak { animation: none !important; }
+  .kv-empty-screen .kv-welcome-subtitle, .kv-empty-screen .kv-starter-chips, .kv-empty-screen .kv-composer-reveal { transition: none; }
+}
