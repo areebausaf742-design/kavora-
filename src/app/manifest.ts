@@ -10,7 +10,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: 'Kavora',
     short_name: 'Kavora',
     description: 'A focused workspace for live chat and web search with your choice of provider.',
-    start_url: '/',
+    start_url: '/chat',
     display: 'standalone',
     background_color: '#0C100E',
     theme_color: '#0C100E',

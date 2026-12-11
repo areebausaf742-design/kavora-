@@ -439,7 +439,7 @@ function VoiceControls() {
             </div>
           </div>
         ) : null}
-        <SettingsRow label="Open chat" icon={Mic} href="/" />
+        <SettingsRow label="Open chat" icon={Mic} href="/chat" />
       </SettingsCard>
 
       <DictationSettingsCard />

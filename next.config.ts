@@ -29,10 +29,6 @@ const nextConfig: NextConfig = {
       { protocol: 'https', hostname: 'images.unsplash.com' },
     ],
   },
-  async rewrites() {
-    // Keep the historical chat URL working without overriding a dedicated page.
-    return { fallback: [{ source: '/chat', destination: '/' }] };
-  },
   async headers() {
     return [
       {

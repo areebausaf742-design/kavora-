@@ -213,7 +213,7 @@ export function SettingsList() {
 
   return (
     <div className="kv-settings-page">
-      <SettingsHeader title="Settings" backHref="/" />
+      <SettingsHeader title="Settings" backHref="/chat" />
       <SettingsSearch value={query} onChange={setQuery} />
 
       {normalizedQuery ? (

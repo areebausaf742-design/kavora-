@@ -27,8 +27,7 @@ export function sitemapEntries(now: Date = new Date()): MetadataRoute.Sitemap {
   const base = resolveSiteUrl();
   return [
     { url: `${base}/`, lastModified: now, changeFrequency: 'weekly', priority: 1 },
-    // Historical chat URL: kept crawlable alongside the homepage it rewrites
-    // to (next.config.ts), so the alias does not look like an orphan.
+    // The workspace itself; `/` is the public landing page.
     { url: `${base}/chat`, lastModified: now, changeFrequency: 'weekly', priority: 0.9 },
     { url: `${base}/plugins`, lastModified: now, changeFrequency: 'weekly', priority: 0.8 },
     { url: `${base}/artifacts`, lastModified: now, changeFrequency: 'weekly', priority: 0.6 },

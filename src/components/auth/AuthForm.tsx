@@ -241,7 +241,7 @@ export function AuthForm({ next }: AuthFormProps) {
             )}
 
             <p className="kv-auth-footnote">
-              Continue as guest: <Link href="/">return to chat</Link> or{' '}
+              Continue as guest: <Link href="/chat">return to chat</Link> or{' '}
               <Link href="/plugins">browse plugins</Link> without connecting a provider.
             </p>
           </>
