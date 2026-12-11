@@ -25,7 +25,7 @@ import type { Artifact, Message } from '@/types/workspace';
 import type { SteeringAction } from '@/types/deep-research';
 import { copyText } from './CodeBlock';
 import { MemoizedMarkdown } from './MemoizedMarkdown';
-import { ThinkingBlock } from './ThinkingBlock';
+import { ThinkingBox } from './ThinkingBox';
 import { linkCitations, SearchErrorNotice, SearchStatusLine, SourceList } from './WebSearch';
 import { DeepResearchPanel, VerifiedClaims } from './DeepResearch';
 import { ToolActivityLine, ToolActivitySteps } from './ToolActivity';
@@ -220,33 +220,15 @@ export const MessageTurn = memo(function MessageTurn({
     ? (message.tools ?? []).findLast((activity) => activity.state === 'running')
     : undefined;
   const showToolActivity = Boolean(runningTool) && !showSearchIndicator && !researchInFlight;
-  // Raw chain-of-thought: an optimistic expanded block with a pulsing
-  // "Thinking..." placeholder appears immediately on Send before the first
-  // `thought_delta` arrives, updates live as reasoning streams, and stays fully
-  // expanded above the answer afterward — only a manual click ever collapses it.
+  // The provider's own reasoning. `message.thinking` is only set when the
+  // server reported real reasoning tokens, so a model without a reasoning
+  // channel renders no box (there is no simulated fallback).
   const thoughtText = message.thought ?? '';
   const hasThought = thoughtText.length > 0;
-  const showOptimisticThought =
-    streaming &&
-    !hasContent &&
-    !hasThought &&
-    !pdfReading &&
-    !showSearchIndicator &&
-    !researchInFlight &&
-    !showToolActivity;
-  const showThinkingBlock = hasThought || showOptimisticThought;
-  const thoughtActive =
-    showOptimisticThought || (streaming && hasThought && message.thoughtMs === undefined);
+  const showThinkingBox =
+    (streaming && !hasContent && !pdfReading) || message.thinking === true || hasThought;
+  const thinkingSettled = message.thoughtMs !== undefined && !streaming;
   const showProseStreaming = streaming && hasContent && !pdfReading;
-  // Exactly one active indicator per turn: while the answer has not started,
-  // the ThinkingBlock owns the slot instead of the sweep or the prose marker.
-  const thoughtOwnsIndicator =
-    showThinkingBlock &&
-    streaming &&
-    !showSearchIndicator &&
-    !researchInFlight &&
-    !showToolActivity &&
-    !showProseStreaming;
   const finishedTools = (message.tools ?? []).filter((activity) => activity.state !== 'running');
   const hasProgressDetails =
     (message.thoughts?.length ?? 0) > 0 || (finishedTools.length > 0 && !streaming);
@@ -301,8 +283,13 @@ export const MessageTurn = memo(function MessageTurn({
           <span>Gemini is reading the PDF... this may take a minute.</span>
         </div>
       )}
-      {showThinkingBlock && (
-        <ThinkingBlock text={thoughtText} active={thoughtActive} streaming={thoughtOwnsIndicator} />
+      {showThinkingBox && (
+        <ThinkingBox
+          text={thoughtText}
+          streaming={streaming}
+          answered={thinkingSettled || (streaming && hasContent)}
+          {...(message.thoughtMs === undefined ? {} : { elapsedMs: message.thoughtMs })}
+        />
       )}
       {hasProgressDetails && (
         <details className="thought-process kv-msg-reasoning">

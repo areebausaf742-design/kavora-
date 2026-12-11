@@ -92,6 +92,14 @@ export class ReasoningUnavailableError extends Error {
     this.name = 'ReasoningUnavailableError';
   }
 }
+/**
+ * Sampling defaults for every provider stream. 0.7 is the standard creative
+ * chat point; 0.95 nucleus keeps the tail of the distribution open without
+ * drifting into incoherence.
+ */
+export const PROVIDER_DEFAULT_TEMPERATURE = 0.7;
+export const PROVIDER_DEFAULT_TOP_P = 0.95;
+
 /** Retained for compatibility; live streams now use a per-chunk idle watchdog instead. */
 export const BUILT_IN_LIVE_TIMEOUT_MS = 15_000;
 /** Per-step timeout for provider streams, including the initial model queue. */
@@ -147,7 +155,8 @@ function reasoningRequestFields(
     case 'anthropic':
       return { thinking: { type: 'adaptive' }, output_config: { effort: 'high' } };
     case 'gemini':
-      return { thinkingConfig: { thinkingLevel: 'high' } };
+      // `includeThoughts` is what makes Gemini stream the thought parts back.
+      return { thinkingConfig: { thinkingLevel: 'high', includeThoughts: true } };
     case 'groq':
       // Groq's GPT-OSS reasoning models accept `reasoning_effort` and document
       // `include_reasoning: false` for suppressing the reasoning channel;
@@ -325,6 +334,93 @@ const DOCUMENTED_HIGH_EFFORT_MODELS: ReadonlySet<string> = new Set([
   'openai/gpt-5.4-nano',
   'openai/gpt-oss-20b',
 ]);
+
+/**
+ * Native request fields that make a provider *emit* its reasoning tokens.
+ *
+ * `reasoningRequestFields` above answers "may this model think hard?"; these
+ * fields answer "send the thinking back to us", which every provider encodes
+ * differently. A provider/model without a documented field returns undefined
+ * and simply streams no reasoning, so the caller shows no thinking box.
+ */
+export function nativeReasoningRequestFields(
+  provider: Provider,
+  model: string,
+  effort: 'low' | 'medium' | 'high' = 'high',
+): Record<string, unknown> | undefined {
+  if (!supportsNativeReasoning(provider, model)) return undefined;
+  switch (provider) {
+    case 'anthropic':
+      // Extended thinking streams `thinking_delta` frames; the response must
+      // carry enough output room for the thinking budget.
+      return { thinking: { type: 'enabled', budget_tokens: THINKING_BUDGET_TOKENS[effort] } };
+    case 'gemini':
+      // Gemini only returns the thought parts when they are explicitly included.
+      return { thinkingConfig: { thinkingLevel: effort, includeThoughts: true } };
+    case 'openrouter':
+      // OpenRouter normalizes reasoning across its catalogue with this object.
+      return { reasoning: { effort } };
+    case 'groq':
+    case 'openai':
+    case 'nvidia':
+      // OpenAI-compatible `reasoning_effort`; the chain of thought comes back in
+      // `delta.reasoning_content` (DeepSeek/NIM) or the provider's own field.
+      return { reasoning_effort: effort };
+  }
+}
+
+/**
+ * Does this provider/model have a documented reasoning channel whose tokens
+ * can be streamed back? Used to decide *before* the request whether a thinking
+ * box can exist: a model without one simply shows no reasoning.
+ */
+export function supportsNativeReasoning(provider: Provider, model: string): boolean {
+  const id = model.toLowerCase();
+  switch (provider) {
+    case 'anthropic':
+      // Claude 3.7 and every Claude 4 model document extended thinking.
+      return /claude-(3-?7|(?:sonnet|opus|haiku)-4)/.test(id);
+    case 'gemini':
+      // Thinking is a Gemini 2.5+ capability; earlier ids have no thoughts.
+      return /gemini-(?:2\.5|3)/.test(id);
+    case 'groq':
+      return id.includes('gpt-oss') || id.includes('deepseek') || id.includes('qwen');
+    case 'openrouter':
+      return (
+        id.includes('deepseek') ||
+        /(?:^|\/)(?:o[13]|o4)(?:-|$)/.test(id) ||
+        id.includes('qwen') ||
+        id.includes('claude-opus-4') ||
+        id.includes('claude-sonnet-4') ||
+        id.includes('gemini-2.5') ||
+        id.includes('gemini-3')
+      );
+    case 'openai':
+      return /^o\d/.test(id) || id.includes('gpt-5');
+    case 'nvidia':
+      return id.includes('deepseek') || id.includes('reason') || id.includes('nemotron');
+  }
+}
+
+const THINKING_BUDGET_TOKENS: Record<'low' | 'medium' | 'high', number> = {
+  low: 2_048,
+  medium: 4_096,
+  high: 8_192,
+};
+
+/**
+ * Models that reject sampling parameters. Reasoning families document that
+ * `temperature`/`top_p`/penalties must be omitted, so the request builder never
+ * sends them for these ids.
+ */
+export function rejectsSamplingParameters(provider: Provider, model: string): boolean {
+  const id = model.toLowerCase();
+  if (provider === 'groq') return id.includes('gpt-oss') || id.includes('deepseek');
+  if (provider === 'openai') return /^o\d/.test(id) || id.includes('gpt-5');
+  if (provider === 'openrouter') return id.includes('deepseek') || id.includes('o3');
+  if (provider === 'nvidia') return id.includes('deepseek') || id.includes('reason');
+  return false;
+}
 
 /** True only when `high` reasoning effort is documented for this catalogue model. */
 export function supportsDocumentedHighReasoningEffort(model: string): boolean {
@@ -1082,6 +1178,8 @@ export async function* streamBuiltInFreeProvider(
     noRetry?: boolean;
     reasoningEffort?: 'low' | 'medium' | 'high';
     requireReasoning?: boolean;
+    /** Receives raw reasoning tokens when the discovered model exposes them. */
+    onReasoning?: (delta: string) => void;
     structuredOutput?: boolean;
     /** Select a catalogue model that advertises image input. */
     requireVision?: boolean;
@@ -1183,7 +1281,14 @@ export async function* streamBuiltInFreeProvider(
       response.body,
       watchdog.poke,
       options.onFinish,
-      (event) => toolCalls.push('openai', event),
+      (event) => {
+        toolCalls.push('openai', event);
+        if (options.onReasoning) {
+          for (const reasoning of extractReasoningDeltas('openai', event)) {
+            options.onReasoning(reasoning);
+          }
+        }
+      },
     )) {
       emitted += text.length;
       if (emitted > BUILT_IN_LIVE_MAX_CHARACTERS) {
@@ -1600,6 +1705,16 @@ export interface ProviderStreamOptions {
   thinkingLevel?: 'minimal' | 'low' | 'high';
   firstChunkMs?: number;
   noRetry?: boolean;
+  /**
+   * Ask the provider to stream its native reasoning, if the provider/model has
+   * a documented channel. Reasoning arrives through `onReasoning`; it is never
+   * mixed into the yielded answer text. A model without one fails closed.
+   */
+  reasoningOut?: boolean;
+  /** Native thinking depth to request when `reasoningOut` is on. */
+  reasoningEffort?: 'low' | 'medium' | 'high';
+  /** Receives raw reasoning tokens exactly as the provider produced them. */
+  onReasoning?: (delta: string) => void;
   /** Read-only functions the model may call this turn. Omitted when empty. */
   tools?: readonly ProviderToolDefinition[];
   /** Receives the tool calls a completed response asked for (never partial ones). */
@@ -1744,6 +1859,58 @@ export function extractFinishReason(
   return 'other';
 }
 
+/**
+ * The answer channel of a provider stream.
+ *
+ * `streamProvider` yields only answer text (its historical contract: every
+ * caller, including failover and deep research, consumes plain strings).
+ * Reasoning is reported out of band through `options.onReasoning` as the
+ * provider produces it — DeepSeek/NIM `reasoning_content`, Gemini `thought`
+ * parts, Anthropic `thinking_delta` — so the chat route can forward the raw
+ * tokens without the engine ever buffering them.
+ */
+/**
+ * Read one frame's reasoning tokens, using each provider's documented field:
+ *
+ * - DeepSeek reasoners (NIM, Groq, OpenRouter) and o-series: `delta.reasoning_content`.
+ * - Anthropic extended thinking: `content_block_delta` with `delta.thinking`.
+ * - Gemini `includeThoughts`: the parts whose `thought` flag is true.
+ *
+ * Returns every non-empty reasoning delta in the frame, in order.
+ */
+export function extractReasoningDeltas(provider: Provider, event: unknown): string[] {
+  if (typeof event !== 'object' || event === null) return [];
+  const frame = event as {
+    type?: unknown;
+    delta?: { thinking?: unknown; reasoning?: unknown; reasoning_content?: unknown };
+    choices?: Array<{ delta?: { reasoning_content?: unknown; reasoning?: unknown } }>;
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: unknown; thought?: unknown }> };
+    }>;
+  };
+  const out: string[] = [];
+  const push = (value: unknown) => {
+    if (typeof value === 'string' && value) out.push(value);
+  };
+  if (provider === 'anthropic') {
+    if (frame.type === 'content_block_delta') {
+      push(frame.delta?.thinking);
+      push(frame.delta?.reasoning);
+    }
+    return out;
+  }
+  if (provider === 'gemini') {
+    for (const part of frame.candidates?.[0]?.content?.parts ?? []) {
+      if (part?.thought === true) push(part.text);
+    }
+    return out;
+  }
+  // OpenAI-compatible body shape (nvidia, openai, groq, openrouter).
+  push(frame.choices?.[0]?.delta?.reasoning_content);
+  push(frame.choices?.[0]?.delta?.reasoning);
+  return out;
+}
+
 export async function* streamProvider(
   connection: Connection,
   messages: Message[],
@@ -1759,11 +1926,30 @@ export async function* streamProvider(
   const turns = messages.filter((m) => m.role !== 'system');
   const maxOutputTokens = options.maxOutputTokens;
   const temperature = options.temperature;
-  const sampling = temperature === undefined || options.extendedThinking ? {} : { temperature };
+  // Reasoning families reject sampling parameters outright; every other
+  // supported chat model takes temperature 0.7 and top_p 0.95.
+  const sampling =
+    options.extendedThinking || rejectsSamplingParameters(provider, model)
+      ? {}
+      : {
+          temperature: temperature ?? PROVIDER_DEFAULT_TEMPERATURE,
+          top_p: PROVIDER_DEFAULT_TOP_P,
+        };
   const reasoningFields = options.extendedThinking
     ? reasoningRequestFields(provider, model)
     : undefined;
   if (options.extendedThinking && !reasoningFields) throw new ReasoningUnavailableError();
+  // Reasoning *output* is requested independently of the thinking budget: a
+  // model either documents a reasoning channel (and returns it) or reports none
+  // at all, in which case the client renders no thinking box.
+  const nativeReasoning = options.reasoningOut ?? false;
+  const nativeReasoningFields =
+    nativeReasoning && !options.extendedThinking
+      ? nativeReasoningRequestFields(provider, model, options.reasoningEffort ?? 'high')
+      : undefined;
+  if (nativeReasoning && !options.extendedThinking && !nativeReasoningFields) {
+    throw new ReasoningUnavailableError();
+  }
   if (
     options.extendedThinking &&
     provider === 'openrouter' &&
@@ -1794,6 +1980,7 @@ export async function* streamProvider(
     ...(maxOutputTokens === undefined ? {} : { max_tokens: maxOutputTokens }),
     ...sampling,
     ...reasoningFields,
+    ...nativeReasoningFields,
     ...openAiCacheFields,
     ...(useStructuredJson ? { response_format: { type: 'json_object' } } : {}),
     ...(tools ? { tools: openAiTools(tools), tool_choice: 'auto' } : {}),
@@ -1812,9 +1999,15 @@ export async function* streamProvider(
         : {}),
       stream: true,
       // Anthropic requires an explicit output cap; 4096 is the historical default.
-      max_tokens: maxOutputTokens ?? 4096,
+      // Extended thinking spends part of that budget on thinking tokens, so the
+      // cap grows by the thinking budget unless the caller already asked for more.
+      max_tokens: Math.max(
+        maxOutputTokens ?? 4096,
+        nativeReasoningFields ? 16_384 : 0,
+      ),
       ...sampling,
       ...reasoningFields,
+      ...nativeReasoningFields,
       ...(tools ? { tools: anthropicTools(tools, anthropicPromptCaching) } : {}),
     };
   } else if (provider === 'gemini') {
@@ -1833,7 +2026,9 @@ export async function* streamProvider(
           thinkingLevel === 'high'
             ? Math.max(8192, maxOutputTokens ?? 0)
             : Math.max(2048, maxOutputTokens ?? 0),
-        ...(reasoningFields ?? { thinkingConfig: { thinkingLevel } }),
+        ...(nativeReasoningFields
+          ? { thinkingConfig: nativeReasoningFields.thinkingConfig }
+          : (reasoningFields ?? { thinkingConfig: { thinkingLevel } })),
         ...(useStructuredJson
           ? {
               responseMimeType: 'application/json',
@@ -1929,6 +2124,24 @@ export async function* streamProvider(
         observeResponse,
       );
     }
+    if (
+      nativeReasoning &&
+      response.status === 400 &&
+      provider !== 'gemini'
+    ) {
+      // A model that rejects the reasoning fields still answers: degrade to the
+      // plain request (no reasoning output) instead of failing the whole turn.
+      await response.body?.cancel();
+      const plain: Record<string, unknown> = { ...(body as Record<string, unknown>) };
+      for (const key of Object.keys(nativeReasoningFields ?? {})) delete plain[key];
+      response = await fetchUpstreamWithRetry(
+        fetchImpl,
+        `${providers[provider].base}${path}`,
+        makeRequest(plain),
+        !options.noRetry,
+        observeResponse,
+      );
+    }
     if (!response.ok || !response.body) {
       await response.body?.cancel();
       throw new ProviderHttpError(response.status);
@@ -1967,6 +2180,16 @@ export async function* streamProvider(
           if (usage) options.onUsage?.(usage);
           const finish = extractFinishReason(provider, event);
           if (finish) options.onFinish?.(finish);
+          // Native reasoning first: every provider reports it on its own field,
+          // so any reasoning the provider actually sends is forwarded raw (never
+          // inferred from answer text) and never mixed into the answer. The
+          // request fields are what opt in to deeper reasoning; this path only
+          // relays what came back.
+          if (options.onReasoning) {
+            for (const reasoning of extractReasoningDeltas(provider, event)) {
+              options.onReasoning(reasoning);
+            }
+          }
           const text =
             provider === 'gemini'
               ? event.candidates?.[0]?.content?.parts
@@ -1975,7 +2198,9 @@ export async function* streamProvider(
                   )
                   .join('')
               : provider === 'anthropic'
-                ? event.delta?.text
+                ? // `thinking_delta` frames carry no `text`, so this stays the
+                  // answer channel; thinking parts never leak into the answer.
+                  event.delta?.text
                 : event.choices?.[0]?.delta?.content;
           if (typeof text === 'string' && text) yield text;
         }
