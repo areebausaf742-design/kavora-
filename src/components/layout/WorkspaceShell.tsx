@@ -10,7 +10,6 @@ import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { copyShareLink, downloadThreadMarkdown } from '@/lib/share-actions';
 import { ComposerDock } from '@/components/chat/ComposerDock';
-import { IntroShader } from '@/components/chat/IntroShader';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
 import { StarterPrompts, type StarterPrompt } from '@/components/chat/StarterPrompts';
 import { MessageList } from '@/components/chat/MessageList';
@@ -40,6 +39,7 @@ export function WorkspaceShell() {
 
 function WorkspaceShellContent() {
   const { data: preferences, setThemePreference } = useThemePreference();
+  useEffect(() => { document.title = 'Kavora'; }, []);
   const engine = useWorkspaceContext();
   const {
     state,
@@ -443,32 +443,22 @@ function WorkspaceShellContent() {
                 onSteerResearch={steerResearch}
               />
             ) : (
-              /* Empty state: the greeting takes the whole flexible area above
-                 the dock and is centered in it on both axes, so it stays
-                 optically centered whatever the keyboard or viewport does. */
               <div className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-center justify-center">
-                {/* The shader shares the greeting's stacking context so the
-                    glow sits exactly behind the headline (P0.4). */}
                 <div className="kv-greeting-anchor">
-                  <IntroShader active={!messages.length && !hasEverSent} />
                   <WelcomeGreeting animate={!hasEverSent} />
                 </div>
-                <p className="kv-welcome-subtitle">
-                  Ask anything, or pick a prompt below to get started.
-                </p>
+                <p className="kv-welcome-subtitle">Ask anything, or start with a prompt.</p>
+                <div className="dock-anchor kv-dock kv-empty-composer">
+                  {composer}
+                </div>
                 <StarterPrompts onSelect={handleStarterSelect} />
               </div>
             )}
-            {/* Docked composer: `mt-auto` + `shrink-0` pin it to the bottom of
-                the flex column and keep the thread length from ever pushing it
-                off-screen or squeezing it. */}
-            <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">
-              <div
-                className={`w-full ${!messages.length && !hasEverSent ? 'kv-intro-reveal' : ''}`}
-              >
+            {messages.length > 0 && (
+              <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">
                 {composer}
               </div>
-            </div>
+            )}
           </div>
         </main>
       </div>
