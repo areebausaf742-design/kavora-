@@ -108,12 +108,10 @@ export const Sidebar = memo(function Sidebar({
           collapsed ? 'w-full justify-center' : 'justify-between'
         }`}
       >
-        <span
-          className={`wordmark kv-wordmark ${collapsed ? 'sr-only' : ''}`}
-          aria-label="Kavora workspace"
-        >
-          Kavora
-        </span>
+        <div className={`kv-brand ${collapsed ? 'sr-only' : ''}`} aria-label="Kavora workspace">
+          <span className="kv-logomark" aria-hidden="true">K</span>
+          <span className="wordmark kv-wordmark">Kavora</span>
+        </div>
         <Tooltip label="Toggle sidebar · ⌘B">
           <Button
             className="icon kv-icon-button flex items-center justify-center"
@@ -210,17 +208,16 @@ export const Sidebar = memo(function Sidebar({
             ) : null;
           })}
       </ScrollArea>
-      <div className="footer">
-        <div
-          className={`flex items-center gap-1 ${
-            collapsed ? 'flex-col justify-center' : 'justify-start'
-          }`}
-        >
-          <ThemeToggle setTheme={setTheme} />
-          <Button className="icon kv-icon-button" aria-label="Settings" onClick={openSettings}>
-            <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
-          </Button>
-        </div>
+      <div className={`footer kv-profile ${collapsed ? 'is-collapsed' : ''}`}>
+        {!collapsed && (
+          <>
+            <span className="kv-avatar" aria-hidden="true">A</span>
+            <span className="kv-profile-name">Areeb</span>
+          </>
+        )}
+        <Button className="icon kv-icon-button kv-settings-button" aria-label="Settings" onClick={openSettings}>
+          <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
+        </Button>
       </div>
     </nav>
   );

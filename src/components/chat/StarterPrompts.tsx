@@ -198,7 +198,7 @@ export function StarterPrompts({
               disabled={disabled}
               onClick={(event) => handleOpen(starter, event)}
             >
-              <Icon size={15} strokeWidth={1.75} />
+              <Icon size={16} strokeWidth={1.75} />
               {starter.title}
             </button>
           );

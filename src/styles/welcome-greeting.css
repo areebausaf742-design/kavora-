@@ -88,3 +88,36 @@
     opacity: 0.55;
   }
 }
+
+/* Empty-state greeting: words, not a character-by-character typewriter. */
+.kv-typewriter-greeting {
+  min-height: 0;
+  margin: 0;
+  font-size: 44px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  font-weight: 400;
+  color: var(--text-primary);
+}
+.kv-greeting-word {
+  display: inline-block;
+  opacity: 1;
+  transform: none;
+}
+.kv-typewriter-greeting[data-animated='true'] .kv-greeting-word {
+  animation: kv-greeting-word-in 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes kv-greeting-word-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (max-width: 767px) {
+  .kv-typewriter-greeting { font-size: 32px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kv-typewriter-greeting[data-animated='true'] .kv-greeting-word {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
