@@ -4,6 +4,7 @@ import { SETTINGS_CACHE_KEY, parseStoredSettings } from '@/features/settings/set
 import { readStoredSession, sessionAuthorization } from '@/features/auth/supabase-session';
 import type { SetStateAction } from 'react';
 import { createWorkspaceApiSync } from './workspace-api-sync';
+import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
 import { createDemoReply, initialConversations, initialThreads } from '@/lib/mock-threads';
 import { sanitizeSearchState } from '@/lib/web-search-client';
 import { estimateMessagesTokens, estimateTokens } from '@/lib/token-estimator';
@@ -17,7 +18,6 @@ import {
   stripDemoThreadsForBrowser,
 } from '@/lib/workspace-storage';
 import type { ChatMessage, ChatStreamEvent } from '@/lib/ai/types';
-import { dedupeTranscript } from '@/lib/ai/transcript';
 import {
   ATTACHMENT_BODY_HEADER,
   MAX_ATTACHMENTS,
@@ -264,6 +264,7 @@ async function searchRequestFailureCode(response: Response): Promise<WebSearchEr
   return 'network_error';
 }
 
+const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
 const CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS = 50_000;
 const CLIENT_PDF_READ_TIMEOUT_MS = 240_000;
 const PDF_READ_TIMEOUT_ERROR = {
@@ -321,6 +322,31 @@ function stripDemoThreads(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
     ? snapshot.activeId
     : (threads[0]?.id ?? null);
   return { ...snapshot, threads, conversations, activeId };
+}
+
+function readPinnedMemories(): MemoryItem[] {
+  try {
+    return loadMemories().filter((item) => item.pinned && item.content.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export function buildSystemInstructionsWithMemory(baseInstructions: string): string {
+  const sections: string[] = [];
+  const trimmedBase = baseInstructions.trim();
+  if (trimmedBase) sections.push(trimmedBase);
+  const pinned = readPinnedMemories();
+  if (pinned.length > 0) {
+    const memoryEntries = pinned
+      .map((item) => `[Pinned Memory · ${item.category}] ${item.title}\n${item.content.trim()}`)
+      .join('\n\n');
+    sections.push(`Pinned Knowledge Vault:\n${memoryEntries}`);
+  }
+  const combined = sections.join('\n\n');
+  return combined.length > MAX_SYSTEM_INSTRUCTIONS_PAYLOAD
+    ? combined.slice(0, MAX_SYSTEM_INSTRUCTIONS_PAYLOAD)
+    : combined;
 }
 
 /** True when the runtime looks like a unit test (vitest/jest) environment. */
@@ -508,38 +534,14 @@ function settleToolActivity(
 }
 
 /**
- * One streamed chat frame, as `/api/chat` sends it.
- *
- * `reasoning` is the provider's raw thinking token stream and `answer` is the
- * visible text. `reasoning_start` / `reasoning_end` bracket a reasoning run so
- * the thinking box can open and collapse at the right moment; the remaining
- * frames are the existing progress/tool/search/telemetry events.
- */
-type ChatStreamFrame =
-  | { type: 'answer'; delta: string }
-  | { type: 'reasoning'; delta: string }
-  /** Engine progress line (search, trimming, retries): a status step, not a token. */
-  | { type: 'reasoning'; step: string }
-  | { type: 'reasoning_start' }
-  | { type: 'reasoning_end' }
-  /** Legacy engine names still used by the research endpoint. */
-  | { type: 'delta' | 'text_delta' | 'thought_delta'; content: string }
-  | { type: 'done' }
-  | { type: 'error'; message?: string; code?: string }
-  | Exclude<
-      ChatStreamEvent,
-      { type: 'delta' | 'text_delta' | 'thought_delta' | 'reasoning' | 'done' | 'error' }
-    >;
-
-/**
  * Consume a `text/event-stream` body, dispatching each `data:` frame as a
- * parsed frame. Consecutive delta frames arriving inside the same read chunk
- * are coalesced so high-throughput streams do not flood React state.
+ * parsed ChatStreamEvent. Consecutive delta frames arriving inside the same
+ * read chunk are coalesced so high-throughput streams do not flood React state.
  */
 async function readSseStream(
   response: Response,
   signal: AbortSignal,
-  onEvent: (event: ChatStreamFrame) => void,
+  onEvent: (event: ChatStreamEvent) => void,
   onChunk?: () => void,
 ): Promise<void> {
   if (!response.body) throw new Error('The chat stream has no body.');
@@ -547,7 +549,7 @@ async function readSseStream(
   const decoder = new TextDecoder();
   let buffer = '';
 
-  const parseFrame = (frame: string): ChatStreamFrame | null => {
+  const parseFrame = (frame: string): ChatStreamEvent | null => {
     const data: string[] = [];
     for (const line of frame.split('\n')) {
       if (!line || line.startsWith(':')) continue;
@@ -558,7 +560,7 @@ async function readSseStream(
     }
     if (data.length === 0) return null;
     try {
-      return JSON.parse(data.join('\n')) as ChatStreamFrame;
+      return JSON.parse(data.join('\n')) as ChatStreamEvent;
     } catch {
       return null;
     }
@@ -573,7 +575,7 @@ async function readSseStream(
         pendingDelta = '';
         return;
       }
-      onEvent({ type: 'answer', delta: pendingDelta });
+      onEvent({ type: 'delta', content: pendingDelta });
       pendingDelta = '';
     };
     const flushThought = () => {
@@ -581,7 +583,7 @@ async function readSseStream(
         pendingThought = '';
         return;
       }
-      onEvent({ type: 'reasoning', delta: pendingThought });
+      onEvent({ type: 'thought_delta', content: pendingThought });
       pendingThought = '';
     };
 
@@ -589,20 +591,12 @@ async function readSseStream(
       if (signal.aborted) return;
       const event = parseFrame(frame);
       if (!event) return;
-      // The route streams `answer` for visible text and `reasoning` for the
-      // provider's raw thinking tokens. The legacy engine names are accepted on
-      // the research endpoint, which shares this reader.
-      if (event.type === 'answer') {
-        pendingDelta += event.delta;
-      } else if (event.type === 'delta' || event.type === 'text_delta') {
+      // `text_delta` is answer text exactly like `delta` (the post-<thought>
+      // rename from the route): coalesce both into the same delta stream.
+      if (event.type === 'delta' || event.type === 'text_delta') {
         pendingDelta += event.content;
-      } else if (event.type === 'reasoning') {
-        if ('delta' in event) pendingThought += event.delta;
-        else {
-          flushDelta();
-          flushThought();
-          onEvent(event);
-        }
+      } else if (event.type === 'thought_delta') {
+        pendingThought += event.content;
       } else {
         flushDelta();
         flushThought();
@@ -1203,15 +1197,22 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     [setState],
   );
 
+  // The silent auto-retry re-enters `runSseStream` after a failed attempt fully
+  // unwinds; a ref keeps the self-reference stable across renders.
+  const runSseStreamRef = useRef<
+    ((args: StartGenerationArgs, isSilentRetry?: boolean) => Promise<void>) | null
+  >(null);
+
   /** Live POST /api/chat SSE streaming with a clean local fallback. */
   const runSseStream = useCallback(
-    async (generationArgs: StartGenerationArgs) => {
+    async (generationArgs: StartGenerationArgs, isSilentRetry = false) => {
       const {
         threadId,
         prompt,
         extended,
         base,
         modelId,
+        systemInstructions,
         webSearch = false,
         deepResearch = false,
         attachments = [],
@@ -1247,9 +1248,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               role: 'assistant' as const,
               content: speculativePrefix,
               status: 'streaming' as const,
-              // The thinking box already exists in this same commit; it is
-              // optimistic and disappears if the provider reports no reasoning.
-              ...(deepResearch ? {} : { thinking: true }),
               ...(hasPdfAttachment ? { pdfReading: true } : {}),
               ...(webSearch ? { search: { status: 'searching' as const } } : {}),
               ...(deepResearch ? { research: initialResearchState() } : {}),
@@ -1273,10 +1271,19 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       let errored = false;
       let timedOut = false;
       let openedArtifact = false;
-      // A failed turn is NEVER re-sent behind the user's back. The previous
-      // code silently repeated the prompt when a turn looked slow or empty,
-      // which is exactly how two answers ended up in one thread. The turn now
-      // keeps whatever arrived and shows an inline Retry the user can press.
+      // The error card's "Try again" runs once silently before any error is
+      // shown: a normal chat turn that fails with nothing visible is re-run
+      // once, and only a second failure surfaces the retryable error card.
+      let pendingSilentRetry = false;
+      const canSilentRetry = () =>
+        !isSilentRetry &&
+        !webSearch &&
+        !deepResearch &&
+        !hasPdfAttachment &&
+        !receivedText &&
+        (isBrowserRuntime() || hasRealErrorSurface) &&
+        canRetryRequest() &&
+        generationRef.current === gen;
       let accumulatedText = speculativePrefix;
       // Everything the server sent, kept verbatim so a diverging answer can replace the speculative prefix exactly.
       let providerText = '';
@@ -1406,27 +1413,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         patchMessage(threadId, replyId, (m) => ({ ...m, thought: (m.thought ?? '') + chunk }));
       };
 
-      /**
-       * The provider's first reasoning token arrived. Starts the thinking
-       * clock (measured from Send, so the collapse duration covers the whole
-       * real wait) exactly once.
-       */
-      const markReasoning = () => {
-        if (thoughtStartedAt !== null) return;
-        thoughtStartedAt = startedAt;
-        patchMessage(threadId, replyId, (m) => (m.thinking ? m : { ...m, thinking: true }));
-      };
-
-      /**
-       * The provider never reported reasoning on this turn. Remove the
-       * optimistic box: a model without a reasoning channel shows no thinking
-       * UI at all, rather than an empty shell.
-       */
-      const dropUnconfirmedThinking = () => {
-        if (thoughtStartedAt !== null) return;
-        patchMessage(threadId, replyId, (m) => (m.thinking ? { ...m, thinking: false } : m));
-      };
-
       /** Seal the <thought> block with its measured duration (idempotent). */
       const sealThought = () => {
         flushPendingThought();
@@ -1466,14 +1452,14 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         flushPendingThought();
       };
 
-      // The provider transcript is user and assistant turns only — a system
-      // message is never sent. It is deduped here too so a retried or edited
-      // turn can never carry the newest prompt twice (the doubled-answer bug).
-      const history: ChatMessage[] = dedupeTranscript(
-        base
+      const history: ChatMessage[] = [
+        ...(systemInstructions.trim()
+          ? [{ role: 'system' as const, content: systemInstructions.trim() }]
+          : []),
+        ...base
           .filter((message) => message.content.trim())
           .map((message) => ({ role: message.role, content: message.content })),
-      );
+      ];
 
       /**
        * A stream that closes without a single visible character has NOT
@@ -1482,6 +1468,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
        * response is now an explicit, retryable error instead.
        */
       const finishEmpty = () => {
+        if (canSilentRetry()) {
+          // The error card's "Try again" runs once silently before the card is
+          // shown; only a second empty answer surfaces it.
+          pendingSilentRetry = true;
+          clearJob();
+          return;
+        }
         if (isBrowserRuntime() || hasRealErrorSurface) {
           // Keep the turn, but as an explicit error: the user keeps the
           // surrounding conversation and gets a message they can act on.
@@ -1537,7 +1530,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       const finish = () => {
         flushPendingDelta();
         sealThought();
-        dropUnconfirmedThinking();
         if (generationRef.current !== gen || errored) return;
         const visibleText = prefixFilter ? providerText : accumulatedText;
         if (deepResearch) {
@@ -1645,6 +1637,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       } catch {
         /* Ignore a malformed local cache. */
       }
+      const combinedSystemInstructions = buildSystemInstructionsWithMemory(
+        [systemInstructions, preference.chat.systemInstructions].filter(Boolean).join('\n\n'),
+      );
+
       controller.signal.addEventListener('abort', clearWatchdogs, { once: true });
 
       try {
@@ -1680,6 +1676,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               responseStyle: preference.chat.responseStyle,
               extendedThinking: extended,
               ...(webSearch ? { webSearch: true } : {}),
+              ...(combinedSystemInstructions
+                ? { systemInstructions: combinedSystemInstructions }
+                : {}),
               // The chat boundary re-validates every field; images become
               // provider-native vision parts, PDFs go to Gemini, and other
               // documents become extracted-text context.
@@ -1692,18 +1691,21 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           signal: controller.signal,
         };
         const sendChat = () => raceWithAbort(fetch(endpoint, chatInit), controller.signal);
-        // One retry is allowed, and only for a HARD network error (a fetch that
-        // threw) before any byte of the stream arrived. A 5xx is the server's
-        // answer, not a network failure, so it is reported instead of re-asking:
-        // re-sending the same prompt was a second cause of doubled answers.
+        // A cold deploy, a dropped keep-alive, or a transient 5xx used to end the
+        // turn with "Could not reach the server." even though one retry succeeds.
+        // Retry once, only before any stream content, and never for 400/429.
         const retryAllowed = () =>
           canRetryRequest() && generationRef.current === gen && !controller.signal.aborted;
         let response: Response;
         try {
           response = await sendChat();
+          if (!response.ok && response.status >= 500 && retryAllowed()) {
+            await delayUnlessAborted(controller.signal, STREAM_RETRY_DELAY_MS);
+            if (generationRef.current !== gen) return;
+            response = await sendChat();
+          }
         } catch (fetchError) {
-          const retryable =
-            fetchError instanceof TypeError && retryAllowed() && !receivedText;
+          const retryable = fetchError instanceof TypeError && retryAllowed();
           if (!retryable) throw fetchError;
           await delayUnlessAborted(controller.signal, STREAM_RETRY_DELAY_MS);
           if (generationRef.current !== gen) return;
@@ -1775,6 +1777,14 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               const message =
                 code === 'model_timeout' ? modelTimeoutMessage(extended) : serverMessage;
               const nextError = { code, message };
+              if (canSilentRetry()) {
+                // The error card's "Try again" runs once silently before the
+                // card is shown; only a second failure surfaces it.
+                pendingSilentRetry = true;
+                clearJob();
+                controller.abort(new DOMException(message, 'AbortError'));
+                return;
+              }
               // A turn that failed mid-thought keeps its transcript: seal the
               // block first so the trace stays visible behind its header.
               sealThought();
@@ -1802,49 +1812,27 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               return;
             }
             switch (event.type) {
-              case 'reasoning_start':
-                // The provider really started reasoning: open the thinking box
-                // and start its clock. Nothing is invented before this frame.
-                clearPdfReading();
-                flushPendingDelta();
-                markReasoning();
-                break;
-              case 'reasoning_end':
-                // Reasoning closed; the box keeps its measured duration.
-                flushPendingDelta();
-                sealThought();
-                break;
-              case 'reasoning': {
-                const delta = (event as { delta?: unknown }).delta;
-                if (typeof delta === 'string') {
-                  // Raw provider reasoning token: appended as it arrives.
-                  clearPdfReading();
-                  flushPendingDelta();
-                  scheduleThought(delta);
-                  break;
-                }
-                // Progress line (search, trimming, retries): a status step.
-                flushPendingDelta();
-                const step = (event as { step?: unknown }).step;
-                if (typeof step !== 'string' || !step) break;
-                patchMessage(threadId, replyId, (m) => ({
-                  ...m,
-                  thoughts: [...(m.thoughts ?? []), step],
-                }));
-                break;
-              }
               case 'thought_start':
                 if (thoughtStartedAt === null) thoughtStartedAt = Date.now();
                 break;
               case 'thought_delta':
-                // Legacy engine reasoning frame (research endpoint).
+                // Reasoning transcript: keep it separate from the answer.
                 clearPdfReading();
                 flushPendingDelta();
                 scheduleThought(event.content);
                 break;
               case 'thought_end':
+                // The <thought> block closed: seal its duration so the UI can
+                // mark the finished reasoning trace above the answer.
                 flushPendingDelta();
                 sealThought();
+                break;
+              case 'reasoning':
+                flushPendingDelta();
+                patchMessage(threadId, replyId, (m) => ({
+                  ...m,
+                  thoughts: [...(m.thoughts ?? []), event.step],
+                }));
                 break;
               case 'tool_start': {
                 // A plugin tool really started: name it so the turn shows
@@ -1881,16 +1869,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 }));
                 break;
               }
-              case 'answer':
-              case 'delta':
-              case 'text_delta': {
-                const content = 'delta' in event ? event.delta : event.content;
+              case 'delta': {
+                const content = event.content;
                 if (!content) break;
                 clearPdfReading();
-                // The first answer byte collapses the thinking box — or removes
-                // it entirely when the provider produced no reasoning.
-                if (thoughtStartedAt !== null) sealThought();
-                else dropUnconfirmedThinking();
                 providerText += content;
                 if (prefixFilter) {
                   const visible = prefixFilter(content);
@@ -2130,6 +2112,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           return;
         }
         if (timedOut) {
+          if (canSilentRetry()) {
+            // The error card's "Try again" runs once silently before the card
+            // is shown; only a second timeout surfaces it.
+            pendingSilentRetry = true;
+            clearJob();
+            return;
+          }
           const researchTimeout = {
             code: 'timeout',
             message: DEEP_RESEARCH_TIMEOUT_MESSAGE,
@@ -2253,6 +2242,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           return;
         }
         if (isBrowserRuntime()) {
+          if (canSilentRetry()) {
+            // The error card's "Try again" runs once silently before the card
+            // is shown; only a second failure surfaces it.
+            pendingSilentRetry = true;
+            clearJob();
+            return;
+          }
           patchMessage(threadId, replyId, (m) => ({
             ...m,
             status: 'error',
@@ -2298,10 +2294,16 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         if (generationRef.current === gen && flushStreamRef.current === flushPendingDelta) {
           flushStreamRef.current = null;
         }
+        if (pendingSilentRetry) {
+          // The silent retry starts only after this attempt fully unwinds, so
+          // the old attempt's cleanup can never clear the new attempt's job.
+          void runSseStreamRef.current?.(generationArgs, true);
+        }
       }
     },
     [clearJob, patchMessage, runLocalStream, setState],
   );
+  runSseStreamRef.current = runSseStream;
 
   const startGeneration = useCallback(
     (args: StartGenerationArgs) => {
