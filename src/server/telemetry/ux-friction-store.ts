@@ -1,3 +1,4 @@
+import { resolveSecureSupabaseUrl } from '@/server/supabase/url-policy';
 import {
   normalizeUXFrictionEvent,
   sanitizeUXRoutePath,
@@ -38,14 +39,14 @@ interface SupabaseConfig {
 const inMemoryAggregates = new Map<string, UXFrictionAggregate>();
 
 function getSupabaseConfig(): SupabaseConfig | null {
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || ''
-  ).replace(/\/+$/, '');
+  const url = resolveSecureSupabaseUrl(process.env);
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? '';
   return url && serviceRoleKey ? { url, serviceRoleKey } : null;
 }
 
-function aggregateKey(event: Pick<UXFrictionEvent, 'type' | 'routePath' | 'selector' | 'viewport'>): string {
+function aggregateKey(
+  event: Pick<UXFrictionEvent, 'type' | 'routePath' | 'selector' | 'viewport'>,
+): string {
   return JSON.stringify([event.type, event.routePath, event.selector, event.viewport]);
 }
 

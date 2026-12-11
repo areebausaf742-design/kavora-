@@ -30,6 +30,7 @@ import {
 } from './crypto';
 import { PluginConnectionError } from './errors';
 import {
+  assertUnambiguousCallbackParams,
   resolveExpectedRedirectUri,
   validateClientRedirectUri,
   validateReturnToPath,
@@ -411,6 +412,23 @@ export function createPluginConnectionService(
   const store: PluginConnectionStore =
     deps.store ?? new PostgrestPluginConnectionStore({ env: deps.env, fetchImpl: deps.fetchImpl });
 
+  async function currentAfterStatusTransition(
+    observed: StoredPluginConnection,
+    transitioned: StoredPluginConnection | null,
+    signal?: AbortSignal,
+  ): Promise<StoredPluginConnection> {
+    if (transitioned) return transitioned;
+    const latest = await store.getConnection(observed.ownerId, observed.provider, observed.id, {
+      signal,
+    });
+    if (latest) return latest;
+    throw new PluginConnectionError(
+      'CONCURRENT_MODIFICATION',
+      'Connection changed concurrently. Please retry.',
+      { status: 409, provider: observed.provider },
+    );
+  }
+
   async function performRefreshForRow(
     row: StoredPluginConnection,
     signal?: AbortSignal,
@@ -422,6 +440,7 @@ export function createPluginConnectionService(
     if (!row.refreshTokenEncrypted) {
       await store.transitionStatus(
         {
+          expectedTokenVersion: row.tokenVersion,
           connectionId: row.id,
           ownerId: row.ownerId,
           provider: row.provider,
@@ -460,8 +479,9 @@ export function createPluginConnectionService(
       ) {
         const nextStatus: PluginConnectionStatus =
           error.code === 'CONNECTION_REVOKED' ? 'revoked' : 'needs_reauth';
-        await store.transitionStatus(
+        const transitioned = await store.transitionStatus(
           {
+            expectedTokenVersion: row.tokenVersion,
             connectionId: row.id,
             ownerId: row.ownerId,
             provider: row.provider,
@@ -472,6 +492,32 @@ export function createPluginConnectionService(
           },
           { signal },
         );
+        if (!transitioned) {
+          // Another instance may have rotated this single-use refresh grant
+          // while the provider was replying. Never wipe its committed winner.
+          const latest = await store.getConnection(row.ownerId, row.provider, row.id, { signal });
+          if (
+            latest &&
+            latest.tokenVersion > row.tokenVersion &&
+            latest.status === 'connected' &&
+            latest.accessTokenEncrypted &&
+            !isTokenExpiredOrExpiring(latest.tokenExpiresAt, now(), 0)
+          ) {
+            return {
+              connection: latest,
+              accessToken: decryptSecret(
+                latest.accessTokenEncrypted,
+                buildTokenAad('access_token', latest.ownerId, latest.provider),
+                env,
+              ).plaintext,
+            };
+          }
+          throw new PluginConnectionError(
+            'CONCURRENT_MODIFICATION',
+            'Connection credentials changed concurrently. Please retry.',
+            { status: 409, provider: row.provider },
+          );
+        }
       }
       throw error;
     }
@@ -687,6 +733,7 @@ export function createPluginConnectionService(
     async handleCallback(request, options = {}) {
       const env = getEnv();
       const url = new URL(request.url);
+      assertUnambiguousCallbackParams(url);
       const rawState = url.searchParams.get('state')?.trim() ?? '';
       const rawCode = url.searchParams.get('code')?.trim() ?? '';
       const rawError = url.searchParams.get('error')?.trim() ?? '';
@@ -1072,6 +1119,7 @@ export function createPluginConnectionService(
             });
             const verified = await store.transitionStatus(
               {
+                expectedTokenVersion: activeRow.tokenVersion,
                 connectionId: activeRow.id,
                 ownerId,
                 provider: input.provider,
@@ -1083,11 +1131,12 @@ export function createPluginConnectionService(
               },
               { signal: options.signal },
             );
-            if (verified) activeRow = verified;
+            activeRow = await currentAfterStatusTransition(activeRow, verified, options.signal);
           } catch (err) {
             if (err instanceof PluginConnectionError && err.code === 'CONNECTION_REVOKED') {
               const revoked = await store.transitionStatus(
                 {
+                  expectedTokenVersion: activeRow.tokenVersion,
                   connectionId: activeRow.id,
                   ownerId,
                   provider: input.provider,
@@ -1098,7 +1147,7 @@ export function createPluginConnectionService(
                 },
                 { signal: options.signal },
               );
-              if (revoked) activeRow = revoked;
+              activeRow = await currentAfterStatusTransition(activeRow, revoked, options.signal);
             } else {
               throw err;
             }
@@ -1224,6 +1273,7 @@ export function createPluginConnectionService(
         if (!row.refreshTokenEncrypted) {
           await store.transitionStatus(
             {
+              expectedTokenVersion: row.tokenVersion,
               connectionId: row.id,
               ownerId,
               provider: providerId,
@@ -1289,6 +1339,7 @@ export function createPluginConnectionService(
       if (!row.refreshTokenEncrypted) {
         await store.transitionStatus(
           {
+            expectedTokenVersion: row.tokenVersion,
             connectionId: row.id,
             ownerId,
             provider,

@@ -34,7 +34,12 @@ const PROVIDER_CALLBACK_PARAMS = new Set([
   'session_state',
 ]);
 
-const CALLBACK_OUTCOME_PARAMS = ['plugin_oauth', 'provider', 'connectionId', 'error'] as const;
+const CALLBACK_OUTCOME_PARAMS = [
+  'plugin_oauth',
+  'provider',
+  'connectionId',
+  ...PROVIDER_CALLBACK_PARAMS,
+] as const;
 
 function isLoopbackHost(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
@@ -78,7 +83,14 @@ function parseConfiguredOrigin(raw: string | undefined, isProduction: boolean): 
   if (!trimmed) return null;
   try {
     const parsed = new URL(trimmed);
-    if (parsed.username || parsed.password || parsed.hash) return null;
+    if (
+      parsed.username ||
+      parsed.password ||
+      parsed.hash ||
+      parsed.search ||
+      parsed.pathname !== '/'
+    )
+      return null;
     if (parsed.protocol === 'https:') return parsed.origin;
     if (!isProduction && parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname)) {
       return parsed.origin;
@@ -115,11 +127,16 @@ export function resolveExpectedRedirectUri(
     return overrideRaw;
   }
 
-  const configuredOrigin =
-    parseConfiguredOrigin(env[OAUTH_BASE_URL_ENV], isProduction) ??
-    parseConfiguredOrigin(env.NEXT_PUBLIC_SITE_URL, isProduction);
-
-  if (configuredOrigin) {
+  for (const key of [OAUTH_BASE_URL_ENV, 'NEXT_PUBLIC_SITE_URL']) {
+    if (!env[key]?.trim()) continue;
+    const configuredOrigin = parseConfiguredOrigin(env[key], isProduction);
+    if (!configuredOrigin) {
+      throw new PluginConnectionError(
+        'INVALID_REDIRECT_URI',
+        'Configured OAuth base origin is invalid.',
+        { status: 503, provider },
+      );
+    }
     return `${configuredOrigin}${CANONICAL_TOOLS_PATH}?action=${CALLBACK_ACTION}&provider=${provider}`;
   }
 
@@ -202,11 +219,27 @@ export function reconstructCallbackUriCandidates(request: Request): string[] {
   return [...results];
 }
 
+/** Reject parameter pollution before selecting or consuming any OAuth state. */
+export function assertUnambiguousCallbackParams(url: URL): void {
+  const unique = new Set([...PROVIDER_CALLBACK_PARAMS, 'action', 'provider']);
+  if (
+    [...unique].some((key) => url.searchParams.getAll(key).length > 1) ||
+    (url.searchParams.has('code') && url.searchParams.has('error'))
+  ) {
+    throw new PluginConnectionError(
+      'INVALID_CALLBACK',
+      'OAuth callback parameters are ambiguous.',
+      { status: 400 },
+    );
+  }
+}
+
 export function verifyCallbackMatchesStoredRedirectUri(
   request: Request,
   expectedRedirectUri: string,
   provider: PluginProviderId,
 ): void {
+  assertUnambiguousCallbackParams(new URL(request.url));
   const candidates = reconstructCallbackUriCandidates(request);
   const matched = candidates.some((candidate) => safeEqualString(candidate, expectedRedirectUri));
   if (!matched) {
@@ -253,6 +286,53 @@ export function validateReturnToPath(raw: string | undefined): string {
       'returnTo must be a safe same-origin relative path.',
       { status: 400 },
     );
+  }
+
+  // Inspect nested encodings without changing the returned path. Browsers,
+  // proxies and routers must not disagree about encoded slashes/CRLF. Bounded
+  // decoding avoids both recursive work and arbitrarily deep encodings.
+  let decoded = raw;
+  for (let depth = 0; depth < 5; depth++) {
+    if (
+      decoded.startsWith('//') ||
+      decoded.includes('\\') ||
+      /[\u0000-\u001f\u007f]/.test(decoded) ||
+      /%0[ad]/i.test(decoded)
+    ) {
+      throw new PluginConnectionError(
+        'INVALID_REDIRECT_URI',
+        'returnTo contains an unsafe encoded path.',
+        { status: 400 },
+      );
+    }
+    const normalized = new URL(decoded, 'https://kavora.invalid');
+    if (normalized.origin !== 'https://kavora.invalid' || normalized.pathname.startsWith('//')) {
+      throw new PluginConnectionError(
+        'INVALID_REDIRECT_URI',
+        'returnTo must remain on the same origin.',
+        { status: 400 },
+      );
+    }
+    let next: string;
+    try {
+      next = decodeURIComponent(decoded);
+    } catch {
+      if (depth === 0)
+        throw new PluginConnectionError(
+          'INVALID_REDIRECT_URI',
+          'returnTo has malformed URL encoding.',
+          { status: 400 },
+        );
+      break; // A previously encoded literal percent sign is benign.
+    }
+    if (next === decoded) break;
+    if (depth === 4)
+      throw new PluginConnectionError(
+        'INVALID_REDIRECT_URI',
+        'returnTo encoding is too deeply nested.',
+        { status: 400 },
+      );
+    decoded = next;
   }
 
   let parsed: URL;

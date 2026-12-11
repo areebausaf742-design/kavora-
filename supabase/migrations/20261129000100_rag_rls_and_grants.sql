@@ -46,7 +46,7 @@ create policy kavora_rag_documents_service_role_only
 
 -- 4. Prevent any future row from being inserted or updated without a valid
 --    owner_id. Added NOT VALID so existing legacy NULL rows do not abort the
---    migration before an operator runs 20261128000200_rag_purge_legacy.sql.
+--    migration; operator cleanup/validation lives in supabase/operations/.
 do $$
 begin
   if not exists (

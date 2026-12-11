@@ -15,6 +15,7 @@
  */
 
 import { getAuthedUser } from '@/server/supabase/user';
+import { resolveSecureSupabaseUrl } from '@/server/supabase/url-policy';
 import { PluginConnectionError } from './errors';
 import type { EnvSource } from './types';
 
@@ -26,18 +27,11 @@ export interface VerifiedPluginUser {
 }
 
 export function isVerifiedAuthConfigured(env: EnvSource = process.env): boolean {
-  const url = (env.NEXT_PUBLIC_SUPABASE_URL?.trim() || env.SUPABASE_URL?.trim() || '').replace(
-    /\/+$/,
-    '',
-  );
+  // HTTPS is required in production (loopback HTTP only in dev/test) so the
+  // service-role key and user bearer token are never sent over plain HTTP.
+  const url = resolveSecureSupabaseUrl(env);
   const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
-  if (!url || !serviceRoleKey) return false;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
+  return url !== null && serviceRoleKey.length > 0;
 }
 
 export function assertVerifiedUserUuid(userId: string): string {

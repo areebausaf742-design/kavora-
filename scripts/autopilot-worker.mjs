@@ -1,3 +1,4 @@
+import { isSecureSupabaseUrl } from '../src/server/supabase/url-policy.ts';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -42,10 +43,6 @@ export function readWorkerConfig(env = process.env) {
     throw new Error('invalid_supabase_url');
   }
 
-  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(parsedUrl.hostname);
-  if (parsedUrl.protocol !== 'https:' && !(isLocal && parsedUrl.protocol === 'http:')) {
-    throw new Error('supabase_url_must_use_https');
-  }
   if (
     parsedUrl.username ||
     parsedUrl.password ||
@@ -54,6 +51,10 @@ export function readWorkerConfig(env = process.env) {
     parsedUrl.hash
   ) {
     throw new Error('invalid_supabase_url');
+  }
+
+  if (!isSecureSupabaseUrl(supabaseUrl, env)) {
+    throw new Error('supabase_url_must_use_https');
   }
 
   const workerId = `${env.AUTOPILOT_WORKER_ID || hostname()}-${randomUUID()}`;
@@ -70,7 +71,19 @@ export function readWorkerConfig(env = process.env) {
   };
 }
 
-export function createRpcClient({ supabaseUrl, serviceRoleKey, fetchImpl = fetch }) {
+export function createRpcClient({
+  supabaseUrl,
+  serviceRoleKey,
+  fetchImpl = fetch,
+  env = process.env,
+}) {
+  if (
+    !isSecureSupabaseUrl(supabaseUrl, env) ||
+    !serviceRoleKey?.trim() ||
+    new URL(supabaseUrl).pathname !== '/'
+  ) {
+    throw new Error('invalid_worker_database_configuration');
+  }
   return async function callRpc(functionName, body) {
     if (!ALLOWED_RPC_FUNCTIONS.has(functionName)) {
       throw new Error('unsupported_autopilot_rpc');
@@ -85,6 +98,8 @@ export function createRpcClient({ supabaseUrl, serviceRoleKey, fetchImpl = fetch
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      redirect: 'error',
+      cache: 'no-store',
     });
 
     if (!response.ok) {

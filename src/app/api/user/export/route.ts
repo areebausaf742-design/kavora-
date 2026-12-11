@@ -1,3 +1,4 @@
+import { resolveSecureSupabaseUrl } from '@/server/supabase/url-policy';
 import {
   NO_STORE_HEADERS,
   getDatabaseForRequest,
@@ -32,15 +33,15 @@ const EXPORT_VERSION = 1;
 
 function persistenceUnavailableResponse(): Response {
   return Response.json(
-    { error: { code: 'PERSISTENCE_UNAVAILABLE', message: 'Server persistence is not configured.' } },
+    {
+      error: { code: 'PERSISTENCE_UNAVAILABLE', message: 'Server persistence is not configured.' },
+    },
     { status: 503, headers: NO_STORE_HEADERS },
   );
 }
 
 function supabaseConfig(): { url: string; key: string } | null {
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || ''
-  ).replace(/\/+$/, '');
+  const url = resolveSecureSupabaseUrl(process.env);
   // Server-side persistence requires the service_role key. The anon key must
   // never be used here: direct table access is revoked from anon/authenticated
   // by the migrations (service_role-only grants). Missing credentials fail
@@ -91,7 +92,12 @@ async function readAccountSettings(
   try {
     const response = await fetch(
       `${config.url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=data,version,updated_at`,
-      { headers: { apikey: config.key, Authorization: `Bearer ${token}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), cache: 'no-store', redirect: 'error' },
+      {
+        headers: { apikey: config.key, Authorization: `Bearer ${token}` },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        cache: 'no-store',
+        redirect: 'error',
+      },
     );
     if (!response.ok) throw new Error('Settings read failed');
     const rows = (await response.json()) as StoredSettingsRow[];
@@ -136,13 +142,22 @@ async function readMemoryDocuments(
     for (let offset = 0; offset < 200; offset += 1000) {
       const response = await fetch(
         `${config.url}/rest/v1/kavora_rag_documents?select=id,title,content,tags,owner_id&owner_id=eq.${encodeURIComponent(ownerId)}&order=id.asc&limit=1000&offset=${offset}`,
-        { headers: { apikey: config.key, Authorization: `Bearer ${config.key}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), cache: 'no-store', redirect: 'error' },
+        {
+          headers: { apikey: config.key, Authorization: `Bearer ${config.key}` },
+          signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+          cache: 'no-store',
+          redirect: 'error',
+        },
       );
       if (!response.ok) throw new Error('Memory read failed');
       const page = (await response.json()) as RagRow[];
       if (!Array.isArray(page)) throw new Error('Memory read failed');
       for (const row of page) {
-        if (typeof row?.id !== 'string' || typeof row.title !== 'string' || typeof row.content !== 'string') {
+        if (
+          typeof row?.id !== 'string' ||
+          typeof row.title !== 'string' ||
+          typeof row.content !== 'string'
+        ) {
           continue;
         }
         if (row.owner_id !== ownerId) continue;
@@ -203,8 +218,7 @@ export async function GET(request: Request): Promise<Response> {
         const threadA = a.thread as { updatedAt: string; id: string };
         const threadB = b.thread as { updatedAt: string; id: string };
         return (
-          threadB.updatedAt.localeCompare(threadA.updatedAt) ||
-          threadA.id.localeCompare(threadB.id)
+          threadB.updatedAt.localeCompare(threadA.updatedAt) || threadA.id.localeCompare(threadB.id)
         );
       });
 
@@ -247,7 +261,11 @@ export async function GET(request: Request): Promise<Response> {
 
       // Account settings for signed-in users; defaults for guests.
       const user = await getAuthedUser(request);
-      const account = await readAccountSettings(user?.id ?? '', bearerToken(request), request.signal);
+      const account = await readAccountSettings(
+        user?.id ?? '',
+        bearerToken(request),
+        request.signal,
+      );
       if (account.warning) warnings.push(account.warning);
 
       const exportedAt = new Date().toISOString();

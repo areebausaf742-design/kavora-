@@ -1,3 +1,5 @@
+import { resolveSecureSupabaseUrl } from './url-policy';
+
 /** Server-side PostgREST access. Fail closed when unconfigured or unavailable. */
 function config() {
   // Server-side persistence requires the service_role key. The anon key must
@@ -7,55 +9,78 @@ function config() {
   // reach getDatabaseForRequest() receive 503 PERSISTENCE_UNAVAILABLE instead
   // of degrading to in-memory storage. In development, they fall back to the
   // in-memory database.
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || ''
-  ).replace(/\/+$/, '');
+  // HTTPS is required in production (loopback HTTP only in dev/test) so the
+  // service-role key is never sent over plain HTTP.
+  const url = resolveSecureSupabaseUrl(process.env);
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   return url && key ? { url, key } : null;
 }
 
-export function isSupabaseConfigured(): boolean { return !!config(); }
+export function isSupabaseConfigured(): boolean {
+  return !!config();
+}
 
 function requestSignal(parent?: AbortSignal): AbortSignal {
   const deadline = AbortSignal.timeout(10_000);
   return parent ? AbortSignal.any([parent, deadline]) : deadline;
 }
 
-export async function supabaseUpsert(table: string, rows: Record<string, unknown>[]): Promise<boolean> {
+export async function supabaseUpsert(
+  table: string,
+  rows: Record<string, unknown>[],
+): Promise<boolean> {
   const settings = config();
   if (!settings || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) return false;
   if (!rows.length) return true;
   try {
     const response = await fetch(`${settings.url}/rest/v1/${table}`, {
       method: 'POST',
-      headers: { apikey: settings.key, Authorization: `Bearer ${settings.key}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+      headers: {
+        apikey: settings.key,
+        Authorization: `Bearer ${settings.key}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
       body: JSON.stringify(rows),
-      cache: 'no-store', redirect: 'error', signal: requestSignal(),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: requestSignal(),
     });
     return response.ok;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
-export type SupabaseSelectResult<T> =
-  | { ok: true; data: T[] }
-  | { ok: false; error: Error };
+export type SupabaseSelectResult<T> = { ok: true; data: T[] } | { ok: false; error: Error };
 
 /** Read rows without conflating an empty table with an unavailable database. */
-export async function supabaseSelectResult<T>(table: string, query = ''): Promise<SupabaseSelectResult<T>> {
+export async function supabaseSelectResult<T>(
+  table: string,
+  query = '',
+): Promise<SupabaseSelectResult<T>> {
   const settings = config();
   if (!settings) return { ok: false, error: new Error('Supabase is not configured.') };
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) return { ok: false, error: new Error('Invalid Supabase table name.') };
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table))
+    return { ok: false, error: new Error('Invalid Supabase table name.') };
   try {
-    const response = await fetch(`${settings.url}/rest/v1/${table}${query ? `?${query.replace(/^\?/, '')}` : ''}`, {
-      headers: { apikey: settings.key, Authorization: `Bearer ${settings.key}` },
-      cache: 'no-store', redirect: 'error', signal: requestSignal(),
-    });
-    if (!response.ok) return { ok: false, error: new Error(`Supabase read failed (HTTP ${response.status}).`) };
+    const response = await fetch(
+      `${settings.url}/rest/v1/${table}${query ? `?${query.replace(/^\?/, '')}` : ''}`,
+      {
+        headers: { apikey: settings.key, Authorization: `Bearer ${settings.key}` },
+        cache: 'no-store',
+        redirect: 'error',
+        signal: requestSignal(),
+      },
+    );
+    if (!response.ok)
+      return { ok: false, error: new Error(`Supabase read failed (HTTP ${response.status}).`) };
     const data: unknown = await response.json();
-    if (!Array.isArray(data)) return { ok: false, error: new Error('Supabase returned a malformed read response.') };
+    if (!Array.isArray(data))
+      return { ok: false, error: new Error('Supabase returned a malformed read response.') };
     return { ok: true, data: data as T[] };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error : new Error('Supabase read failed.') };
+  } catch {
+    return { ok: false, error: new Error('Supabase read failed.') };
   }
 }
 
@@ -88,28 +113,40 @@ export async function supabaseRpc<T>(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(args),
-      cache: 'no-store', redirect: 'error', signal: requestSignal(options.signal),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: requestSignal(options.signal),
     });
     if (!response.ok) {
       return { ok: false, error: new Error(`Supabase RPC failed (HTTP ${response.status}).`) };
     }
     return { ok: true, data: (await response.json()) as T };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error : new Error('Supabase RPC failed.') };
+  } catch {
+    return { ok: false, error: new Error('Supabase RPC failed.') };
   }
 }
 
-export async function supabaseDelete(table: string, id: string, ownerId?: string): Promise<boolean> {
+export async function supabaseDelete(
+  table: string,
+  id: string,
+  ownerId?: string,
+): Promise<boolean> {
   const settings = config();
   if (!settings || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) return false;
   try {
-    const query = ownerId !== undefined
-      ? `id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(ownerId)}`
-      : `id=eq.${encodeURIComponent(id)}`;
+    const query =
+      ownerId !== undefined
+        ? `id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(ownerId)}`
+        : `id=eq.${encodeURIComponent(id)}`;
     const response = await fetch(`${settings.url}/rest/v1/${table}?${query}`, {
-      method: 'DELETE', headers: { apikey: settings.key, Authorization: `Bearer ${settings.key}` },
-      cache: 'no-store', redirect: 'error', signal: requestSignal(),
+      method: 'DELETE',
+      headers: { apikey: settings.key, Authorization: `Bearer ${settings.key}` },
+      cache: 'no-store',
+      redirect: 'error',
+      signal: requestSignal(),
     });
     return response.ok;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }

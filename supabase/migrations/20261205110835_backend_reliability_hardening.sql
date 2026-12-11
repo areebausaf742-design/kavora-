@@ -5,9 +5,15 @@
 begin;
 
 -- Event-trigger and trigger helpers are database internals, not API RPCs.
-revoke all on function public.rls_auto_enable() from public, anon, authenticated, service_role;
+-- Only projects that installed Supabase's optional event-trigger helper have
+-- this function. Its absence must not block clean migration replay.
+do $$ begin
+  if to_regprocedure('public.rls_auto_enable()') is not null then
+    revoke all on function public.rls_auto_enable() from public, anon, authenticated, service_role;
+    grant execute on function public.rls_auto_enable() to postgres;
+  end if;
+end $$;
 revoke all on function public.set_user_settings_updated_at() from public, anon, authenticated, service_role;
-grant execute on function public.rls_auto_enable() to postgres;
 grant execute on function public.set_user_settings_updated_at() to postgres;
 
 -- Remove the permissive policy left by the original public MVP schema.

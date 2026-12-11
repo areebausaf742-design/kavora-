@@ -4,12 +4,14 @@
 --   2. user_settings RLS policies strictly check auth.uid() = user_id;
 --      the dual-ownership owner_id check is removed from every policy.
 --   3. Foreign key user_settings.user_id -> auth.users(id) ON DELETE CASCADE,
---      with orphaned-row cleanup before the constraint is added.
+--      NOT VALID: retain orphaned rows for explicit operator review.
 --   4. Automatic cleanup of expired/consumed kavora_plugin_oauth_states rows
 --      via pg_cron (the purge function already exists; this schedules it).
 -- Every statement is idempotent and safe to re-run.
 
 begin;
+set local lock_timeout = '2s';
+set local statement_timeout = '30s';
 
 -- ---------------------------------------------------------------------------
 -- 1. Missing index: kavora_plugin_connection_events(connection_id)
@@ -32,6 +34,8 @@ create index if not exists kavora_plugin_connection_events_connection_id_idx
 -- column itself is retained (API routes still write it) but no longer
 -- participates in access control. auth.uid() is wrapped in a scalar subquery
 -- so it is evaluated once per statement instead of once per row.
+alter table public.user_settings force row level security;
+
 drop policy if exists user_settings_select_own on public.user_settings;
 drop policy if exists user_settings_insert_own on public.user_settings;
 drop policy if exists user_settings_update_own on public.user_settings;
@@ -74,18 +78,20 @@ create policy user_settings_delete_own
 -- ---------------------------------------------------------------------------
 -- 3. user_settings.user_id -> auth.users(id) ON DELETE CASCADE
 -- ---------------------------------------------------------------------------
--- The foreign key was dropped by 20261130073309_settings_backend.sql, so rows
--- can reference auth users that no longer exist. Delete orphaned rows first so
--- the constraint validates, then add it. Guarded so the migration is a no-op
--- where Supabase Auth is absent.
+-- The foreign key was dropped by 20261130073309_settings_backend.sql. Retain
+-- ALL existing rows. NOT VALID immediately rejects new dangling references
+-- without scanning/erasing history. Operators review the read-only preflight,
+-- export/remediate under their retention policy, then validate separately; see
+-- docs/PRODUCTION_RUNBOOK.md and supabase/operations/validate_user_settings.sql.
 do $$
+declare
+  v_orphans bigint;
 begin
   if to_regclass('auth.users') is not null then
-    delete from public.user_settings as us
-     where not exists (
-       select 1 from auth.users as u where u.id = us.user_id
-     );
-
+    select count(*) into v_orphans
+      from public.user_settings as us
+      where not exists (select 1 from auth.users as u where u.id = us.user_id);
+    raise notice 'user_settings orphan rows retained for operator review: %', v_orphans;
     if not exists (
       select 1 from pg_constraint
       where conname = 'user_settings_user_id_fkey'
@@ -93,7 +99,7 @@ begin
     ) then
       alter table public.user_settings
         add constraint user_settings_user_id_fkey
-        foreign key (user_id) references auth.users (id) on delete cascade;
+        foreign key (user_id) references auth.users (id) on delete cascade not valid;
     end if;
   end if;
 end;
@@ -139,7 +145,7 @@ alter function public.kavora_purge_expired_plugin_oauth_states(interval)
 do $$
 begin
   if exists (select 1 from pg_available_extensions where name = 'pg_cron') then
-    create extension if not exists pg_cron with schema pg_cron;
+    create extension if not exists pg_cron with schema pg_catalog;
     -- Replace any prior schedule with the same name, then (re)schedule.
     -- pg_cron versions differ on behaviour for a missing job name, so
     -- swallow errors and always proceed to schedule.

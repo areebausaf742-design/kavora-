@@ -5,7 +5,7 @@
  * provider 5xx, cancellation, oversized output) — is written to
  * `public.kavora_plugin_connection_events` (append-only, credential-free
  * table created in `supabase/migrations/20261206120000_plugin_connections.sql`,
- * extended for tool events by `20261208120000_plugin_tool_execution_audit.sql`).
+ * extended for tool events by `20261211003216_plugin_tool_execution_audit.sql`).
  *
  * Invariants:
  *  - Best-effort: a failed or hanging audit insert never fails the tool call,
@@ -21,6 +21,7 @@
  *    instead of guessing with an anon key.
  */
 import type { ProviderId } from '@/server/plugins/contracts';
+import { resolveSecureSupabaseUrl } from '@/server/supabase/url-policy';
 import { scrubLogFields } from './redact';
 
 const EVENTS_TABLE = 'kavora_plugin_connection_events';
@@ -112,6 +113,8 @@ export interface ToolExecutionAuditorOptions {
   fetchImpl?: typeof fetch;
   /** Per-insert deadline. Must stay well below one chat turn's budget. */
   timeoutMs?: number;
+  /** In-flight insert cap; excess best-effort events are dropped, never queued. */
+  maxConcurrent?: number;
 }
 
 /**
@@ -129,52 +132,72 @@ export function createToolExecutionAuditor(
       ? Math.floor(options.timeoutMs)
       : DEFAULT_TIMEOUT_MS;
 
+  const maxConcurrent =
+    typeof options.maxConcurrent === 'number' && Number.isFinite(options.maxConcurrent)
+      ? Math.max(1, Math.min(64, Math.floor(options.maxConcurrent)))
+      : 8;
+  let active = 0;
+  let capacityReported = false;
+
   return async (event) => {
-    try {
-      const row = buildToolExecutionAuditRow(event);
-      if (!row) return;
-
-      const url = (
-        env.NEXT_PUBLIC_SUPABASE_URL?.trim() ||
-        env.SUPABASE_URL?.trim() ||
-        ''
-      ).replace(/\/+$/, '');
-      const key = env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
-      if (!url || !key) return; // Unconfigured persistence: fail closed, no-op.
+    const row = buildToolExecutionAuditRow(event);
+    const url = resolveSecureSupabaseUrl(env);
+    const key = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+    if (!row || !url || !key) return;
+    if (active >= maxConcurrent) {
+      if (!capacityReported) console.error('[plugins.audit] capacity_reached');
+      capacityReported = true;
+      return;
+    }
+    active++;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // A non-cooperative injected client may ignore AbortSignal. Bound the
+    // producer separately, but retain its admission slot until the network
+    // operation really settles, so repeated timeouts cannot grow zombie work.
+    const delivery = (async () => {
       try {
-        const parsed = new URL(url);
-        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return;
+        const response = await fetchImpl(`${url}/rest/v1/${EVENTS_TABLE}`, {
+          method: 'POST',
+          headers: {
+            apikey: key,
+            Authorization: `Bearer ${key}`,
+            'Content-Type': 'application/json',
+            Prefer: 'return=minimal',
+          },
+          body: JSON.stringify([row]),
+          cache: 'no-store',
+          redirect: 'error',
+          signal: controller.signal,
+        });
+        void response.body?.cancel().catch(() => {});
+        if (!response.ok)
+          console.error(
+            '[plugins.audit] tool_execution_event_rejected',
+            scrubLogFields({ httpStatus: response.status }),
+          );
       } catch {
-        return;
+        // Even Error.name can be provider-controlled/contain opaque secrets.
+        console.error('[plugins.audit] tool_execution_event_failed', {
+          timedOut: controller.signal.aborted,
+        });
+      } finally {
+        active--;
+        capacityReported = false;
       }
-
-      const response = await fetchImpl(`${url}/rest/v1/${EVENTS_TABLE}`, {
-        method: 'POST',
-        headers: {
-          apikey: key,
-          Authorization: `Bearer ${key}`,
-          'Content-Type': 'application/json',
-          Prefer: 'return=minimal',
-        },
-        body: JSON.stringify([row]),
-        cache: 'no-store',
-        redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!response.ok) {
-        // Status and Postgres state code only — never the response body.
-        console.error(
-          '[plugins.audit] tool_execution_event_rejected',
-          scrubLogFields({ httpStatus: response.status }),
-        );
-      }
-    } catch (error) {
-      // Best-effort by contract: log a scrubbed, fixed-shape diagnostic and move on.
-      const name = error instanceof Error ? error.name : typeof error;
-      console.error(
-        '[plugins.audit] tool_execution_event_failed',
-        scrubLogFields({ errorName: name, timedOut: name === 'TimeoutError' }),
-      );
+    })();
+    try {
+      await Promise.race([
+        delivery,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            resolve();
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   };
 }

@@ -12,6 +12,7 @@
  * - Never surfaces raw Postgres / PostgREST error text to callers.
  */
 
+import { resolveSecureSupabaseUrl } from '@/server/supabase/url-policy';
 import { isAbortError, PluginConnectionError } from './errors';
 import type {
   ConsumeOAuthStateResult,
@@ -40,6 +41,7 @@ const ALLOWED_RPCS = new Set([
   'kavora_upsert_plugin_connection',
   'kavora_rotate_plugin_tokens',
   'kavora_transition_plugin_connection_status',
+  'kavora_transition_plugin_status_if_version',
   'kavora_delete_plugin_connection',
 ]);
 
@@ -49,18 +51,12 @@ interface SupabaseSettings {
 }
 
 function getSupabaseSettings(env: EnvSource): SupabaseSettings | null {
-  const url = (env.NEXT_PUBLIC_SUPABASE_URL?.trim() || env.SUPABASE_URL?.trim() || '').replace(
-    /\/+$/,
-    '',
-  );
+  // HTTPS is required in production (loopback HTTP only in dev/test). An
+  // insecure URL is treated as unconfigured so the service-role key is never
+  // sent over plain HTTP. See `src/server/supabase/url-policy.ts`.
+  const url = resolveSecureSupabaseUrl(env);
   const key = env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
   if (!url || !key) return null;
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-  } catch {
-    return null;
-  }
   return { url, key };
 }
 
@@ -86,7 +82,8 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 function errorName(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
+  // Even Error.name can contain opaque credentials. Log only fixed metadata.
+  return error instanceof Error ? 'Error' : 'NonError';
 }
 
 function logPersistenceFailure(
@@ -113,7 +110,12 @@ async function parseJsonOrNull(response: Response, operation: string): Promise<u
 
 async function logPostgrestFailure(operation: string, response: Response): Promise<string | null> {
   const payload = await parseJsonOrNull(response.clone(), `${operation}.error`);
-  const code = isRecord(payload) && typeof payload.code === 'string' ? payload.code : null;
+  const code =
+    isRecord(payload) &&
+    typeof payload.code === 'string' &&
+    /^(?:[0-9A-Z]{5}|PGRST\d{3})$/.test(payload.code)
+      ? payload.code
+      : null;
   logPersistenceFailure('postgrest_request_failed', {
     operation,
     httpStatus: response.status,
@@ -279,11 +281,7 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
     return settings;
   }
 
-  private async request(
-    url: string,
-    init: RequestInit,
-    signal?: AbortSignal,
-  ): Promise<Response> {
+  private async request(url: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
     try {
       return await this.fetchImpl(url, {
         cache: 'no-store',
@@ -299,7 +297,6 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
       }
       const timedOut = isAbortError(error);
       logPersistenceFailure('request_failed', {
-        resource: new URL(url).pathname,
         errorName: errorName(error),
         timedOut,
       });
@@ -693,8 +690,13 @@ export class PostgrestPluginConnectionStore implements PluginConnectionStore {
     options?: StoreRequestOptions,
   ): Promise<StoredPluginConnection | null> {
     const res = await this.callRpc(
-      'kavora_transition_plugin_connection_status',
+      input.expectedTokenVersion === undefined
+        ? 'kavora_transition_plugin_connection_status'
+        : 'kavora_transition_plugin_status_if_version',
       {
+        ...(input.expectedTokenVersion === undefined
+          ? {}
+          : { p_expected_token_version: input.expectedTokenVersion }),
         p_connection_id: input.connectionId,
         p_owner_id: input.ownerId,
         p_provider: input.provider,

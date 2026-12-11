@@ -27,6 +27,7 @@ import type {
 } from '@/server/plugins/contracts';
 import { toPlainJson } from '@/server/plugins/registry/schema';
 import { traceError } from '@/server/plugins/runtime/tracing';
+import { createPinnedMcpFetch, type DnsLookupFn } from './endpoint-policy';
 
 /** Idle sessions are closed after this long. */
 export const MCP_IDLE_EVICTION_MS = 5 * 60_000;
@@ -50,6 +51,15 @@ export interface McpSessionDeps {
   createClient?: () => McpClientLike;
   /** Creates the transport for an endpoint + bearer token. */
   createTransport?: (url: URL, init: RequestInit) => McpTransportLike;
+  /** Injectable DNS lookup for rebinding protection (tests). */
+  lookup?: DnsLookupFn;
+  /** Underlying fetch for the pinned transport fetch (tests). */
+  fetchImpl?: typeof fetch;
+  /** DNS lookup deadline. Defaults to 5 s. */
+  dnsTimeoutMs?: number;
+  /** Max MCP response size in bytes. Defaults to 5 MB. */
+  maxResponseBytes?: number;
+  requestTimeoutMs?: number;
   now?: () => number;
 }
 
@@ -117,11 +127,24 @@ function keyOf(key: McpSessionKey): string {
 const defaultCreateClient = (): McpClientLike =>
   new Client(MCP_CLIENT_INFO, { capabilities: {} }) as unknown as McpClientLike;
 
-const defaultCreateTransport = (url: URL, init: RequestInit): McpTransportLike =>
-  new StreamableHTTPClientTransport(url, {
+function defaultCreateTransport(
+  url: URL,
+  init: RequestInit,
+  deps: McpSessionDeps,
+): McpTransportLike {
+  const pinnedFetch = createPinnedMcpFetch({
+    endpointUrl: url,
+    lookup: deps.lookup,
+    fetchImpl: deps.fetchImpl,
+    timeoutMs: deps.dnsTimeoutMs,
+    maxResponseBytes: deps.maxResponseBytes,
+    requestTimeoutMs: deps.requestTimeoutMs,
+  });
+  const transport = new StreamableHTTPClientTransport(url, {
     requestInit: init,
-    // Redirects are only followed within the endpoint's own origin, which keeps a
-    // compromised endpoint from bouncing our bearer header to a third party.
+    fetch: pinnedFetch,
+    // The fetch wrapper is stricter than the SDK: NO redirects, even to the
+    // same origin. It also prevents SDK auth discovery from leaving the origin.
     redirectPolicy: 'same-origin',
     reconnectionOptions: {
       maxReconnectionDelay: 10_000,
@@ -129,7 +152,17 @@ const defaultCreateTransport = (url: URL, init: RequestInit): McpTransportLike =
       reconnectionDelayGrowFactor: 1.5,
       maxRetries: 1,
     },
-  }) as unknown as McpTransportLike;
+  });
+  const close = transport.close.bind(transport);
+  transport.close = async () => {
+    try {
+      await close();
+    } finally {
+      await pinnedFetch.close();
+    }
+  };
+  return transport as unknown as McpTransportLike;
+}
 
 function mcpTypeToSchema(value: Record<string, unknown>, depth = 0): PluginJsonSchema {
   if (depth > 4) return { type: 'string', description: 'Nested schema omitted.' };
@@ -143,8 +176,7 @@ function mcpTypeToSchema(value: Record<string, unknown>, depth = 0): PluginJsonS
   const schema: PluginJsonSchema = { type, description };
   if (Array.isArray(value.enum)) {
     const allowed = value.enum.filter(
-      (entry): entry is string | number =>
-        typeof entry === 'string' || typeof entry === 'number',
+      (entry): entry is string | number => typeof entry === 'string' || typeof entry === 'number',
     );
     if (allowed.length > 0 && allowed.length <= 64) schema.enum = allowed;
   }
@@ -152,7 +184,8 @@ function mcpTypeToSchema(value: Record<string, unknown>, depth = 0): PluginJsonS
   if (typeof value.maxLength === 'number') schema.maxLength = value.maxLength;
   if (typeof value.minimum === 'number') schema.minimum = value.minimum;
   if (typeof value.maximum === 'number') schema.maximum = value.maximum;
-  if (typeof value.pattern === 'string' && value.pattern.length <= 200) schema.pattern = value.pattern;
+  if (typeof value.pattern === 'string' && value.pattern.length <= 200)
+    schema.pattern = value.pattern;
   if (type === 'array') {
     schema.items =
       value.items && typeof value.items === 'object'
@@ -163,13 +196,18 @@ function mcpTypeToSchema(value: Record<string, unknown>, depth = 0): PluginJsonS
   }
   if (type === 'object' && value.properties && typeof value.properties === 'object') {
     const properties: Record<string, PluginJsonSchema> = {};
-    for (const [name, child] of Object.entries(value.properties as Record<string, unknown>).slice(0, 64)) {
+    for (const [name, child] of Object.entries(value.properties as Record<string, unknown>).slice(
+      0,
+      64,
+    )) {
       if (!child || typeof child !== 'object') continue;
       properties[name] = mcpTypeToSchema(child as Record<string, unknown>, depth + 1);
     }
     schema.properties = properties;
     if (Array.isArray(value.required)) {
-      schema.required = value.required.filter((entry): entry is string => typeof entry === 'string');
+      schema.required = value.required.filter(
+        (entry): entry is string => typeof entry === 'string',
+      );
     }
     schema.additionalProperties = value.additionalProperties === true;
   }
@@ -328,7 +366,8 @@ export class McpSessionPool {
     };
 
     const createClient = this.deps.createClient ?? defaultCreateClient;
-    const createTransport = this.deps.createTransport ?? defaultCreateTransport;
+    const createTransport =
+      this.deps.createTransport ?? ((url, init) => defaultCreateTransport(url, init, this.deps));
 
     let client: McpClientLike;
     let transport: McpTransportLike;
@@ -345,8 +384,16 @@ export class McpSessionPool {
     }
 
     try {
-      await client.connect(transport, { signal: input.signal });
+      const deadline = AbortSignal.timeout(this.deps.requestTimeoutMs ?? MCP_REQUEST_TIMEOUT_MS);
+      await client.connect(transport, {
+        signal: input.signal ? AbortSignal.any([input.signal, deadline]) : deadline,
+      });
     } catch (error) {
+      try {
+        await client.close();
+      } catch {
+        /* Failed initialization may leave a partial client. */
+      }
       try {
         await transport.close();
       } catch {
@@ -377,14 +424,25 @@ export class McpSessionPool {
       lastUsedAt: this.now(),
       closed: false,
     };
-    transport.onclose = () => {
-      session.closed = true;
-      this.sessions.delete(key);
+    const onclose = transport.onclose;
+    const onerror = transport.onerror;
+    const evict = () => {
+      if (this.sessions.get(key) === session) this.sessions.delete(key);
+      void this.closeSession(session);
     };
-    transport.onerror = () => {
-      // An out-of-band transport error marks the session unusable; it is evicted
-      // on next acquire so a poisoned connection is never reused silently.
-      session.closed = true;
+    transport.onclose = () => {
+      try {
+        onclose?.();
+      } finally {
+        evict();
+      }
+    };
+    transport.onerror = (error) => {
+      try {
+        onerror?.(error);
+      } finally {
+        evict();
+      }
     };
     this.sessions.set(key, session);
     return { ok: true, session };
@@ -404,15 +462,17 @@ export class McpSessionPool {
       capabilities: PluginAdapterTool['capabilities'];
     },
     signal?: AbortSignal,
-  ): Promise<{ ok: true; tools: PluginAdapterTool[] } | { ok: false; error: StructuredPluginError }> {
+  ): Promise<
+    { ok: true; tools: PluginAdapterTool[] } | { ok: false; error: StructuredPluginError }
+  > {
     const tools: PluginAdapterTool[] = [];
     let cursor: string | undefined;
     try {
       for (let page = 0; page < MCP_MAX_TOOL_PAGES; page++) {
-        const result = await session.client.listTools(
-          cursor ? { cursor } : undefined,
-          { signal, timeout: MCP_REQUEST_TIMEOUT_MS },
-        );
+        const result = await session.client.listTools(cursor ? { cursor } : undefined, {
+          signal,
+          timeout: MCP_REQUEST_TIMEOUT_MS,
+        });
         for (const remote of result.tools ?? []) {
           if (typeof remote.name !== 'string' || !remote.name.trim()) continue;
           tools.push(toAdapterTool(session.providerId, remote, defaults(remote.name)));
@@ -422,6 +482,8 @@ export class McpSessionPool {
       }
       return { ok: true, tools };
     } catch {
+      this.sessions.delete(session.key);
+      await this.closeSession(session);
       const code = signal?.aborted ? 'CANCELLED' : 'MCP_PROTOCOL_ERROR';
       return {
         ok: false,
@@ -443,8 +505,7 @@ export class McpSessionPool {
     args: Readonly<Record<string, unknown>>,
     signal?: AbortSignal,
   ): Promise<
-    | { ok: true; text: string; data: unknown }
-    | { ok: false; error: StructuredPluginError }
+    { ok: true; text: string; data: unknown } | { ok: false; error: StructuredPluginError }
   > {
     try {
       const result = await session.client.callTool(
@@ -481,6 +542,8 @@ export class McpSessionPool {
       }
       return { ok: true, text, data: toPlainJson(data) };
     } catch (error) {
+      this.sessions.delete(session.key);
+      await this.closeSession(session);
       if (signal?.aborted) {
         return {
           ok: false,

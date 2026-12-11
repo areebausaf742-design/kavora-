@@ -191,6 +191,9 @@ describe('Audit Findings #7, #8, and #9: Supabase RLS migrations and production 
 
   describe('Finding #9: README.md documents live RLS verification SQL and legacy NULL-owner RAG runbook', () => {
     const readme = readRepoFile('README.md');
+    const purgeOperation = stripSqlComments(
+      readRepoFile('supabase/operations/purge_legacy_rag.sql'),
+    );
     const purgeMigration = stripSqlComments(
       readRepoFile('supabase/migrations/20261128000200_rag_purge_legacy.sql'),
     );
@@ -205,13 +208,14 @@ describe('Audit Findings #7, #8, and #9: Supabase RLS migrations and production 
     });
 
     it('documents legacy owner_id IS NULL inspection, manual purge script, and CHECK constraint validation', () => {
-      expect(purgeMigration).toMatch(
-        /delete\s+from\s+public\.kavora_rag_documents\s+where\s+owner_id\s+is\s+null\s*;/i,
+      expect(purgeMigration).not.toMatch(/delete\s+from/i);
+      expect(purgeOperation).toMatch(
+        /delete\s+from\s+public\.kavora_rag_documents\s+where\s+owner_id\s+is\s+null\s+or/i,
       );
       expect(readme).toMatch(
         /SELECT\s+count\(\*\)\s+(?:AS\s+\w+\s+)?FROM\s+public\.kavora_rag_documents\s+WHERE\s+owner_id\s+IS\s+NULL/i,
       );
-      expect(readme).toContain('supabase/migrations/20261128000200_rag_purge_legacy.sql');
+      expect(readme).toContain('supabase/operations/purge_legacy_rag.sql');
       expect(readme).toMatch(
         /ALTER\s+TABLE\s+public\.kavora_rag_documents\s+VALIDATE\s+CONSTRAINT\s+kavora_rag_documents_owner_id_required_chk\s*;/i,
       );

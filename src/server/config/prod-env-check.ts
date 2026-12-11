@@ -10,6 +10,8 @@
  * and warning emitted is a static, non-sensitive diagnostic code.
  */
 
+import { isSecureSupabaseUrl } from '../supabase/url-policy.ts';
+
 export const MIN_OWNER_SECRET_LENGTH = 32;
 
 const KNOWN_INSECURE_DEV_OWNER_SECRET = 'kavora-dev-owner-secret-not-for-production';
@@ -36,11 +38,13 @@ export const FORBIDDEN_PUBLIC_SECRET_ENV_KEYS: readonly ForbiddenPublicSecretEnv
 export type ProductionIssueCode =
   | (typeof FORBIDDEN_PUBLIC_SECRET_MAP)[ForbiddenPublicSecretEnvKey]
   | 'SECRET_VALUE_DUPLICATED_IN_NEXT_PUBLIC_ENV'
+  | 'SECRET_NAME_EXPOSED_IN_NEXT_PUBLIC_ENV'
   | 'OWNER_SECRET_MISSING'
   | 'OWNER_SECRET_INSECURE_DEV_DEFAULT'
   | 'OWNER_SECRET_TOO_SHORT'
   | 'SUPABASE_URL_MISSING'
   | 'SUPABASE_URL_INVALID'
+  | 'SUPABASE_URL_INSECURE_HTTP'
   | 'SUPABASE_SERVICE_ROLE_KEY_MISSING'
   | 'RAG_SERVER_SYNC_REQUIRES_SUPABASE'
   | 'RAG_SERVER_SYNC_INVALID_FLAG'
@@ -53,7 +57,6 @@ export type ProductionWarningCode =
   | 'SUPABASE_PERSISTENCE_UNCONFIGURED'
   | 'SUPABASE_PARTIAL_CONFIGURATION'
   | 'SUPABASE_URL_INVALID'
-  | 'SUPABASE_URL_INSECURE_HTTP'
   | 'SUPABASE_ANON_KEY_CANNOT_REPLACE_SERVICE_ROLE'
   | 'SUPABASE_AUTH_UNCONFIGURED'
   | 'SUPABASE_AUTH_ANON_KEY_MISSING'
@@ -167,9 +170,32 @@ export function evaluateProductionReadiness(
   const serviceRoleKey = trimEnv(safeEnv.SUPABASE_SERVICE_ROLE_KEY);
   const upstashToken = trimEnv(safeEnv.UPSTASH_REDIS_REST_TOKEN);
 
-  const serverSecrets = [ownerSecret, serviceRoleKey, upstashToken].filter(
-    (secret) => secret.length > 0,
-  );
+  // Static issue codes only, even for unknown future provider names. Exclude
+  // public values before collecting secrets so an anon key is not classified
+  // as confidential. Include retained rotation keys as individual values too.
+  const secretName =
+    /(?:^|_)(?:SECRET|PASSWORD|TOKEN|API_KEY|ENCRYPTION_KEY|SERVICE_ROLE_KEY)(?:_|$)/i;
+  const entries = Object.entries(safeEnv);
+  if (
+    entries.some(
+      ([key, value]) =>
+        key.startsWith('NEXT_PUBLIC_') &&
+        !(key in FORBIDDEN_PUBLIC_SECRET_MAP) &&
+        secretName.test(key) &&
+        trimEnv(value),
+    )
+  ) {
+    secretHygiene = false;
+    issues.push('SECRET_NAME_EXPOSED_IN_NEXT_PUBLIC_ENV');
+  }
+  const serverSecrets = entries
+    .filter(([key]) => !key.startsWith('NEXT_PUBLIC_') && secretName.test(key))
+    .flatMap(([, value]) =>
+      trimEnv(value)
+        .split(',')
+        .map((part) => part.trim()),
+    )
+    .filter(Boolean);
 
   if (serverSecrets.length > 0) {
     const serverSecretSet = new Set(serverSecrets);
@@ -220,7 +246,7 @@ export function evaluateProductionReadiness(
   // ---------------------------------------------------------------------------
   const supabaseUrl = trimEnv(safeEnv.NEXT_PUBLIC_SUPABASE_URL) || trimEnv(safeEnv.SUPABASE_URL);
   const supabaseProtocol = parseHttpProtocol(supabaseUrl);
-  const hasValidSupabaseUrl = supabaseProtocol !== null;
+  const hasValidSupabaseUrl = isSecureSupabaseUrl(supabaseUrl, safeEnv);
   const hasServiceRoleKey = serviceRoleKey.length > 0;
   const hasAnonKeyOnly =
     !hasServiceRoleKey && trimEnv(safeEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY).length > 0;
@@ -228,12 +254,11 @@ export function evaluateProductionReadiness(
   let persistence = false;
   if (hasValidSupabaseUrl && hasServiceRoleKey) {
     persistence = true;
-    if (isProduction && supabaseProtocol === 'http:') {
-      warnings.push('SUPABASE_URL_INSECURE_HTTP');
-    }
   } else if (isProduction) {
     if (!supabaseUrl) {
       issues.push('SUPABASE_URL_MISSING');
+    } else if (supabaseProtocol === 'http:') {
+      issues.push('SUPABASE_URL_INSECURE_HTTP');
     } else if (!hasValidSupabaseUrl) {
       issues.push('SUPABASE_URL_INVALID');
     }
@@ -265,10 +290,11 @@ export function evaluateProductionReadiness(
   // is a warning that names the failure mode instead of a readiness issue.
   // ---------------------------------------------------------------------------
   const anonKey = trimEnv(safeEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY);
-  const verifiedAccounts = hasValidSupabaseUrl && anonKey.length > 0;
+  const publicSupabaseUrl = trimEnv(safeEnv.NEXT_PUBLIC_SUPABASE_URL);
+  const verifiedAccounts = isSecureSupabaseUrl(publicSupabaseUrl, safeEnv) && anonKey.length > 0;
   if (!verifiedAccounts) {
     warnings.push('SUPABASE_AUTH_UNCONFIGURED');
-    if (!supabaseUrl) {
+    if (!publicSupabaseUrl) {
       warnings.push('SUPABASE_AUTH_URL_MISSING');
     }
     if (!anonKey) {
