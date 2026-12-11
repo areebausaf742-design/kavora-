@@ -45,7 +45,10 @@ function plan(steps: ExecutionPlanStep[], stages: string[][]): ExecutionPlan {
   };
 }
 
-function deps(adapter: PluginProviderAdapter, overrides: Partial<Parameters<typeof executePlan>[1]> = {}) {
+function deps(
+  adapter: PluginProviderAdapter,
+  overrides: Partial<Parameters<typeof executePlan>[1]> = {},
+) {
   return {
     owner: { ownerId: OWNER_A, requestId: 'req' },
     adapters: new Map([[adapter.providerId, adapter]]),
@@ -61,10 +64,7 @@ function deps(adapter: PluginProviderAdapter, overrides: Partial<Parameters<type
 describe('executePlan', () => {
   it('runs independent read-only steps concurrently', async () => {
     const adapter = new FakeAdapter({ latencyMs: 60 });
-    const run = plan(
-      [step({ id: 'a' }), step({ id: 'b' }), step({ id: 'c' })],
-      [['a', 'b', 'c']],
-    );
+    const run = plan([step({ id: 'a' }), step({ id: 'b' }), step({ id: 'c' })], [['a', 'b', 'c']]);
     const started = Date.now();
     const outcome = await executePlan(run, deps(adapter));
     const elapsed = Date.now() - started;
@@ -83,10 +83,7 @@ describe('executePlan', () => {
       },
     });
     const run = plan(
-      [
-        step({ id: 'a' }),
-        step({ id: 'b', dependsOn: ['a'], args: { issue: '${tool.a}' } }),
-      ],
+      [step({ id: 'a' }), step({ id: 'b', dependsOn: ['a'], args: { issue: '${tool.a}' } })],
       [['a'], ['b']],
     );
     const outcome = await executePlan(run, deps(adapter));
@@ -102,13 +99,13 @@ describe('executePlan', () => {
     const adapter = new FakeAdapter({
       onInvoke: async (input) =>
         input.toolName === 'tool.a'
-          ? { ok: false, error: { code: 'PROVIDER_UNAVAILABLE', message: 'down', retryable: false } }
+          ? {
+              ok: false,
+              error: { code: 'PROVIDER_UNAVAILABLE', message: 'down', retryable: false },
+            }
           : { ok: true, output: { data: {} } },
     });
-    const run = plan(
-      [step({ id: 'a' }), step({ id: 'b', dependsOn: ['a'] })],
-      [['a'], ['b']],
-    );
+    const run = plan([step({ id: 'a' }), step({ id: 'b', dependsOn: ['a'] })], [['a'], ['b']]);
     const outcome = await executePlan(run, deps(adapter));
     expect(outcome.failed).toBe(1);
     expect(outcome.skipped).toBe(1);
@@ -122,7 +119,10 @@ describe('executePlan', () => {
       onInvoke: async () => {
         calls++;
         if (calls === 1) {
-          return { ok: false, error: { code: 'RATE_LIMITED', message: 'slow down', retryable: true } };
+          return {
+            ok: false,
+            error: { code: 'RATE_LIMITED', message: 'slow down', retryable: true },
+          };
         }
         return { ok: true, output: { data: { ok: true } } };
       },
@@ -300,18 +300,13 @@ describe('bindDependencyArgs', () => {
   it('binds only scalar placeholders and leaves the rest untouched', () => {
     const bound = bindDependencyArgs(
       { issue: '${tool.a}', note: 'literal', nested: '${missing}' },
-      new Map([
-        ['tool.a', 7],
-      ]),
+      new Map([['tool.a', 7]]),
     );
     expect(bound).toEqual({ issue: 7, note: 'literal', nested: '${missing}' });
   });
 
   it('refuses to bind an object into a scalar argument', () => {
-    const bound = bindDependencyArgs(
-      { issue: '${tool.a}' },
-      new Map([['tool.a', { evil: true }]]),
-    );
+    const bound = bindDependencyArgs({ issue: '${tool.a}' }, new Map([['tool.a', { evil: true }]]));
     expect(bound.issue).toBe('${tool.a}');
   });
 });
@@ -334,7 +329,10 @@ describe('trace events', () => {
       throw new Error('sink exploded');
     });
     const adapter = new FakeAdapter();
-    const outcome = await executePlan(plan([step({ id: 'a' })], [['a']]), deps(adapter, { tracer }));
+    const outcome = await executePlan(
+      plan([step({ id: 'a' })], [['a']]),
+      deps(adapter, { tracer }),
+    );
     expect(outcome.succeeded).toBe(1);
   });
 });
@@ -344,18 +342,12 @@ describe('performance measurement', () => {
     const latency = 40;
     const serial = new FakeAdapter({ latencyMs: latency });
     const serialStart = Date.now();
-    await executePlan(
-      plan([step({ id: 'a' }), step({ id: 'b' })], [['a'], ['b']]),
-      deps(serial),
-    );
+    await executePlan(plan([step({ id: 'a' }), step({ id: 'b' })], [['a'], ['b']]), deps(serial));
     const serialMs = Date.now() - serialStart;
 
     const parallel = new FakeAdapter({ latencyMs: latency });
     const parallelStart = Date.now();
-    await executePlan(
-      plan([step({ id: 'a' }), step({ id: 'b' })], [['a', 'b']]),
-      deps(parallel),
-    );
+    await executePlan(plan([step({ id: 'a' }), step({ id: 'b' })], [['a', 'b']]), deps(parallel));
     const parallelMs = Date.now() - parallelStart;
 
     // Reported in docs/plugins/ORCHESTRATION.md. Assert the direction, not a
@@ -367,3 +359,99 @@ describe('performance measurement', () => {
 });
 
 vi.setConfig({ testTimeout: 20_000 });
+
+describe('executor contention and lease stress', () => {
+  it('handles simultaneous plans, queued cancellation and fresh work without leaking shared leases', async () => {
+    const gate = new ConcurrencyGate({ perOwner: 2, perProvider: 3 });
+    const controllers = Array.from({ length: 24 }, () => new AbortController());
+    const adapter = new FakeAdapter({ latencyMs: 3 });
+    const runs = controllers.map((controller, index) =>
+      executePlan(
+        plan(
+          Array.from({ length: 4 }, (_, n) => step({ id: `${index}-${n}` })),
+          [Array.from({ length: 4 }, (_, n) => `${index}-${n}`)],
+        ),
+        deps(adapter, {
+          owner: { ownerId: `owner-${index % 4}`, requestId: `stress-${index}` },
+          connections: new Map([
+            ['c1', connection({ connectionId: 'c1', ownerId: `owner-${index % 4}` })],
+          ]),
+          gate,
+          signal: controller.signal,
+          limits: { ...DEFAULT_EXECUTION_LIMITS, maxRetries: 0 },
+        }),
+      ),
+    );
+    for (let index = 0; index < 12; index++) controllers[index].abort();
+    const settled = await Promise.allSettled(runs);
+    for (const result of settled.slice(12)) {
+      expect(result.status).toBe('fulfilled');
+      if (result.status === 'fulfilled') expect(result.value.succeeded).toBe(4);
+    }
+    expect(adapter.peakConcurrency).toBeLessThanOrEqual(3);
+    expect(Object.values(gate.peaks().owners).every((peak) => peak <= 2)).toBe(true);
+    const probe = await executePlan(
+      plan([step({ id: 'probe' })], [['probe']]),
+      deps(adapter, { gate }),
+    );
+    expect(probe.succeeded).toBe(1);
+    // Reacquiring all three provider slots proves cancelled waiters released
+    // both the already-held owner lease and any provider lease they received.
+    const releases = await Promise.all(
+      [0, 1, 2].map((i) => gate.acquire(`probe-${i}`, 'github', AbortSignal.timeout(500))),
+    );
+    releases.forEach((release) => {
+      release();
+      release();
+    });
+  });
+
+  it('exhausts retries under contention with exact attempt counts and reusable capacity', async () => {
+    const adapter = new FakeAdapter({
+      onInvoke: async () => ({
+        ok: false,
+        error: {
+          code: 'PROVIDER_UNAVAILABLE',
+          message: 'controlled outage',
+          retryable: true,
+        },
+      }),
+    });
+    const gate = new ConcurrencyGate({ perOwner: 4, perProvider: 3 });
+    const steps = Array.from({ length: 12 }, (_, n) => step({ id: `exhaust-${n}` }));
+    const outcome = await executePlan(
+      plan(steps, [steps.map((s) => s.id)]),
+      deps(adapter, { gate, limits: { ...DEFAULT_EXECUTION_LIMITS, maxRetries: 1 } }),
+    );
+    expect(outcome.failed).toBe(12);
+    expect(
+      [...outcome.results.values()].every(
+        (result) => result.attempts === 2 && result.error?.code === 'PROVIDER_UNAVAILABLE',
+      ),
+    ).toBe(true);
+    expect(adapter.invocations).toHaveLength(24);
+    const release = await gate.acquire(OWNER_A, 'github', AbortSignal.timeout(500));
+    release();
+  });
+
+  it('releases leases after many non-cooperative adapters time out', async () => {
+    const adapter = new FakeAdapter({ onInvoke: () => new Promise(() => {}) });
+    const gate = new ConcurrencyGate({ perOwner: 3, perProvider: 2 });
+    const steps = Array.from({ length: 16 }, (_, n) => step({ id: `hang-${n}` }));
+    const outcome = await executePlan(
+      plan(steps, [steps.map((s) => s.id)]),
+      deps(adapter, {
+        gate,
+        limits: { ...DEFAULT_EXECUTION_LIMITS, maxRetries: 0, stepTimeoutMs: 15 },
+      }),
+    );
+    expect(outcome.failed).toBe(16);
+    expect([...outcome.results.values()].every((result) => result.error?.code === 'TIMEOUT')).toBe(
+      true,
+    );
+    const releases = await Promise.all(
+      [0, 1].map((i) => gate.acquire(`probe-${i}`, 'github', AbortSignal.timeout(500))),
+    );
+    releases.forEach((release) => release());
+  });
+});

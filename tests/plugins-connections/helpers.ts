@@ -213,7 +213,11 @@ export class InMemoryPluginConnectionStore implements PluginConnectionStore {
 
   async rotateTokens(
     input: RotatePluginTokensInput,
-  ): Promise<{ status: 'updated'; connection: StoredPluginConnection } | { status: 'conflict' } | { status: 'not_found' }> {
+  ): Promise<
+    | { status: 'updated'; connection: StoredPluginConnection }
+    | { status: 'conflict' }
+    | { status: 'not_found' }
+  > {
     const key = `${input.ownerId}:${input.provider}`;
     const existing = this.connections.get(key);
     if (!existing || existing.id !== input.connectionId) {
@@ -249,7 +253,10 @@ export class InMemoryPluginConnectionStore implements PluginConnectionStore {
       errorCode: null,
       createdAt: nowIso,
     });
-    return { status: 'updated', connection: { ...updated, grantedScopes: [...updated.grantedScopes] } };
+    return {
+      status: 'updated',
+      connection: { ...updated, grantedScopes: [...updated.grantedScopes] },
+    };
   }
 
   async transitionStatus(
@@ -258,6 +265,11 @@ export class InMemoryPluginConnectionStore implements PluginConnectionStore {
     const key = `${input.ownerId}:${input.provider}`;
     const existing = this.connections.get(key);
     if (!existing || existing.id !== input.connectionId) return null;
+    if (
+      input.expectedTokenVersion !== undefined &&
+      existing.tokenVersion !== input.expectedTokenVersion
+    )
+      return null;
     const nowIso = this.nowIso();
     const updated: StoredPluginConnection = {
       ...existing,

@@ -34,3 +34,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - For route, auth, database, or provider changes, write/update focused tests first, then implement the smallest safe change.
 - Run the relevant tests and checks before saying work is complete. Report exactly what was run and any failures; never claim unrun checks passed.
 - Do not change production data, secrets, or deployment configuration without explicit user authorization.
+
+## Audit and operations verification
+
+- See `docs/TESTING.md` for exact test-layer boundaries and focused commands. `npm test` does not run PostgreSQL integration: run `npm run test:db` against a dedicated disposable loopback cluster for migration/RLS/RPC/connection-store changes. Never point `TEST_DATABASE_URL` at a shared or production cluster; the harness creates roles and databases.
+- MCP transport/security changes require `npm run test:mcp` (real TLS + official SDK), not just injected fetch mocks. OAuth/runtime changes require `npm run test:oauth` / `npm run test:runtime` plus relevant PostgreSQL tests.
+- Use `npm run validate:env` for offline configuration diagnostics; it never proves service connectivity. Do not log environment values. Use synthetic configuration in CI, never production credentials.
+- Follow `docs/PRODUCTION_RUNBOOK.md` for migration history reconciliation, preflight, backup and separate constraint validation. Destructive maintenance belongs in `supabase/operations/`, never an automatic migration. Do not automatically repair migration history, assign orphan ownership, or delete rows.
+- Before requesting/merging a PR: run typecheck, lint, the full Vitest suite, relevant database and browser checks, and a production build. Verify the actual PR head's CI results and conflict status; do not substitute local tests for pending/failed CI. Keep the Arena-managed branch/workspace intact.

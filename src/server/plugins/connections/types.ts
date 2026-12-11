@@ -260,6 +260,8 @@ export interface RotatePluginTokensInput {
 }
 
 export interface TransitionConnectionStatusInput {
+  /** When supplied, stale provider responses cannot change newer credentials. */
+  expectedTokenVersion?: number;
   connectionId: string;
   ownerId: string;
   provider: PluginProviderId;

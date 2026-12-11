@@ -464,7 +464,7 @@ describe('secret scrubbing', () => {
 
 describe('audit migration posture', () => {
   const raw = readFileSync(
-    'supabase/migrations/20261208120000_plugin_tool_execution_audit.sql',
+    'supabase/migrations/20261211003216_plugin_tool_execution_audit.sql',
     'utf8',
   );
   // Assert on executable SQL only — prose in comments may mention anything.

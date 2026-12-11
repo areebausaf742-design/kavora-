@@ -6,6 +6,7 @@
  * to a single Postgres RPC so a failed request cannot leave a partially saved
  * thread, message, or artifact set behind.
  */
+import { resolveSecureSupabaseUrl } from '@/server/supabase/url-policy';
 
 export interface RepositoryRecords {
   threads: unknown[];
@@ -59,7 +60,9 @@ const PAGE_SIZE = 1_000;
 const MAX_ROWS_PER_TABLE = 100_000;
 const MAX_SNAPSHOT_ATTEMPTS = 3;
 const UPSTREAM_TIMEOUT_MS = 10_000;
-export interface PostgrestRequestOptions { signal?: AbortSignal }
+export interface PostgrestRequestOptions {
+  signal?: AbortSignal;
+}
 
 function upstreamSignal(parent?: AbortSignal): AbortSignal {
   const timeout = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
@@ -70,9 +73,9 @@ function getConfig(): SupabaseConfig | null {
   // Accept either documented name so readiness checks (which already accept
   // `SUPABASE_URL`) and persistence agree: hosts like Vercel often carry only
   // the server-side `SUPABASE_URL`, which must not read as "unconfigured".
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || ''
-  ).replace(/\/+$/, '');
+  // HTTPS is required in production (loopback HTTP only in dev/test) so the
+  // service-role key is never sent over plain HTTP.
+  const url = resolveSecureSupabaseUrl(process.env);
   // Server-side persistence requires the service_role key. The anon key must
   // never be used here: direct table access is revoked from anon/authenticated
   // by the migrations (service_role-only grants), so falling back to it would
@@ -97,9 +100,18 @@ function authHeaders(key: string): HeadersInit {
   };
 }
 
-async function fetchResponse(url: URL | string, init: RequestInit, parentSignal?: AbortSignal): Promise<Response> {
+async function fetchResponse(
+  url: URL | string,
+  init: RequestInit,
+  parentSignal?: AbortSignal,
+): Promise<Response> {
   try {
-    return await fetch(url, { cache: 'no-store', redirect: 'error', ...init, signal: upstreamSignal(parentSignal) });
+    return await fetch(url, {
+      cache: 'no-store',
+      redirect: 'error',
+      ...init,
+      signal: upstreamSignal(parentSignal),
+    });
   } catch {
     throw new PostgrestStorageError('unavailable');
   }
@@ -135,7 +147,11 @@ function ownerFilter(ownerId: string): string {
   return `eq."${escaped}"`;
 }
 
-async function readRevision(config: SupabaseConfig, ownerId: string, options: PostgrestRequestOptions): Promise<number> {
+async function readRevision(
+  config: SupabaseConfig,
+  ownerId: string,
+  options: PostgrestRequestOptions,
+): Promise<number> {
   const url = new URL(`${config.url}/rest/v1/${VERSION_TABLE}`);
   url.searchParams.set('select', 'revision');
   url.searchParams.set('scope_key', `eq.${scopeKey(ownerId)}`);
@@ -175,9 +191,13 @@ async function readTable(
     url.searchParams.set('order', 'id.asc');
     url.searchParams.set('limit', String(PAGE_SIZE));
     url.searchParams.set('offset', String(offset));
-    const response = await fetchResponse(url, {
-      headers: { ...authHeaders(config.key), Prefer: 'count=exact' },
-    }, options.signal);
+    const response = await fetchResponse(
+      url,
+      {
+        headers: { ...authHeaders(config.key), Prefer: 'count=exact' },
+      },
+      options.signal,
+    );
     await throwForFailedResponse(response);
     let rows: unknown;
     try {
@@ -186,7 +206,8 @@ async function readTable(
       throw new PostgrestStorageError('unavailable');
     }
     if (!Array.isArray(rows)) throw new PostgrestStorageError('unavailable');
-    if (result.length + rows.length > MAX_ROWS_PER_TABLE) throw new PostgrestStorageError('unavailable');
+    if (result.length + rows.length > MAX_ROWS_PER_TABLE)
+      throw new PostgrestStorageError('unavailable');
     for (const row of rows) {
       if (typeof row !== 'object' || row === null || !('payload' in row)) {
         throw new PostgrestStorageError('unavailable');
@@ -254,22 +275,26 @@ export async function replacePostgrestRepositoryRecords(
     throw new PostgrestStorageError('unavailable');
   }
 
-  const response = await fetchResponse(`${config.url}/rest/v1/rpc/${REPLACE_RPC}`, {
-    method: 'POST',
-    headers: {
-      ...authHeaders(config.key),
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
+  const response = await fetchResponse(
+    `${config.url}/rest/v1/rpc/${REPLACE_RPC}`,
+    {
+      method: 'POST',
+      headers: {
+        ...authHeaders(config.key),
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        p_owner_id: ownerId,
+        p_scope_key: scopeKey(ownerId),
+        p_expected_revision: expectedRevision,
+        p_threads: records.threads,
+        p_messages: records.messages,
+        p_artifacts: records.artifacts,
+      }),
     },
-    body: JSON.stringify({
-      p_owner_id: ownerId,
-      p_scope_key: scopeKey(ownerId),
-      p_expected_revision: expectedRevision,
-      p_threads: records.threads,
-      p_messages: records.messages,
-      p_artifacts: records.artifacts,
-    }),
-  }, options.signal);
+    options.signal,
+  );
   await throwForFailedResponse(response);
   let value: unknown;
   try {

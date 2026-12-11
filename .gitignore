@@ -49,3 +49,6 @@ agent/
 .cursor/
 .windsurf/
 .continue/
+
+# Supabase CLI local cache (not migrations/config)
+supabase/.temp/

@@ -122,11 +122,12 @@ describe('PostgrestPluginConnectionStore hardening', () => {
   });
 
   it('rejects any returned row whose owner_id does not match the requested verified owner', async () => {
-    const fetchMock = vi.fn(async () =>
-      new Response(JSON.stringify([sampleDbRow({ owner_id: USER_B_ID })]), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      }),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify([sampleDbRow({ owner_id: USER_B_ID })]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
     );
 
     const store = new PostgrestPluginConnectionStore({ env: BASE_ENV, fetchImpl: fetchMock });
@@ -168,14 +169,15 @@ describe('PostgrestPluginConnectionStore hardening', () => {
   );
 
   it('maps SQLSTATE 54000 to 429 OAUTH_STATE_QUOTA_EXCEEDED without leaking raw Postgres errors', async () => {
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          code: '54000',
-          message: 'SENSITIVE_PG_DETAIL_SHOULD_NOT_LEAK relation kavora_plugin_oauth_states',
-        }),
-        { status: 400, headers: { 'content-type': 'application/json' } },
-      ),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            code: '54000',
+            message: 'SENSITIVE_PG_DETAIL_SHOULD_NOT_LEAK relation kavora_plugin_oauth_states',
+          }),
+          { status: 400, headers: { 'content-type': 'application/json' } },
+        ),
     );
 
     const store = new PostgrestPluginConnectionStore({ env: BASE_ENV, fetchImpl: fetchMock });
@@ -203,11 +205,12 @@ describe('PostgrestPluginConnectionStore hardening', () => {
   });
 
   it('maps SQLSTATE 40001 on rotateTokens to optimistic concurrency conflict', async () => {
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({ code: '40001', message: 'token_version_conflict' }),
-        { status: 409, headers: { 'content-type': 'application/json' } },
-      ),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ code: '40001', message: 'token_version_conflict' }), {
+          status: 409,
+          headers: { 'content-type': 'application/json' },
+        }),
     );
 
     const store = new PostgrestPluginConnectionStore({ env: BASE_ENV, fetchImpl: fetchMock });
@@ -330,4 +333,42 @@ describe('PostgrestPluginConnectionStore hardening', () => {
       status: 400,
     });
   });
+});
+
+describe('persistence diagnostics are fixed-shape', () => {
+  it.each(['transport', 'json', 'database-code'] as const)(
+    'never logs credential-bearing %s fields',
+    async (failure) => {
+      const secret = 'synthetic-private-diagnostic-value';
+      const error = new Error(secret);
+      error.name = secret;
+      const logs = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const store = new PostgrestPluginConnectionStore({
+        env: {
+          ...BASE_ENV,
+          NEXT_PUBLIC_SUPABASE_URL: `https://proj.supabase.co/${secret}`,
+          SUPABASE_URL: undefined,
+        },
+        fetchImpl: async () => {
+          if (failure === 'transport') throw error;
+          if (failure === 'database-code')
+            return Response.json({ code: secret, message: secret }, { status: 503 });
+          const response = Response.json([]);
+          response.json = async () => {
+            throw error;
+          };
+          return response;
+        },
+      });
+      try {
+        await expect(store.listConnectionsByOwner(USER_A_ID)).rejects.toMatchObject({
+          code: 'PERSISTENCE_UNAVAILABLE',
+        });
+        expect(logs).toHaveBeenCalled();
+        expect(JSON.stringify(logs.mock.calls)).not.toContain(secret);
+      } finally {
+        logs.mockRestore();
+      }
+    },
+  );
 });

@@ -37,9 +37,10 @@ fallback when the API is unreachable; Web Search does not silently fall back to 
 - Users choose between the named Kavora models (Kavora, Kavora Pro, Kavora Light). The
   server maps that choice to an upstream provider and model in `src/lib/ai/model-router.ts`.
   The upstream provider is an implementation detail and can change with availability.
-- If a server environment key is configured for a provider, the server uses it. If no
-  provider is selected, the server checks the supported provider environment keys in
-  registry order.
+- A caller-owned BYOK key takes precedence and stays single-lane. Otherwise the
+  server builds its configured provider/model chain (including tier-aware failover)
+  from server environment keys and the selected/primary provider. See `resolveProviderChain`
+  in `src/lib/ai/engine.ts` and the credential boundary below.
 - Without usable credentials, Kavora normally tries its built-in keyless cloud model
   (Pollinations). If it cannot start a live answer, the server can use its synthesizer.
   Stream metadata distinguishes `live` from `synthesizer`.
@@ -54,6 +55,53 @@ fallback when the API is unreachable; Web Search does not silently fall back to 
 - Compare sends the shared prompt and per-slot model mappings to `/api/compare`. With a
   configured provider, each slot uses its own mapping; the built-in keyless lane can use
   the same cloud model for multiple tiers.
+
+### Credential boundaries and BYOK
+
+**Deployment-held secrets are server-only.** Service-role keys, owner-cookie signing
+secrets, plugin encryption keys, provider environment keys and OAuth client secrets
+never belong in client modules, `NEXT_PUBLIC_*`, URLs, logs or model context.
+Only the public Supabase project URL and publishable/anon key are browser configuration.
+The shared Supabase URL policy refuses insecure transports except explicit local
+dev/test loopback HTTP; even deployed previews require HTTPS.
+
+The compatibility API separately accepts a **caller-owned** per-request credential
+via `providerConfig.apiKey` (or the supported BYOK headers, normalized during
+validation). The caller already possesses that key; this is not a server secret
+being shipped to a browser. The UI has no key-entry screen. The engine does not
+persist the field, return it in SSE/tool events, or intentionally log it; it only
+uses it server-to-provider for that turn. The submitting API client is responsible
+for its own storage. Deploy only over HTTPS, avoid body/header capture at proxies,
+and never include a key in the URL. A failed BYOK request does not fail over to
+server-paid provider credentials. `KAVORA_SERVER_PROVIDERS=off` blocks server-held
+model keys, not the caller's key or all keyless networking.
+
+```mermaid
+flowchart LR
+  Browser[Browser / API client] -->|Same-origin request + verified JWT for plugins| Routes[Existing Next.js routes]
+  CallerKey[Optional caller-owned BYOK] -->|HTTPS request body/header, not URL| Routes
+  Public[Public Supabase URL + anon key] --> Browser
+  Routes -->|Verified owner + proposed steps| Policy[Schema / owner / scope / risk / user approval]
+  Policy -->|Allowed steps only| Executor[Bounded DAG executor]
+  Secrets[Server secrets manager] -->|Service role / decrypt key| Store[Connection service + PostgREST RPCs]
+  Store -->|Atomic state / tokens / audit, forced RLS + ACLs| DB[(PostgreSQL)]
+  Executor -->|Owner-scoped credential handle| Store
+  Store -->|Decrypted credential, server memory only| Adapter[Provider adapter / pinned MCP transport]
+  Executor --> Adapter
+  Adapter -->|HTTPS bearer header + socket-pinned DNS for MCP| Provider[Allowlisted provider]
+  Executor -->|Redacted results / trace codes, no credentials| Routes
+  Routes -->|SSE / public DTO| Browser
+```
+
+MCP uses the official SDK with a same-origin, no-redirect undici transport. Every
+request validates all DNS answers and supplies an immutable snapshot to the actual
+socket lookup; no second system resolver chooses an unchecked IP. Original Host,
+SNI and certificate verification remain intact. Body/stream bytes and deadlines
+are bounded; failed sessions are closed/evicted. Executor concurrency gates are
+per process, not a distributed global quota. OAuth mutation/audit transactions
+are durable SQL; tool-execution audit delivery is bounded **best-effort**, not a
+lossless queue. See [testing layers](TESTING.md) and the
+[rollout/incident runbook](PRODUCTION_RUNBOOK.md).
 
 ### Browser storage
 

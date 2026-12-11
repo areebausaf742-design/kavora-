@@ -1,3 +1,4 @@
+import { resolveSecureSupabaseUrl } from '@/server/supabase/url-policy';
 import {
   DEFAULT_SETTINGS,
   SETTINGS_MAX_BODY_BYTES,
@@ -42,11 +43,7 @@ function persistenceUnavailableResponse(): Response {
 }
 
 function supabaseConfig(): { url: string; key: string } | null {
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ||
-    process.env.SUPABASE_URL?.trim() ||
-    ''
-  ).replace(/\/+$/, '');
+  const url = resolveSecureSupabaseUrl(process.env);
   // This server-only key verifies the Supabase session and identifies the
   // project. Settings reads/writes still forward the user's Bearer token, so
   // the authenticated user_settings grants and owner-scoped RLS policies

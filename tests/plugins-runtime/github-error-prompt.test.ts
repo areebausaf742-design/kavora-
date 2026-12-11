@@ -68,3 +68,35 @@ describe('GitHub plugin failure handling', () => {
     expect(KAVORA_SYSTEM_PROMPT).toContain('Never give generic or canned replies');
   });
 });
+
+describe('GitHub diagnostics never serialize upstream data', () => {
+  afterEach(() => vi.restoreAllMocks());
+  it.each(['http', 'thrown'])(
+    'omits raw bodies, URLs and opaque secrets on %s failures',
+    async (mode) => {
+      const logs = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const opaque = 'opaque-private-credential-without-a-recognizable-prefix';
+      vi.stubGlobal(
+        'fetch',
+        mode === 'http'
+          ? vi.fn().mockResolvedValue(new Response(`provider echoed ${opaque}`, { status: 500 }))
+          : vi.fn().mockRejectedValue(new Error(`provider request ${opaque}`)),
+      );
+      const result = await new GitHubAdapter().invoke({
+        connection,
+        credential: { credentialHandle: 'handle', accessToken: opaque },
+        toolName: 'repos.get',
+        args: { owner: 'sensitive-organization', repo: 'private-repository' },
+        traceId: 'trace',
+      });
+      expect(result.ok).toBe(false);
+      expect(logs).toHaveBeenCalled();
+      for (const call of logs.mock.calls) expect(call[1]).not.toHaveProperty('error');
+      const output = JSON.stringify(logs.mock.calls);
+      expect(output).not.toContain(opaque);
+      expect(output).not.toContain('sensitive-organization');
+      expect(output).not.toContain('private-repository');
+      expect(JSON.stringify(result)).not.toContain(opaque);
+    },
+  );
+});

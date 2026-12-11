@@ -12,10 +12,12 @@ export interface AuthedUser {
   userMetadata: Record<string, unknown>;
 }
 
+import { resolveSecureSupabaseUrl } from './url-policy';
+
 function supabaseConfig(): { url: string; key: string } | null {
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || ''
-  ).replace(/\/+$/, '');
+  // HTTPS is required in production (loopback HTTP only in dev/test) so the
+  // service-role key and user bearer token are never sent over plain HTTP.
+  const url = resolveSecureSupabaseUrl(process.env);
   // Server-side auth verification requires the service_role key. The anon key
   // must never be used here: direct table access is revoked from
   // anon/authenticated by the migrations (service_role-only grants). Missing
@@ -46,7 +48,9 @@ export async function getAuthedUser(request: Request): Promise<AuthedUser | null
     };
     if (typeof user.id !== 'string' || user.id.length === 0) return null;
     const metadata =
-      user.user_metadata && typeof user.user_metadata === 'object' && !Array.isArray(user.user_metadata)
+      user.user_metadata &&
+      typeof user.user_metadata === 'object' &&
+      !Array.isArray(user.user_metadata)
         ? (user.user_metadata as Record<string, unknown>)
         : {};
     return {

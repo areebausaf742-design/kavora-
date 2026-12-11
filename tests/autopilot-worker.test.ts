@@ -46,6 +46,7 @@ describe('autopilot worker configuration', () => {
       readWorkerConfig({
         ...enabledEnv,
         SUPABASE_URL: 'http://127.0.0.1:54321',
+        NODE_ENV: 'development',
         AUTOPILOT_WORKER_ID: 'test-worker',
       }),
     ).toMatchObject({
@@ -182,5 +183,40 @@ describe('autopilot worker lifecycle', () => {
     );
     expect(calledFunctions).toContain('kavora_autopilot_complete_job');
     expect(calledFunctions.at(-1)).toBe('kavora_autopilot_release_worker');
+  });
+});
+
+describe('worker credential transport policy', () => {
+  it.each([
+    { NODE_ENV: 'production' },
+    { NODE_ENV: undefined },
+    { NODE_ENV: 'test', VERCEL_ENV: 'preview' },
+  ])('denies loopback HTTP outside explicit local development/test (%j)', (env) => {
+    expect(() =>
+      readWorkerConfig({ ...enabledEnv, ...env, SUPABASE_URL: 'http://127.0.0.1:54321' }),
+    ).toThrow('supabase_url_must_use_https');
+  });
+
+  it('rechecks raw RPC client configuration instead of trusting its caller', () => {
+    expect(() =>
+      createRpcClient({
+        supabaseUrl: 'http://project.supabase.co',
+        serviceRoleKey: 'synthetic-private-service-key',
+      }),
+    ).toThrow('invalid_worker_database_configuration');
+  });
+
+  it('disables HTTP redirects and cache for credentialed RPCs', async () => {
+    const network = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      expect(init?.redirect).toBe('error');
+      expect(init?.cache).toBe('no-store');
+      return Response.json(true);
+    });
+    const rpc = createRpcClient({
+      supabaseUrl: 'https://project.supabase.co',
+      serviceRoleKey: 'synthetic-private-service-key',
+      fetchImpl: network,
+    });
+    await expect(rpc('kavora_autopilot_claim_job', {})).resolves.toBe(true);
   });
 });

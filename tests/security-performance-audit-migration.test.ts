@@ -33,14 +33,15 @@ describe('security & performance audit hardening migration', () => {
     ] as const;
     for (const policy of policies) {
       // SQL is whitespace-normalized, so exact substring checks are stable.
-      expect(sql, `${policy} defined`).toContain(
-        `create policy ${policy} on public.user_settings`,
-      );
+      expect(sql, `${policy} defined`).toContain(`create policy ${policy} on public.user_settings`);
     }
     // No policy expression may reference the text owner_id column anymore.
-    const policyBlock = sql
-      .match(/create\s+policy\s+user_settings_\w+\s+on\s+public\.user_settings[\s\S]*?(?=create\s+policy|drop\s+policy|do\s+\$\$|commit;|$)/gi)
-      ?.join(' ') ?? '';
+    const policyBlock =
+      sql
+        .match(
+          /create\s+policy\s+user_settings_\w+\s+on\s+public\.user_settings[\s\S]*?(?=create\s+policy|drop\s+policy|do\s+\$\$|commit;|$)/gi,
+        )
+        ?.join(' ') ?? '';
     expect(policyBlock).not.toMatch(/owner_id/i);
     expect(policyBlock).toMatch(/auth\.uid\(\)\)\s*=\s*user_id/i);
   });
@@ -58,8 +59,10 @@ describe('security & performance audit hardening migration', () => {
     }
   });
 
-  it('deletes orphaned user_settings rows before adding the auth.users foreign key', () => {
-    expect(sql).toMatch(/delete\s+from\s+public\.user_settings/i);
+  it('retains orphaned settings and defers FK validation for operator review', () => {
+    expect(sql).not.toMatch(/delete\s+from\s+public\.user_settings/i);
+    expect(sql).toMatch(/select count\(\*\) into v_orphans/i);
+    expect(sql).toMatch(/on delete cascade not valid/i);
     expect(sql).toMatch(/not\s+exists\s*\(\s*select\s+1\s+from\s+auth\.users/i);
     expect(sql).toMatch(
       /add\s+constraint\s+user_settings_user_id_fkey\s+foreign\s+key\s*\(\s*user_id\s*\)\s+references\s+auth\.users\s*\(\s*id\s*\)\s+on\s+delete\s+cascade/i,

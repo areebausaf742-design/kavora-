@@ -1,22 +1,16 @@
 /**
  * Cross-site request-forgery guard for JSON API routes.
  *
- * Kavora authenticates with a `SameSite=Lax` cookie and keeps provider keys in
- * the browser, so a cross-site request would arrive without credentials. That
- * makes the classic CSRF impact low, but nothing stopped a third-party page
- * from POSTing to the API and spending the deployment's server-side provider
- * quota. Browsers always send `Origin` on cross-origin POST/PATCH/DELETE, so a
- * mismatch is a definitive cross-site signal.
+ * Guest workspace storage uses a signed owner cookie. Plugin credentials use
+ * verified bearer auth; deployment/provider keys stay on the server. Requiring
+ * a matching Origin prevents cross-site pages from spending server quota.
  *
- * Policy (deliberately non-strict on absence):
- * - No `Origin` header -> allowed. Non-browser clients, same-origin form posts
- *   from older browsers, and the server-to-server tests send none, and there is
- *   no credential to steal.
- * - `Origin` equals the request's own origin -> allowed.
- * - `Origin` equals an explicitly configured extra origin (`KAVORA_TRUSTED_ORIGINS`,
- *   comma-separated, exact match) -> allowed, for a custom domain that shares
- *   the deployment without sharing the request host.
- * - Anything else -> rejected, and the route answers 403.
+ * - Origin must match the actual request, trusted reverse-proxy metadata, or
+ *   an exact configured KAVORA_TRUSTED_ORIGINS entry.
+ * - Missing Origin is rejected in production unless KAVORA_ALLOW_NO_ORIGIN is
+ *   explicitly true for trusted non-browser API clients. Dev/test accepts it.
+ * - The edge proxy MUST overwrite untrusted forwarded host/protocol headers.
+ *   Application parsing cannot authenticate arbitrary client-supplied metadata.
  */
 
 export const TRUSTED_ORIGINS_ENV_VAR = 'KAVORA_TRUSTED_ORIGINS';
@@ -52,17 +46,37 @@ export function forwardedOrigins(request: Request): string[] {
   }
   const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
   const host = forwardedHost || request.headers.get('host')?.split(',')[0]?.trim();
-  const forwardedProto =
-    request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().replace(':', '') ||
-    (request.url.startsWith('https:') ? 'https' : 'http');
-  if (host) {
-    const safeHost = host.replace(/[^A-Za-z0-9.:\-\[\]]/g, '');
-    if (safeHost) {
-      origins.add(`${forwardedProto}://${safeHost}`);
-      // A proxy may report http while the public origin is https; both are the
-      // same site, so accept either scheme for the same host.
-      origins.add(`https://${safeHost}`);
-      origins.add(`http://${safeHost}`);
+  const forwardedProto = (
+    request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() ||
+    (request.url.startsWith('https:') ? 'https' : 'http')
+  )
+    .toLowerCase()
+    .replace(/:$/, '');
+  // Reject malformed metadata, never delete characters and reinterpret it as
+  // a different host. Only a trusted edge proxy may supply these headers.
+  if (
+    host &&
+    /^[A-Za-z0-9.:[\]-]+$/.test(host) &&
+    !host.includes('..') &&
+    (forwardedProto === 'https' || forwardedProto === 'http')
+  ) {
+    try {
+      const parsed = new URL(`${forwardedProto}://${host}`);
+      if (
+        parsed.hostname &&
+        !parsed.username &&
+        !parsed.password &&
+        parsed.pathname === '/' &&
+        !parsed.search &&
+        !parsed.hash
+      ) {
+        origins.add(parsed.origin);
+        // Preserve support for TLS-terminating proxies reporting internal HTTP.
+        origins.add(`https://${parsed.host}`);
+        origins.add(`http://${parsed.host}`);
+      }
+    } catch {
+      /* Invalid host/port: use only the actual request URL origin. */
     }
   }
   return [...origins];
@@ -74,10 +88,7 @@ export interface OriginCheckOptions {
 }
 
 /** True when the request may proceed (same-origin or origin-less). */
-export function isSameOriginRequest(
-  request: Request,
-  options: OriginCheckOptions = {},
-): boolean {
+export function isSameOriginRequest(request: Request, options: OriginCheckOptions = {}): boolean {
   const origin = request.headers.get('origin');
   if (!origin) {
     // No Origin header: non-browser clients and same-origin form posts send

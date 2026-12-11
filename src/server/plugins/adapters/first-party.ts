@@ -553,13 +553,12 @@ class FirstPartyAdapter implements PluginProviderAdapter {
         redirect: 'error',
       });
       if (!response.ok) {
+        // Error bodies and request URLs may contain echoed credentials and
+        // private repository data. Diagnose with fixed fields only; do not
+        // buffer an unbounded upstream error response just for logging.
+        void response.body?.cancel().catch(() => {});
         if (this.providerId === 'github') {
-          const responseBody = await response.text();
-          console.error('GitHub API request failed', {
-            url: request.url.toString(),
-            status: response.status,
-            body: responseBody,
-          });
+          console.error('GitHub API request failed', { status: response.status });
         }
         if (this.providerId === 'github' && (response.status === 401 || response.status === 403)) {
           if (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') {
@@ -602,8 +601,9 @@ class FirstPartyAdapter implements PluginProviderAdapter {
     } catch (error) {
       if (this.providerId === 'github') {
         console.error('GitHub API request threw an error', {
-          url: request.url.toString(),
-          error,
+          cancelled: input.signal?.aborted === true,
+          timedOut: controller.signal.aborted,
+          oversized: error instanceof RangeError,
         });
       }
       if (input.signal?.aborted)

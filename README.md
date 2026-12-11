@@ -2,7 +2,7 @@
 
 **Next-gen AI Agent Workspace** — a focused workspace for streaming AI conversations, grounded research, and secure tool integrations.
 
-[**Live Demo**](https://kavora-lyart.vercel.app) · [Architecture](docs/ARCHITECTURE.md) · [Plugin orchestration](docs/plugins/ORCHESTRATION.md) · [Security](docs/plugins/CONNECTIONS.md)
+[**Live Demo**](https://kavora-lyart.vercel.app) · [Architecture](docs/ARCHITECTURE.md) · [Plugin orchestration](docs/plugins/ORCHESTRATION.md) · [Security](docs/plugins/CONNECTIONS.md) · [Testing](docs/TESTING.md) · [Operations](docs/PRODUCTION_RUNBOOK.md)
 
 Kavora brings model routing, research, and connected services into one workspace. Its server-side orchestration layer keeps credentials private, validates every tool call, and makes policy—not the model—the authority on what can run.
 
@@ -30,39 +30,38 @@ The browser talks to same-origin Next.js routes. `/api/chat` streams responses a
 
 Plugin connections require a verified Supabase Auth account. OAuth uses PKCE and browser-bound, single-use state. Access tokens, refresh tokens, and PKCE verifiers are encrypted at rest with **AES-256-GCM**, using server-only key material and authenticated context bound to the owner, provider, and token purpose. Supabase policies and grants keep credential tables inaccessible to browser roles. The orchestration runtime also sanitizes tool results, applies timeouts and limits, and writes credential-free audit events.
 
-> **Keep secrets server-side.** Never expose `SUPABASE_SERVICE_ROLE_KEY`, `KAVORA_OWNER_SECRET`, `KAVORA_PLUGIN_ENCRYPTION_KEY`, provider API keys, OAuth client secrets, or Redis tokens through a `NEXT_PUBLIC_*` variable. Only intentionally public values—such as the Supabase project URL and publishable/anon key—belong in browser configuration.
+> **Keep secrets server-side.** Never expose `SUPABASE_SERVICE_ROLE_KEY`, `KAVORA_OWNER_SECRET`, `KAVORA_PLUGIN_ENCRYPTION_KEY`, deployment-managed provider API keys, OAuth client secrets, or Redis tokens through a `NEXT_PUBLIC_*` variable. Only intentionally public values—such as the Supabase project URL and publishable/anon key—belong in browser configuration.
 
 For the detailed design, see [Architecture](docs/ARCHITECTURE.md), [Plugin orchestration](docs/plugins/ORCHESTRATION.md), and [Secure plugin connections](docs/plugins/CONNECTIONS.md).
 
 ## Production Environment & Deployment Security
 
 > **CRITICAL SECURITY WARNING**
-> Never expose `SUPABASE_SERVICE_ROLE_KEY`, `KAVORA_OWNER_SECRET`, `UPSTASH_REDIS_REST_TOKEN`, `TAVILY_SEARCH_API_KEY`, or any LLM `*_API_KEY` in `NEXT_PUBLIC_*` environment variables. Next.js inlines every `NEXT_PUBLIC_*` variable into client JavaScript bundles, which would leak full administrative database access (`service_role` bypasses non-forced RLS) or allow anyone to forge signed `kavora_owner` cookies for arbitrary workspace owners.
+> Never expose `SUPABASE_SERVICE_ROLE_KEY`, `KAVORA_OWNER_SECRET`, `UPSTASH_REDIS_REST_TOKEN`, `TAVILY_SEARCH_API_KEY`, or any LLM `*_API_KEY` in `NEXT_PUBLIC_*` environment variables. Next.js inlines every `NEXT_PUBLIC_*` variable into client JavaScript bundles, which would leak full administrative database access (`service_role` has `BYPASSRLS`, including forced RLS) or allow anyone to forge signed `kavora_owner` cookies for arbitrary workspace owners.
 
 ### Required production environment variables
 
-| Variable                    | Scope         | Failure mode if missing / unset                                                                                                   |
-| --------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `KAVORA_OWNER_SECRET`       | Server-only   | `getOwner()` throws in production; owner-scoped endpoints (`/api/threads`, `/api/artifacts`, `/api/rag/*`, `/api/live-token`) fail closed with `503` instead of falling back to a shared owner. |
-| `NEXT_PUBLIC_SUPABASE_URL`  | Browser URL   | Durable persistence is treated as unconfigured: `/api/threads` and `/api/artifacts` fail closed with `503 PERSISTENCE_UNAVAILABLE` in production. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server-only   | PostgREST calls lack `service_role` credentials, so `/api/threads`, `/api/artifacts`, and `/api/rag/*` fail closed (`503 PERSISTENCE_UNAVAILABLE`). |
-| `UPSTASH_REDIS_REST_URL`    | Server-only   | Logs a one-time production warning and falls back to per-instance in-memory sliding-window rate limiting (limits are not shared across serverless instances). |
-| `UPSTASH_REDIS_REST_TOKEN`  | Server-only   | Same as above: disables distributed atomic Lua rate limiting and falls back to per-process memory rate limiting.                  |
-| `KAVORA_MEMORY_SERVER_SYNC` | Server-only   | Default `false`: server-side RAG memory sync is disabled and `/api/rag/*` routes are blocked (`403`) by the server kill switch; the local browser Memory Vault still works. |
-| `NEXT_PUBLIC_KAVORA_MEMORY_SERVER_SYNC` | Browser | Default `false`: client-side Memory Vault server sync stays disabled and memories remain in local browser storage.              |
-| `KAVORA_SERVER_PROVIDERS`   | Server-only   | Default `on`. Set to `'off'` to block all server-side LLM provider keys and disable `/api/live-token` (`503 LIVE_DISABLED`).      |
-| `TAVILY_SEARCH_API_KEY`     | Server-only   | The Web Search toggle reports `not configured` and refuses grounded search turns without affecting standard chat.                |
+| Variable                                | Scope       | Failure mode if missing / unset                                                                                                                                                                 |
+| --------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `KAVORA_OWNER_SECRET`                   | Server-only | `getOwner()` throws in production; owner-scoped endpoints (`/api/threads`, `/api/artifacts`, `/api/rag/*`, `/api/live-token`) fail closed with `503` instead of falling back to a shared owner. |
+| `NEXT_PUBLIC_SUPABASE_URL`              | Browser URL | Durable persistence is treated as unconfigured: `/api/threads` and `/api/artifacts` fail closed with `503 PERSISTENCE_UNAVAILABLE` in production.                                               |
+| `SUPABASE_SERVICE_ROLE_KEY`             | Server-only | PostgREST calls lack `service_role` credentials, so `/api/threads`, `/api/artifacts`, and `/api/rag/*` fail closed (`503 PERSISTENCE_UNAVAILABLE`).                                             |
+| `UPSTASH_REDIS_REST_URL`                | Server-only | Logs a one-time production warning and falls back to per-instance in-memory sliding-window rate limiting (limits are not shared across serverless instances).                                   |
+| `UPSTASH_REDIS_REST_TOKEN`              | Server-only | Same as above: disables distributed atomic Lua rate limiting and falls back to per-process memory rate limiting.                                                                                |
+| `KAVORA_MEMORY_SERVER_SYNC`             | Server-only | Default `false`: server-side RAG memory sync is disabled and `/api/rag/*` routes are blocked (`403`) by the server kill switch; the local browser Memory Vault still works.                     |
+| `NEXT_PUBLIC_KAVORA_MEMORY_SERVER_SYNC` | Browser     | Default `false`: client-side Memory Vault server sync stays disabled and memories remain in local browser storage.                                                                              |
+| `KAVORA_SERVER_PROVIDERS`               | Server-only | Default `on`. Set to `'off'` to block all server-side LLM provider keys and disable `/api/live-token` (`503 LIVE_DISABLED`).                                                                    |
+| `TAVILY_SEARCH_API_KEY`                 | Server-only | The Web Search toggle reports `not configured` and refuses grounded search turns without affecting standard chat.                                                                               |
 
 Keep all secrets server-side: only intentionally public values (the Supabase project URL and publishable/anon key) belong in `NEXT_PUBLIC_*` configuration. `.env.example` documents every variable with placeholder values; generate strong random values (`openssl rand -hex 32`) rather than reusing examples.
 
 ### Database migrations & Supabase deployment
 
-Apply tracked SQL migrations in lexical order before routing production traffic (note: `supabase/migrations/20261128000200_rag_purge_legacy.sql` is an intentional **manual** destructive runbook script — review the legacy row section below before running it):
+Use **all** tracked SQL migrations in `supabase/migrations/` in timestamp/filename order, not a partial list. Fresh installations now bootstrap RAG; existing installations need the additive `20261211003000_audit_runtime_safety.sql` before the updated OAuth service. Tool-audit SQL has a unique version `20261211003216` after fixing a historical duplicate timestamp.
 
-1. `supabase/migrations/20261128000000_kavora_threads_storage.sql` — Creates `kavora_threads`, `kavora_messages`, `kavora_artifacts`, `kavora_repository_versions`, and the `kavora_replace_thread_records` RPC; enables RLS and restricts access to `service_role`.
-2. `supabase/migrations/20261128000100_rag_owner_id.sql` — Adds `owner_id` and `kavora_rag_documents_owner_id_idx` to `public.kavora_rag_documents`.
-3. `supabase/migrations/20261129000100_rag_rls_and_grants.sql` — Enables and **forces** RLS on `public.kavora_rag_documents`, revokes all privileges from `PUBLIC`, `anon`, and `authenticated`, restricts the policy/grants to `service_role`, and adds the `NOT VALID` non-empty `owner_id` check constraint (`kavora_rag_documents_owner_id_required_chk`).
-4. `supabase/migrations/20261130000000_user_settings.sql` — Creates per-user settings storage with authenticated-user RLS policies and an `updated_at` trigger.
+**Before any hosted rollout**, follow the [production runbook](docs/PRODUCTION_RUNBOOK.md): inspect actual migration history/schema, verify backups and a staging restore, run read-only orphan preflight, preview the selected target, then obtain approval. Do not blindly repair history, delete orphan settings or automatically validate legacy constraints. Settings and unowned RAG rows are retained; new invalid writes remain blocked by `NOT VALID` constraints.
+
+The historical `20261128000200_rag_purge_legacy.sql` version is now a no-op. Manual destructive maintenance lives outside automatic migrations under `supabase/operations/`; it never belongs in ordinary deployment. No repository test or CI job changes production data.
 
 ### Live Supabase RLS & Grants Verification SQL
 
@@ -110,7 +109,7 @@ WHERE n.nspname = 'public'
 
 Rows written to `public.kavora_rag_documents` prior to per-owner RAG isolation have `owner_id IS NULL`. Application queries strictly scope reads and mutations by authenticated cookie `owner_id`, so `NULL`-owner rows are never returned or auto-claimed, and `20261129000100_rag_rls_and_grants.sql` blocks any new `NULL` or blank `owner_id` writes via `kavora_rag_documents_owner_id_required_chk` (`NOT VALID`).
 
-Follow these steps to inspect, purge, and finalize constraint validation once your deployment is live:
+Retain these rows unless an approved retention decision requires cleanup. Inspect and back up before any remediation; never invent ownership. The [production runbook](docs/PRODUCTION_RUNBOOK.md#3-orphan-retention-and-deferred-constraints) describes restore and settings-orphan procedures. For legacy RAG:
 
 1. **Inspect legacy unowned rows** in the Supabase SQL Editor (or `psql`) to see whether any historical rows exist and back up anything you need to retain:
    ```sql
@@ -118,15 +117,20 @@ Follow these steps to inspect, purge, and finalize constraint validation once yo
    FROM public.kavora_rag_documents
    WHERE owner_id IS NULL OR length(btrim(owner_id)) = 0;
    ```
-2. **When to run the manual purge**: only execute the purge **after** the updated Kavora server enforcing `KAVORA_OWNER_SECRET` and per-owner RAG isolation is deployed across all production instances and any desired legacy documents have been exported or re-indexed by their owners. Run `supabase/migrations/20261128000200_rag_purge_legacy.sql` manually:
+2. **When to run the manual purge**: only execute the purge **after** the updated Kavora server enforcing `KAVORA_OWNER_SECRET` and per-owner RAG isolation is deployed across all production instances and any desired legacy documents have been exported or re-indexed by their owners. The operator-only `supabase/operations/purge_legacy_rag.sql` requires explicit session confirmation and bounded timeouts. After approval, in a secure operator session:
    ```bash
-   psql "$DATABASE_URL" -f supabase/migrations/20261128000200_rag_purge_legacy.sql
+   psql "$OPERATOR_DATABASE_URL" -v ON_ERROR_STOP=1 \
+     -c "SET kavora.confirm_legacy_rag_purge = 'on'" \
+     -f supabase/operations/purge_legacy_rag.sql
    ```
-   _(Or run `DELETE FROM public.kavora_rag_documents WHERE owner_id IS NULL OR length(btrim(owner_id)) = 0;` directly in the Supabase SQL Editor.)_
-3. **Validate the `CHECK` constraint**: once `SELECT count(*) FROM public.kavora_rag_documents WHERE owner_id IS NULL;` returns `0`, promote `kavora_rag_documents_owner_id_required_chk` from `NOT VALID` to fully validated (`convalidated = true` without requiring a table rewrite):
+3. **Validate the `CHECK` constraint**: once the preflight above returns `0` (including blank owners), promote `kavora_rag_documents_owner_id_required_chk` from `NOT VALID` to fully validated (`convalidated = true` without requiring a table rewrite):
    ```sql
+   BEGIN;
+   SET LOCAL lock_timeout = '2s';
+   SET LOCAL statement_timeout = '60s';
    ALTER TABLE public.kavora_rag_documents
      VALIDATE CONSTRAINT kavora_rag_documents_owner_id_required_chk;
+   COMMIT;
 
    -- Confirm convalidated = true:
    SELECT conname, convalidated
@@ -164,7 +168,7 @@ Add the credentials for the features you plan to use:
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Model responses                                | `NVIDIA_API_KEY` for NVIDIA NIM, or the provider keys you use (for example `GROQ_API_KEY` or `GEMINI_API_KEY`). Set `KAVORA_PRIMARY_PROVIDER` only if you want to override provider selection. |
 | Grounded Web Search                            | `TAVILY_SEARCH_API_KEY`                                                                                                                                                                        |
-| Verified accounts and durable Supabase storage | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_URL`, and server-only `SUPABASE_SERVICE_ROLE_KEY`                                                                       |
+| Verified accounts and durable Supabase storage | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and server-only `SUPABASE_SERVICE_ROLE_KEY`                                                                                       |
 | Plugin OAuth connections                       | `KAVORA_PLUGIN_ENCRYPTION_KEY`, `KAVORA_PLUGIN_OAUTH_BASE_URL`, and the OAuth client ID/secret for each provider you enable                                                                    |
 | Production owner cookies                       | `KAVORA_OWNER_SECRET` (required in production; set a strong random value for local testing too)                                                                                                |
 
@@ -185,14 +189,27 @@ Open [http://localhost:3000](http://localhost:3000).
 ```bash
 npm run typecheck  # TypeScript checks
 npm run lint       # ESLint
-npm run test       # Vitest suite
+npm run test       # Unit/mocked contracts + real TLS MCP (not PostgreSQL)
 npm run build      # Production build
-npm run check      # Typecheck, lint, tests, and build
+npm run check      # Typecheck, lint, default tests, and build
+npm run test:db    # Actual PostgreSQL; dedicated TEST_DATABASE_URL required
+npm run test:mcp   # Focused real TLS/SDK + MCP unit tests
+npm run test:oauth # Focused OAuth/service/route contracts
+npm run validate:env # Offline production config diagnostics (no network)
+npm run test:e2e   # Chromium + an already-running built app required
 ```
+
+See [Testing](docs/TESTING.md) for disposable PostgreSQL setup, exact layer boundaries and CI commands. Passing mocked routes or SQL-text checks is not evidence of hosted Supabase/Auth/PostgREST/provider behavior.
+
+### Caller-owned keys (BYOK compatibility)
+
+The API accepts a caller's own `providerConfig.apiKey` (or supported BYOK headers) for one request. That credential is inherently known to its submitting client; the product UI has no key-entry screen. It is not a deployment-held secret, is not echoed/stored by the chat engine, and must be sent over HTTPS to Kavora, never in a URL. BYOK stays on its selected provider lane instead of spending deployment keys on failure. See the [credential boundary](docs/ARCHITECTURE.md#credential-boundaries-and-byok); the server-only rule above applies to deployment-managed credentials without exception.
 
 ## Project docs
 
 - [System architecture](docs/ARCHITECTURE.md)
+- [Test architecture and focused commands](docs/TESTING.md)
+- [Production rollout, recovery and operations](docs/PRODUCTION_RUNBOOK.md)
 - [Plugin contracts](docs/plugins/CONTRACTS.md)
 - [Plugin orchestration and policy](docs/plugins/ORCHESTRATION.md)
 - [OAuth connections and key rotation](docs/plugins/CONNECTIONS.md)

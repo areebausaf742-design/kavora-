@@ -307,6 +307,10 @@ begin
     raise exception 'owner_id is required' using errcode = '22023';
   end if;
 
+  -- Serialize this owner's quota check and insert across every application
+  -- instance/provider. Row locks alone cannot lock a not-yet-created state.
+  perform pg_advisory_xact_lock(hashtext('kavora_plugin_oauth_quota'), hashtext(p_owner_id::text));
+
   -- Clean up expired unconsumed states for this owner/provider first.
   delete from public.kavora_plugin_oauth_states
    where owner_id = p_owner_id

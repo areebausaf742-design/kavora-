@@ -284,6 +284,12 @@ function degradedReasoningModel(
   return providers[provider].models.find((model) => model !== reasoningModel);
 }
 
+/**
+ * Deployment environment keys stay server-only. Optional providerConfig.apiKey
+ * is the caller's own per-request BYOK credential (already client-known), not a
+ * secret distributed by Kavora. Never persist, echo or log either key source.
+ * See docs/ARCHITECTURE.md#credential-boundaries-and-byok.
+ */
 export function resolveProviderConnection(
   modelId: ModelId = 'kavora',
   config?: ValidatedChatRequest['providerConfig'],

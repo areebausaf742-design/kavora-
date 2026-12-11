@@ -18,7 +18,7 @@
  * Scrubbing is deliberately aggressive: a mangled diagnostic is acceptable, a
  * leaked credential is not.
  */
-import type { StructuredPluginError } from '@/server/plugins/contracts';
+import { PLUGIN_ERROR_CODES, type StructuredPluginError } from '@/server/plugins/contracts';
 
 export const REDACTED = '[REDACTED]';
 
@@ -38,6 +38,11 @@ const SECRET_VALUE_PATTERNS: readonly { pattern: RegExp; replacement: string }[]
   },
   // `Authorization: Bearer <...>` / bare bearer credentials.
   { pattern: /\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, replacement: `$1${REDACTED}` },
+  // The real five-part envelope includes an eight-hex key id before the IV.
+  {
+    pattern: /\bv1:[0-9a-f]{8}:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[A-Za-z0-9_-]*/gi,
+    replacement: REDACTED,
+  },
   // Encrypted token envelopes produced by KAVORA_PLUGIN_ENCRYPTION_KEY (`v1:...`).
   { pattern: /\bv1:[A-Za-z0-9+/=_-]{16,}\b/g, replacement: REDACTED },
   // 64-hex secrets: the plugin encryption key (.env.example) and similar.
@@ -66,7 +71,7 @@ export function scrubSecrets(text: string): string {
 
 /** True when a structured log field name must never expose its value. */
 export function isSensitiveKey(key: string): boolean {
-  return SENSITIVE_KEY_RE.test(key);
+  return SENSITIVE_KEY_RE.test(key.replace(/([a-z0-9])([A-Z])/g, '$1_$2'));
 }
 
 /**
@@ -78,8 +83,14 @@ export function isSensitiveKey(key: string): boolean {
 export function scrubLogFields(
   fields: Record<string, unknown>,
 ): Record<string, string | number | boolean | null> {
-  const out: Record<string, string | number | boolean | null> = {};
-  for (const [key, value] of Object.entries(fields)) {
+  const out: Record<string, string | number | boolean | null> = Object.create(null);
+  // Never invoke provider-controlled accessors or a toJSON hook.
+  for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(fields)).slice(
+    0,
+    64,
+  )) {
+    if (!descriptor.enumerable) continue;
+    const value = 'value' in descriptor ? descriptor.value : '[OBJECT]';
     if (isSensitiveKey(key)) {
       out[key] = REDACTED;
       continue;
@@ -102,19 +113,30 @@ export function scrubLogFields(
  * are scrubbed. Used at every point where adapter-supplied error text enters a
  * result, a trace event, or the prompt block.
  */
-export function scrubStructuredError<T extends StructuredPluginError>(error: T): T {
+export function scrubStructuredError(error: StructuredPluginError): StructuredPluginError {
+  const safe = scrubLogFields(error as unknown as Record<string, unknown>);
+  const detailsValue: unknown = Object.getOwnPropertyDescriptor(error, 'details')?.value;
   const details =
-    error.details && typeof error.details === 'object'
+    detailsValue && typeof detailsValue === 'object'
       ? Object.fromEntries(
-          Object.entries(error.details).map(([key, value]) => [
-            key,
-            isSensitiveKey(key) ? REDACTED : typeof value === 'string' ? scrubSecrets(value) : value,
-          ]),
+          Object.entries(scrubLogFields(detailsValue as Record<string, unknown>)).filter(
+            (entry): entry is [string, string | number | boolean] => entry[1] !== null,
+          ),
         )
-      : error.details;
+      : undefined;
+  // Project the public contract, never spread upstream SDK objects (headers,
+  // request config, causes, stack, cyclic details and toJSON can contain keys).
   return {
-    ...error,
-    message: scrubSecrets(error.message),
+    code: PLUGIN_ERROR_CODES.includes(safe.code as StructuredPluginError['code'])
+      ? (safe.code as StructuredPluginError['code'])
+      : 'INTERNAL_ERROR',
+    message: typeof safe.message === 'string' ? safe.message : 'The provider request failed.',
+    retryable: safe.retryable === true,
+    ...(typeof safe.providerId === 'string'
+      ? { providerId: safe.providerId as StructuredPluginError['providerId'] }
+      : {}),
+    ...(typeof safe.toolName === 'string' ? { toolName: safe.toolName } : {}),
+    ...(typeof safe.stepId === 'string' ? { stepId: safe.stepId } : {}),
     ...(details ? { details } : {}),
   };
 }
@@ -125,7 +147,10 @@ export function scrubStructuredError<T extends StructuredPluginError>(error: T):
  */
 export function safeErrorDescription(error: unknown): { name: string; message: string } {
   if (error instanceof Error) {
-    return { name: error.name, message: scrubSecrets(error.message).slice(0, 500) };
+    return {
+      name: scrubSecrets(error.name).slice(0, 100),
+      message: scrubSecrets(error.message).slice(0, 500),
+    };
   }
   return { name: typeof error, message: REDACTED };
 }

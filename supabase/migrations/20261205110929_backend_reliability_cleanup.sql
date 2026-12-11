@@ -41,11 +41,15 @@ create policy user_settings_delete_own on public.user_settings
     or (select auth.uid())::text = owner_id
   );
 
--- Existing rows satisfy the owner invariant; future planning may now trust it.
-alter table public.kavora_rag_documents
-  validate constraint kavora_rag_documents_owner_id_required_chk;
+-- Historical unowned documents are retained. The NOT VALID check still
+-- enforces every new write. Only an operator may remediate legacy data and
+-- run supabase/operations/validate_rag_owner.sql after backup/approval.
 
 -- Internal migration handoff scratchpad, never an application API table.
-revoke all on table public._kavora_handoff from public, anon, authenticated;
+do $$ begin
+  if to_regclass('public._kavora_handoff') is not null then
+    revoke all on table public._kavora_handoff from public, anon, authenticated;
+  end if;
+end $$;
 
 commit;
