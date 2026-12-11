@@ -1,12 +1,32 @@
 /* Kavora premium layer. Loaded last. Overrides only. */
 :root {
-  --sidebar-width: 260px;
-  --header-height: 52px;
-  --kv-sidebar-header-height: 52px;
-  --radius-composer: 20px;
+  --sidebar-width: 264px;
+  --header-height: 60px;
+  --kv-sidebar-header-height: 60px;
+  --radius-composer: 24px;
   --font-display: var(--font-instrument-serif);
-  --kv-greeting-size: 46px;
-  --kv-greeting-leading: 50px;
+  --kv-greeting-size: 52px;
+  --kv-greeting-leading: 58px;
+  --content-width: 720px;
+  --bg: #0c0e0d;
+  --surface: #111412;
+  --elevated: #181b18;
+  --border: #343a35;
+  --hairline: #252a26;
+  --text: #f4f2ea;
+  --text-muted: #a4aaa1;
+  --text-faint: #737b73;
+  --accent: #d3b48a;
+  --accent-hover: #e0c49b;
+  --accent-contrast: #211a12;
+  --accent-subtle: #2c281f;
+  --brand: #d3b48a;
+  --kv-aurora-rose: #b98a88;
+  --kv-aurora-violet: #8095a6;
+  --kv-aurora-blue: #82aaa5;
+  --kv-web: #62b7a3;
+  --kv-think: #c8a56b;
+  --kv-deep: #91a9c8;
   --kv-elev-composer:
     0 0 0 1px rgb(255 255 255 / 0.07), 0 2px 4px rgb(0 0 0 / 0.2),
     0 18px 40px -18px rgb(0 0 0 / 0.65);
@@ -21,8 +41,25 @@
 
 [data-theme='light'],
 .light {
-  --bg: #f6f7f4;
-  --hairline: #e3e7e0;
+  --bg: #f5f6f2;
+  --surface: #eceee9;
+  --elevated: #fafbf7;
+  --border: #d4d9d1;
+  --hairline: #e2e5df;
+  --text: #1c211d;
+  --text-muted: #59635b;
+  --text-faint: #727b73;
+  --accent: #7b5c36;
+  --accent-hover: #654827;
+  --accent-contrast: #fffaf0;
+  --accent-subtle: #eee4d4;
+  --brand: #8c6637;
+  --kv-aurora-rose: #b98588;
+  --kv-aurora-violet: #7d929d;
+  --kv-aurora-blue: #6e9d98;
+  --kv-web: #197968;
+  --kv-think: #8a651e;
+  --kv-deep: #326aa8;
   --kv-elev-composer:
     0 0 0 1px rgb(23 32 25 / 0.07), 0 1px 2px rgb(23 32 25 / 0.04),
     0 6px 16px -4px rgb(23 32 25 / 0.06), 0 24px 48px -24px rgb(23 32 25 / 0.12);
@@ -462,6 +499,314 @@
   .kv-shell .kv-composer-icon-btn {
     transition: none;
     transform: none;
+  }
+}
+
+/* ---------- Flagship workspace finish ---------- */
+.kv-shell {
+  background: var(--bg);
+}
+
+.kv-shell .desktop-sidebar {
+  box-shadow: 1px 0 0 color-mix(in srgb, var(--hairline) 78%, transparent);
+}
+
+.kv-shell .kv-sidebar {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--surface) 96%, var(--accent) 4%), var(--surface));
+  border-right-color: transparent;
+}
+
+.kv-shell .kv-sidebar .sidebar-header {
+  padding-inline: 16px;
+}
+
+.kv-shell .kv-wordmark {
+  gap: 10px;
+  font-size: 17px;
+  letter-spacing: -0.03em;
+}
+
+.kv-shell .kv-wordmark::before {
+  content: 'K';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+.kv-shell .kv-sidebar .action {
+  height: 40px;
+  min-height: 40px;
+  margin-inline: 12px;
+  width: calc(100% - 24px);
+  padding-inline: 12px;
+  border-radius: 10px;
+  color: var(--text-muted);
+  transition:
+    background-color 180ms var(--ease-standard),
+    color 180ms var(--ease-standard),
+    transform 150ms var(--ease-press);
+}
+
+.kv-shell .kv-sidebar .action:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+}
+
+.kv-shell .kv-sidebar .action svg {
+  color: var(--text-faint);
+}
+
+.kv-shell .kv-sidebar .sidebar-new-thread,
+.kv-shell .kv-sidebar .sidebar-new-thread:hover {
+  margin-top: 8px;
+  margin-bottom: 2px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--hairline));
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--text);
+}
+
+.kv-shell .kv-sidebar .sidebar-new-thread svg {
+  width: 22px;
+  height: 22px;
+  padding: 4px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.kv-shell .kv-sidebar .group-label {
+  margin: 24px 12px 8px;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.kv-shell .kv-sidebar .row {
+  height: 40px;
+  margin-bottom: 2px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+
+.kv-shell .kv-sidebar .row.active,
+.kv-shell .kv-sidebar .row.active:hover {
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 21%, var(--hairline));
+  color: var(--text);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.kv-shell .kv-sidebar .row-button {
+  padding-inline: 12px;
+}
+
+.kv-shell .kv-sidebar .footer {
+  height: 64px;
+  min-height: 64px;
+  margin-inline: 12px;
+  padding-inline: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.kv-shell .kv-topbar {
+  height: var(--header-height);
+  min-height: calc(var(--header-height) + env(safe-area-inset-top, 0px));
+  padding-inline: 20px;
+  border-bottom: 1px solid color-mix(in srgb, var(--hairline) 72%, transparent);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: saturate(1.25) blur(16px);
+  -webkit-backdrop-filter: saturate(1.25) blur(16px);
+}
+
+.kv-shell .kv-topbar .kv-icon-button {
+  width: 36px;
+  height: 36px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+
+.kv-shell .kv-topbar .kv-icon-button:hover {
+  border-color: var(--hairline);
+  background: var(--surface);
+}
+
+.kv-shell .chat-main {
+  background:
+    radial-gradient(50% 46% at 50% 34%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 72%),
+    var(--bg);
+}
+
+.kv-shell .kv-chat-main:has(> .kv-welcome)::before,
+.kv-shell .chat-main:has(> .kv-welcome)::before {
+  background:
+    radial-gradient(1px 1px at 18% 26%, color-mix(in srgb, var(--text) 28%, transparent) 0 1px, transparent 2px),
+    radial-gradient(1px 1px at 83% 21%, color-mix(in srgb, var(--text) 18%, transparent) 0 1px, transparent 2px),
+    radial-gradient(1px 1px at 72% 76%, color-mix(in srgb, var(--accent) 22%, transparent) 0 1px, transparent 2px),
+    radial-gradient(1px 1px at 28% 84%, color-mix(in srgb, var(--text) 16%, transparent) 0 1px, transparent 2px);
+  opacity: 0.7;
+}
+
+.kv-shell main:has(> .kv-welcome) .kv-welcome {
+  padding-inline: 24px;
+}
+
+.kv-shell .kv-welcome-inner {
+  transform: translateY(-1.5vh);
+}
+
+.kv-shell .kv-greeting,
+.kv-shell .kv-welcome .kv-greeting {
+  margin-bottom: 20px;
+  font-size: var(--kv-greeting-size);
+  line-height: var(--kv-greeting-leading);
+  letter-spacing: -0.04em;
+  text-shadow: 0 1px 24px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.kv-shell .kv-welcome .kv-welcome-subtitle {
+  max-width: 44ch;
+  margin-bottom: 0;
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.kv-shell .kv-welcome .kv-starter-chips {
+  margin-top: 28px;
+}
+
+.kv-shell .kv-welcome .kv-starter-chip-row {
+  gap: 10px;
+}
+
+.kv-shell .kv-welcome .kv-starter-chip {
+  min-height: 42px;
+  padding-inline: 16px;
+  border-color: color-mix(in srgb, var(--border) 86%, transparent);
+  background: color-mix(in srgb, var(--surface) 48%, transparent);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.025) inset;
+}
+
+.kv-shell .kv-welcome .kv-starter-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--elevated));
+  box-shadow: 0 10px 30px -22px color-mix(in srgb, var(--accent) 72%, transparent);
+  transform: translateY(-1px);
+}
+
+.kv-shell .kv-dock {
+  padding: 12px 24px calc(28px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--bg) 94%, transparent) 28%);
+}
+
+.kv-shell .kv-composer-root {
+  max-width: var(--content-width);
+}
+
+.kv-shell .kv-composer-box {
+  min-height: 136px;
+  padding: 18px 14px 12px 18px;
+  border-color: color-mix(in srgb, var(--border) 92%, var(--text) 8%);
+  background: color-mix(in srgb, var(--elevated) 96%, var(--accent) 4%);
+  box-shadow: var(--kv-composer-inset), 0 20px 54px -38px rgb(0 0 0 / 0.9);
+}
+
+.kv-shell .kv-composer-box:hover {
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--border));
+}
+
+.kv-shell .kv-composer-input {
+  min-height: 56px;
+  padding: 4px 6px;
+  font-size: 16px;
+  line-height: 26px;
+}
+
+.kv-shell .kv-composer-rail {
+  min-height: 40px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--hairline) 82%, transparent);
+}
+
+.kv-shell .kv-composer-pill,
+.kv-shell .kv-composer-model-btn {
+  min-height: 36px;
+}
+
+.kv-shell .kv-composer-pill {
+  padding-inline: 11px;
+  border: 1px solid transparent;
+}
+
+.kv-shell .kv-composer-icon-btn,
+.kv-shell .kv-composer-send {
+  min-width: 36px;
+  min-height: 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+
+.kv-shell .kv-composer-send {
+  border-radius: 50%;
+}
+
+@media (min-width: 1200px) {
+  .kv-shell .kv-topbar {
+    padding-inline: 28px;
+  }
+
+  .kv-shell .kv-dock {
+    padding-inline: 28px;
+  }
+}
+
+@media (max-width: 767px) {
+  .kv-shell .kv-topbar {
+    height: 56px;
+    min-height: calc(56px + env(safe-area-inset-top, 0px));
+    padding-inline: 10px;
+  }
+
+  .kv-shell .kv-welcome-inner {
+    transform: none;
+  }
+
+  .kv-shell .kv-greeting,
+  .kv-shell .kv-welcome .kv-greeting {
+    font-size: 36px;
+    line-height: 42px;
+  }
+
+  .kv-shell .kv-welcome .kv-starter-chips {
+    margin-top: 22px;
+  }
+
+  .kv-shell .kv-dock {
+    padding: 8px 10px max(12px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .kv-shell .kv-composer-box {
+    min-height: 124px;
+    padding: 14px 8px 8px 14px;
+  }
+
+  .kv-shell .kv-composer-rail {
+    margin-top: 8px;
+    padding-top: 8px;
   }
 }
 
