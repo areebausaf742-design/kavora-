@@ -34,7 +34,7 @@ import {
 type CategoryFilter = MemoryCategory | "All";
 
 const STUDIO_NAV_LINKS = [
-  { href: "/", label: "Workspace" },
+  { href: "/chat", label: "Workspace" },
   { href: "/memory", label: "Memory" },
   { href: "/artifacts", label: "Artifacts" },
   { href: "/settings", label: "Settings" },
@@ -677,7 +677,7 @@ export function MemoryVault() {
         </div>
 
         <Link
-          href="/"
+          href="/chat"
           className="mt-10 inline-flex min-h-10 items-center gap-1.5 text-sm text-muted-foreground transition hover:text-foreground"
         >
           <ArrowLeft aria-hidden="true" className="size-3.5" />

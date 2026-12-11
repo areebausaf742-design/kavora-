@@ -102,7 +102,7 @@ export function ShareTranscript() {
           >
             Copy as Markdown
           </Button>
-          <Link href="/" className="kv-share-cta">
+          <Link href="/chat" className="kv-share-cta">
             Start your own conversation
           </Link>
         </footer>
@@ -128,7 +128,7 @@ export function ShareTranscript() {
         </p>
       </header>
       <footer className="kv-share-foot">
-        <Link href="/" className="kv-share-cta">
+        <Link href="/chat" className="kv-share-cta">
           Start your own conversation
         </Link>
       </footer>

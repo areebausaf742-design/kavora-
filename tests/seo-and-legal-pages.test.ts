@@ -82,7 +82,7 @@ describe('manifest', () => {
   it('declares an installable app without claiming offline support', () => {
     const value = manifest();
     expect(value.name).toBe('Kavora');
-    expect(value.start_url).toBe('/');
+    expect(value.start_url).toBe('/chat');
     expect(value.display).toBe('standalone');
     expect(value.theme_color).toMatch(/^#[0-9a-f]{6}$/i);
   });
