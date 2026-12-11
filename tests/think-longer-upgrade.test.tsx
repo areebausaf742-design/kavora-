@@ -4,11 +4,11 @@
  *      for provider KV caching when `extendedThinking` is active.
  *   2. Parallel Tool Execution (DAG): multiple plugin tools and ReAct server tools
  *      execute concurrently in DAG stages rather than sequentially.
- *   3. Native Reasoning: `extendedThinking` streams the provider's own reasoning
- *      channel (`reasoning` frames) separately from the `answer` text — no JSON
- *      envelope and no prompt-side thought protocol.
+ *   3. Strict JSON Structured Output: `extendedThinking` enforces `response_format: { type: 'json_object' }`
+ *      (and Gemini `responseMimeType: 'application/json'`) with `{"thought": ..., "answer": ...}`
+ *      and streams `thought_delta` + `thought_end` + `text_delta` seamlessly.
  *   4. Watchdog Resilience: slow reasoning providers fail over within `firstTokenMs` (35s),
- *      and SSE heartbeats keep Think Longer streams alive
+ *      and client SSE `: ready` / `: ping` keep-alives keep Think Longer streams alive
  *      instead of aborting at 50s with "The server took too long to respond."
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,7 @@ import { POST as postChat } from '@/app/api/chat/route';
 import { createChatStream } from '@/lib/ai/engine';
 import { streamProvider, type ProviderToolDefinition } from '@/lib/ai/provider-client';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
+import { ThoughtStreamInterceptor } from '@/lib/ai/thought-stream';
 import { useWorkspace } from '@/hooks/use-workspace';
 
 const PLUGIN_TOOLS: readonly ProviderToolDefinition[] = [
@@ -210,8 +211,10 @@ describe('Task 2.2 — Parallel DAG Tool Execution during Think Longer', () => {
           choices: [
             {
               delta: {
-                reasoning_content: 'Synthesizing parallel plugin findings.',
-                content: 'Both GitHub and Linear have 2 open issues.',
+                content: JSON.stringify({
+                  thought: 'Synthesizing parallel plugin findings.',
+                  answer: 'Both GitHub and Linear have 2 open issues.',
+                }),
               },
             },
           ],
@@ -257,18 +260,25 @@ describe('Task 2.2 — Parallel DAG Tool Execution during Think Longer', () => {
   });
 });
 
-describe('Task 2.3 — Think Longer streams the provider reasoning channel', () => {
-  it('does not request a JSON thought/answer envelope; reasoning comes from the provider field', async () => {
+describe('Task 2.3 — Strict JSON Structured Outputs on Think Longer', () => {
+  it('requests response_format: { type: "json_object" } on Think Longer final synthesis and streams thought_delta + text_delta cleanly', async () => {
     vi.stubEnv('GROQ_API_KEY', 'groq-json-mode-key-0001');
     const upstream = vi.fn<typeof fetch>(async () =>
       sseFrames([
-        { choices: [{ delta: { reasoning_content: 'Refraction bends waves across media.' } }] },
         {
           choices: [
             {
               delta: {
-                content:
-                  'Refraction is the bending of light when it passes from one medium into another with a different refractive index.',
+                content: '{"thought":"Refraction bends waves across media',
+              },
+            },
+          ],
+        },
+        {
+          choices: [
+            {
+              delta: {
+                content: ' due to phase velocity change.","answer":"Refraction is the bending of light when it passes from one medium into another with a different refractive index."}',
               },
             },
           ],
@@ -282,7 +292,7 @@ describe('Task 2.3 — Think Longer streams the provider reasoning channel', () 
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          'x-forwarded-for': 'native-reasoning-client',
+          'x-forwarded-for': 'json-schema-client',
         },
         body: JSON.stringify({
           messages: [{ role: 'user', content: 'What is refraction?' }],
@@ -295,26 +305,61 @@ describe('Task 2.3 — Think Longer streams the provider reasoning channel', () 
     const events = await readRouteEvents(response);
     const [, init] = upstream.mock.calls[0]!;
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-    // No hidden JSON envelope and no system message: the request is turns only.
-    expect(body.response_format).toBeUndefined();
-    expect(JSON.stringify(body.messages)).not.toContain('"role":"system"');
+    expect(body.response_format).toEqual({ type: 'json_object' });
 
-    const reasoning = events
-      .filter((e) => e.type === 'reasoning')
-      .map((e) => String(e.delta))
+    const thought = events
+      .filter((e) => e.type === 'thought_delta')
+      .map((e) => String(e.content))
       .join('');
     const answer = events
-      .filter((e) => e.type === 'answer')
-      .map((e) => String(e.delta))
+      .filter((e) => e.type === 'text_delta' || e.type === 'delta')
+      .map((e) => String(e.content))
       .join('');
 
-    expect(reasoning).toBe('Refraction bends waves across media.');
+    expect(thought).toBe('Refraction bends waves across media due to phase velocity change.');
+    expect(events.filter((e) => e.type === 'thought_end')).toHaveLength(1);
     expect(answer).toBe(
       'Refraction is the bending of light when it passes from one medium into another with a different refractive index.',
     );
-    expect(events.some((e) => e.type === 'reasoning_start')).toBe(true);
-    expect(events.some((e) => e.type === 'reasoning_end')).toBe(true);
-    expect(events.at(-1)).toEqual({ type: 'done' });
+    // Raw JSON wrapper keys never leak into the visible answer
+    expect(answer).not.toContain('"thought"');
+    expect(answer).not.toContain('"answer"');
+  });
+
+  it('unwraps split JSON escapes and quotes accurately in ThoughtStreamInterceptor', () => {
+    const interceptor = new ThoughtStreamInterceptor();
+    const enc = new TextEncoder();
+    const dec = new TextDecoder();
+    const delta = (content: string) => `data: ${JSON.stringify({ type: 'delta', content })}\n\n`;
+
+    const chunks = [
+      delta('{"tho'),
+      delta('ught":"Check Snell\\"s law\\nStep 2","ans'),
+      delta('wer":"n1 sin(theta1) = n2 sin(theta2)"}'),
+      'data: {"type":"done"}\n\n',
+    ];
+    let out = '';
+    for (const c of chunks) out += dec.decode(interceptor.push(enc.encode(c)), { stream: true });
+    out += dec.decode(interceptor.flush());
+
+    const parsed = out
+      .split(/\r?\n\r?\n/)
+      .filter((f) => f.startsWith('data: '))
+      .map((f) => JSON.parse(f.slice('data: '.length)) as Record<string, unknown>);
+
+    expect(
+      parsed
+        .filter((e) => e.type === 'thought_delta')
+        .map((e) => e.content)
+        .join(''),
+    ).toBe('Check Snell"s law\nStep 2');
+    expect(parsed.filter((e) => e.type === 'thought_end')).toHaveLength(1);
+    expect(
+      parsed
+        .filter((e) => e.type === 'text_delta')
+        .map((e) => e.content)
+        .join(''),
+    ).toBe('n1 sin(theta1) = n2 sin(theta2)');
   });
 });
 
@@ -345,8 +390,7 @@ describe('Task 2.4 — Fast Reasoning Failover & Think Longer Client Watchdog', 
           choices: [
             {
               delta: {
-                reasoning_content: 'Fast Groq LPU failover.',
-                content: 'Refraction bends light.',
+                content: '{"thought":"Fast Groq LPU failover.","answer":"Refraction bends light."}',
               },
             },
           ],
@@ -412,10 +456,9 @@ describe('Task 2.4 — Fast Reasoning Failover & Think Longer Client Watchdog', 
     await act(async () => {
       streamController.enqueue(
         encoder.encode(
-          'data: {"type":"reasoning_start"}\n\n' +
-            'data: {"type":"reasoning","delta":"Analyzing wave speed across media."}\n\n' +
-            'data: {"type":"reasoning_end"}\n\n' +
-            'data: {"type":"answer","delta":"Refraction is the change in direction of a wave passing from one medium to another."}\n\n' +
+          'data: {"type":"thought_delta","content":"Analyzing wave speed across media."}\n\n' +
+            'data: {"type":"thought_end"}\n\n' +
+            'data: {"type":"text_delta","content":"Refraction is the change in direction of a wave passing from one medium to another."}\n\n' +
             'data: {"type":"done"}\n\n',
         ),
       );

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChatStream, resolveProviderConnection } from '@/lib/ai/engine';
+import { THOUGHT_PROTOCOL_PROMPT } from '@/lib/ai/thought-stream';
 import {
   STREAM_FIRST_CHUNK_TIMEOUT_MS,
   STREAM_IDLE_TIMEOUT_MS,
@@ -241,7 +242,7 @@ describe('retries and duplicate generation', () => {
     expect(textOf(events)).toBe('Recovered after gateway timeout.');
   });
 
-  it('reports a persistent 500 once instead of silently re-sending the prompt', async () => {
+  it('retries the whole chain once on a persistent 500 before surfacing the provider error', async () => {
     const upstream = vi.fn<typeof fetch>(async () => new Response('down', { status: 500 }));
     vi.stubGlobal('fetch', upstream);
     const events = await drain(
@@ -252,9 +253,9 @@ describe('retries and duplicate generation', () => {
         }),
       ),
     );
-    // A 5xx is the upstream's answer, not a network failure: it is surfaced
-    // immediately. Re-sending the same prompt here is how answers doubled.
-    expect(upstream).toHaveBeenCalledTimes(1);
+    // Every lane failed with a 5xx before emitting anything: the whole chain is
+    // retried once, and only then is the error frame emitted.
+    expect(upstream).toHaveBeenCalledTimes(2);
     expect(events.find((event) => event.type === 'error')).toMatchObject({
       code: 'provider_unavailable',
       message: 'Groq is temporarily unavailable. Try again shortly.',
@@ -410,9 +411,7 @@ describe('context budget at the orchestration level', () => {
     const body = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body)) as {
       messages: Array<{ role: string; content: string }>;
     };
-    // The omission digest rides on the newest user turn, ahead of its text.
-    expect(body.messages.at(-1)?.content).toContain('Latest request stays intact.');
-    expect(body.messages.at(-1)?.role).toBe('user');
+    expect(body.messages.at(-1)?.content).toBe('Latest request stays intact.');
     expect(JSON.stringify(body).length).toBeLessThan(messages.length * 1000);
     expect(events.some((e) => e.type === 'reasoning' && String(e.step).includes('Trimmed'))).toBe(
       true,
@@ -440,7 +439,7 @@ describe('context budget at the orchestration level', () => {
     expect(metaOf(events)).toBeUndefined();
   });
 
-  it('sends no system message: a preference appears once, folded into the user turn', async () => {
+  it('does not forward a duplicated preference: it appears once, as a system message', async () => {
     const upstream = vi.fn<typeof fetch>(async () => sseResponse([textFrame('ok')]));
     vi.stubGlobal('fetch', upstream);
     await drain(
@@ -457,12 +456,8 @@ describe('context budget at the orchestration level', () => {
     const body = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body)) as {
       messages: Array<{ role: string; content: string }>;
     };
-    // No system message is sent at all. The preference survives once, as
-    // labelled untrusted context on the user turn.
-    expect(body.messages.some((message) => message.role === 'system')).toBe(false);
     expect(JSON.stringify(body).split('Answer in French.').length - 1).toBe(1);
-    expect(body.messages[0]).toMatchObject({ role: 'user' });
-    expect(body.messages[0]?.content).toContain('Answer in French.');
+    expect(body.messages[0]).toMatchObject({ role: 'system' });
   });
 
   it('places unnumbered web-search results in the latest user turn and link guidance in the system prompt', async () => {
@@ -512,10 +507,10 @@ describe('context budget at the orchestration level', () => {
       .map((m) => m.content)
       .join('\n');
     expect(system).not.toContain(injection);
-    expect(user).toContain('descriptive inline Markdown link');
-    expect(user).toContain('bracketed numeric citations');
-    expect(user).toContain('The provided web search results are a starting point.');
-    expect(system).toBe('');
+    expect(system).toContain('descriptive inline Markdown link');
+    expect(system).toContain('bracketed numeric citations');
+    expect(system).toContain('The provided web search results are a starting point.');
+    expect(system).toContain(THOUGHT_PROTOCOL_PROMPT);
     expect(system).not.toContain('Cite each claim');
     expect(system).not.toMatch(/\[\d+\]/);
     expect(user).toContain('<search_results>');

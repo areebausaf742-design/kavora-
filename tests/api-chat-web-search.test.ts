@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/chat/route';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
+import { THOUGHT_PROTOCOL_PROMPT } from '@/lib/ai/thought-stream';
 import { webSearchRateLimiter, WEB_SEARCH_RATE_LIMIT } from '@/server/search/web-search';
 import type { WebSource, WebSearchErrorCode } from '@/types/web-search';
 
@@ -10,7 +11,6 @@ type StreamEvent = {
   sources?: WebSource[];
   error?: { code: WebSearchErrorCode; message: string };
   content?: string;
-  delta?: string;
   usage?: { mode?: string };
 };
 
@@ -80,19 +80,6 @@ function openAIStream(text: string): Response {
 }
 
 /** Route outbound calls by host so tests can assert exactly which upstream was reached. */
-/** A provider stream that emits native reasoning deltas before the answer. */
-function reasoningThenAnswerStream(reasoning: string, answer: string): Response {
-  return new Response(
-    [
-      `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: reasoning } }] })}`,
-      `data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}`,
-      'data: [DONE]',
-      '',
-    ].join('\n\n'),
-    { status: 200, headers: { 'content-type': 'text/event-stream' } },
-  );
-}
-
 function routeFetch(handlers: { tavily?: () => Response; openai?: () => Response }) {
   return vi.fn<typeof fetch>(async (input) => {
     const url = String(input);
@@ -150,7 +137,7 @@ describe('POST /api/chat with web search', () => {
     });
     expect(JSON.stringify(synthesizing?.sources)).not.toContain('javascript:');
 
-    const deltas = events.filter((event) => event.type === 'answer').map((event) => event.delta);
+    const deltas = events.filter((event) => event.type === 'delta').map((event) => event.content);
     expect(deltas.join('')).toBe(NASA_ANSWER);
     expect(deltas.join('')).not.toMatch(/\[\d+\]/);
 
@@ -171,12 +158,10 @@ describe('POST /api/chat with web search', () => {
     const body = JSON.parse(String(openai?.[1]?.body)) as {
       messages: Array<{ role: string; content: string }>;
     };
-    // No system-role message is sent; guidance rides on the newest user turn.
     const system = body.messages
-      .filter(({ role }) => role === 'user')
+      .filter(({ role }) => role === 'system')
       .map(({ content }) => content)
       .join('\n');
-    expect(body.messages.some(({ role }) => role === 'system')).toBe(false);
     const grounding = body.messages.filter(({ role }) => role === 'user').at(-1)?.content ?? '';
     expect(system).toContain('descriptive inline Markdown link');
     expect(system).toContain('bracketed numeric citations');
@@ -201,7 +186,7 @@ describe('POST /api/chat with web search', () => {
     expect(grounding).not.toContain('javascript:alert');
   });
 
-  it('uses incomplete snippets as a starting point and streams a structured answer after native reasoning', async () => {
+  it('uses incomplete snippets as a starting point and streams a structured answer after a thinking summary', async () => {
     const summary = 'I will compare the snippet with established background.';
     const report = [
       '## Solar cycles',
@@ -217,7 +202,7 @@ describe('POST /api/chat with web search', () => {
             content: 'Sunspot activity reached its predicted maximum.',
           },
         ]),
-      openai: () => reasoningThenAnswerStream(summary, report),
+      openai: () => openAIStream(`<thought>${summary}</thought>\n${report}`),
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -246,35 +231,25 @@ describe('POST /api/chat with web search', () => {
     ).toHaveLength(1);
     expect(
       events
-        .filter(({ type }) => type === 'reasoning')
-        .map(({ delta }) => delta)
+        .filter(({ type }) => type === 'thought_delta')
+        .map(({ content }) => content)
         .join(''),
     ).toBe(summary);
-    // Reasoning is bracketed by exactly one start/end pair, before the answer.
-    expect(events.filter(({ type }) => type === 'reasoning_start')).toHaveLength(1);
-    expect(events.filter(({ type }) => type === 'reasoning_end')).toHaveLength(1);
-    const answerStart = events.findIndex(({ type }) => type === 'answer');
-    expect(events.findIndex(({ type }) => type === 'reasoning_end')).toBeLessThan(answerStart);
+    expect(events.filter(({ type }) => type === 'thought_end')).toHaveLength(1);
     expect(
       events
-        .filter(({ type }) => type === 'answer')
-        .map(({ delta }) => delta)
+        .filter(({ type }) => type === 'text_delta')
+        .map(({ content }) => content)
         .join('')
         .trim(),
     ).toBe(report);
-    expect(JSON.stringify(events)).not.toContain('<thought>');
+    expect(events.some(({ content }) => content?.includes('<thought>'))).toBe(false);
 
     const openai = fetchMock.mock.calls.find(([url]) => String(url).includes('api.openai.com'));
     const body = JSON.parse(String(openai?.[1]?.body)) as {
       messages: Array<{ role: string; content: string }>;
     };
-    // No system message exists any more: the web-search guidance travels on
-    // the newest user turn as labelled context.
-    const system = body.messages
-      .filter(({ role }) => role === 'user')
-      .map(({ content }) => content)
-      .join('\n');
-    expect(body.messages.some(({ role }) => role === 'system')).toBe(false);
+    const system = body.messages.find(({ role }) => role === 'system')?.content ?? '';
     expect(system).toContain(
       'The provided web search results are a starting point. If they are incomplete, use your own internal knowledge to fill in the gaps and synthesize a complete answer. Do not output "Evidence Matrices" or complain about missing data to the user.',
     );
@@ -287,13 +262,15 @@ describe('POST /api/chat with web search', () => {
       'overrides earlier no-headings, no-section, and no-table styling rules',
     );
     expect(system).toContain('database-style table of sources unless the user explicitly asks');
-    expect(system).toContain('When sources conflict, briefly state any material disagreement');
+    expect(system).toContain('When sources conflict, briefly summarize your approach');
+    expect(system).toContain('inside <thought> and </thought> tags');
+    expect(system.split(THOUGHT_PROTOCOL_PROMPT)).toHaveLength(2);
     expect(system).toContain('descriptive inline Markdown link');
     expect(system).toContain('bracketed numeric citations');
     expect(system).not.toMatch(/\[(?:\d+|n)\]/i);
   });
 
-  it('separates the provider reasoning from the final synthesis', async () => {
+  it('separates the approach to conflicting snippets from the final synthesis', async () => {
     const summary = 'I will compare the reported dates and their context.';
     const report = [
       '## Reported dates',
@@ -313,20 +290,20 @@ describe('POST /api/chat with web search', () => {
             content: 'The peak was in 2025.',
           },
         ]),
-      openai: () => reasoningThenAnswerStream(summary, report),
+      openai: () => openAIStream(`<thought>${summary}</thought>\n${report}`),
     });
     vi.stubGlobal('fetch', fetchMock);
 
     const events = await readEvents(await POST(chatRequest(searchBody())));
     expect(
       events
-        .filter(({ type }) => type === 'reasoning')
-        .map(({ delta }) => delta)
+        .filter(({ type }) => type === 'thought_delta')
+        .map(({ content }) => content)
         .join(''),
     ).toBe(summary);
     const answer = events
-      .filter(({ type }) => type === 'answer')
-      .map(({ delta }) => delta)
+      .filter(({ type }) => type === 'delta' || type === 'text_delta')
+      .map(({ content }) => content)
       .join('')
       .trim();
     expect(answer).toBe(report);
@@ -337,10 +314,11 @@ describe('POST /api/chat with web search', () => {
     const body = JSON.parse(String(openai?.[1]?.body)) as {
       messages: Array<{ role: string; content: string }>;
     };
-    expect(body.messages.some(({ role }) => role === 'system')).toBe(false);
+    const system = body.messages.find(({ role }) => role === 'system')?.content ?? '';
     const grounding = body.messages.findLast(({ role }) => role === 'user')?.content ?? '';
-    expect(grounding).toContain('When sources conflict, briefly state any material disagreement');
-    expect(grounding).toContain('Keep step-by-step deliberation out of the final answer');
+    expect(system).toContain('When sources conflict, briefly summarize your approach');
+    expect(system).toContain('Keep step-by-step deliberation out of the final answer');
+    expect(system).toContain('briefly state any material disagreement');
     expect(grounding).toContain('The peak was in 2024.');
     expect(grounding).toContain('The peak was in 2025.');
   });
@@ -360,16 +338,15 @@ describe('POST /api/chat with web search', () => {
       await POST(chatRequest(searchBody({ messages: [{ role: 'user', content: query }] }))),
     );
     const answer = events
-      .filter(({ type }) => type === 'answer')
-      .map(({ delta }) => delta)
+      .filter(({ type }) => type === 'delta' || type === 'text_delta')
+      .map(({ content }) => content)
       .join('');
     expect(answer).toBe(report);
     const openai = fetchMock.mock.calls.find(([url]) => String(url).includes('api.openai.com'));
     const body = JSON.parse(String(openai?.[1]?.body)) as {
       messages: Array<{ role: string; content: string }>;
     };
-    expect(body.messages.some(({ role }) => role === 'system')).toBe(false);
-    expect(body.messages.at(-1)?.content).toContain(
+    expect(body.messages.find(({ role }) => role === 'system')?.content).toContain(
       'database-style table of sources unless the user explicitly asks',
     );
     expect(body.messages.at(-1)?.content).toContain(query);
@@ -402,7 +379,7 @@ describe('POST /api/chat with web search', () => {
 
     expect(error?.error?.code).toBe('not_configured');
     expect(JSON.stringify(error)).not.toContain(TAVILY_KEY);
-    expect(events.some((event) => event.type === 'answer')).toBe(false);
+    expect(events.some((event) => event.type === 'delta')).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -414,7 +391,7 @@ describe('POST /api/chat with web search', () => {
     const error = searchEvents(events).find((event) => event.status === 'error');
 
     expect(error?.error?.code).toBe('provider_error');
-    expect(events.some((event) => event.type === 'answer')).toBe(false);
+    expect(events.some((event) => event.type === 'delta')).toBe(false);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('api.openai.com'))).toBe(
       false,
     );
@@ -426,7 +403,7 @@ describe('POST /api/chat with web search', () => {
     const events = await readEvents(await POST(chatRequest(searchBody())));
     const error = searchEvents(events).find((event) => event.status === 'error');
     expect(error?.error?.code).toBe('empty');
-    expect(events.some((event) => event.type === 'answer')).toBe(false);
+    expect(events.some((event) => event.type === 'delta')).toBe(false);
   });
 
   it('does not search when no model can write the grounded answer', async () => {
@@ -453,7 +430,7 @@ describe('POST /api/chat with web search', () => {
     const error = searchEvents(events).find((event) => event.status === 'error');
 
     expect(error?.error?.code).toBe('synthesis_failed');
-    expect(events.some((event) => event.type === 'answer')).toBe(false);
+    expect(events.some((event) => event.type === 'delta')).toBe(false);
   });
 
   it('fails over to the next provider lane when the first lane is unavailable', async () => {
@@ -476,7 +453,7 @@ describe('POST /api/chat with web search', () => {
 
     const statuses = searchEvents(events).map((event) => event.status);
     expect(statuses).toEqual(['searching', 'synthesizing', 'complete']);
-    const deltas = events.filter((event) => event.type === 'answer').map((event) => event.delta);
+    const deltas = events.filter((event) => event.type === 'delta').map((event) => event.content);
     expect(deltas.join('')).toBe(NASA_ANSWER);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('generativelanguage'))).toBe(
       true,
@@ -516,8 +493,8 @@ describe('POST /api/chat with web search', () => {
     ]);
     expect(
       events
-        .filter(({ type }) => type === 'answer')
-        .map(({ delta }) => delta)
+        .filter(({ type }) => type === 'delta')
+        .map(({ content }) => content)
         .join(''),
     ).toBe('NASA reports a peak in activity.');
     const synthesis = fetchMock.mock.calls.find(([url]) => String(url).includes('api.groq.com'));
@@ -530,15 +507,11 @@ describe('POST /api/chat with web search', () => {
     // Groq rejects `reasoning_format` for GPT-OSS, so it is never forwarded.
     expect(synthesisBody).not.toHaveProperty('reasoning_format');
     const messages = synthesisBody.messages as Array<{ role: string; content: string }>;
-    // No system message is sent at all: the search guidance and the untrusted
-    // evidence both travel on the newest user turn.
-    expect(messages.some(({ role }) => role === 'system')).toBe(false);
-    const userTurns = messages
-      .filter(({ role }) => role === 'user')
-      .map(({ content }) => content)
-      .join('\n');
-    expect(userTurns).toContain('When sources conflict, briefly state any material disagreement');
-    expect(userTurns).toContain('<search_results>');
+    const system = messages.find(({ role }) => role === 'system')?.content ?? '';
+    // The route already added the protocol for deep turns; the search engine
+    // must not append a duplicate while adding its conflict-specific guidance.
+    expect(system.split(THOUGHT_PROTOCOL_PROMPT)).toHaveLength(2);
+    expect(system).toContain('When sources conflict, briefly summarize your approach');
   });
 
   it('rejects malformed webSearch flags and searches with no user text', async () => {

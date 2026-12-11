@@ -60,17 +60,12 @@ export type Message = {
   content: string;
   thoughts?: string[];
   /**
-   * Assistant turns: the provider's own reasoning tokens (`reasoning` frames),
-   * verbatim. Never part of the answer, never generated locally.
+   * Assistant turns: the reasoning transcript streamed between the model's
+   * `<thought>` tags (`thought_delta` frames). Persisted on the message so the
+   * always-expanded ThinkingBlock survives reloads; never part of the answer.
    */
   thought?: string;
-  /**
-   * The provider really started reasoning on this turn. The thinking box is
-   * rendered only when this is true (or the turn is still optimistic), so a
-   * model with no reasoning channel shows no box at all.
-   */
-  thinking?: boolean;
-  /** Milliseconds the reasoning phase ran before the first answer byte. */
+  /** Milliseconds the <thought> phase ran before the final answer began. */
   thoughtMs?: number;
   artifact?: Artifact;
   status?: 'complete' | 'streaming' | 'stopped' | 'error';

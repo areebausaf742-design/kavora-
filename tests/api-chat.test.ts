@@ -83,17 +83,16 @@ describe('POST /api/chat', () => {
     // Even while the upstream LLM provider promise has NOT resolved yet, the
     // initial SSE flush arrives immediately on the response stream.
     const first = await reader.read();
-    // The stream opens in the same tick with the required `: ok` comment.
-    expect(new TextDecoder().decode(first.value)).toBe(': ok\n\n');
+    expect(new TextDecoder().decode(first.value)).toBe(': ready\n\n');
     expect(upstreamCalled).toHaveBeenCalledTimes(1);
 
     releaseUpstream(
       new Response(
-        `data: ${JSON.stringify({ choices: [{ delta: { content: 'Done.' } }] })}\n\ndata: [DONE]\n\n`,
+        `data: ${JSON.stringify({ choices: [{ delta: { content: '<thought>Check.</thought>Done.' } }] })}\n\ndata: [DONE]\n\n`,
       ),
     );
     const second = await reader.read();
-    expect(new TextDecoder().decode(second.value)).toContain('"type":"answer"');
+    expect(new TextDecoder().decode(second.value)).toContain('thought_delta');
     await reader.cancel();
   });
 
@@ -120,7 +119,7 @@ describe('POST /api/chat', () => {
 
     const events = await readEvents(response);
     const eventTypes = events.map((event) => event.type);
-    expect(eventTypes).toContain('answer');
+    expect(eventTypes).toContain('delta');
     expect(eventTypes).toContain('artifact');
     expect(eventTypes).toContain('meta');
     expect(eventTypes.at(-1)).toBe('done');
@@ -183,22 +182,19 @@ describe('POST /api/chat', () => {
     const [url, init] = upstream.mock.calls[0];
     expect(url).toBe('https://api.groq.com/openai/v1/chat/completions');
     expect(new Headers(init?.headers).get('Authorization')).toBe(`Bearer ${key}`);
-    const body = JSON.parse(String(init?.body)) as {
-      messages: Array<{ role: string; content: string }>;
-    };
-    expect(body).toMatchObject({ model: 'openai/gpt-oss-120b' });
-    // Turns only: no system message is ever sent to the model.
-    expect(body.messages.some(({ role }) => role === 'system')).toBe(false);
-    expect(body.messages).toHaveLength(1);
-    expect(body.messages[0]).toMatchObject({ role: 'user', content: 'Return an example.' });
-    // Answer text is forwarded exactly as produced (the line-buffering
-    // sanitizer is gone, so headings no longer disappear).
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      model: 'openai/gpt-oss-120b',
+      messages: [
+        { role: 'system', content: expect.stringContaining('Use TypeScript.') },
+        { role: 'user', content: 'Return an example.' },
+      ],
+    });
     expect(
       events
-        .filter(({ type }) => type === 'answer')
-        .map(({ delta }) => delta)
+        .filter(({ type }) => type === 'delta')
+        .map(({ content }) => content)
         .join(''),
-    ).toBe(answer);
+    ).toBe(sanitizePlainText(answer));
     expect(events.slice(-3).map(({ type }) => type)).toEqual(['artifact', 'meta', 'done']);
     expect(events.find(({ type }) => type === 'meta')?.usage).toMatchObject({
       mode: 'live',
@@ -265,8 +261,8 @@ describe('POST /api/chat', () => {
       ),
     );
     const text = events
-      .filter(({ type }) => type === 'answer')
-      .map(({ delta }) => delta)
+      .filter(({ type }) => type === 'delta')
+      .map(({ content }) => content)
       .join('');
     expect(text).toContain('Descending binary search');
     expect(text).toContain('Target 7 in [9, 7, 7, 3] returns 2');
