@@ -454,7 +454,7 @@ function WorkspaceShellContent() {
                   <WelcomeGreeting animate={!hasEverSent} />
                 </div>
                 <p className="kv-welcome-subtitle">
-                  Ask anything, or start with one of the prompts below.
+                  Ask anything, or pick a prompt below to get started.
                 </p>
                 <StarterPrompts onSelect={handleStarterSelect} />
               </div>

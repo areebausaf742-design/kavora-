@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createElement } from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
@@ -110,13 +110,18 @@ describe('P2.2 — the empty state mounts chips and the subtitle', () => {
     expect(premiumCss).not.toMatch(/\.kv-shell \.kv-welcome-subtitle\s*\{[^}]*display:\s*none/);
   });
 
-  it('fills the composer with the chosen starter prompt', () => {
+  it('fills the composer with the chosen starter prompt', async () => {
     render(<WorkspaceShell />);
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
-    const starter = screen.getByRole('button', { name: /Research how solid-state batteries/i });
-    fireEvent.click(starter);
-    const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
-    expect(textarea.value).toContain('solid-state batteries');
+    // The chip no longer injects: it opens a chooser, and only picking a
+    // choice fills the composer (P2.2's "chosen starter prompt").
+    fireEvent.click(screen.getByRole('button', { name: 'Research something' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /solid-state batteries/i }));
+    await waitFor(() => {
+      const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
+      expect(textarea.value).toContain('solid-state batteries');
+    });
   });
 });
 

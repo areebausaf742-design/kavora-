@@ -282,6 +282,58 @@
   cursor: not-allowed;
 }
 
+/* ---------- Starter prompt chooser ---------- */
+/* Picking a chip opens this dialog; only choosing a row launches a prompt. */
+.kv-starter-dialog-desc {
+  margin: 0 0 14px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  line-height: 19px;
+}
+.kv-starter-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kv-starter-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 13px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--elevated);
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 18px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+.kv-starter-choice:hover {
+  background: var(--hover);
+  border-color: var(--border);
+}
+.kv-starter-choice:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.kv-starter-choice > svg {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.75;
+  color: var(--text-faint);
+}
+
 /* ---------- Conversation dock ---------- */
 .kv-shell .kv-dock {
   width: 100%;
@@ -323,12 +375,15 @@
   }
   .kv-shell .kv-welcome .kv-greeting-anchor {
     order: 0;
-    margin: auto 0;
-    padding: 24px 16px;
+    /* No auto margins: they split the free space and left the greeting
+       floating away from the subtitle. The whole group (greeting → subtitle
+       → chips) now centers as one block above the dock, like on desktop. */
+    margin: 0;
+    padding: 16px 16px 8px;
   }
   .kv-shell .kv-welcome .kv-starter-chips {
     order: 1;
-    margin: 0 -10px 10px;
+    margin: 24px 0 0;
   }
   .kv-shell .kv-welcome .kv-welcome-composer {
     order: 2;
@@ -338,36 +393,11 @@
     margin-inline: 0;
   }
 
-  .kv-starter-chip-row {
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    overflow-x: auto;
-    padding: 2px 10px;
-    scroll-snap-type: x proximity;
-    scrollbar-width: none;
-    -webkit-mask-image: linear-gradient(
-      to right,
-      transparent 0,
-      #000 12px,
-      #000 calc(100% - 28px),
-      transparent 100%
-    );
-    mask-image: linear-gradient(
-      to right,
-      transparent 0,
-      #000 12px,
-      #000 calc(100% - 28px),
-      transparent 100%
-    );
-  }
-  .kv-starter-chip-row::-webkit-scrollbar {
-    display: none;
-  }
+  /* Chips wrap and center as a group instead of scrolling in a masked
+     strip: the old nowrap row clipped the first and last label on every
+     phone-width screen. */
   .kv-starter-chip {
     flex-shrink: 0;
-    height: 36px;
-    background: var(--elevated);
-    scroll-snap-align: start;
   }
 
   .kv-shell .kv-composer-box {
@@ -498,10 +528,6 @@
     padding-inline: 8px;
     font-size: 14px;
     line-height: 22px;
-  }
-
-  .kv-shell .kv-welcome .kv-starter-chips {
-    margin: 24px -10px 10px;
   }
 }
 
