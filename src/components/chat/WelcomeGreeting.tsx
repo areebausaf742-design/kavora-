@@ -1,7 +1,7 @@
 'use client';
 
 import '@/styles/welcome-greeting.css';
-import { memo } from 'react';
+import { Fragment, memo } from 'react';
 
 const GREETING = 'How can I help you today?';
 
@@ -15,9 +15,16 @@ export const WelcomeGreeting = memo(function WelcomeGreeting({ animate }: { anim
       data-testid="welcome-greeting"
     >
       {words.map((word, index) => (
-        <span className="kv-greeting-word" key={word} style={{ animationDelay: `${index * 60}ms` }}>
-          {word}{index < words.length - 1 ? ' ' : ''}
-        </span>
+        <Fragment key={word}>
+          <span
+            className="kv-greeting-word"
+            aria-hidden="true"
+            style={{ animationDelay: `${index * 60}ms` }}
+          >
+            {word}
+          </span>
+          {index < words.length - 1 ? ' ' : null}
+        </Fragment>
       ))}
     </h2>
   );
