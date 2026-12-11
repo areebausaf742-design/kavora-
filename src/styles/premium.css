@@ -341,6 +341,7 @@
   justify-content: space-between;
   gap: 10px;
   width: 100%;
+  min-height: 44px;
   padding: 11px 13px;
   border: 1px solid var(--hairline);
   border-radius: 12px;
@@ -360,7 +361,8 @@
   border-color: var(--border);
 }
 .kv-starter-choice:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  /* --focus-ring is a box-shadow list, not a color; outline needs a real one. */
+  outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
 .kv-starter-choice > svg {
@@ -836,7 +838,9 @@
 .kv-shell .kv-welcome .kv-starter-chip {
   min-height: 40px;
   height: auto;
-  padding-inline: 15px;
+  /* 12px keeps all four chips on one line inside the 720px welcome column
+     (they need ~656px of the 672px available). */
+  padding-inline: 12px;
   border-color: color-mix(in srgb, var(--border) 78%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--surface) 34%, transparent);
