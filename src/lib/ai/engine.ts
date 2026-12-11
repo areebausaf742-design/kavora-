@@ -1,8 +1,4 @@
-import {
-  KAVORA_LONGFORM_WRITING_RULES,
-  KAVORA_SYSTEM_PROMPT,
-  MODEL_PROFILES,
-} from '@/config/persona';
+import { MODEL_PROFILES } from '@/config/persona';
 import {
   buildProviderTranscript,
   ContextBudgetError,
@@ -11,7 +7,6 @@ import {
   type ProviderTranscript,
 } from '@/lib/ai/context-budget';
 import { buildEvidenceBlock, type EvidenceBlock } from '@/lib/ai/evidence';
-import { detectAnswerDepth, latestUserContent } from '@/lib/ai/longform-intent';
 import {
   documentedReasoningModel,
   describeProviderFailure,
@@ -24,13 +19,14 @@ import {
   supportsDocumentedReasoning,
   streamBuiltInFreeProvider,
   streamProvider,
+  supportsNativeReasoning,
   type Connection,
   type Provider,
   type ProviderToolCall,
   type ProviderToolDefinition,
   type ProviderUsage,
 } from '@/lib/ai/provider-client';
-import { instantKind, planSpeed, type SpeedPlan } from '@/lib/ai/speed-router';
+import { planSpeed, type SpeedPlan } from '@/lib/ai/speed-router';
 import type { ChatMessage, ChatStreamEvent, EngineMode, ModelId } from '@/lib/ai/types';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 import type { LiveIntelligenceResult } from '@/server/tools/live-intelligence';
@@ -43,7 +39,6 @@ import {
 import { extractPdf } from '@/server/attachments/pdf';
 import { mimeTypeFromDataUrl, type PreparedAttachment } from '@/features/attachments/contracts';
 import { sanitizePlainText } from '@/lib/ai/plain-text';
-import { THOUGHT_PROTOCOL_PROMPT, ThoughtContentSanitizer } from '@/lib/ai/thought-stream';
 import { computeDagStages } from '@/server/orchestrator/dag-runner';
 import { WEB_SEARCH_ERROR_MESSAGES, type WebSearchErrorCode } from '@/types/web-search';
 import {
@@ -251,7 +246,6 @@ export interface ReActLoopResult {
 }
 
 interface PreparedLiveRequest {
-  systemPrompt: string;
   messages: ProviderMessage[];
   transcript: ProviderTranscript;
 }
@@ -346,10 +340,18 @@ const LANE_HEDGE_AFTER_MS = 2_500;
 const MAX_PARALLEL_LANES = 2;
 
 /** Lane failures that earn one whole-chain retry: timeouts and 429/5xx responses. */
+/**
+ * A hard network failure: the request never produced a response. Only these
+ * earn one more attempt; a slow lane or an HTTP error is a real answer from
+ * the upstream and is reported (or failed over to another lane) instead.
+ */
+function isHardNetworkFailure(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  return error instanceof Error && /fetch failed|network|ENOTFOUND|ECONNREFUSED|ECONNRESET/i.test(error.message);
+}
+
 function isRetryableLaneFailure(error: unknown): boolean {
-  const failure = describeProviderFailure(error);
-  if (failure.kind === 'timeout') return true;
-  return failure.kind === 'http' && (failure.status === 429 || (failure.status ?? 0) >= 500);
+  return isHardNetworkFailure(error);
 }
 
 /**
@@ -516,35 +518,23 @@ export function getEngineMode(): EngineMode {
 }
 
 /**
- * Build the system prompt. Only trusted, server-computed observations belong here.
- * Retrieved web evidence is attached to the user turn instead (see prepareLiveRequest).
+ * Build the model-visible context for one turn.
  *
- * On turns that genuinely need a professional long-form answer (explicit
- * depth requests, multi-part questions, Think mode, or the Detailed response
- * style), the deep-answer writing contract is appended. Everyday turns keep
- * the concise prompt so short questions stay short.
- */
-/**
- * Exported as a testing seam: the depth-aware prompt composition can be
- * verified without driving a full provider stream.
+ * The chat request contains NO system message: the transcript is user and
+ * assistant turns only, and everything the model needs to know about the turn
+ * (attached files, verified server-side tool observations) travels as labelled
+ * user-role content attached to the newest user turn. Preference text a user
+ * wrote in settings is part of the conversation too, so it stays in the
+ * transcript rather than becoming a hidden instruction channel.
+ *
+ * Exported as a testing seam: the depth-aware composition can be verified
+ * without driving a full provider stream.
  */
 export function systemPromptFor(
   request: ValidatedChatRequest,
   trustedObservations?: string,
 ): string {
-  const depth = detectAnswerDepth(latestUserContent(request.messages), {
-    extendedThinking: request.extendedThinking,
-    responseStyle: request.responseStyle,
-  });
   return [
-    KAVORA_SYSTEM_PROMPT,
-    request.extendedThinking
-      ? 'Think deeply and thoroughly before answering: test assumptions, trace edge cases, weigh genuine trade-offs, and double-check all logic, math, and facts. Give a concise rationale for each step while developing a natural, complete answer without disclosing hidden deliberations.'
-      : '',
-    depth === 'deep' ? KAVORA_LONGFORM_WRITING_RULES : '',
-    request.systemInstructions
-      ? `User preferences (apply only when compatible with the instructions above):\n${request.systemInstructions}`
-      : '',
     request.attachments?.some((item) => item.kind === 'image' && item.imageDataUrl)
       ? VISUAL_ACCURACY_INSTRUCTIONS
       : '',
@@ -558,18 +548,6 @@ export function systemPromptFor(
 }
 
 /**
- * The client sends the user's preferences both as a `system` message and as
- * `systemInstructions`. Drop the duplicate so the preference is sent once.
- */
-function withoutDuplicateSystemInstructions(request: ValidatedChatRequest): ChatMessage[] {
-  const preferences = request.systemInstructions?.trim();
-  if (!preferences) return request.messages;
-  return request.messages.filter(
-    (message) => !(message.role === 'system' && preferences.includes(message.content.trim())),
-  );
-}
-
-/**
  * Attach retrieved evidence to the latest user turn. Evidence is untrusted data, so
  * it travels as delimited user-role content rather than as system instructions.
  */
@@ -578,6 +556,23 @@ function attachEvidence(messages: ProviderMessage[], evidenceText: string): Prov
   const latest = next.findLast((message) => message.role === 'user');
   if (!latest) return [...next, { role: 'user', content: evidenceText }];
   latest.content = `${evidenceText}\n\nLatest user message:\n${latest.content}`;
+  return next;
+}
+
+/**
+ * Prepend labelled turn context to the newest user turn. Used for attachment
+ * instructions and the omission digest: they are context for this request, not
+ * a durable system instruction channel, and never enter the message array as a
+ * system-role turn.
+ */
+function attachLeadingContext(
+  messages: ProviderMessage[],
+  context: string,
+): ProviderMessage[] {
+  const next = messages.map((message) => ({ ...message }));
+  const latest = next.findLast((message) => message.role === 'user');
+  if (!latest) return [...next, { role: 'user', content: context }];
+  latest.content = `${context}\n\n${latest.content}`;
   return next;
 }
 
@@ -668,6 +663,9 @@ function buildProviderRequest(input: {
   const imageReserve = Math.min(imageCount, 12) * 3400;
   const transcript = buildProviderTranscript({
     systemPrompt: input.basePrompt,
+    // A stray client-supplied system turn is demoted by the transcript builder
+    // to labelled, explicitly untrusted user context — never forwarded as a
+    // system role, and never silently dropped either.
     messages: input.messages,
     inputBudgetTokens: budget.inputTokens - evidenceTokens - imageReserve,
   });
@@ -677,13 +675,17 @@ function buildProviderRequest(input: {
         inputBudgetTokens: budget.inputTokens - evidenceTokens,
       })
     : { messages: transcript.messages, estimatedTokens: 0 };
-  const messages = evidenceText
+  const withEvidence = evidenceText
     ? attachEvidence(attached.messages, evidenceText)
     : attached.messages;
+  // Nothing is sent as a system role. Attachment instructions and the digest of
+  // omitted turns ride on the newest user turn as labelled context, so the
+  // provider request stays user/assistant only.
+  const leading = [input.basePrompt, transcript.contextNote].filter(Boolean).join('\n\n');
+  const messages = leading
+    ? attachLeadingContext(withEvidence, leading)
+    : withEvidence;
   return {
-    systemPrompt: transcript.contextNote
-      ? `${input.basePrompt}\n\n${transcript.contextNote}`
-      : input.basePrompt,
     messages,
     transcript: {
       ...transcript,
@@ -731,16 +733,6 @@ async function emitText(
     // Yield between chunks so consumers can observe progressive local responses too.
     await Promise.resolve();
   }
-}
-
-/**
- * Open an engine-composed answer with its mandatory `<thought>` block. Live
- * model streams carry their own block; canned and synthesized answers get one
- * here so every message has a thinking block, even a bare greeting.
- */
-function emitThought(reasoning: string, emit: (event: ChatStreamEvent) => void): void {
-  emit({ type: 'thought_delta', content: reasoning });
-  emit({ type: 'thought_end' });
 }
 
 function createArtifactId(): string {
@@ -1119,12 +1111,6 @@ const GREETING_PATTERN =
   /^(hi+|hello+|hey+|yo+|sup|good\s+(morning|afternoon|evening)|thanks|thank\s+you|how\s+are\s+you|what\s+can\s+you\s+do|who\s+are\s+you|help)[\s!?.]*$/i;
 const KAVORA_GREETING =
   "Hey! I'm Kavora. How can I help you today? We can research a topic, write or audit code, model system performance, or design an architecture together.";
-/** <thought> reasoning for the canned greeting reply — every message thinks. */
-const GREETING_THOUGHT =
-  'The user sent a simple greeting. A short, warm reply that offers help is the right response here.';
-/** <thought> reasoning for the canned thanks reply — every message thinks. */
-const THANKS_THOUGHT =
-  'The user is thanking me. A brief acknowledgment and an offer to keep helping fits best here.';
 
 export function planReActToolCalls(
   request: ValidatedChatRequest,
@@ -1802,7 +1788,7 @@ const WEB_SEARCH_RULES = [
   'You have seen search-result snippets only. Do not say that you opened, read, or verified any page.',
   'For Web Search, write a clean, readable report with Markdown headings and bullet points as appropriate, and honor any explicitly requested format. This Web Search formatting overrides earlier no-headings, no-section, and no-table styling rules.',
   'Never output a database-style table of sources unless the user explicitly asks for one.',
-  'When sources conflict, briefly summarize your approach inside <thought> and </thought> tags before answering. Keep step-by-step deliberation out of the final answer; briefly state any material disagreement that affects the conclusion.',
+  'When sources conflict, briefly state any material disagreement that affects the conclusion. Keep step-by-step deliberation out of the final answer.',
 ].join('\n');
 
 interface WebSearchTurnOptions {
@@ -1876,20 +1862,10 @@ async function runWebSearchTurn(
 
   let prepared: PreparedLiveRequest;
   try {
-    const basePrompt = systemPromptFor(request);
     prepared = buildProviderRequest({
       request,
       messages: options.messages,
-      // Web Search can be a fast turn, but it still needs the same public
-      // approach-summary protocol as deep and plugin turns. Avoid duplicates
-      // when the route already attached that protocol.
-      basePrompt: [
-        basePrompt,
-        basePrompt.includes(THOUGHT_PROTOCOL_PROMPT) ? '' : THOUGHT_PROTOCOL_PROMPT,
-        WEB_SEARCH_RULES,
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
+      basePrompt: [systemPromptFor(request), WEB_SEARCH_RULES].filter(Boolean).join('\n\n'),
       evidenceText: buildSearchGrounding(sources),
       lane: options.byok ? 'byok' : 'built-in',
     });
@@ -1905,7 +1881,6 @@ async function runWebSearchTurn(
     });
   }
 
-  const profile = MODEL_PROFILES[request.modelId];
   const speedPlan = planSpeed({
     messages: request.messages,
     extendedThinking: request.extendedThinking,
@@ -1913,10 +1888,8 @@ async function runWebSearchTurn(
     webSearch: true,
     hasAttachments: Boolean(request.attachments?.length),
   });
-  const providerMessages = [
-    { role: 'system' as const, content: prepared.systemPrompt },
-    ...prepared.messages,
-  ];
+  // No system turn: the grounded transcript is the provider message array.
+  const providerMessages = prepared.messages;
   let finalText = '';
   let providerUsage: ProviderUsage = {};
   let providerFinish: 'length' | 'stop' | 'other' | undefined;
@@ -1935,11 +1908,14 @@ async function runWebSearchTurn(
               connection.provider === 'gemini'
                 ? Math.max(8192, speedPlan.maxOutputTokens)
                 : speedPlan.maxOutputTokens,
-            temperature: profile.temperature,
+            temperature: undefined,
             modelId: request.modelId,
             extendedThinking: connectionThinking,
             thinkingLevel: connection.degradedReasoning ? undefined : speedPlan.thinkingLevel,
             firstChunkMs: speedPlan.firstTokenMs,
+            reasoningOut: connectionThinking && supportsNativeReasoning(connection.provider, connection.model),
+            reasoningEffort: 'high',
+            onReasoning: (delta) => emit({ type: 'thought_delta', content: delta }),
             fetchImpl: options.fetchImpl,
             onUsage: (usage) => {
               providerUsage = { ...providerUsage, ...definedUsage(usage) };
@@ -1948,7 +1924,7 @@ async function runWebSearchTurn(
               providerFinish = reason;
             },
           })
-        : streamBuiltInFreeProvider(providerMessages, prepared.systemPrompt, signal, {
+        : streamBuiltInFreeProvider(providerMessages, '', signal, {
             fetchImpl: options.fetchImpl,
             firstChunkMs: speedPlan.firstTokenMs,
             requireReasoning: request.extendedThinking,
@@ -2037,37 +2013,63 @@ export function createChatStream(
   if (externalSignal?.aborted) abortFromRequest();
   else externalSignal?.addEventListener('abort', abortFromRequest, { once: true });
 
-  // Search answers are reports; do not strip their Markdown headings and lists.
-  const streamSanitizer = new ThoughtContentSanitizer({
-    preserveMarkdownStructure: Boolean(request.webSearch),
-  });
+  // Answer text is forwarded as the provider produced it. The old line-oriented
+  // sanitizer held every partial line (and a leading `{`) until a newline, which
+  // made short streams arrive in one lump; only the raw-JSON reasoning envelope
+  // still needs stripping, and that is handled per frame below.
 
   return new ReadableStream<Uint8Array>({
     start(controller) {
       let terminalEmitted = false;
-      const flushSanitizedTail = () => {
-        if (cancelled || abortController.signal.aborted) return;
-        const tail = streamSanitizer.push('', true);
-        if (!tail) return;
+      /** Held-back answer prefix while undecided about a raw `{"thought":…}` envelope. */
+      let envelopeProbe = '';
+      let envelopeState: 'undecided' | 'plain' | 'json' = 'undecided';
+      const flushProbe = () => {
+        if (envelopeState !== 'undecided' || !envelopeProbe) return;
+        envelopeState = 'plain';
+        const text = envelopeProbe;
+        envelopeProbe = '';
+        if (!text || cancelled) return;
         try {
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify({ type: 'delta', content: tail })}\n\n`),
-          );
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'delta', content: text })}\n\n`));
         } catch {
           cancelled = true;
           abortController.abort();
         }
+      };
+      /** Strip a raw JSON reasoning envelope some providers emit without native reasoning. */
+      const stripJsonEnvelope = (text: string): string => {
+        if (envelopeState === 'json') return '';
+        if (envelopeState === 'plain') return text;
+        envelopeProbe += text;
+        if (/^\s*\{\s*"thought"\s*:\s*"/.test(envelopeProbe)) {
+          envelopeState = 'json';
+          envelopeProbe = '';
+          return '';
+        }
+        const trimmed = envelopeProbe.trimStart();
+        const couldBeEnvelope =
+          envelopeProbe.length <= 48 &&
+          (!trimmed ||
+            (trimmed.startsWith('{') &&
+              ('"thought"'.startsWith(trimmed.slice(1).trimStart()) ||
+                trimmed.slice(1).trimStart().startsWith('"thought"'))));
+        if (couldBeEnvelope) return '';
+        envelopeState = 'plain';
+        const out = envelopeProbe;
+        envelopeProbe = '';
+        return out;
       };
 
       const emit = (incoming: ChatStreamEvent) => {
         if (cancelled || abortController.signal.aborted || terminalEmitted) return;
         if (incoming.type === 'reasoning' && !request.extendedThinking) return;
         if (incoming.type === 'artifact' || incoming.type === 'meta' || incoming.type === 'done') {
-          flushSanitizedTail();
+          flushProbe();
           if (cancelled || abortController.signal.aborted) return;
         }
         if (incoming.type === 'delta') {
-          const clean = streamSanitizer.push(incoming.content);
+          const clean = stripJsonEnvelope(incoming.content);
           if (!clean) return;
           incoming = { ...incoming, content: clean };
         }
@@ -2085,7 +2087,7 @@ export function createChatStream(
       };
 
       const finish = () => {
-        if (!terminalEmitted) flushSanitizedTail();
+        if (!terminalEmitted) flushProbe();
         externalSignal?.removeEventListener('abort', abortFromRequest);
         if (!cancelled) {
           try {
@@ -2098,7 +2100,7 @@ export function createChatStream(
 
       const produce = async () => {
         const startedAt = now();
-        const messages = withoutDuplicateSystemInstructions(request);
+        const messages = request.messages;
         const plan = planSpeed({
           messages: request.messages,
           extendedThinking: request.extendedThinking,
@@ -2106,7 +2108,6 @@ export function createChatStream(
           webSearch: Boolean(request.webSearch),
           hasAttachments: Boolean(request.attachments?.length),
         });
-        const hasPdfAttachment = request.attachments?.some((item) => item.kind === 'pdf') === true;
         let finalText = '';
         // PDF resilience: a native-PDF turn that fails or times out is retried once
         // without the native PDF. The document text is extracted server-side and
@@ -2132,14 +2133,6 @@ export function createChatStream(
         let estimatedPromptTokens = estimateTokens(
           [systemPromptFor(request), ...messages.map((message) => message.content)].join('\n'),
         );
-        const instantReplyKind =
-          plan.tier === 'instant' &&
-          !request.extendedThinking &&
-          !request.webSearch &&
-          !request.attachments?.length
-            ? instantKind(request.messages)
-            : null;
-
         /** Switch the turn to the extracted-text fallback chain (at most once). */
         const retryWithExtractedPdfText = async (): Promise<boolean> => {
           if (!pdfTextFallbackPending || abortController.signal.aborted) return false;
@@ -2153,18 +2146,10 @@ export function createChatStream(
         };
 
         try {
-          if (instantReplyKind) {
-            mode = 'synthesizer';
-            credentials = undefined;
-            finalText =
-              instantReplyKind === 'thanks'
-                ? "You're welcome! I'm here if you'd like help with anything else."
-                : KAVORA_GREETING;
-            emitThought(instantReplyKind === 'thanks' ? THANKS_THOUGHT : GREETING_THOUGHT, emit);
-            await emitText(finalText, abortController.signal, emit);
-          }
-
-          while (!instantReplyKind) {
+          // Every turn, however short, is answered by the real provider: there
+          // is no canned reply lane, so a greeting streams the model's own
+          // reasoning and answer like any other message.
+          for (;;) {
             const passHasNativePdf = Boolean(
               activeRequest.attachments?.some((item) => item.kind === 'pdf' && item.pdfBase64),
             );
@@ -2272,11 +2257,8 @@ export function createChatStream(
                     step: `Trimmed ${stats.omittedMessages} earlier message(s) to fit the context budget; the latest request and your instructions were kept, with a labelled digest of earlier user messages.`,
                   });
                 }
-                const providerMessages = [
-                  { role: 'system' as const, content: prepared.systemPrompt },
-                  ...prepared.messages,
-                ];
-                const profile = MODEL_PROFILES[request.modelId];
+                // User/assistant turns only: the transcript is the whole request.
+                const providerMessages = prepared.messages;
                 // Speed options are spread in so this compiles before provider-client
                 // ships `thinkingLevel`, `firstChunkMs`, and `noRetry`.
                 const firstChunkMs = passHasNativePdf
@@ -2377,17 +2359,38 @@ export function createChatStream(
                       });
                     }
 
-                    const useStructuredJson = Boolean(laneExtendedThinking && !toolDefinitions);
+                    // No JSON `{"thought","answer"}` envelope: reasoning comes
+                    // from the provider's native channel, not from prompt text.
+                    const useStructuredJson = false;
                     const onToolCall = (calls: ProviderToolCall[]) => {
                       run.toolCalls.push(...calls);
                     };
+                    const laneReasoningOut =
+                      !degraded &&
+                      supportsNativeReasoning(laneConnection?.provider ?? 'openai', laneConnection?.model ?? '') &&
+                      (!toolDefinitions || request.extendedThinking);
                     return laneConnection
                       ? streamProvider(laneConnection, laneMessages, laneSignal, {
                           ...{
                             maxOutputTokens: plan.maxOutputTokens,
-                            temperature: profile.temperature,
+                            temperature: undefined,
                             modelId: request.modelId,
                             extendedThinking: laneExtendedThinking,
+                            reasoningOut: laneReasoningOut,
+                            reasoningEffort:
+                              request.extendedThinking || plan.thinkingLevel === 'high'
+                                ? ('high' as const)
+                                : plan.thinkingLevel === 'low'
+                                  ? ('low' as const)
+                                  : ('medium' as const),
+                            onReasoning: (delta) => {
+                              // Raw provider reasoning, forwarded the instant it
+                              // arrives. Losing lanes are aborted, so at most one
+                              // stream can reach the user.
+                              if (!run.superseded || run === winner) {
+                                emit({ type: 'thought_delta', content: delta });
+                              }
+                            },
                             structuredOutput: useStructuredJson,
                             fetchImpl: options.fetchImpl,
                             onUsage: (usage: ProviderUsage) => {
@@ -2406,11 +2409,16 @@ export function createChatStream(
                         })
                       : streamBuiltInFreeProvider(
                           laneMessages,
-                          prepared!.systemPrompt,
+                          '',
                           laneSignal,
                           {
                             fetchImpl: options.fetchImpl,
                             ...builtInSpeedOptions,
+                            onReasoning: (delta) => {
+                              if (!run.superseded || run === winner) {
+                                emit({ type: 'thought_delta', content: delta });
+                              }
+                            },
                             structuredOutput: useStructuredJson,
                             ...(toolDefinitions ? { tools: toolDefinitions } : {}),
                             onToolCall,
@@ -2606,8 +2614,8 @@ export function createChatStream(
                     );
                     if (failures.length > 0) {
                       const lastFailure = failures[failures.length - 1]!;
-                      // Every lane failed with timeout/429/5xx before emitting
-                      // anything: earn one whole-chain retry.
+                      // Every lane failed with a hard network error before
+                      // emitting anything: earn one whole-chain retry.
                       const retryChain =
                         !emittedAny &&
                         failures.length === lanes.length &&
@@ -2634,8 +2642,8 @@ export function createChatStream(
                     !passHasNativePdf &&
                     !abortController.signal.aborted
                   ) {
-                    // If every lane fails with timeout/429/5xx before emitting
-                    // anything, retry the whole chain once before any error frame.
+                    // If every lane fails with a hard network error before
+                    // emitting anything, retry the whole chain once.
                     providerUsage = {};
                     providerFinish = undefined;
                     return attemptLanePass(laneMessages, toolDefinitions);
@@ -2765,20 +2773,12 @@ export function createChatStream(
             if (abortController.signal.aborted) return;
 
             if (reactResult.synthesizedResponse) {
-              // Every message opens with its <thought> block, including
-              // answers composed from verified tool observations.
-              emitThought(
-                'Worked through the request and checked the key points with the available tools, then composed the final answer from those results.',
-                emit,
-              );
+              // No fabricated reasoning: the thinking box only ever shows the
+              // provider's own tokens.
               finalText = reactResult.synthesizedResponse;
               await emitText(finalText, abortController.signal, emit);
             } else {
               const synthesis = synthesizeLocally(request);
-              emitThought(
-                'Reasoned through the request and composed the answer from the conversation context and local knowledge.',
-                emit,
-              );
               for (const step of synthesis.reasoningSteps) emit({ type: 'reasoning', step });
               finalText = synthesis.response;
               await emitText(finalText, abortController.signal, emit);
@@ -2818,10 +2818,6 @@ export function createChatStream(
                 type: 'reasoning',
                 step: 'Recovering from an unexpected response-generation error.',
               });
-              emitThought(
-                'The response pipeline failed unexpectedly. The honest move is to say so plainly and suggest a retry.',
-                emit,
-              );
               finalText = safeFallback;
               await emitText(finalText, abortController.signal, emit);
             }

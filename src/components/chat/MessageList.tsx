@@ -4,7 +4,7 @@ import type { ComponentProps, ReactElement, UIEvent } from 'react';
 import { ArrowDown } from 'lucide-react';
 import type { Message, MessageToolActivity } from '@/types/workspace';
 import { MessageTurn } from './MessageTurn';
-import { ThinkingBlock } from './ThinkingBlock';
+import { ThinkingBox } from './ThinkingBox';
 import { ToolActivityLine } from './ToolActivity';
 import {
   JUMP_TO_LATEST_REVEAL_PX,
@@ -375,14 +375,15 @@ export const MessageList = memo(function MessageList({
                   className="message-turn assistant-turn w-full bg-transparent border-0 text-left"
                   aria-label="Kavora response"
                 >
-                  {/* Instant optimistic ThinkingBlock the millisecond Send is
-                      clicked, replaced by the named provider line the moment a
-                      plugin tool really starts. The sr-only status region below
-                      owns the live-region announcement. */}
+                  {/* Instant optimistic Thinking box in the same render as the
+                      user's bubble: it exists before the network responds and
+                      is replaced by the named provider line the moment a plugin
+                      tool really starts. The sr-only status region below owns
+                      the live-region announcement. */}
                   {pendingActivity ? (
                     <ToolActivityLine activity={pendingActivity} />
                   ) : (
-                    <ThinkingBlock text="" active streaming />
+                    <ThinkingBox text="" streaming answered={false} />
                   )}
                 </div>
               )}

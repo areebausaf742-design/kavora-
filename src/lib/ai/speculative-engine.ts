@@ -1,5 +1,3 @@
-import { KAVORA_LONGFORM_WRITING_RULES, KAVORA_SYSTEM_PROMPT } from '@/config/persona';
-import { detectAnswerDepth } from '@/lib/ai/longform-intent';
 import {
   analyzePrompt,
   describeRoute,
@@ -27,6 +25,7 @@ import {
 } from '@/lib/ai/provider-client';
 import { createRateLimiter, rateLimitPolicy } from '@/lib/ai/rate-limit';
 import { MODEL_IDS, type ChatMessage, type ModelId, type ValidationIssue } from '@/lib/ai/types';
+import { dedupeTranscript } from '@/lib/ai/transcript';
 import type { ResponseStylePreference } from '@/lib/ai/validation';
 import { estimateTokens } from '@/lib/token-estimator';
 import { queryFromUserContent, runWebSearch } from '@/server/search/web-search';
@@ -736,40 +735,21 @@ function newId(): string {
     : `spec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function styleInstruction(style: ResponseStylePreference | undefined): string {
-  if (style === 'concise')
-    return 'Prefer concise answers when compatible with the higher-priority rules.';
-  if (style === 'detailed')
-    return 'Prefer detailed answers when compatible with the higher-priority rules.';
-  return '';
-}
-
 function buildMessages(entry: SpeculativeEntry): RouterMessage[] {
-  // Mirror the committed engine: the deep-answer contract applies to the same
-  // signals (Think, Detailed style, explicit depth requests) so speculative
-  // first chunks and committed answers stay stylistically consistent.
-  const depth = detectAnswerDepth(entry.core, {
-    extendedThinking: entry.context.extendedThinking,
-    responseStyle: entry.context.responseStyle,
-  });
-  const system = [
-    KAVORA_SYSTEM_PROMPT,
-    entry.context.extendedThinking
-      ? 'Give a concise rationale with relevant assumptions, trade-offs, and edge cases. Do not disclose hidden deliberations.'
-      : '',
-    depth === 'deep' ? KAVORA_LONGFORM_WRITING_RULES : '',
-    styleInstruction(entry.context.responseStyle),
-  ]
-    .filter(Boolean)
-    .join('\n\n');
-  const history = entry.context.history
-    .filter((message) => message.role !== 'system' && message.content.trim())
-    .slice(-SPECULATE_MAX_HISTORY_MESSAGES)
-    .map((message) => ({
-      role: message.role,
-      content: message.content.slice(0, SPECULATE_MAX_HISTORY_CHARS),
-    }));
-  return [{ role: 'system', content: system }, ...history, { role: 'user', content: entry.core }];
+  // Mirror the committed engine exactly: user and assistant turns only, no
+  // system message, and the same short history window. The speculated leading
+  // chunk must match what the real answer will say word for word, so the two
+  // requests must be shaped identically.
+  const history = dedupeTranscript(
+    entry.context.history
+      .filter((message) => message.content.trim())
+      .slice(-SPECULATE_MAX_HISTORY_MESSAGES)
+      .map((message) => ({
+        role: message.role,
+        content: message.content.slice(0, SPECULATE_MAX_HISTORY_CHARS),
+      })) as ChatMessage[],
+  );
+  return [...history, { role: 'user', content: entry.core }];
 }
 
 interface FirstChunkResult {
