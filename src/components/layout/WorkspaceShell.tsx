@@ -81,7 +81,7 @@ function WorkspaceShellContent() {
     null,
   );
   const [trackedDefault, setTrackedDefault] = useState(settings.defaultExtendedThinking);
-  const introComplete = useRef(false);
+  const [introComplete, setIntroComplete] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [hasEverSent, setHasEverSent] = useState(() => messages.length > 0);
 
@@ -410,9 +410,9 @@ function WorkspaceShellContent() {
     // shrinking, and `overscroll-none` stops iOS rubber-banding the page —
     // which is what dragged the composer off-screen on mobile.
     <div
-      className={`workspace kv-shell flex h-[100dvh] min-h-0 w-full overflow-hidden overscroll-none ${!messages.length ? 'kv-empty-screen' : ''} ${!messages.length && !hasEverSent && !introComplete.current ? 'kv-opening' : ''} ${!messages.length && focusMode ? 'kv-focus-mode' : ''}`}
+      className={`workspace kv-shell flex h-[100dvh] min-h-0 w-full overflow-hidden overscroll-none ${!messages.length ? 'kv-empty-screen' : ''} ${!messages.length && !hasEverSent && !introComplete ? 'kv-opening' : ''} ${!messages.length && focusMode ? 'kv-focus-mode' : ''}`}
       onAnimationEnd={(event) => {
-        if (event.animationName === 'kv-open-chip' && (event.target as Element).matches('.kv-starter-chip:last-child')) introComplete.current = true;
+        if (event.animationName === 'kv-open-chip' && (event.target as Element).matches('.kv-starter-chip:last-child')) setIntroComplete(true);
       }}
     >
       <aside
