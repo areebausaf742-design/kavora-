@@ -1896,7 +1896,7 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
   --kv-chip-delay: 1200ms;
   --kv-chip-stagger: 50ms;
 }
-.kv-empty-screen .chat-main { background: #0B0B0C; }
+.kv-empty-screen main { background: #0B0B0C; }
 .kv-empty-screen .kv-welcome .kv-welcome-inner > * { animation: none; }
 .kv-greeting-word { display: inline-block; }
 .kv-glow-streak {
