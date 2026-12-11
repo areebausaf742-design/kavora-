@@ -1,49 +1,140 @@
-import { CalendarRange, Microscope, Network, PenLine } from 'lucide-react';
+import { useRef, useState, type MouseEvent } from 'react';
+import {
+  CalendarRange,
+  ChevronRight,
+  Lightbulb,
+  Microscope,
+  PenLine,
+  type LucideIcon,
+} from 'lucide-react';
+import { Dialog } from '@/components/ui';
+
+export interface StarterChoice {
+  /** Short plain-language label shown in the chooser. */
+  label: string;
+  /** The full prompt handed to the composer when this choice is picked. */
+  prompt: string;
+}
 
 export interface StarterPrompt {
+  /** Chip label — plain language, never internal jargon. */
   title: string;
+  /** One line on what the category is for (chip tooltip + chooser subhead). */
   description: string;
+  /** The default draft; always `choices[0].prompt`, filled by `defineStarter`. */
   prompt: string;
+  /** The choose step: every prompt the user can launch from this category. */
+  choices: readonly StarterChoice[];
+  icon: LucideIcon;
   extended?: boolean;
-  webSearch?: boolean;
   deepResearch?: boolean;
 }
 
-export const STARTER_PROMPTS: ReadonlyArray<StarterPrompt & { icon: typeof Microscope }> = [
-  {
-    title: 'Research what is next',
-    description: 'Explore how solid-state batteries could change electric vehicles.',
-    prompt:
-      'Research how solid-state batteries could change electric vehicles. Compare the most credible claims, current limitations, and realistic timelines.',
-    icon: Microscope,
-    deepResearch: true,
-  },
-  {
-    title: 'Build a launch plan',
-    description: 'Create a focused 30-day plan for a bootstrapped software product.',
-    prompt:
-      'Create a practical 30-day launch plan for a bootstrapped software product. Prioritize the work, define weekly outcomes, and include the biggest risks.',
-    icon: CalendarRange,
+/** Author the choices once; the category default is simply its first choice. */
+function defineStarter(starter: Omit<StarterPrompt, 'prompt'>): StarterPrompt {
+  return { ...starter, prompt: starter.choices[0].prompt };
+}
+
+export const STARTER_PROMPTS: StarterPrompt[] = [
+  defineStarter({
+    title: 'Explain something',
+    description: 'Turn any confusing topic into one clear mental model.',
+    icon: Lightbulb,
     extended: true,
-  },
-  {
-    title: 'Shape a clear brief',
-    description: 'Turn a mobile mindfulness app idea into a persuasive project brief.',
-    prompt:
-      'Write a crisp project brief for a mobile mindfulness app. Include the audience, problem, product principles, core workflow, and measures of success.',
+    choices: [
+      {
+        label: 'How solar panels turn sunlight into electricity',
+        prompt:
+          'Explain how solar panels turn sunlight into electricity, starting from the one idea that makes the rest click, then build up step by step with a concrete example I can picture.',
+      },
+      {
+        label: 'What actually happens when you get a vaccine',
+        prompt:
+          'Explain what happens in your body after a vaccine shot, from the first immune response through lasting protection, in plain language with one analogy that makes it stick.',
+      },
+      {
+        label: 'How compound interest grows savings over time',
+        prompt:
+          'Explain how compound interest grows savings over time with a concrete number example I can reuse, and show where the usual double-your-money rule of thumb breaks down.',
+      },
+    ],
+  }),
+  defineStarter({
+    title: 'Write something',
+    description: 'Draft an email, message, or post that sounds like me.',
     icon: PenLine,
     extended: true,
-  },
-  {
-    title: 'Make a complex idea click',
-    description: 'Understand how neural networks learn through one strong mental model.',
-    prompt:
-      'Explain how neural networks learn using one strong analogy. Then show where the analogy breaks down and give me a simple worked example.',
-    icon: Network,
+    choices: [
+      {
+        label: 'A polite email declining an invitation',
+        prompt:
+          'Write a polite email declining a social invitation: warm and brief, with an honest reason that does not sound evasive, and a suggestion to catch up another time.',
+      },
+      {
+        label: 'A message to my landlord about a repair',
+        prompt:
+          'Write a short message to my landlord about a repair that has been waiting three weeks, referencing what was promised before and asking for a specific date it will be done.',
+      },
+      {
+        label: 'A thank-you note after a job interview',
+        prompt:
+          'Write a concise thank-you note after a job interview that mentions one specific thing we discussed, restates my interest, and does not sound like a generic template.',
+      },
+    ],
+  }),
+  defineStarter({
+    title: 'Plan something',
+    description: 'Turn a goal into concrete steps with real dates.',
+    icon: CalendarRange,
     extended: true,
-  },
+    choices: [
+      {
+        label: 'A weekend trip on a tight budget',
+        prompt:
+          'Plan a two-day weekend trip on a tight budget: a realistic itinerary with costs, travel time, one thing to book early, and a cheaper alternative for each major expense.',
+      },
+      {
+        label: 'My study schedule for next month',
+        prompt:
+          'Plan a study schedule for the next month around my existing commitments: weekly chunks, daily sessions that fit my energy, and review days before each deadline.',
+      },
+      {
+        label: 'Moving to a new city, step by step',
+        prompt:
+          'Plan a move to a new city step by step, starting six weeks out: documents, budget, what to pack first, and the three things people most often forget until it is too late.',
+      },
+    ],
+  }),
+  defineStarter({
+    title: 'Research something',
+    description: 'Compare sources and tell me what is actually true.',
+    icon: Microscope,
+    deepResearch: true,
+    choices: [
+      {
+        label: 'How solid-state batteries could change electric cars',
+        prompt:
+          'Research how solid-state batteries could change electric vehicles: compare credible claims about energy density, safety, cost, and realistic timelines from recent sources.',
+      },
+      {
+        label: 'Whether standing desks are actually worth it',
+        prompt:
+          'Research whether standing desks are actually good for your back and focus: compare credible evidence, note where studies disagree, and give me a clear verdict with caveats.',
+      },
+      {
+        label: 'What the evidence says about intermittent fasting',
+        prompt:
+          'Research what the evidence actually says about intermittent fasting for weight loss and health, comparing credible studies and flagging where popular claims outrun the data.',
+      },
+    ],
+  }),
 ];
 
+/**
+ * Welcome-screen starters. A chip no longer injects anything: it opens a
+ * chooser ("which prompt?"), and only picking a choice launches — the draft
+ * then flows through the existing `draftInjection` path in WorkspaceShell.
+ */
 export function StarterPrompts({
   onSelect,
   disabled = false,
@@ -51,8 +142,49 @@ export function StarterPrompts({
   onSelect: (starter: StarterPrompt) => void;
   disabled?: boolean;
 }) {
+  const [active, setActive] = useState<StarterPrompt | null>(null);
+  const [open, setOpen] = useState(false);
+  // The chip that opened the chooser — focus returns here on a plain dismiss.
+  const chipRef = useRef<HTMLButtonElement | null>(null);
+  const firstChoiceRef = useRef<HTMLButtonElement | null>(null);
+  const pickedRef = useRef(false);
+
+  const handleOpen = (starter: StarterPrompt, event: MouseEvent<HTMLButtonElement>) => {
+    chipRef.current = event.currentTarget;
+    pickedRef.current = false;
+    setActive(starter);
+    setOpen(true);
+  };
+
+  const handlePick = (choice: StarterChoice) => {
+    if (!active) return;
+    pickedRef.current = true;
+    onSelect({ ...active, prompt: choice.prompt });
+    setOpen(false);
+  };
+
+  const handleOpenAutoFocus = (event: Event) => {
+    // Land on the first choice, not the close button: this dialog exists to
+    // pick one of the listed prompts.
+    event.preventDefault();
+    firstChoiceRef.current?.focus();
+  };
+
+  const handleCloseAutoFocus = (event: Event) => {
+    // This Dialog wrapper has no DialogTrigger, so radix's own restore is a
+    // no-op — own the outcome here and keep FocusScope from racing us.
+    event.preventDefault();
+    if (pickedRef.current) {
+      // A pick hands focus to the composer via draft injection; never bounce
+      // it back to the chip once FocusScope's restore window passes.
+      pickedRef.current = false;
+      return;
+    }
+    chipRef.current?.focus();
+  };
+
   return (
-    <section className="kv-starters kv-starter-chips" aria-label="Starter prompts">
+    <section className="kv-starter-chips" aria-label="Starter prompts">
       <div className="kv-starter-chip-row">
         {STARTER_PROMPTS.map((starter) => {
           const Icon = starter.icon;
@@ -61,17 +193,41 @@ export function StarterPrompts({
               key={starter.title}
               type="button"
               className="kv-starter-chip"
-              aria-label={starter.prompt}
               title={starter.description}
+              aria-haspopup="dialog"
               disabled={disabled}
-              onClick={() => onSelect(starter)}
+              onClick={(event) => handleOpen(starter, event)}
             >
-              <Icon aria-hidden="true" />
-              <span>{starter.title}</span>
+              <Icon size={15} strokeWidth={1.75} />
+              {starter.title}
             </button>
           );
         })}
       </div>
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        title={active?.title ?? ''}
+        onOpenAutoFocus={handleOpenAutoFocus}
+        onCloseAutoFocus={handleCloseAutoFocus}
+      >
+        <p className="kv-starter-dialog-desc">{active?.description}</p>
+        <ul className="kv-starter-choices">
+          {active?.choices.map((choice, index) => (
+            <li key={choice.label}>
+              <button
+                ref={index === 0 ? firstChoiceRef : undefined}
+                type="button"
+                className="kv-starter-choice"
+                onClick={() => handlePick(choice)}
+              >
+                <span>{choice.label}</span>
+                <ChevronRight aria-hidden="true" size={15} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Dialog>
     </section>
   );
 }

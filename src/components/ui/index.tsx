@@ -29,6 +29,8 @@ export function Dialog({
   children,
   drawer = false,
   contentClassName = '',
+  onOpenAutoFocus,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -36,6 +38,11 @@ export function Dialog({
   children: ReactNode;
   drawer?: boolean;
   contentClassName?: string;
+  /** Optional focus hook when the dialog opens (non-drawer dialogs). */
+  onOpenAutoFocus?: (event: Event) => void;
+  /** Optional focus hook when the dialog closes — e.g. to keep focus in a
+   *  field the close just filled instead of returning it to the trigger. */
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
@@ -56,8 +63,9 @@ export function Dialog({
                     content.querySelector<HTMLButtonElement>('.sidebar-new-thread')?.focus();
                   }
                 }
-              : undefined
+              : onOpenAutoFocus
           }
+          onCloseAutoFocus={onCloseAutoFocus}
         >
           <D.Title className={drawer ? 'sr-only' : 'dialog-title kv-dialog-title'}>{title}</D.Title>
           <D.Close asChild>
