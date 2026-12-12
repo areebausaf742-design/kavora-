@@ -127,11 +127,11 @@ html.light {
 /* Greeting display heading inside the empty-state welcome stack. */
 .kv-greeting,
 .kv-welcome .kv-greeting {
-  font-family: var(--font-ui);
+  font-family: var(--font-display);
   font-size: var(--kv-greeting-size);
   line-height: var(--kv-greeting-leading);
-  font-weight: 500;
-  letter-spacing: -0.02em;
+  font-weight: 400;
+  letter-spacing: -0.018em;
   color: var(--text);
   text-align: center;
   text-wrap: balance;
@@ -153,11 +153,11 @@ html.light {
 }
 
 .kv-welcome-subtitle {
-  max-width: 520px;
-  margin: 0 auto 24px;
+  max-width: 56ch;
+  margin: 0 auto 26px;
   color: var(--text-muted);
-  font-size: 14px;
-  line-height: 22px;
+  font-size: 15px;
+  line-height: 24px;
   font-weight: 400;
   text-align: center;
 }
@@ -351,7 +351,7 @@ html.light {
   align-items: center;
   height: var(--kv-sidebar-header-height);
   min-height: var(--kv-sidebar-header-height);
-  padding: 0 12px;
+  padding: 0 14px;
   margin: 0;
   gap: 8px;
   justify-content: space-between;
@@ -366,7 +366,7 @@ html.light {
 .kv-wordmark {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   font-size: 16px;
   line-height: 24px;
   font-weight: 600;
@@ -382,8 +382,8 @@ html.light {
   min-height: var(--kv-row-height);
   width: calc(100% - 16px);
   margin: 0 8px;
-  padding: 0 10px;
-  gap: 10px;
+  padding: 0 12px;
+  gap: 12px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -404,7 +404,7 @@ html.light {
 .kv-sidebar .action svg {
   width: 16px;
   height: 16px;
-  stroke-width: 1.5;
+  stroke-width: 1.7;
   color: var(--text-muted);
 }
 
@@ -460,7 +460,7 @@ html.light {
 }
 
 .kv-sidebar .group-label {
-  margin: 20px 10px 6px;
+  margin: 22px 12px 8px;
   font-size: 12px;
   line-height: 16px;
   font-weight: 500;
@@ -502,12 +502,12 @@ html.light {
 .kv-sidebar .row-button {
   display: flex;
   align-items: center;
-  gap: var(--s2);
+  gap: 10px;
   flex: 1;
   min-width: 0;
   text-align: left;
   height: 100%;
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: var(--radius-sm);
   font-size: 14px;
   line-height: 20px;
@@ -546,11 +546,11 @@ html.light {
 .kv-sidebar .footer {
   display: flex;
   align-items: center;
-  gap: var(--s2);
+  gap: 6px;
   height: var(--kv-footer-height);
   min-height: var(--kv-footer-height);
   margin: 0;
-  padding: 0 12px;
+  padding: 0 14px;
   border-top: 0;
   flex-wrap: nowrap;
 }
@@ -617,7 +617,7 @@ html.light {
   width: auto;
   height: var(--kv-icon-button);
   min-height: var(--kv-icon-button);
-  padding: 0 10px;
+  padding: 0 11px;
   gap: 6px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -626,6 +626,7 @@ html.light {
   font-size: 14px;
   line-height: 20px;
   font-weight: 500;
+  letter-spacing: 0;
 }
 
 .kv-topbar .kv-model-picker:hover {

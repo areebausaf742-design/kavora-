@@ -17,8 +17,8 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  min-height: 120px;
-  padding: 14px 10px 10px 16px;
+  min-height: 124px;
+  padding: 16px 12px 11px 18px;
   background: var(--elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-composer);
@@ -47,6 +47,8 @@
   background: transparent;
   font-size: 16px;
   line-height: 24px;
+  font-weight: 400;
+  letter-spacing: 0;
   color: var(--text);
   min-height: 48px;
   max-height: 192px;
@@ -184,15 +186,16 @@
   margin-top: 8px;
   min-height: var(--control-target);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 8px 10px;
 }
 
 .kv-composer-rail-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -247,8 +250,8 @@
   border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 500;
   color: var(--text-muted);
   cursor: pointer;
@@ -327,8 +330,8 @@
   border-radius: 12px;
   border: 1px solid transparent;
   background: transparent;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 500;
   color: var(--text-muted);
   cursor: pointer;
