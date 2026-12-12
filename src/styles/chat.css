@@ -370,6 +370,8 @@
   /* 28px — the `leading-7` class carries the same value; the declaration keeps
      the prose readable where the utility is missing. */
   line-height: 28px;
+  font-weight: 400;
+  letter-spacing: 0;
   /* Long tokens (URLs, hashes) break inside a word, but prose keeps its word
      boundaries instead of hyphen-less mid-word splits. */
   overflow-wrap: anywhere;
@@ -394,6 +396,7 @@
 /* Headings breathe a little more than a paragraph break. The bottom margin is
    small on purpose: it collapses with the next sibling's 16px top margin. */
 .editorial-prose.kv-msg-prose > h1 {
+  font-family: var(--font-ui);
   font-size: 24px;
   line-height: 32px;
   font-weight: 600;
@@ -402,6 +405,7 @@
 }
 
 .editorial-prose.kv-msg-prose > h2 {
+  font-family: var(--font-ui);
   font-size: 20px;
   line-height: 28px;
   font-weight: 600;
@@ -410,6 +414,7 @@
 }
 
 .editorial-prose.kv-msg-prose > h3 {
+  font-family: var(--font-ui);
   font-size: 18px;
   line-height: 26px;
   font-weight: 600;
@@ -450,6 +455,7 @@
 .editorial-prose.kv-msg-prose li {
   margin: 0;
   padding-left: 4px;
+  line-height: 1.7;
 }
 
 .editorial-prose.kv-msg-prose li::marker {
@@ -499,7 +505,7 @@
 .editorial-prose.kv-msg-prose blockquote {
   margin: 0;
   padding: 0 0 0 16px;
-  border-left: 2px solid var(--border);
+  border-left: 2px solid color-mix(in srgb, var(--accent) 52%, var(--border));
   color: var(--text-muted);
 }
 

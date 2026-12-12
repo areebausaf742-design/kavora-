@@ -1,6 +1,11 @@
 /* Starter prompts and their chooser. Legacy theme/shell/composer overrides were
    retired; those rules live in tokens.css, shell.css, and composer.css. */
 
+:root {
+  --kv-greeting-size: 46px;
+  --kv-greeting-leading: 54px;
+}
+
 .kv-starter-chips {
   width: min(100%, 560px);
   margin: 28px auto 0;
@@ -27,6 +32,11 @@
   background: transparent;
   color: var(--text);
   text-align: left;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);

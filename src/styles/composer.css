@@ -46,6 +46,8 @@
   background: transparent;
   font-size: 16px;
   line-height: 24px;
+  font-weight: 400;
+  letter-spacing: 0;
   color: var(--text);
   overflow-y: auto;
   field-sizing: content;
@@ -202,16 +204,17 @@
   margin-top: 8px;
   min-height: var(--control-target);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 8px 10px;
 }
 
 .kv-composer-rail-group {
   display: flex;
   overflow: visible;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 

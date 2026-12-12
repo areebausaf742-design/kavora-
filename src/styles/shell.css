@@ -102,11 +102,11 @@
 }
 
 .kv-welcome-subtitle {
-  max-width: 44ch;
-  margin: 12px auto 0;
+  max-width: 56ch;
+  margin: 14px auto 0;
   color: var(--text-muted);
   font-size: 15px;
-  line-height: 23px;
+  line-height: 24px;
   font-weight: 400;
   text-align: center;
   text-wrap: balance;
@@ -243,7 +243,7 @@
   align-items: center;
   height: var(--kv-sidebar-header-height);
   min-height: var(--kv-sidebar-header-height);
-  padding: 0 12px;
+  padding: 0 14px;
   margin: 0;
   gap: 8px;
   justify-content: space-between;
@@ -258,7 +258,7 @@
 .kv-wordmark {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   font-size: 16px;
   line-height: 24px;
   font-weight: 600;
@@ -274,8 +274,8 @@
   min-height: var(--kv-row-height);
   width: calc(100% - 16px);
   margin: 0 8px;
-  padding: 0 10px;
-  gap: 10px;
+  padding: 0 12px;
+  gap: 12px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -296,7 +296,7 @@
 .kv-sidebar .action svg {
   width: 16px;
   height: 16px;
-  stroke-width: 1.5;
+  stroke-width: 1.7;
   color: var(--text-muted);
 }
 
@@ -352,7 +352,7 @@
 }
 
 .kv-sidebar .group-label {
-  margin: 20px 10px 6px;
+  margin: 22px 12px 8px;
   font-size: 12px;
   line-height: 16px;
   font-weight: 500;
@@ -399,12 +399,12 @@
 .kv-sidebar .row-button {
   display: flex;
   align-items: center;
-  gap: var(--s2);
+  gap: 10px;
   flex: 1;
   min-width: 0;
   text-align: left;
   height: 100%;
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: var(--radius-sm);
   font-size: 14px;
   line-height: 20px;
@@ -447,11 +447,11 @@
 .kv-sidebar .footer {
   display: flex;
   align-items: center;
-  gap: var(--s2);
+  gap: 6px;
   height: var(--kv-footer-height);
   min-height: var(--kv-footer-height);
   margin: 0;
-  padding: 0 12px;
+  padding: 0 14px;
   border-top: 0;
   flex-wrap: nowrap;
 }
@@ -522,7 +522,7 @@
   width: auto;
   height: var(--kv-icon-button);
   min-height: var(--kv-icon-button);
-  padding: 0 10px;
+  padding: 0 11px;
   gap: 6px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -531,6 +531,7 @@
   font-size: 14px;
   line-height: 20px;
   font-weight: 500;
+  letter-spacing: 0;
 }
 
 .kv-topbar .kv-model-picker:hover {
