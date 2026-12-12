@@ -141,18 +141,29 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     expect(composerCss).not.toContain('rgb(129 140 248)');
     expect(composerCss).not.toContain('rgb(99 102 241)');
 
-    for (const zToken of ['--z-sticky', '--z-dock', '--z-drawer', '--z-scrim', '--z-dialog', '--z-menu', '--z-toast', '--z-lightbox']) {
+    for (const zToken of [
+      '--z-sticky',
+      '--z-dock',
+      '--z-drawer',
+      '--z-scrim',
+      '--z-dialog',
+      '--z-menu',
+      '--z-toast',
+      '--z-lightbox',
+    ]) {
       expect(tokensCss).toContain(zToken);
     }
   });
 
-  it('uses hardware-grade monochrome composer focus and GPU-accelerated workbench animation', () => {
+  it('uses hardware-grade monochrome composer focus and GPU-accelerated transitions', () => {
     const composerCss = readFileSync(join(projectRoot, 'src/styles/composer.css'), 'utf8');
     const chatCss = readFileSync(join(projectRoot, 'src/styles/chat.css'), 'utf8');
 
     expect(composerCss).toContain('.kv-composer-box');
-    expect(chatCss).toMatch(/\.workbench\.kv-wb-panel\s*\{[\s\S]*?width:\s*clamp\(440px,\s*42vw,\s*720px\)/);
-    expect(chatCss).toMatch(/@keyframes workbench-in\s*\{[\s\S]*?transform:\s*translateX\(/);
+    // The artifact workbench (and its `workbench-in` keyframes) was removed with
+    // the Artifact feature; no panel geometry may linger in the chat surface.
+    expect(chatCss).not.toMatch(/\.workbench\.kv-wb-panel/);
+    expect(chatCss).not.toMatch(/@keyframes workbench-in/);
     expect(globalsCss).toMatch(/translate3d\(/);
     expect(globalsCss).toMatch(/scale3d\(/);
     expect(globalsCss).toMatch(

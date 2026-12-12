@@ -23,23 +23,6 @@ export const initialThreads: Thread[] = [
   updatedAt: '2026-11-28T06:00:00Z',
 }));
 
-// Local demo fixtures, not generated answers or model reasoning.
-export const launchArtifact: import('@/types/workspace').Artifact = {
-  id: 'launch-spec',
-  title: 'launch-plan.ts',
-  language: 'typescript',
-  code: `type Milestone = {
-  phase: string;
-  outcome: string;
-  weeks: number;
-};
-
-export const roadmap: Milestone[] = [
-  { phase: 'Discover', outcome: 'Validate the core workflow', weeks: 1 },
-  { phase: 'Craft', outcome: 'Ship a focused private beta', weeks: 2 },
-  { phase: 'Learn', outcome: 'Measure return visits', weeks: 1 },
-];`,
-};
 export const initialConversations: Record<string, import('@/types/workspace').Message[]> = {
   '1': [
     {
@@ -57,7 +40,6 @@ export const initialConversations: Record<string, import('@/types/workspace').Me
         'Separate discovery, delivery, and learning milestones.',
         'Turn the milestones into a small reusable specification.',
       ],
-      artifact: launchArtifact,
       status: 'complete',
     },
     {
@@ -104,12 +86,6 @@ export const initialConversations: Record<string, import('@/types/workspace').Me
       role: 'assistant',
       content:
         '## Start with the contract.\n\nReview the consumer journey before discussing implementation. Make errors predictable, name resources consistently, and define how changes stay backward compatible.\n\n### Review checklist\n\n- Input validation and authorization boundaries.\n- Idempotency for retried writes.\n- Observable errors and explicit rate limits.',
-      artifact: {
-        id: 'api-spec',
-        title: 'api-contract.ts',
-        language: 'typescript',
-        code: 'type Result<T> =\n  | { ok: true; data: T }\n  | { ok: false; error: { code: string; message: string } };\n\nexport type Response<T> = Result<T>;',
-      },
       status: 'complete',
     },
   ],
@@ -163,7 +139,6 @@ export function createDemoReply(
           'Present a reusable starting point and invite refinement.',
         ]
       : undefined,
-    artifact: code ? { ...launchArtifact, id: crypto.randomUUID() } : undefined,
     status: 'streaming',
   };
 }

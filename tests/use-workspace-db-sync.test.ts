@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 describe('owner-scoped workspace sync', () => {
-  it('hydrates remote thread details and artifacts while preserving local-only threads', async () => {
+  it('hydrates remote thread details while preserving local-only threads', async () => {
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
@@ -52,11 +52,8 @@ describe('owner-scoped workspace sync', () => {
           ],
           nextCursor: null,
         });
-      // Hydration reads artifacts from the thread detail (the route's
-      // contract); the standalone `/api/artifacts?limit=100` list fetch was
-      // dead code and must never fire.
-      if (path.startsWith('/api/artifacts?'))
-        throw new Error(`Unexpected fetch ${path}`);
+      if (path.startsWith('/api/artifacts'))
+        throw new Error(`Artifacts were removed; unexpected fetch ${path}`);
       if (path === '/api/threads/remote')
         return reply({
           thread: {
@@ -72,20 +69,7 @@ describe('owner-scoped workspace sync', () => {
               content: 'Hello',
               thoughts: [],
               status: 'complete',
-              artifactId: 'remote-artifact',
               sequence: 1,
-            },
-          ],
-          artifacts: [
-            {
-              id: 'remote-artifact',
-              title: 'example.ts',
-              language: 'typescript',
-              code: 'export {}',
-              revision: 1,
-              threadId: 'remote',
-              messageId: 'remote-message',
-              updatedAt: '2026-01-01T00:00:00.000Z',
             },
           ],
         });
@@ -100,7 +84,7 @@ describe('owner-scoped workspace sync', () => {
     const { result } = renderHook(() => useWorkspace({ sync: true, transport: 'local' }));
     await waitFor(() => expect(result.current.state.threads.map((t) => t.id)).toContain('remote'));
     expect(result.current.state.threads.map((t) => t.id)).toContain('offline');
-    expect(result.current.state.conversations.remote[0].artifact?.code).toBe('export {}');
+    expect(result.current.state.conversations.remote[0].content).toBe('Hello');
     await waitFor(() =>
       expect(
         fetcher.mock.calls.some(
@@ -111,12 +95,11 @@ describe('owner-scoped workspace sync', () => {
     expect(fetcher.mock.calls.every(([, init]) => init?.credentials === 'include')).toBe(true);
   });
 
-  it('creates, appends, revises artifacts, and deletes through the database APIs', async () => {
+  it('creates, appends, renames, and deletes threads through the database APIs', async () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(empty()));
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
-      if (path.startsWith('/api/threads?') || path.startsWith('/api/artifacts?'))
-        return reply({ items: [], nextCursor: null });
+      if (path.startsWith('/api/threads?')) return reply({ items: [], nextCursor: null });
       if (path === '/api/threads' && init?.method === 'POST')
         return reply(
           {
@@ -130,13 +113,6 @@ describe('owner-scoped workspace sync', () => {
           thread: { id: 'server-thread', version: 2 },
           messages: [{ id: 'server-message' }],
         });
-      if (path === '/api/artifacts' && init?.method === 'POST') {
-        const revision = JSON.parse(String(init.body)).artifactId ? 2 : 1;
-        return reply(
-          { artifact: { id: revision === 2 ? 'revised-artifact' : 'server-artifact', revision } },
-          revision === 2 ? 200 : 201,
-        );
-      }
       if (path === '/api/threads/server-thread' && init?.method === 'DELETE')
         return reply({ deleted: true });
       throw new Error(`Unexpected fetch ${path}`);
@@ -168,12 +144,6 @@ describe('owner-scoped workspace sync', () => {
               id: 'message',
               role: 'assistant',
               content: 'Code',
-              artifact: {
-                id: 'local-artifact',
-                title: 'code.ts',
-                language: 'typescript',
-                code: 'let x = 1',
-              },
             },
           ],
         },
@@ -186,45 +156,22 @@ describe('owner-scoped workspace sync', () => {
         ),
       ).toBe(true),
     );
-    await waitFor(() =>
-      expect(
-        fetcher.mock.calls.some(
-          ([path, init]) => path === '/api/artifacts' && init?.method === 'POST',
-        ),
-      ).toBe(true),
-    );
     act(() =>
       result.current.setState((s) => ({
         ...s,
         threads: [{ ...s.threads[0], title: 'Renamed' }],
-        conversations: {
-          local: [
-            {
-              ...s.conversations.local[0],
-              artifact: { ...s.conversations.local[0].artifact!, code: 'let x = 2' },
-            },
-          ],
-        },
       })),
     );
     await waitFor(() =>
       expect(
         fetcher.mock.calls.some(
           ([path, init]) =>
-            path === '/api/artifacts' &&
-            init?.method === 'POST' &&
-            JSON.parse(String(init.body)).artifactId === 'server-artifact',
+            path === '/api/threads/server-thread' &&
+            init?.method === 'PATCH' &&
+            JSON.parse(String(init.body)).title === 'Renamed',
         ),
       ).toBe(true),
     );
-    expect(
-      fetcher.mock.calls.some(
-        ([path, init]) =>
-          path === '/api/threads/server-thread' &&
-          init?.method === 'PATCH' &&
-          JSON.parse(String(init.body)).title === 'Renamed',
-      ),
-    ).toBe(true);
     act(() =>
       result.current.setState((s) => ({ ...s, threads: [], conversations: {}, activeId: null })),
     );
@@ -246,8 +193,7 @@ describe('owner-scoped workspace sync', () => {
     let creates = 0;
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
-      if (path.startsWith('/api/threads?') || path.startsWith('/api/artifacts?'))
-        return reply({ items: [], nextCursor: null });
+      if (path.startsWith('/api/threads?')) return reply({ items: [], nextCursor: null });
       if (path === '/api/threads' && init?.method === 'POST') {
         creates++;
         return creates === 1
@@ -324,99 +270,6 @@ describe('owner-scoped workspace sync', () => {
         .filter(([path, init]) => path === '/api/threads' && init?.method === 'POST')
         .at(-1)?.[1]?.keepalive,
     ).toBe(true);
-  });
-
-  it('deletes a removed artifact remotely and retries an offline tombstone without rehydrating it', async () => {
-    let remoteArtifactExists = true;
-    let unavailable = true;
-    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = String(input);
-      if (path.startsWith('/api/threads?'))
-        return reply({
-          items: [{ ...thread('remote-thread'), version: 1, modelId: 'kavora-pro' }],
-          nextCursor: null,
-        });
-      // Hydration reads artifacts from the thread detail — the standalone
-      // list fetch is dead code and must never fire.
-      if (path.startsWith('/api/artifacts?'))
-        throw new Error(`Unexpected fetch ${path}`);
-      if (path === '/api/threads/remote-thread')
-        return reply({
-          thread: { ...thread('remote-thread'), version: 1, modelId: 'kavora-pro' },
-          messages: [
-            {
-              id: 'remote-message',
-              role: 'assistant',
-              content: 'Specification',
-              thoughts: [],
-              status: 'complete',
-              sequence: 1,
-              artifactId: remoteArtifactExists ? 'remote-artifact' : null,
-            },
-          ],
-          artifacts: remoteArtifactExists
-            ? [
-                {
-                  id: 'remote-artifact',
-                  title: 'spec.ts',
-                  language: 'typescript',
-                  code: 'export {}',
-                  threadId: 'remote-thread',
-                  messageId: 'remote-message',
-                  revision: 1,
-                },
-              ]
-            : [],
-        });
-      if (path === '/api/artifacts/remote-artifact' && init?.method === 'DELETE') {
-        if (unavailable) return reply({ error: { code: 'PERSISTENCE_UNAVAILABLE' } }, 503);
-        remoteArtifactExists = false;
-        return reply({ deleted: true, artifactId: 'remote-artifact' });
-      }
-      throw new Error(`Unexpected fetch ${path}`);
-    });
-    vi.stubGlobal('fetch', fetcher);
-    const first = renderHook(() => useWorkspace({ sync: true }));
-    await waitFor(() =>
-      expect(first.result.current.state.conversations['remote-thread']?.[0].artifact?.id).toBe(
-        'remote-artifact',
-      ),
-    );
-    act(() =>
-      first.result.current.setState((s) => ({
-        ...s,
-        conversations: {
-          ...s.conversations,
-          'remote-thread': [{ ...s.conversations['remote-thread'][0], artifact: undefined }],
-        },
-      })),
-    );
-    act(() => window.dispatchEvent(new Event('pagehide')));
-    await waitFor(() =>
-      expect(
-        fetcher.mock.calls.some(
-          ([path, init]) =>
-            path === '/api/artifacts/remote-artifact' &&
-            init?.method === 'DELETE' &&
-            init.keepalive === true,
-        ),
-      ).toBe(true),
-    );
-    first.unmount();
-
-    // The remote list is stale while offline; the persisted tombstone wins.
-    const second = renderHook(() => useWorkspace({ sync: true }));
-    await waitFor(() => expect(second.result.current.ready).toBe(true));
-    await waitFor(() =>
-      expect(
-        fetcher.mock.calls.filter(([path]) => path === '/api/artifacts/remote-artifact').length,
-      ).toBeGreaterThan(1),
-    );
-    expect(second.result.current.state.conversations['remote-thread'][0].artifact).toBeUndefined();
-    unavailable = false;
-    act(() => window.dispatchEvent(new Event('online')));
-    await waitFor(() => expect(remoteArtifactExists).toBe(false));
-    expect(second.result.current.state.conversations['remote-thread'][0].artifact).toBeUndefined();
   });
 
   it('keeps local data on 503 and network failure without an unhandled rejection', async () => {

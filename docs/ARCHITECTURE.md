@@ -28,7 +28,7 @@ Kavora is a Next.js App Router project with TypeScript (strict) and Tailwind CSS
 The home page supports live chat. `src/hooks/use-workspace.ts` manages threads,
 cancellation, edits, regeneration, and branching. On send, it normally posts to
 `/api/chat`, which validates and rate-limits the request and streams text deltas, progress
-summaries, artifacts, and usage metadata as server-sent events (SSE). Progress summaries
+summaries, and usage metadata as server-sent events (SSE). Progress summaries
 are not a transcript of the model's private reasoning. Ordinary chat can use an in-browser
 fallback when the API is unreachable; Web Search does not silently fall back to ungrounded chat.
 
@@ -114,8 +114,8 @@ leave the in-memory workspace usable.
 Avoid sending or storing sensitive information in a shared browser profile: workspace
 snapshots in browser storage are not encrypted.
 
-`src/components/chat` contains the editorial message canvas, safe Markdown renderer,
-read-only code artifacts, responsive workbench, and composer. All visual constants live
+`src/components/chat` contains the editorial message canvas, safe Markdown renderer
+(fenced code included), and composer. All visual constants live
 in `src/styles/tokens.css`, `src/styles/shell.css`, `src/styles/composer.css`, and
 `src/styles/chat.css`.
 

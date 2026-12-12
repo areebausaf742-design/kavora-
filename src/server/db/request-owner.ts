@@ -26,23 +26,18 @@ export interface RequestOwnerOptions {
 }
 
 export const DB_RATE_LIMIT_WINDOW_MS = 60_000;
-/** Per-IP read quota across thread/artifact GET endpoints (allows NAT sharing). */
+/** Per-IP read quota across thread GET endpoints (allows NAT sharing). */
 export const DB_READ_IP_RATE_LIMIT = 120;
-/** Per-owner read quota across thread/artifact GET endpoints (caps IP rotation). */
+/** Per-owner read quota across thread GET endpoints (caps IP rotation). */
 export const DB_READ_OWNER_RATE_LIMIT = 90;
-/** Per-IP write quota across thread/artifact mutations (stricter than reads). */
+/** Per-IP write quota across thread mutations (stricter than reads). */
 export const DB_WRITE_IP_RATE_LIMIT = 30;
-/** Per-owner write quota across thread/artifact mutations (aligned with chat 30/min). */
+/** Per-owner write quota across thread mutations (aligned with chat 30/min). */
 export const DB_WRITE_OWNER_RATE_LIMIT = 30;
 
 /** Maximum stored threads allowed per owner across the thread APIs. */
 export const MAX_THREADS_PER_OWNER = 200;
-/** Maximum distinct stored artifacts (lineages) allowed per owner across the artifact APIs. */
-export const MAX_ARTIFACTS_PER_OWNER = 200;
-/** Maximum total stored artifact revisions (including history) allowed per owner. */
-export const MAX_ARTIFACT_REVISIONS_PER_OWNER = 1_000;
-
-export type OwnerQuotaResource = 'threads' | 'artifacts' | 'artifact_revisions';
+export type OwnerQuotaResource = 'threads';
 
 export interface OwnerRecordQuotaCheck {
   allowed: boolean;
@@ -80,7 +75,7 @@ export const dbWriteOwnerRateLimiter = createRateLimiter({
   ...rateLimitPolicy(),
 });
 
-/** Clear all thread/artifact IP and owner rate-limit buckets (tests or resets). */
+/** Clear all thread IP and owner rate-limit buckets (tests or resets). */
 export function resetDbRateLimiters(key?: string): void {
   dbReadIpRateLimiter.reset(key);
   dbReadOwnerRateLimiter.reset(key);
@@ -88,27 +83,17 @@ export function resetDbRateLimiters(key?: string): void {
   dbWriteOwnerRateLimiter.reset(key);
 }
 
-/** Count threads, distinct artifact lineages, and total artifact revisions for one owner. */
+/** Count threads owned by one owner. */
 export function countOwnerRecords(
   database: Pick<ServerDatabase, 'exportRepositoryRecords'>,
   ownerId: string,
-): { threads: number; artifacts: number; artifactRevisions: number } {
+): { threads: number } {
   const records = database.exportRepositoryRecords();
   let threads = 0;
   for (const thread of records.threads) {
     if (thread.ownerId === ownerId) threads += 1;
   }
-
-  const lineages = new Set<string>();
-  let artifactRevisions = 0;
-  for (const artifact of records.artifacts) {
-    if (artifact.ownerId === ownerId) {
-      artifactRevisions += 1;
-      lineages.add(artifact.lineageId);
-    }
-  }
-
-  return { threads, artifacts: lineages.size, artifactRevisions };
+  return { threads };
 }
 
 /** Check whether creating `additionalThreads` would stay within the owner's thread quota. */
@@ -128,63 +113,9 @@ export function checkOwnerThreadQuota(
   };
 }
 
-/**
- * Check whether creating new artifacts or appending revisions stays within the
- * owner's artifact and total-revision quotas. Revising an existing artifact ID
- * passes `newArtifacts: 0, newRevisions: 1` so existing artifacts can still be
- * updated when at the distinct-artifact ceiling (while total revisions remain bounded).
- */
-export function checkOwnerArtifactQuota(
-  database: Pick<ServerDatabase, 'exportRepositoryRecords'>,
-  ownerId: string,
-  options: {
-    newArtifacts: number;
-    newRevisions?: number;
-    maxArtifacts?: number;
-    maxRevisions?: number;
-  },
-): OwnerRecordQuotaCheck {
-  const maxArtifacts = options.maxArtifacts ?? MAX_ARTIFACTS_PER_OWNER;
-  const maxRevisions = options.maxRevisions ?? MAX_ARTIFACT_REVISIONS_PER_OWNER;
-  const newArtifacts = options.newArtifacts;
-  const newRevisions = options.newRevisions ?? newArtifacts;
-  const { artifacts, artifactRevisions } = countOwnerRecords(database, ownerId);
-
-  if (newArtifacts > 0 && artifacts + newArtifacts > maxArtifacts) {
-    return {
-      allowed: false,
-      resource: 'artifacts',
-      current: artifacts,
-      limit: maxArtifacts,
-      requested: newArtifacts,
-    };
-  }
-  if (newRevisions > 0 && artifactRevisions + newRevisions > maxRevisions) {
-    return {
-      allowed: false,
-      resource: 'artifact_revisions',
-      current: artifactRevisions,
-      limit: maxRevisions,
-      requested: newRevisions,
-    };
-  }
-  return {
-    allowed: true,
-    resource: newArtifacts > 0 ? 'artifacts' : 'artifact_revisions',
-    current: newArtifacts > 0 ? artifacts : artifactRevisions,
-    limit: newArtifacts > 0 ? maxArtifacts : maxRevisions,
-    requested: newArtifacts > 0 ? newArtifacts : newRevisions,
-  };
-}
-
 /** Build a standard HTTP 409 response when an owner's stored record quota is exceeded. */
 export function ownerQuotaExceededResponse(check: OwnerRecordQuotaCheck): Response {
-  const message =
-    check.resource === 'threads'
-      ? `Thread quota exceeded: each workspace may store at most ${check.limit} threads. Delete an existing thread before creating another.`
-      : check.resource === 'artifacts'
-        ? `Artifact quota exceeded: each workspace may store at most ${check.limit} artifacts. Delete an existing artifact or revise an existing artifact ID.`
-        : `Artifact revision quota exceeded: each workspace may store at most ${check.limit} total artifact revisions.`;
+  const message = `Thread quota exceeded: each workspace may store at most ${check.limit} threads. Delete an existing thread before creating another.`;
 
   return Response.json(
     {
@@ -254,7 +185,7 @@ function selectEffectiveRateLimit(
 
 /**
  * Attach rate-limit headers and unconditionally enforce `Cache-Control: no-store`
- * so owner-scoped thread and artifact responses are never cached by shared proxies
+ * so owner-scoped thread responses are never cached by shared proxies
  * or CDNs regardless of what the inner handler returned.
  */
 function finalizeResponse(response: Response, result: RateLimitResult): Response {
@@ -292,7 +223,7 @@ function buildRateLimitResponse(result: RateLimitResult, message: string): Respo
 }
 
 /**
- * Run a thread or artifact route with distributed IP- and owner-scoped rate
+ * Run a thread route with distributed IP- and owner-scoped rate
  * limiting, strict `Cache-Control: no-store` headers, and the request's signed
  * server-issued owner identity.
  *

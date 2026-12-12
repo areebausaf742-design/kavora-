@@ -257,7 +257,6 @@ interface PreparedLiveRequest {
 }
 
 const MARKDOWN_FENCE = '`'.repeat(3);
-let artifactSequence = 0;
 const modelIndex: Record<ModelId, number> = { kavora: 0, 'kavora-pro': 1, 'kavora-light': 2 };
 
 /** Safely index into a provider's model catalogue, falling back to index 0
@@ -741,41 +740,6 @@ async function emitText(
 function emitThought(reasoning: string, emit: (event: ChatStreamEvent) => void): void {
   emit({ type: 'thought_delta', content: reasoning });
   emit({ type: 'thought_end' });
-}
-
-function createArtifactId(): string {
-  const randomUUID = globalThis.crypto?.randomUUID?.bind(globalThis.crypto);
-  if (randomUUID) return randomUUID();
-  artifactSequence += 1;
-  return `kavora-artifact-${Date.now().toString(36)}-${artifactSequence}`;
-}
-
-function artifactsFromResponse(
-  response: string,
-): Extract<ChatStreamEvent, { type: 'artifact' }>['artifact'][] {
-  const artifacts: Extract<ChatStreamEvent, { type: 'artifact' }>['artifact'][] = [];
-  const codeBlockPattern = /```([\w+#.-]*)[^\S\r\n]*\r?\n([\s\S]*?)```/g;
-  let match: RegExpExecArray | null;
-
-  while ((match = codeBlockPattern.exec(response)) && artifacts.length < 4) {
-    const code = match[2].trim();
-    if (!code) continue;
-    const precedingText = response.slice(0, match.index);
-    const headings = Array.from(precedingText.matchAll(/^#{1,3}\s+(.+)$/gm));
-    const heading = headings.at(-1)?.[1]?.trim();
-    const language = match[1]?.trim() || 'text';
-    const title = heading || `Generated ${language === 'text' ? 'text' : `${language} code`}`;
-
-    artifacts.push({
-      id: createArtifactId(),
-      title,
-      language,
-      code,
-      summary: `A ${language} code artifact extracted from Kavora's response.`,
-    });
-  }
-
-  return artifacts;
 }
 
 function compactPrompt(value: string, maxLength = 220): string {
@@ -1662,7 +1626,7 @@ function synthesizeLocally(request: ValidatedChatRequest): {
   if (wantsCode)
     return result(
       `I don’t have a reliable offline implementation for ${focus}. What is one example input and the expected output? A connected model can generate code for requests outside the offline engine’s supported algorithms.`,
-      'Checking for a supported implementation before emitting a code artifact.',
+      'Checking for a supported implementation before offering code.',
     );
   return result(
     `I don’t have enough offline coverage to answer ${focus} reliably.${followUp ? ` The follow-up I’m applying is “${compactPrompt(prompt, 110)}”.` : ''} Which part should I focus on, or would you like to retry with a connected provider?`,
@@ -2062,7 +2026,7 @@ export function createChatStream(
       const emit = (incoming: ChatStreamEvent) => {
         if (cancelled || abortController.signal.aborted || terminalEmitted) return;
         if (incoming.type === 'reasoning' && !request.extendedThinking) return;
-        if (incoming.type === 'artifact' || incoming.type === 'meta' || incoming.type === 'done') {
+        if (incoming.type === 'meta' || incoming.type === 'done') {
           flushSanitizedTail();
           if (cancelled || abortController.signal.aborted) return;
         }
@@ -2209,9 +2173,6 @@ export function createChatStream(
               if (turn.providerError) {
                 emit({ type: 'done' });
                 return;
-              }
-              for (const artifact of artifactsFromResponse(turn.text)) {
-                emit({ type: 'artifact', artifact });
               }
               emit({
                 type: 'meta',
@@ -2788,9 +2749,6 @@ export function createChatStream(
           if (abortController.signal.aborted) return;
 
           finalText = sanitizePlainText(finalText);
-          for (const artifact of artifactsFromResponse(finalText)) {
-            emit({ type: 'artifact', artifact });
-          }
 
           emit({
             type: 'meta',

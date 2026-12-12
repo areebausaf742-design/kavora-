@@ -26,12 +26,6 @@ export type Thread = {
 };
 export type ModelOption = { id: string; name: string; badge: string; description: string };
 
-export type Artifact = {
-  id: string;
-  title: string;
-  language: string;
-  code: string;
-};
 export type MessageError = {
   code: string;
   message: string;
@@ -67,7 +61,6 @@ export type Message = {
   thought?: string;
   /** Milliseconds the <thought> phase ran before the final answer began. */
   thoughtMs?: number;
-  artifact?: Artifact;
   status?: 'complete' | 'streaming' | 'stopped' | 'error';
   /** Structured error attached when a turn fails. */
   error?: MessageError;

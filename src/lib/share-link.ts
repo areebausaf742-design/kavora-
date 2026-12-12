@@ -7,9 +7,9 @@ import type { Message, Thread } from '@/types/workspace';
  * A share link carries a read-only copy of one conversation inside the URL
  * fragment (`/share#t=<token>`), so the transcript never reaches a server,
  * a CDN log, or a referrer header — only people who hold the link can read
- * it. The payload is deliberately reduced to what the reader needs: roles,
- * message text, and code artifacts. Reasoning traces and attachment
- * metadata are stripped before encoding (see tests/share-link.test.ts).
+ * it. The payload is deliberately reduced to what the reader needs: roles and
+ * message text. Reasoning traces and attachment metadata are stripped before
+ * encoding (see tests/share-link.test.ts).
  *
  * Pure module: no DOM, no network. The DOM-facing helpers live in
  * `src/lib/share-actions.ts`.
@@ -23,7 +23,6 @@ export const MAX_SHARE_TOKEN_LENGTH = 32_000;
 export type ShareMessage = {
   role: 'user' | 'assistant';
   content: string;
-  artifact?: { title: string; language: string; code: string };
 };
 
 export type SharePayload = {
@@ -42,12 +41,14 @@ export class ShareLinkTooLargeError extends Error {
   }
 }
 
+/**
+ * New links never carry an `artifact` field. Older links may still contain one
+ * from before the Artifact feature was removed, so unknown keys are stripped
+ * rather than treated as a parse failure and the transcript still opens.
+ */
 const shareMessageSchema = z.object({
   role: z.enum(['user', 'assistant']),
   content: z.string(),
-  artifact: z
-    .object({ title: z.string(), language: z.string(), code: z.string() })
-    .optional(),
 });
 
 const sharePayloadSchema = z.object({
@@ -75,15 +76,6 @@ export function createSharePayload(
     messages: messages.map((message) => ({
       role: message.role,
       content: message.content,
-      ...(message.artifact
-        ? {
-            artifact: {
-              title: message.artifact.title,
-              language: message.artifact.language,
-              code: message.artifact.code,
-            },
-          }
-        : {}),
     })),
   };
 }

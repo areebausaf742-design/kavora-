@@ -1,6 +1,5 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GET as listArtifacts, POST as createArtifact } from '@/app/api/artifacts/route';
 import {
   DELETE as deleteThread,
   GET as getThread,
@@ -13,10 +12,7 @@ import {
   DB_READ_OWNER_RATE_LIMIT,
   DB_WRITE_IP_RATE_LIMIT,
   DB_WRITE_OWNER_RATE_LIMIT,
-  MAX_ARTIFACTS_PER_OWNER,
-  MAX_ARTIFACT_REVISIONS_PER_OWNER,
   MAX_THREADS_PER_OWNER,
-  checkOwnerArtifactQuota,
   dbReadIpRateLimiter,
   dbReadOwnerRateLimiter,
   dbWriteIpRateLimiter,
@@ -27,7 +23,7 @@ import {
 } from '@/server/db/request-owner';
 
 const BASE = 'http://localhost:3000';
-const OWNER_SECRET = 'threads-artifacts-ratelimit-test-secret';
+const OWNER_SECRET = 'threads-ratelimit-test-secret';
 
 function makeRequest(
   path: string,
@@ -110,7 +106,7 @@ afterEach(() => {
   resetDbRateLimiters();
 });
 
-describe('distributed async rate-limit invocation across all thread and artifact operations', () => {
+describe('distributed async rate-limit invocation across all thread operations', () => {
   it('invokes distributed checkAsync on read and write limiters for GET, POST, PATCH, PUT, and DELETE', async () => {
     const readIpSpy = vi.spyOn(dbReadIpRateLimiter, 'checkAsync');
     const readOwnerSpy = vi.spyOn(dbReadOwnerRateLimiter, 'checkAsync');
@@ -159,24 +155,26 @@ describe('distributed async rate-limit invocation across all thread and artifact
     expect(writeIpSpy).toHaveBeenCalledTimes(2);
     expect(writeOwnerSpy).toHaveBeenCalledTimes(2);
 
-    // POST /api/artifacts (write)
-    const artifactRes = await createArtifact(
-      makeRequest('/api/artifacts', {
-        method: 'POST',
+    // PATCH /api/threads/[id] again (write)
+    const renamedAgainRes = await patchThread(
+      makeRequest(`/api/threads/${threadId}`, {
+        method: 'PATCH',
         ip,
         cookie,
-        body: { title: 'spec.ts', code: 'export const ok = true;' },
+        body: { title: 'Renamed thread, again' },
       }),
+      routeParams(threadId),
     );
-    expect(artifactRes.status).toBe(201);
+    expect(renamedAgainRes.status).toBe(200);
     expect(writeIpSpy).toHaveBeenCalledTimes(3);
     expect(writeOwnerSpy).toHaveBeenCalledTimes(3);
 
-    // GET /api/artifacts (read)
-    const listArtifactsRes = await listArtifacts(
-      makeRequest('/api/artifacts', { method: 'GET', ip, cookie }),
+    // GET /api/threads/[id] again (read)
+    const secondDetailRes = await getThread(
+      makeRequest(`/api/threads/${threadId}`, { method: 'GET', ip, cookie }),
+      routeParams(threadId),
     );
-    expect(listArtifactsRes.status).toBe(200);
+    expect(secondDetailRes.status).toBe(200);
     expect(readIpSpy).toHaveBeenCalledTimes(3);
     expect(readOwnerSpy).toHaveBeenCalledTimes(3);
 
@@ -281,12 +279,12 @@ describe('distributed async rate-limit invocation across all thread and artifact
       DB_WRITE_OWNER_RATE_LIMIT,
     );
 
-    const blockedByOwner = await createArtifact(
-      makeRequest('/api/artifacts', {
+    const blockedByOwner = await createThread(
+      makeRequest('/api/threads', {
         method: 'POST',
         ip: '203.0.113.57',
         cookie,
-        body: { title: 'blocked.ts', code: 'export {}' },
+        body: { title: 'Blocked by owner bucket' },
       }),
     );
     await expectRateLimited429(blockedByOwner, DB_WRITE_OWNER_RATE_LIMIT);
@@ -321,7 +319,7 @@ describe('IP-based throttling for cookie-omitting anonymous callers', () => {
     // Confirm every request actually minted a distinct ownerId (proving IP, not owner, throttled it).
     expect(seenOwnerIds.size).toBe(DB_WRITE_IP_RATE_LIMIT);
 
-    // Next write across ANY thread/artifact mutation endpoint from the same IP is 429.
+    // Next write across ANY thread mutation endpoint from the same IP is 429.
     const blockedThread = await createThread(
       makeRequest('/api/threads', {
         method: 'POST',
@@ -335,15 +333,6 @@ describe('IP-based throttling for cookie-omitting anonymous callers', () => {
     await expectRateLimited429(blockedThread, DB_WRITE_IP_RATE_LIMIT);
     // IP check rejected before getOwner(), so no fresh owner cookie was minted.
     expect(blockedThread.headers.get('set-cookie')).toBeNull();
-
-    const blockedArtifact = await createArtifact(
-      makeRequest('/api/artifacts', {
-        method: 'POST',
-        headers: { 'x-vercel-forwarded-for': attackerIp },
-        body: { title: 'blocked.ts', code: 'const x = 1;' },
-      }),
-    );
-    await expectRateLimited429(blockedArtifact, DB_WRITE_IP_RATE_LIMIT);
 
     const blockedPatch = await patchThread(
       makeRequest('/api/threads/any-id', {
@@ -379,10 +368,7 @@ describe('IP-based throttling for cookie-omitting anonymous callers', () => {
     const ip = '198.51.100.77';
 
     for (let i = 0; i < DB_READ_IP_RATE_LIMIT; i += 1) {
-      const res =
-        i % 2 === 0
-          ? await listThreads(makeRequest('/api/threads', { ip }))
-          : await listArtifacts(makeRequest('/api/artifacts', { ip }));
+      const res = await listThreads(makeRequest('/api/threads', { ip }));
       expect(res.status).toBe(200);
     }
 
@@ -395,9 +381,6 @@ describe('IP-based throttling for cookie-omitting anonymous callers', () => {
       routeParams('missing'),
     );
     await expectRateLimited429(blockedDetail, DB_READ_IP_RATE_LIMIT);
-
-    const blockedArtifacts = await listArtifacts(makeRequest('/api/artifacts', { ip }));
-    await expectRateLimited429(blockedArtifacts, DB_READ_IP_RATE_LIMIT);
   });
 
   it('still throttles requests that omit both IP headers and owner cookies', async () => {
@@ -431,7 +414,7 @@ describe('differentiated read vs. write quotas', () => {
     const cookie = extractCookiePair(first);
     const threadId = ((await first.json()) as { thread: { id: string } }).thread.id;
 
-    // Exhaust the remaining write quota (mixing POST/PATCH/POST artifact).
+    // Exhaust the remaining write quota with repeated PATCH updates.
     const writeQuota = Math.min(DB_WRITE_IP_RATE_LIMIT, DB_WRITE_OWNER_RATE_LIMIT);
     for (let i = 1; i < writeQuota; i += 1) {
       const res =
@@ -445,13 +428,14 @@ describe('differentiated read vs. write quotas', () => {
               }),
               routeParams(threadId),
             )
-          : await createArtifact(
-              makeRequest('/api/artifacts', {
-                method: 'POST',
+          : await patchThread(
+              makeRequest(`/api/threads/${threadId}`, {
+                method: 'PATCH',
                 ip,
                 cookie,
-                body: { title: `artifact-${i}.ts`, code: `export const n = ${i};` },
+                body: { title: `Update ${i}` },
               }),
+              routeParams(threadId),
             );
       expect(res.status).toBeLessThan(300);
     }
@@ -477,8 +461,6 @@ describe('differentiated read vs. write quotas', () => {
       routeParams(threadId),
     );
     expect(detailRead.status).toBe(200);
-    const artifactRead = await listArtifacts(makeRequest('/api/artifacts', { ip, cookie }));
-    expect(artifactRead.status).toBe(200);
   });
 });
 
@@ -496,12 +478,12 @@ describe('secondary per-owner quota across IP rotation', () => {
 
     for (let i = 1; i < DB_WRITE_OWNER_RATE_LIMIT; i += 1) {
       const rotatedIp = `198.51.${Math.floor(i / 250) + 1}.${(i % 250) + 1}`;
-      const res = await createArtifact(
-        makeRequest('/api/artifacts', {
+      const res = await createThread(
+        makeRequest('/api/threads', {
           method: 'POST',
           ip: rotatedIp,
           cookie,
-          body: { title: `file-${i}.ts`, code: `export const v = ${i};` },
+          body: { title: `Thread ${i}` },
         }),
       );
       expect(res.status).toBe(201);
@@ -540,7 +522,7 @@ describe('secondary per-owner quota across IP rotation', () => {
 
     for (let i = 1; i < DB_READ_OWNER_RATE_LIMIT; i += 1) {
       const rotatedIp = `198.51.${Math.floor(i / 250) + 10}.${(i % 250) + 1}`;
-      const res = await listArtifacts(makeRequest('/api/artifacts', { ip: rotatedIp, cookie }));
+      const res = await listThreads(makeRequest('/api/threads', { ip: rotatedIp, cookie }));
       expect(res.status).toBe(200);
     }
 
@@ -576,7 +558,7 @@ describe('normal requests within quota', () => {
     const createdBody = (await created.json()) as { thread: { id: string; title: string } };
     const threadId = createdBody.thread.id;
 
-    // Returning authenticated/cookied owner can list, read detail (with ETag), patch, add artifact, and delete.
+    // Returning authenticated/cookied owner can list, read detail (with ETag), patch, and delete.
     const listed = await listThreads(makeRequest('/api/threads', { ip, cookie }));
     expect(listed.status).toBe(200);
     expect(listed.headers.get('set-cookie')).toBeNull();
@@ -600,21 +582,9 @@ describe('normal requests within quota', () => {
       routeParams(threadId),
     );
     expect(patched.status).toBe(200);
-
-    const artifact = await createArtifact(
-      makeRequest('/api/artifacts', {
-        method: 'POST',
-        ip,
-        cookie,
-        body: { title: 'helper.ts', code: 'export const x = 42;', threadId },
-      }),
+    expect(((await patched.json()) as { thread: { title: string } }).thread.title).toBe(
+      'Updated workflow thread',
     );
-    expect(artifact.status).toBe(201);
-
-    const artifactList = await listArtifacts(makeRequest('/api/artifacts', { ip, cookie }));
-    expect(artifactList.status).toBe(200);
-    const artifactPayload = (await artifactList.json()) as { items: Array<{ title: string }> };
-    expect(artifactPayload.items.map((item) => item.title)).toEqual(['helper.ts']);
 
     const deleted = await deleteThread(
       makeRequest(`/api/threads/${threadId}`, { method: 'DELETE', ip, cookie }),
@@ -627,7 +597,7 @@ describe('normal requests within quota', () => {
 });
 
 describe('Cache-Control: no-store hardening', () => {
-  it('enforces Cache-Control: no-store on all successful GET/POST/PATCH/DELETE thread and artifact responses', async () => {
+  it('enforces Cache-Control: no-store on all successful GET/POST/PATCH/DELETE thread responses', async () => {
     const ip = '203.0.113.101';
 
     const created = await createThread(
@@ -660,21 +630,6 @@ describe('Cache-Control: no-store hardening', () => {
     );
     expect(patchedThread.status).toBe(200);
     expect(patchedThread.headers.get('Cache-Control')).toBe('no-store');
-
-    const createdArtifact = await createArtifact(
-      makeRequest('/api/artifacts', {
-        method: 'POST',
-        ip,
-        cookie,
-        body: { title: 'private.ts', code: 'export const secret = 1;', threadId },
-      }),
-    );
-    expect(createdArtifact.status).toBe(201);
-    expect(createdArtifact.headers.get('Cache-Control')).toBe('no-store');
-
-    const listedArtifacts = await listArtifacts(makeRequest('/api/artifacts', { ip, cookie }));
-    expect(listedArtifacts.status).toBe(200);
-    expect(listedArtifacts.headers.get('Cache-Control')).toBe('no-store');
 
     const deletedThread = await deleteThread(
       makeRequest(`/api/threads/${threadId}`, { method: 'DELETE', ip, cookie }),
@@ -751,7 +706,6 @@ describe('per-owner record quotas', () => {
       {
         threads: [...existing.threads, ...seededThreads],
         messages: existing.messages,
-        artifacts: existing.artifacts,
       },
       ownerId,
     );
@@ -830,161 +784,5 @@ describe('per-owner record quotas', () => {
     );
     expect(createdAfterDelete.status).toBe(201);
     expect(createdAfterDelete.headers.get('Cache-Control')).toBe('no-store');
-  });
-
-  it('enforces MAX_ARTIFACTS_PER_OWNER for new artifacts while allowing revisions to existing IDs', async () => {
-    const ip = '203.0.113.130';
-    const seedThread = await createThread(
-      makeRequest('/api/threads', { method: 'POST', ip, body: { title: 'Artifact quota host' } }),
-    );
-    expect(seedThread.status).toBe(201);
-    const cookie = extractCookiePair(seedThread);
-    const ownerId = ownerIdFromCookie(cookie);
-    const threadId = ((await seedThread.json()) as { thread: { id: string } }).thread.id;
-
-    const firstArtifactRes = await createArtifact(
-      makeRequest('/api/artifacts', {
-        method: 'POST',
-        ip,
-        cookie,
-        body: { title: 'artifact-0.ts', code: 'export const v = 0;' },
-      }),
-    );
-    expect(firstArtifactRes.status).toBe(201);
-    const firstArtifactId = ((await firstArtifactRes.json()) as { artifact: { id: string } })
-      .artifact.id;
-
-    // Fill the owner's remaining distinct artifact slots up to MAX_ARTIFACTS_PER_OWNER.
-    const database = getDatabase();
-    const seededArtifacts = [];
-    for (let i = 1; i < MAX_ARTIFACTS_PER_OWNER; i += 1) {
-      seededArtifacts.push({
-        id: `quota-artifact-${i}`,
-        ownerId,
-        lineageId: `quota-lineage-${i}`,
-        previousArtifactId: null,
-        threadId: null,
-        messageId: null,
-        title: `artifact-${i}.ts`,
-        language: 'typescript',
-        category: 'TypeScript',
-        summary: '',
-        code: `export const n = ${i};`,
-        previousCode: null,
-        revision: 1,
-        version: 'v1',
-        createdAt: '2026-11-28T00:00:00.000Z',
-        updatedAt: '2026-11-28T00:00:00.000Z',
-      });
-    }
-    const existing = database.exportRepositoryRecords();
-    database.loadRepositoryRecords(
-      {
-        threads: existing.threads,
-        messages: existing.messages,
-        artifacts: [...existing.artifacts, ...seededArtifacts],
-      },
-      ownerId,
-    );
-
-    // Creating a brand-new artifact over quota is rejected with 409 QUOTA_EXCEEDED.
-    const blockedArtifact = await createArtifact(
-      makeRequest('/api/artifacts', {
-        method: 'POST',
-        ip,
-        cookie,
-        body: { title: 'over-quota.ts', code: 'export const overflow = true;' },
-      }),
-    );
-    expect(blockedArtifact.status).toBe(409);
-    expect(blockedArtifact.headers.get('Cache-Control')).toBe('no-store');
-    expect((await blockedArtifact.json()) as object).toMatchObject({
-      error: {
-        code: 'QUOTA_EXCEEDED',
-        details: {
-          resource: 'artifacts',
-          limit: MAX_ARTIFACTS_PER_OWNER,
-          current: MAX_ARTIFACTS_PER_OWNER,
-        },
-      },
-    });
-
-    // Inline artifacts embedded in POST /api/threads or PATCH /api/threads/[id] are also blocked.
-    const blockedThreadWithArtifact = await createThread(
-      makeRequest('/api/threads', {
-        method: 'POST',
-        ip,
-        cookie,
-        body: {
-          title: 'Thread carrying inline artifact',
-          messages: [
-            {
-              role: 'assistant',
-              content: 'Here is code.',
-              artifact: { title: 'inline.ts', code: 'export const x = 1;' },
-            },
-          ],
-        },
-      }),
-    );
-    expect(blockedThreadWithArtifact.status).toBe(409);
-    expect(blockedThreadWithArtifact.headers.get('Cache-Control')).toBe('no-store');
-
-    const blockedPatchWithArtifact = await patchThread(
-      makeRequest(`/api/threads/${threadId}`, {
-        method: 'PATCH',
-        ip,
-        cookie,
-        body: {
-          message: {
-            role: 'assistant',
-            content: 'Here is more code.',
-            artifact: { title: 'inline-patch.ts', code: 'export const y = 2;' },
-          },
-        },
-      }),
-      routeParams(threadId),
-    );
-    expect(blockedPatchWithArtifact.status).toBe(409);
-    expect(blockedPatchWithArtifact.headers.get('Cache-Control')).toBe('no-store');
-
-    // Updating/revising an existing artifact ID is still permitted at the distinct-artifact ceiling.
-    const revisedExisting = await createArtifact(
-      makeRequest('/api/artifacts', {
-        method: 'POST',
-        ip,
-        cookie,
-        body: { artifactId: firstArtifactId, code: 'export const v = 2;' },
-      }),
-    );
-    expect(revisedExisting.status).toBe(200);
-    expect(revisedExisting.headers.get('Cache-Control')).toBe('no-store');
-    expect(
-      ((await revisedExisting.json()) as { artifact: { revision: number } }).artifact.revision,
-    ).toBe(2);
-
-    // Another owner is unaffected and can still create new artifacts.
-    const otherOwnerArtifact = await createArtifact(
-      makeRequest('/api/artifacts', {
-        method: 'POST',
-        ip: '203.0.113.131',
-        body: { title: 'independent.ts', code: 'export const ok = true;' },
-      }),
-    );
-    expect(otherOwnerArtifact.status).toBe(201);
-
-    // Total revision cap still bounds runaway revisions of existing artifacts.
-    const overRevisionCap = checkOwnerArtifactQuota(database, ownerId, {
-      newArtifacts: 0,
-      newRevisions: 1,
-      maxRevisions: MAX_ARTIFACTS_PER_OWNER + 1,
-    });
-    expect(overRevisionCap).toMatchObject({
-      allowed: false,
-      resource: 'artifact_revisions',
-      limit: MAX_ARTIFACTS_PER_OWNER + 1,
-      current: MAX_ARTIFACTS_PER_OWNER + 1,
-    });
-    expect(MAX_ARTIFACT_REVISIONS_PER_OWNER).toBeGreaterThan(MAX_ARTIFACTS_PER_OWNER);
   });
 });

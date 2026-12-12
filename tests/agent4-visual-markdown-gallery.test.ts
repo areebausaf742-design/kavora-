@@ -31,7 +31,8 @@ describe('markdown image safety', () => {
   it('blocks unsafe image URLs and does not render raw HTML', () => {
     const { container } = render(
       createElement(MemoizedMarkdown, {
-        content: '![bad](javascript:alert(1))\n\n<img src="https://example.com/raw.jpg" onerror="alert(1)">',
+        content:
+          '![bad](javascript:alert(1))\n\n<img src="https://example.com/raw.jpg" onerror="alert(1)">',
       }),
     );
     const images = [...container.querySelectorAll('img')];
@@ -53,11 +54,9 @@ describe('code block contracts', () => {
     expect(markdownSource).toContain('var(--surface)');
     expect(markdownSource).toContain('var(--hairline)');
     expect(markdownSource).toContain('min-h-4 min-w-4');
-    const codeSource = read('src/components/chat/CodeBlock.tsx');
-    expect(codeSource).not.toContain('inline-flex!');
-    expect(codeSource).not.toContain('size-3.5!');
-    expect(codeSource).toContain('var(--surface)');
-    expect(codeSource).toContain('var(--hairline)');
+    // The artifact-only CodeBlock component was removed with the Artifact
+    // feature; fenced code now renders exclusively through MemoizedMarkdown.
+    expect(() => read('src/components/chat/CodeBlock.tsx')).toThrow();
     const { container } = render(
       createElement(MemoizedMarkdown, {
         content: '```js\nconst x = 1;\n```',
@@ -88,18 +87,14 @@ describe('code block contracts', () => {
 
 describe('favicon proxy', () => {
   it('returns a deterministic SVG monogram for a valid domain', async () => {
-    const first = await getFavicon(
-      new Request('http://localhost/api/favicon?domain=example.com'),
-    );
+    const first = await getFavicon(new Request('http://localhost/api/favicon?domain=example.com'));
     expect(first.status).toBe(200);
     expect(first.headers.get('Content-Type')).toBe('image/svg+xml');
     expect(first.headers.get('Cache-Control')).toContain('max-age=86400');
     const body = await first.text();
     expect(body).toContain('<svg');
     expect(body).toContain('E');
-    const second = await getFavicon(
-      new Request('http://localhost/api/favicon?domain=example.com'),
-    );
+    const second = await getFavicon(new Request('http://localhost/api/favicon?domain=example.com'));
     expect(await second.text()).toBe(body);
   });
 
@@ -119,9 +114,7 @@ describe('favicon proxy', () => {
 
 describe('compact source stack', () => {
   it('renders the collapsed summary trigger with snippet disclosure in the title', () => {
-    const { container } = render(
-      createElement(SourceList, { messageId: 'm1', sources: SOURCES }),
-    );
+    const { container } = render(createElement(SourceList, { messageId: 'm1', sources: SOURCES }));
     const trigger = screen.getByRole('button', { name: /2 sources/i });
     expect(trigger.className).toContain('h-7');
     expect(trigger.className).toContain('kv-src-pill');
@@ -150,7 +143,9 @@ describe('compact source stack', () => {
     expect(links[0]).toHaveAttribute('title', 'Solar cycle 25 peaks — nasa.gov');
     expect(screen.getByText('Solar cycle 25 peaks')).toBeInTheDocument();
     expect(screen.getByText(/nasa\.gov/)).toBeInTheDocument();
-    expect(screen.queryByText('Sunspot activity reached its predicted maximum.')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Sunspot activity reached its predicted maximum.'),
+    ).not.toBeInTheDocument();
     expect(faviconUrl('nasa.gov')).toBe('/api/favicon?domain=nasa.gov');
     expect(container.querySelector('[data-testid="source-list"]')).not.toBeNull();
   });

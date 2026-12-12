@@ -1,14 +1,13 @@
 'use client';
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Brain, Layers, MessagesSquare } from 'lucide-react';
+import { Brain, MessagesSquare } from 'lucide-react';
 import { SettingsCard } from '../SettingsCard';
 import { SettingsHeader } from '../SettingsHeader';
 import { SettingsRow } from '../SettingsRow';
 import { useSettings } from '../use-settings';
 import { parseWorkspace, STORAGE_KEY } from '@/lib/workspace-storage';
 import { estimateMessagesTokens } from '@/lib/token-estimator';
-import { extractThreadArtifacts } from '@/features/artifacts/artifact-store';
 import { MEMORY_STORAGE_KEY, parseMemories } from '@/features/memory/memory-store';
 import type { Message } from '@/types/workspace';
 
@@ -16,7 +15,6 @@ interface UsageMetrics {
   chats: number;
   messages: number;
   tokens: number;
-  artifacts: number;
   memoryItems: number;
 }
 
@@ -25,11 +23,6 @@ type UsageMode = 'guest' | 'syncing' | 'synced' | 'sync-error';
 interface RemoteThreadSummary {
   id: string;
   messageCount?: number;
-  artifactCount?: number;
-}
-
-interface RemoteArtifactSummary {
-  id: string;
 }
 
 interface RemotePage<T> {
@@ -44,7 +37,6 @@ interface RemoteThreadDetail {
 
 interface SyncLinks {
   threads?: Record<string, { remoteId?: string }>;
-  artifacts?: Record<string, { remoteId?: string }>;
 }
 
 const SYNC_LINKS_KEY = 'kavora.workspace.api-sync.v1';
@@ -54,7 +46,6 @@ const EMPTY_USAGE: UsageMetrics = {
   chats: 0,
   messages: 0,
   tokens: 0,
-  artifacts: 0,
   memoryItems: 0,
 };
 
@@ -76,7 +67,6 @@ function readSyncLinks(): SyncLinks {
 function readLocalUsage(): {
   metrics: UsageMetrics;
   threadsById: Map<string, { messageCount: number; tokens: number }>;
-  localArtifactIds: string[];
 } {
   try {
     const rawWorkspace = window.localStorage.getItem(STORAGE_KEY);
@@ -95,9 +85,6 @@ function readLocalUsage(): {
       localMessages = Object.values(snapshot.conversations).flat();
     }
 
-    const threadArtifacts = extractThreadArtifacts();
-    const localArtifactIds = threadArtifacts.map((item) => item.id);
-
     const rawMemory = window.localStorage.getItem(MEMORY_STORAGE_KEY);
     const parsedMemory = rawMemory ? parseMemories(rawMemory) : null;
 
@@ -106,17 +93,14 @@ function readLocalUsage(): {
         chats: snapshot ? snapshot.threads.length : 0,
         messages: localMessages.length,
         tokens: estimateMessagesTokens(localMessages),
-        artifacts: threadArtifacts.length,
         memoryItems: parsedMemory ? parsedMemory.length : 0,
       },
       threadsById,
-      localArtifactIds,
     };
   } catch {
     return {
       metrics: EMPTY_USAGE,
       threadsById: new Map(),
-      localArtifactIds: [],
     };
   }
 }
@@ -171,10 +155,7 @@ export function PlanSection() {
       setMode('syncing');
 
       try {
-        const [threadsResult, artifactsResult] = await Promise.all([
-          fetchAllPages<RemoteThreadSummary>('/api/threads'),
-          fetchAllPages<RemoteArtifactSummary>('/api/artifacts'),
-        ]);
+        const threadsResult = await fetchAllPages<RemoteThreadSummary>('/api/threads');
 
         const links = readSyncLinks();
         const remoteThreadByLocalId = new Map<string, string>();
@@ -182,7 +163,6 @@ export function PlanSection() {
           if (link?.remoteId) remoteThreadByLocalId.set(localId, link.remoteId);
         }
 
-        const remoteArtifactIds = new Set(artifactsResult.items.map((item) => item.id));
         const remoteThreadIds = new Set(threadsResult.items.map((item) => item.id));
 
         const detailMap = new Map<string, number>();
@@ -254,30 +234,10 @@ export function PlanSection() {
           );
         }
 
-        const linkedArtifactRemoteIds = new Set(
-          Object.values(links.artifacts ?? {})
-            .map((link) => link?.remoteId)
-            .filter((id): id is string => Boolean(id)),
-        );
-        let unsyncedArtifacts = 0;
-        for (const localArtifactId of local.localArtifactIds) {
-          const rawId = localArtifactId.replace(/^thread-/, '');
-          const linked = links.artifacts?.[localArtifactId]?.remoteId ?? links.artifacts?.[rawId]?.remoteId;
-          const onServer =
-            (linked && remoteArtifactIds.has(linked)) ||
-            remoteArtifactIds.has(localArtifactId) ||
-            remoteArtifactIds.has(rawId) ||
-            linkedArtifactRemoteIds.has(rawId);
-          if (!onServer) unsyncedArtifacts += 1;
-        }
-
         setUsage({
           chats: Math.max(threadsResult.total, threadsResult.items.length) + unsyncedChats,
           messages: Math.max(serverMessages + unsyncedMessages, local.metrics.messages),
           tokens: Math.max(serverTokens + unsyncedTokens, local.metrics.tokens),
-          artifacts:
-            Math.max(artifactsResult.total, artifactsResult.items.length) +
-            unsyncedArtifacts,
           memoryItems: local.metrics.memoryItems,
         });
         setMode('synced');
@@ -300,7 +260,7 @@ export function PlanSection() {
     mounted && user ? 'Synced Account Usage' : 'Guest Local Usage';
 
   const noteText = !mounted || !user
-    ? 'Guest Local Usage — usage reflects chats, artifacts, and memory stored on this device.'
+    ? 'Guest Local Usage — usage reflects chats and memory stored on this device.'
     : mode === 'syncing'
       ? 'Syncing account usage across your devices…'
       : mode === 'sync-error'
@@ -325,11 +285,6 @@ export function PlanSection() {
           <SettingsRow
             label="Estimated tokens"
             value={formatCount(usage.tokens)}
-          />
-          <SettingsRow
-            label="Artifacts"
-            value={formatCount(usage.artifacts)}
-            icon={Layers}
           />
           <SettingsRow
             label="Memory items"

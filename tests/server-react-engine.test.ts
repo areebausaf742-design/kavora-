@@ -416,38 +416,6 @@ describe('Multi-step ReAct Tool Loop in src/lib/ai/engine.ts & POST /api/chat', 
     expect(events.at(-1)).toEqual({ type: 'done' });
   });
 
-  it('invokes analyze_code_structure in ReAct loop and emits refactored production code as an SSE artifact', async () => {
-    const response = await postChat(
-      new Request('http://localhost/api/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-forwarded-for': 'react-code-audit-client',
-        },
-        body: JSON.stringify({
-          messages: [
-            {
-              role: 'user',
-              content:
-                'Audit the security risks and refactor this code:\n```ts\nfunction runUnsafe(db: any, id: string) {\n  return eval("SELECT * FROM items WHERE id = " + id);\n}\n```',
-            },
-          ],
-          modelId: 'kavora-pro',
-          extendedThinking: false,
-        }),
-      }),
-    );
-
-    const events = await readSseEvents(response);
-
-    const artifactEvents = events.filter((e) => e.type === 'artifact');
-    expect(artifactEvents.length).toBeGreaterThanOrEqual(1);
-    const artifact = artifactEvents[0]?.artifact as { language: string; code: string };
-    expect(artifact.language).toBe('typescript');
-    expect(artifact.code).toContain('export function runUnsafe(db: unknown');
-    expect(artifact.code).not.toContain('eval(');
-  });
-
   it('grounds research prompts via fetch_live_intelligence in createChatStream and runReActLoop', async () => {
     const wikiMock = vi.fn<typeof fetch>().mockResolvedValue(
       Response.json({

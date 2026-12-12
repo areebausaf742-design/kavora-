@@ -80,16 +80,6 @@ export type ChatStreamEvent =
       durationMs: number;
     }
   | {
-      type: 'artifact';
-      artifact: {
-        id: string;
-        title: string;
-        language: string;
-        code: string;
-        summary: string;
-      };
-    }
-  | {
       type: 'meta';
       usage: {
         promptTokens: number;

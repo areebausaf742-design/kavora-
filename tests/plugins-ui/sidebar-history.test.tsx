@@ -155,9 +155,6 @@ describe('Plugins sidebar chat history', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith('/api/threads?')) return pendingThreads;
-      if (url.startsWith('/api/artifacts?')) {
-        return Response.json({ items: [], nextCursor: null });
-      }
       if (url === '/api/threads/database-thread') {
         return Response.json({
           thread: remoteThread,
@@ -166,11 +163,9 @@ describe('Plugins sidebar chat history', () => {
               id: 'database-message',
               role: 'user',
               content: 'This conversation only exists in the database',
-              artifactId: null,
               sequence: 1,
             },
           ],
-          artifacts: [],
         });
       }
       throw new Error(`Unexpected workspace request: ${url}`);

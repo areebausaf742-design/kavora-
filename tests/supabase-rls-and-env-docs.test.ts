@@ -42,7 +42,7 @@ const FORBIDDEN_PUBLIC_SECRETS = [
 ] as const;
 
 describe('Audit Findings #7, #8, and #9: Supabase RLS migrations and production env docs', () => {
-  describe('Finding #7: RAG & Thread/Artifact Supabase migrations enforce RLS and least-privilege grants', () => {
+  describe('Finding #7: RAG & Thread Supabase migrations enforce RLS and least-privilege grants', () => {
     const ragRlsSqlRaw = readRepoFile('supabase/migrations/20261129000100_rag_rls_and_grants.sql');
     const ragRlsSql = stripSqlComments(ragRlsSqlRaw);
     const threadsSqlRaw = readRepoFile(
@@ -93,7 +93,10 @@ describe('Audit Findings #7, #8, and #9: Supabase RLS migrations and production 
       );
     });
 
-    it('enforces RLS and revokes anon/authenticated grants across both thread/artifact and RAG migrations', () => {
+    it('enforces RLS and revokes anon/authenticated grants across both thread and RAG migrations', () => {
+      // `kavora_artifacts` still exists in the historical thread-storage
+      // migration: the table is intentionally retained (no data is dropped by
+      // this PR), so its RLS guarantees must stay intact.
       const threadTables = [
         'kavora_threads',
         'kavora_messages',

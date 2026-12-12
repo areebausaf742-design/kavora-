@@ -35,7 +35,7 @@ describe('MessageList settled-turn reuse', () => {
 
     const initial = conversation(6, 'First streamed token');
     const { rerender, container } = render(
-      <MessageList messages={initial} busy onOpen={noop} onRevise={noop} onBranch={noop} />,
+      <MessageList messages={initial} busy onRevise={noop} onBranch={noop} />,
     );
 
     const settledBefore = screen.getByText('Question 0?').closest('.message-turn');
@@ -45,9 +45,7 @@ describe('MessageList settled-turn reuse', () => {
 
     const streamed = streamFrame(initial, 'First streamed token plus another token');
     act(() => {
-      rerender(
-        <MessageList messages={streamed} busy onOpen={noop} onRevise={noop} onBranch={noop} />,
-      );
+      rerender(<MessageList messages={streamed} busy onRevise={noop} onBranch={noop} />);
     });
 
     // Settled turns keep the same DOM identities: their subtrees were reused.
@@ -68,7 +66,7 @@ describe('MessageList settled-turn reuse', () => {
       { id: 'a2', role: 'assistant', content: 'Second answer', status: 'complete' },
     ];
     const { rerender, container } = render(
-      <MessageList messages={base} busy={false} onOpen={noop} onRevise={noop} onBranch={noop} />,
+      <MessageList messages={base} busy={false} onRevise={noop} onBranch={noop} />,
     );
     // The latest assistant turn carries the action highlight.
     expect(container.querySelectorAll('.response-actions.is-latest')).toHaveLength(1);
@@ -79,9 +77,7 @@ describe('MessageList settled-turn reuse', () => {
       { ...base[3]!, status: 'streaming', content: 'Second answer' },
     ];
     act(() => {
-      rerender(
-        <MessageList messages={streaming} busy onOpen={noop} onRevise={noop} onBranch={noop} />,
-      );
+      rerender(<MessageList messages={streaming} busy onRevise={noop} onBranch={noop} />);
     });
     expect(container.querySelector('.assistant-turn[data-status="streaming"]')).toBeTruthy();
     expect(container.querySelectorAll('.response-actions.is-latest')).toHaveLength(1);
@@ -89,15 +85,7 @@ describe('MessageList settled-turn reuse', () => {
     // A changed callback must also invalidate the cached turns.
     const revise = vi.fn();
     act(() => {
-      rerender(
-        <MessageList
-          messages={streaming}
-          busy={false}
-          onOpen={noop}
-          onRevise={revise}
-          onBranch={noop}
-        />,
-      );
+      rerender(<MessageList messages={streaming} busy={false} onRevise={revise} onBranch={noop} />);
     });
     const regenerate = screen.getAllByRole('button', { name: 'Regenerate response' }).at(-1)!;
     act(() => {
@@ -120,7 +108,7 @@ describe('MessageList settled-turn reuse', () => {
           );
         }}
       >
-        <MessageList messages={messages} busy onOpen={noop} onRevise={noop} onBranch={noop} />
+        <MessageList messages={messages} busy onRevise={noop} onBranch={noop} />
       </Profiler>
     );
     const { rerender, unmount } = render(tree(initial));
@@ -154,7 +142,7 @@ describe('MessageList settled-turn reuse', () => {
     }));
     expect(huge.length).toBeGreaterThan(600);
     const { container } = render(
-      <MessageList messages={huge} busy={false} onOpen={noop} onRevise={noop} onBranch={noop} />,
+      <MessageList messages={huge} busy={false} onRevise={noop} onBranch={noop} />,
     );
     expect(container.querySelectorAll('.message-turn')).toHaveLength(huge.length);
     expect(screen.getByText('Entry 0')).toBeInTheDocument();
@@ -168,7 +156,7 @@ describe('MessageList settled-turn reuse', () => {
       content: 'Settled',
       status: 'complete',
     };
-    const actions = { busy: false, onOpen: vi.fn(), onRevise: vi.fn(), onBranch: vi.fn() };
+    const actions = { busy: false, onRevise: vi.fn(), onBranch: vi.fn() };
     const props = { message, isActiveStream: false, ...actions, isLatest: true };
     const cached: CachedTurn = { props, element: null as unknown as CachedTurn['element'] };
 
@@ -186,7 +174,6 @@ describe('MessageList settled-turn reuse', () => {
     // So are the shared actions.
     expect(shouldReuseTurn(cached, { ...props, busy: true })).toBe(false);
     expect(shouldReuseTurn(cached, { ...props, onRevise: vi.fn() })).toBe(false);
-    expect(shouldReuseTurn(cached, { ...props, onOpen: vi.fn() })).toBe(false);
     expect(shouldReuseTurn(cached, { ...props, onBranch: vi.fn() })).toBe(false);
     // A prop this cache has never seen (added to MessageTurn later) rebuilds.
     expect(shouldReuseTurn(cached, { ...props, onSteerResearch: vi.fn() })).toBe(false);
@@ -197,7 +184,6 @@ describe('MessageList settled-turn reuse', () => {
       <MessageList
         messages={[{ id: 'u1', role: 'user', content: 'Hi' }]}
         busy
-        onOpen={noop}
         onRevise={noop}
         onBranch={noop}
       />,

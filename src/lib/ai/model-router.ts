@@ -37,7 +37,6 @@ export type IntentCategory =
   | 'code'
   | 'ui'
   | 'architecture'
-  | 'artifact'
   | 'math'
   | 'reasoning'
   | 'research'
@@ -73,7 +72,6 @@ export interface PromptAnalysis {
   isFollowUp: boolean;
   needsCode: boolean;
   needsMath: boolean;
-  isArtifactRequest: boolean;
   hasCodeBlock: boolean;
   hasUrl: boolean;
   /** True when the prompt is too short or conversational to be worth a model call. */
@@ -179,8 +177,8 @@ const ATTACHMENT_PATTERN = /\bAttached context \(/i;
 
 const CODE_SIGNALS: Array<[IntentCategory, RegExp]> = [
   [
-    'artifact',
-    /\b(?:artifact|code\s+(?:block|snippet|sample|example)|generate\s+(?:a\s+)?(?:component|widget|page|app|script|function|class|module|api)|build\s+me\b|write\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?[\w+-]*(?:script|program|function|component|hook|endpoint|api|query|regex|test|class|module|app|page))\b/i,
+    'code',
+    /\b(?:code\s+(?:block|snippet|sample|example)|generate\s+(?:a\s+)?(?:component|widget|page|app|script|function|class|module|api)|build\s+me\b|write\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?[\w+-]*(?:script|program|function|component|hook|endpoint|api|query|regex|test|class|module|app|page))\b/i,
   ],
   [
     'ui',
@@ -459,7 +457,7 @@ export function analyzePrompt(input: AnalyzePromptInput): PromptAnalysis {
   if (hasUrl) signals.push('url');
 
   let modality: PromptModality = 'text';
-  if (hasCodeBlock || intent === 'code' || intent === 'ui' || intent === 'artifact')
+  if (hasCodeBlock || intent === 'code' || intent === 'ui')
     modality = 'code';
   else if (intent === 'math') modality = 'math';
   else if (hasAttachment || intent === 'summarize') modality = 'document';
@@ -492,7 +490,7 @@ export function analyzePrompt(input: AnalyzePromptInput): PromptAnalysis {
   );
 
   const needsCode =
-    intent === 'code' || intent === 'ui' || intent === 'artifact' || intent === 'architecture';
+    intent === 'code' || intent === 'ui' || intent === 'architecture';
   const needsMath = intent === 'math';
   const isTrivial =
     ((isGreeting || isThanks) && !(input.settings?.extendedThinking ?? false)) ||
@@ -513,7 +511,6 @@ export function analyzePrompt(input: AnalyzePromptInput): PromptAnalysis {
     isFollowUp,
     needsCode,
     needsMath,
-    isArtifactRequest: intent === 'artifact',
     hasCodeBlock,
     hasUrl,
     isTrivial,
@@ -613,7 +610,7 @@ const openaiFlagship = providers.openai.models[1];
 const openaiMini = providers.openai.models[0];
 const openaiNano = providers.openai.models[0];
 
-/** Code / UI / architecture / artifacts: frontier coding models first. */
+/** Code / UI / architecture: frontier coding models first. */
 const CODE_TARGETS: readonly ModelTarget[] = [
   target('anthropic', sonnet, 'code', 'Claude Sonnet', {
     maxOutputTokens: 8_192,
@@ -760,7 +757,7 @@ function rationaleFor(
 /**
  * Decide the lane order for one turn.
  *
- * Precedence: web search > code/UI/architecture/artifacts > extended thinking
+ * Precedence: web search > code/UI/architecture > extended thinking
  * or math > prompt complexity. `responseStyle` only scales the output budget.
  */
 export function routeModel(input: RouteInput): RouteDecision {

@@ -36,7 +36,6 @@ type CategoryFilter = MemoryCategory | "All";
 const STUDIO_NAV_LINKS = [
   { href: "/", label: "Workspace" },
   { href: "/memory", label: "Memory" },
-  { href: "/artifacts", label: "Artifacts" },
   { href: "/settings", label: "Settings" },
 ] as const;
 
@@ -526,7 +525,7 @@ export function MemoryVault() {
 
           <section
             aria-label="Context Preview"
-            className="kv-feature-card kv-artifact-inspector flex min-w-0 flex-col gap-5"
+            className="kv-feature-card flex min-w-0 flex-col gap-5"
           >
             <div className="flex flex-col gap-1.5 border-b border-[var(--hairline)] pb-4">
               <h2 className="kv-feature-section-title">Context Preview</h2>

@@ -14,7 +14,6 @@ const actions = {
   busy: false,
   onRevise: vi.fn(),
   onBranch: vi.fn(),
-  onOpen: vi.fn(),
   onStop: vi.fn(),
   onCopy: vi.fn(),
 };
@@ -28,7 +27,12 @@ function turn(status: Message['status'], extra: Partial<Message> = {}): Message[
 
 describe('conversation status announcements', () => {
   it('announces failure instead of completion for a failed turn', () => {
-    render(<MessageList messages={turn('error', { error: { code: 'network', message: 'Down' } })} {...actions} />);
+    render(
+      <MessageList
+        messages={turn('error', { error: { code: 'network', message: 'Down' } })}
+        {...actions}
+      />,
+    );
     expect(screen.getByRole('status')).toHaveTextContent('Response failed');
   });
 

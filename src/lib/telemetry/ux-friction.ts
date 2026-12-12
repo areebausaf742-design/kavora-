@@ -54,7 +54,6 @@ export const UX_FRICTION_MAX_LATENCY_MS = 120_000;
 const STATIC_ROUTES = new Set([
   '/',
   '/memory',
-  '/artifacts',
   '/settings',
   '/other',
 ]);
