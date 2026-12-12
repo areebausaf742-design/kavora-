@@ -362,15 +362,15 @@ describe('Kavora UI Audit — Shell & Workbench', () => {
   });
 
   describe('WorkspaceShell layout', () => {
-    it('uses clean flex layout with the intro shader, ComposerDock, and the sans-serif greeting', () => {
+    it('uses clean flex layout with WelcomeGreeting and ComposerDock, without a decorative shader', () => {
       const source = readFileSync(
         resolve(process.cwd(), 'src/components/layout/WorkspaceShell.tsx'),
         'utf8',
       );
       expect(source).toContain('className="workspace kv-shell flex');
       expect(source).toContain('className="stage flex flex-1 flex-col min-w-0 min-h-0"');
-      expect(source).toContain('How are you today?');
-      expect(source).toContain('IntroShader');
+      expect(source).toContain('WelcomeGreeting');
+      expect(source).not.toContain('IntroShader');
       expect(source).toContain('ComposerDock');
     });
 

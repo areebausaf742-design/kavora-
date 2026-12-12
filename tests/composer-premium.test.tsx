@@ -4,15 +4,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 
 const css = readFileSync('src/styles/composer.css', 'utf8');
-const flagshipCss = readFileSync('src/styles/composer-flagship.css', 'utf8');
+const source = readFileSync('src/components/chat/ComposerDock.tsx', 'utf8');
 
 describe('premium composer', () => {
   it('uses warm graphite tokens for the composer surface, active modes, and send button', () => {
     expect(css).toMatch(
-      /\.kv-composer-box\s*\{[^}]*background: var\(--elevated\);[^}]*border: 1px solid var\(--border\);/,
+      /\.kv-composer-box\s*\{[^}]*background: var\(--elevated\);[^}]*border: 1px solid var\(--control-border\);/,
     );
     expect(css).toMatch(
-      /\.kv-composer-pill\[aria-pressed='true'\],\s*\.kv-composer-pill-web\[aria-pressed='true'\]\s*\{[^}]*color: var\(--accent-contrast\);[^}]*background: var\(--accent\);[^}]*border-color: var\(--accent\);/,
+      /\.kv-composer-pill\[aria-pressed='true'\],\s*\.kv-composer-pill-web\[aria-pressed='true'\]\s*\{[^}]*color: var\(--accent\);[^}]*background: var\(--accent-subtle\);/,
     );
     expect(css).toMatch(
       /\.kv-composer-send\s*\{[^}]*min-width: var\(--control-target\);[^}]*min-height: var\(--control-target\);[^}]*background: var\(--accent\);[^}]*color: var\(--accent-contrast\);/,
@@ -41,7 +41,7 @@ describe('premium composer', () => {
     expect(css).toContain('max-width: var(--content-width)');
   });
 
-  it('adds an accessible, reduced-motion-safe aurora on composer focus', () => {
+  it('keeps focus on the single surface without an aurora or flagship cascade', () => {
     const { container } = render(
       <ComposerDock
         streaming={false}
@@ -52,10 +52,10 @@ describe('premium composer', () => {
       />,
     );
 
-    expect(container.querySelector('.kv-composer-aurora')).toHaveAttribute('aria-hidden', 'true');
-    expect(flagshipCss).toMatch(/\.kv-composer-root:focus-within::after\s*\{/);
-    expect(flagshipCss).toMatch(/\.kv-composer-box:focus-within \.kv-composer-aurora\s*\{/);
-    expect(flagshipCss).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
+    expect(container.querySelector('.kv-composer-aurora')).toBeNull();
+    expect(source).not.toContain('composer-flagship.css');
+    expect(css).not.toContain('.kv-composer-aurora');
+    expect(css).toMatch(/\.kv-composer-box:focus-within\s*\{/);
   });
 
   it('preserves mode controls, send and stop interactions', () => {

@@ -1,7 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComposerDock } from '@/components/chat/ComposerDock';
-import { IntroShader } from '@/components/chat/IntroShader';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 
 beforeAll(() => {
@@ -174,16 +173,5 @@ describe('Kavora chat workspace redesign regressions', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByTestId('command-popover')).not.toBeInTheDocument();
     await waitFor(() => expect(document.activeElement).toBe(trigger));
-  });
-
-  it('uses static CSS fallback for IntroShader under reduced motion', async () => {
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query.includes('prefers-reduced-motion'),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    }));
-    render(<IntroShader active={true} />);
-    const shader = screen.getByTestId('intro-shader');
-    await waitFor(() => expect(shader.className).toContain('kv-intro-shader-fallback'));
   });
 });

@@ -3,17 +3,6 @@
    All shell geometry lives here so component sources stay token-only.
    ========================================================================== */
 
-/* Palette re-assertion: the shell contract uses exact rgb values from tokens.css.
-   chat.css also declares --kv-web on :root, so the light-theme accents
-   use an html-qualified selector to stay authoritative in either order. */
-:root {
-  --hover: rgb(255 255 255 / 0.05);
-  --active: rgb(255 255 255 / 0.08);
-  --line-soft: color-mix(in srgb, var(--border) 70%, transparent);
-  --kv-web: #56b8a8;
-  --kv-think: #d9ae62;
-}
-
 /* --------------------------------------------------------------------------
    Element resets
    These used to be unscoped (`button`, `input`, `svg`). shell.css is imported
@@ -66,18 +55,6 @@
   flex-shrink: 0;
 }
 
-[data-theme='light'],
-.light {
-  --hover: rgb(17 17 16 / 0.05);
-  --active: rgb(17 17 16 / 0.08);
-}
-
-html[data-theme='light'],
-html.light {
-  --kv-web: #0b7a6c;
-  --kv-think: #8f5f0a;
-}
-
 /* --------------------------------------------------------------------------
    Type scale
    -------------------------------------------------------------------------- */
@@ -124,42 +101,15 @@ html.light {
   letter-spacing: -0.02em;
 }
 
-/* Greeting display heading inside the empty-state welcome stack. */
-.kv-greeting,
-.kv-welcome .kv-greeting {
-  font-family: var(--font-ui);
-  font-size: var(--kv-greeting-size);
-  line-height: var(--kv-greeting-leading);
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  color: var(--text);
-  text-align: center;
-  text-wrap: balance;
-  margin: 0 0 24px;
-}
-
-/* The greeting headline and the intro shader share one stacking context so
-   the glow sits exactly behind the text, never drifting below it (P0.4). */
-.kv-greeting-anchor {
-  position: relative;
-  display: flex;
-  justify-content: center;
-  width: 100%;
-}
-
-.kv-greeting-anchor .kv-greeting {
-  position: relative;
-  z-index: 1;
-}
-
 .kv-welcome-subtitle {
-  max-width: 520px;
-  margin: 0 auto 24px;
+  max-width: 44ch;
+  margin: 12px auto 0;
   color: var(--text-muted);
-  font-size: 14px;
-  line-height: 22px;
+  font-size: 15px;
+  line-height: 23px;
   font-weight: 400;
   text-align: center;
+  text-wrap: balance;
 }
 
 /* --------------------------------------------------------------------------
@@ -226,8 +176,10 @@ html.light {
 }
 
 .kv-shell main:has(> .kv-welcome) .kv-welcome {
-  margin: 0;
-  flex-shrink: 0;
+  flex: 1 1 0%;
+  width: 100%;
+  min-height: 0;
+  margin: 0 auto;
 }
 
 .kv-shell main:not(:has(> .kv-welcome)) .kv-dock {
@@ -235,68 +187,8 @@ html.light {
   flex-shrink: 0;
 }
 
-.kv-intro-shader {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  animation: kv-shader-fade-in 500ms var(--ease-standard) forwards;
-}
-
-/* The static fallback glows the same warm premium gold as the live shader. */
-.kv-intro-shader.kv-intro-shader-fallback {
-  background: radial-gradient(
-    ellipse 68% 64% at 50% 48%,
-    rgba(216, 190, 152, .30) 0%,
-    transparent 76%
-  );
-}
-
-.kv-intro-shader-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-@keyframes kv-shader-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: var(--kv-shader-opacity);
-  }
-}
-
-.kv-intro-reveal {
-  opacity: 0;
-  transform: translateY(6px);
-  animation: kv-intro-rise 240ms var(--ease-standard) forwards;
-}
-
-@keyframes kv-intro-rise {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .kv-intro-shader {
-    animation: none;
-    opacity: var(--kv-shader-opacity);
-  }
-
-  .kv-intro-reveal {
-    animation: none;
-    opacity: 1;
-    transform: none;
-  }
-
-  .kv-welcome .kv-welcome-inner > * {
+  .kv-welcome .kv-welcome-inner {
     animation: none !important;
   }
 }
@@ -497,6 +389,11 @@ html.light {
 .kv-sidebar .row.active:hover {
   background: var(--active);
   color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.kv-sidebar .row.active .row-button {
+  font-weight: 500;
 }
 
 .kv-sidebar .row-button {
@@ -516,7 +413,11 @@ html.light {
 
 .kv-sidebar .row:hover .row-button,
 .kv-sidebar .row:focus-within .row-button {
-  -webkit-mask-image: linear-gradient(to right, black calc(100% - 36px), transparent calc(100% - 28px));
+  -webkit-mask-image: linear-gradient(
+    to right,
+    black calc(100% - 36px),
+    transparent calc(100% - 28px)
+  );
   mask-image: linear-gradient(to right, black calc(100% - 36px), transparent calc(100% - 28px));
 }
 
@@ -586,7 +487,7 @@ html.light {
 }
 
 /* --------------------------------------------------------------------------
-   Topbar — 48 high, no border, padding 0 12
+   Topbar — 56px high, quiet on welcome, hairline divider in conversations
    -------------------------------------------------------------------------- */
 .kv-topbar {
   display: flex;
@@ -599,6 +500,10 @@ html.light {
   border: 0;
   gap: 8px;
   background: var(--bg);
+}
+
+.kv-shell:has(main.has-messages) .kv-topbar {
+  border-bottom: 1px solid var(--hairline);
 }
 
 .kv-mobile-only {
@@ -987,26 +892,27 @@ html.light {
   width: 100%;
   max-width: var(--content-width);
   margin-inline: auto;
-  padding: 0 32px;
-  overflow: visible;
+  padding: 0;
+  overflow: hidden;
 }
 
 .kv-welcome-inner {
+  flex: 1 1 0%;
+  justify-content: center;
+  justify-content: safe center;
   width: 100%;
-}
-
-.kv-welcome .kv-welcome-inner > * {
-  animation: kv-rise var(--duration-enter) var(--ease-enter) both;
-}
-
-.kv-welcome .kv-welcome-inner > :nth-child(2) {
-  animation-delay: var(--stagger);
+  min-height: 0;
+  padding: clamp(24px, 12vh, 112px) 24px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  animation: kv-rise var(--duration-base) var(--ease-enter) both;
 }
 
 @keyframes kv-rise {
   from {
     opacity: 0;
-    transform: translateY(var(--space-3));
+    transform: translateY(var(--space-1));
   }
   to {
     opacity: 1;
@@ -1026,11 +932,18 @@ html.light {
   z-index: 10;
   margin-top: auto;
   flex-shrink: 0;
-  padding: 8px 32px calc(24px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 24px calc(20px + env(safe-area-inset-bottom, 0px));
+}
+
+.kv-shell main:has(> .kv-welcome) .kv-welcome > .kv-dock {
+  width: 100%;
+  max-width: none;
+  flex: 0 0 auto;
+  padding-inline: 0;
 }
 
 /* The composer (kv-composer-*) and chat column (kv-msg-*) own their own
-   styles. The composer uses the shared 20px --radius-composer token from tokens.css. */
+   styles. The composer uses the shared 18px --radius-composer token from tokens.css. */
 
 /* ==========================================================================
    Feature pages — Providers, Memory, Artifacts
@@ -1642,19 +1555,12 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
 }
 
 @media (min-width: 768px) and (max-width: 1199px) {
-  .kv-welcome {
-    padding: 0 24px;
-  }
-
   .kv-dock {
     padding: 8px 24px calc(16px + env(safe-area-inset-bottom, 0px));
   }
 
-  .kv-greeting,
-  .kv-welcome .kv-greeting {
-    font-size: var(--kv-greeting-size-tablet);
-    line-height: var(--kv-greeting-leading-tablet);
-    margin-bottom: 24px;
+  .kv-shell main:has(> .kv-welcome) .kv-welcome > .kv-dock {
+    padding-inline: 0;
   }
 }
 
@@ -1667,25 +1573,25 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
     display: inline-flex;
   }
 
-  .kv-welcome {
-    padding: 0 16px;
+  .kv-welcome-inner {
+    padding: clamp(24px, 6vh, 56px) 20px 24px;
   }
 
-  .kv-dock {
-    padding: 8px 16px calc(12px + env(safe-area-inset-bottom, 0px) + var(--kavora-keyboard-offset, 0px));
+  .kv-welcome-subtitle {
+    font-size: 14px;
+    line-height: 22px;
+  }
+
+  .kv-dock,
+  .kv-shell main:has(> .kv-welcome) .kv-welcome > .kv-dock {
+    padding: 6px 10px
+      calc(max(10px, env(safe-area-inset-bottom, 0px)) + var(--kavora-keyboard-offset, 0px));
   }
 
   .kv-topbar {
-    height: 52px;
-    min-height: calc(52px + env(safe-area-inset-top, 0px));
-    padding: env(safe-area-inset-top, 0px) 16px 0;
-  }
-
-  .kv-greeting,
-  .kv-welcome .kv-greeting {
-    font-size: var(--kv-greeting-size-mobile);
-    line-height: var(--kv-greeting-leading-mobile);
-    margin-bottom: 20px;
+    height: var(--header-height);
+    min-height: calc(var(--header-height) + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 10px 0;
   }
 
   .kv-sidebar .row-menu {
@@ -1693,11 +1599,19 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
   }
 }
 
-/* Touch: every control gets a 40px hit area. */
+@media (max-height: 700px) {
+  .kv-welcome-inner {
+    padding-block: 12px;
+  }
+}
+
+/* Touch controls receive 44px targets without turning inline prose links or
+   footnote citations into block-sized hit areas (WCAG's inline exception). */
 @media (pointer: coarse) {
   .kv-shell button,
   .kv-shell [role='button'],
-  .kv-shell a,
+  .kv-shell nav a,
+  .kv-shell .kv-src-row,
   .kv-shell input,
   .kv-shell select,
   .kv-shell textarea,
@@ -1705,7 +1619,6 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
   .kv-dialog input,
   .kv-dialog select,
   .kv-dialog textarea,
-  .kv-dialog a,
   .kv-menu-item {
     min-height: var(--kv-touch-target);
     min-width: var(--kv-touch-target);
@@ -1713,6 +1626,16 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
 
   .kv-shell .row-button {
     min-width: 0;
+  }
+
+  .kv-sidebar .row {
+    height: 48px;
+  }
+
+  .kv-sidebar .action,
+  .kv-sidebar.is-collapsed .action {
+    height: var(--kv-touch-target);
+    min-height: var(--kv-touch-target);
   }
 
   .kv-sidebar .row-menu {
@@ -1882,70 +1805,4 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
 .kv-share-cta {
   color: var(--accent);
   text-decoration: underline;
-}
-
-/* Empty-state entrance and idle focus. Animations fill backwards only, so
-   the focus transitions regain control as soon as each entrance finishes. */
-.kv-empty-screen {
-  --kv-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --kv-word-delay: 200ms;
-  --kv-word-stagger: 60ms;
-  --kv-glow-delay: 500ms;
-  --kv-subtitle-delay: 900ms;
-  --kv-composer-delay: 1000ms;
-  --kv-chip-delay: 1200ms;
-  --kv-chip-stagger: 50ms;
-}
-.kv-empty-screen main { background: #0B0B0C; }
-.kv-empty-screen .kv-welcome .kv-welcome-inner > * { animation: none; }
-.kv-greeting-word { display: inline-block; }
-.kv-glow-streak {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 50%;
-  width: 420px;
-  max-width: 90vw;
-  height: 28px;
-  margin-left: -210px;
-  pointer-events: none;
-  z-index: -1;
-  background: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(217,185,140,0.38) 0%, rgba(217,185,140,0.12) 45%, transparent 75%);
-  filter: blur(10px);
-  transform-origin: center;
-}
-.kv-empty-screen:not(.kv-opening) .kv-glow-streak { animation: kv-glow-breathe 4s ease-in-out infinite; }
-.kv-opening .desktop-sidebar > .kv-sidebar { animation: kv-open-fade 400ms var(--kv-ease) backwards; }
-.kv-opening .kv-greeting-word { animation: kv-open-word 500ms var(--kv-ease) backwards; }
-.kv-opening .kv-glow-streak {
-  animation: kv-open-glow 700ms var(--kv-ease) var(--kv-glow-delay) backwards, kv-glow-breathe 4s ease-in-out calc(var(--kv-glow-delay) + 700ms) infinite;
-}
-.kv-opening .kv-welcome-subtitle { animation: kv-open-small 400ms var(--kv-ease) var(--kv-subtitle-delay) backwards !important; }
-.kv-opening .kv-composer-reveal { animation: kv-open-composer 500ms var(--kv-ease) var(--kv-composer-delay) backwards; }
-.kv-opening .kv-starter-chip { animation: kv-open-chip 400ms var(--kv-ease) backwards; }
-.kv-opening .kv-starter-chip:nth-child(1) { animation-delay: var(--kv-chip-delay); }
-.kv-opening .kv-starter-chip:nth-child(2) { animation-delay: calc(var(--kv-chip-delay) + var(--kv-chip-stagger)); }
-.kv-opening .kv-starter-chip:nth-child(3) { animation-delay: calc(var(--kv-chip-delay) + 2 * var(--kv-chip-stagger)); }
-.kv-opening .kv-starter-chip:nth-child(4) { animation-delay: calc(var(--kv-chip-delay) + 3 * var(--kv-chip-stagger)); }
-.kv-empty-screen .kv-welcome-subtitle,
-.kv-empty-screen .kv-starter-chips,
-.kv-empty-screen .kv-composer-reveal { transition: opacity 200ms ease, transform 200ms ease; }
-.kv-focus-mode .kv-welcome-subtitle,
-.kv-focus-mode .kv-starter-chips { opacity: 0; transform: translateY(6px); pointer-events: none; transition-duration: 600ms; }
-.kv-focus-mode .kv-composer-reveal { opacity: .55; transition-duration: 600ms; }
-@keyframes kv-open-fade { from { opacity: 0; will-change: opacity; } to { opacity: 1; will-change: opacity; } }
-@keyframes kv-open-word { from { opacity: 0; transform: translateY(8px); will-change: transform, opacity; } to { opacity: 1; transform: translateY(0); will-change: transform, opacity; } }
-@keyframes kv-open-small { from { opacity: 0; transform: translateY(6px); will-change: transform, opacity; } to { opacity: 1; transform: translateY(0); will-change: transform, opacity; } }
-@keyframes kv-open-chip { from { opacity: 0; transform: translateY(6px); will-change: transform, opacity; } to { opacity: 1; transform: translateY(0); will-change: transform, opacity; } }
-@keyframes kv-open-composer { from { opacity: 0; transform: translateY(12px); will-change: transform, opacity; } to { opacity: 1; transform: translateY(0); will-change: transform, opacity; } }
-@keyframes kv-open-glow { from { opacity: 0; transform: scaleX(0); will-change: transform, opacity; } to { opacity: 1; transform: scaleX(1); will-change: transform, opacity; } }
-@keyframes kv-glow-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .75; } }
-@media (max-width: 767px) {
-  .kv-empty-screen { --kv-word-delay: 140ms; --kv-word-stagger: 42ms; --kv-glow-delay: 350ms; --kv-subtitle-delay: 630ms; --kv-composer-delay: 700ms; --kv-chip-delay: 840ms; --kv-chip-stagger: 35ms; }
-  .kv-glow-streak { width: min(420px, 90vw); margin-left: 0; left: max(calc((100% - 420px) / 2), calc((100% - 90vw) / 2)); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .kv-opening .desktop-sidebar > .kv-sidebar, .kv-opening .kv-greeting-word, .kv-opening .kv-glow-streak,
-  .kv-opening .kv-welcome-subtitle, .kv-opening .kv-composer-reveal, .kv-opening .kv-starter-chip,
-  .kv-empty-screen:not(.kv-opening) .kv-glow-streak { animation: none !important; }
-  .kv-empty-screen .kv-welcome-subtitle, .kv-empty-screen .kv-starter-chips, .kv-empty-screen .kv-composer-reveal { transition: none; }
 }

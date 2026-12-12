@@ -32,28 +32,38 @@ describe('composer and web-search geometry contract (16px root)', () => {
     expect(declared(name)).toBe(value);
   });
 
-  it('keeps the unified 680px composer column with the shared 20px box radius', () => {
+  it('keeps the unified 680px composer column with the shared 18px box radius', () => {
     expect(declared('content-width')).toBe('680px');
-    expect(composerCss).toMatch(/\.kv-composer-root\s*\{[\s\S]*?max-width:\s*var\(--content-width\)/);
-    expect(declared('radius-composer')).toBe('20px');
+    expect(composerCss).toMatch(
+      /\.kv-composer-root\s*\{[\s\S]*?max-width:\s*var\(--content-width\)/,
+    );
+    expect(declared('radius-composer')).toBe('18px');
     expect(composerCss).toMatch(
       /\.kv-composer-box\s*\{[^}]*border-radius:\s*var\(--radius-composer\);/,
     );
   });
 
   it('keeps the search control on one 44px touch-target row inside the composer rail', () => {
-    expect(composerCss).toMatch(/\.kv-composer-rail\s*\{[\s\S]*?min-height:\s*var\(--control-target\)/);
-    expect(composerCss).toMatch(/\.kv-composer-pill\s*\{[\s\S]*?min-height:\s*var\(--control-target\)[\s\S]*?white-space:\s*nowrap/);
+    expect(composerCss).toMatch(
+      /\.kv-composer-rail\s*\{[\s\S]*?min-height:\s*var\(--control-target\)/,
+    );
+    expect(composerCss).toMatch(
+      /\.kv-composer-pill\s*\{[\s\S]*?min-height:\s*var\(--control-target\)[\s\S]*?white-space:\s*nowrap/,
+    );
     expect(composerCss).toMatch(/\.kv-composer-pill-web\[aria-pressed='true'\]/);
   });
 
   it('uses the shared 12px source row radius and hairline border', () => {
     expect(declared('radius-md')).toBe('12px');
-    expect(chatCss).toMatch(/\.kv-src-row\s*\{[\s\S]*?border-radius:\s*12px[\s\S]*?border:\s*1px solid var\(--hairline\)/);
+    expect(chatCss).toMatch(
+      /\.kv-src-row\s*\{[\s\S]*?border-radius:\s*12px[\s\S]*?border:\s*1px solid var\(--hairline\)/,
+    );
   });
 
   it('keeps the search label readable on wide screens and compact on phones', () => {
-    expect(composerCss).toMatch(/@media \(max-width: 479px\)\s*\{[\s\S]*?\.kv-composer-pill-label\s*\{\s*display:\s*none;/);
+    expect(composerCss).toMatch(
+      /@media \(max-width: 479px\)\s*\{[\s\S]*?\.kv-composer-pill-label\s*\{\s*display:\s*none;/,
+    );
     expect(composer).toContain('aria-label="Web Search"');
     expect(composer).toContain('aria-pressed={webSearch}');
   });

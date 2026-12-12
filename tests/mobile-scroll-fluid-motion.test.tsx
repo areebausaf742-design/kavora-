@@ -34,10 +34,8 @@ const tokensCss = read('src/styles/tokens.css');
 const shellCss = read('src/styles/shell.css');
 const chatCss = read('src/styles/chat.css');
 const composerCss = read('src/styles/composer.css');
-const premiumCss = read('src/styles/premium.css');
 const pluginsCss = read('src/styles/plugins.css');
 const motionCss = read('src/styles/motion.css');
-const flagshipCss = read('src/styles/composer-flagship.css');
 
 /** The declaration block that follows `selector {`, braces included. Pass a
  * leading `\n` in the selector to require the rule to start its own line, so a
@@ -141,16 +139,18 @@ describe('Task 1 — message list scrolls, composer stays docked', () => {
     expect(dock).toContain('position: sticky;');
     expect(dock).toContain('margin-top: auto;');
     expect(dock).toContain('flex-shrink: 0;');
-    expect(rule(premiumCss, '\n.kv-shell .kv-dock')).toContain('flex: 0 0 auto;');
+    expect(rule(shellCss, '.kv-shell main:has(> .kv-welcome) .kv-welcome > .kv-dock')).toContain(
+      'flex: 0 0 auto;',
+    );
   });
 
   it('never turns the composer rail into a scroll container that clips the + menu', () => {
     // `overflow-x: auto` clips the popover and flips to `overflow: visible`
     // (plugins.css) the moment the menu opens — a scrollbar appearing or
     // disappearing is exactly the layout shift this contract forbids.
-    const railGroup = rule(premiumCss, '.kv-shell .kv-composer-rail-group:first-child');
+    const railGroup = rule(composerCss, '\n.kv-composer-rail-group');
     expect(railGroup).toContain('overflow: visible;');
-    expect(premiumCss).not.toMatch(/kv-composer-rail-group:first-child \{[^}]*overflow-x: auto/);
+    expect(composerCss).not.toMatch(/kv-composer-rail-group:first-child \{[^}]*overflow-x: auto/);
   });
 });
 
@@ -160,16 +160,14 @@ describe('Task 1 — the empty state is centered above the composer', () => {
       'className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-center justify-center"',
     );
     expect(workspaceShell).not.toContain('items-stretch');
-    expect(premiumCss).toMatch(
-      /\.kv-shell \.kv-welcome-inner \{[^}]*justify-content: center;[^}]*\}/,
+    expect(shellCss).toMatch(
+      /\.kv-welcome-inner \{[^}]*justify-content: center;[^}]*justify-content: safe center;[^}]*\}/,
     );
   });
 
   it('reveals the docked composer immediately instead of after a long intro delay', () => {
-    expect(flagshipCss).toMatch(
-      /animation: kv-flagship-composer-in var\(--duration-base\) var\(--stagger\) var\(--ease-enter\) forwards;/,
-    );
-    expect(flagshipCss).not.toMatch(/kv-flagship-composer-in \d+ms \d+ms/);
+    expect(workspaceShell).not.toContain('kv-composer-reveal');
+    expect(composerCss).not.toContain('kv-flagship-composer-in');
   });
 });
 

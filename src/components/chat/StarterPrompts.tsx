@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent } from 'react';
+import { useId, useRef, useState, type MouseEvent } from 'react';
 import {
   CalendarRange,
   ChevronRight,
@@ -19,8 +19,10 @@ export interface StarterChoice {
 export interface StarterPrompt {
   /** Chip label — plain language, never internal jargon. */
   title: string;
-  /** One line on what the category is for (chip tooltip + chooser subhead). */
+  /** One line on what the category is for (chooser subhead + full hint). */
   description: string;
+  /** Concise visible outcome that makes the welcome list scannable. */
+  summary: string;
   /** The default draft; always `choices[0].prompt`, filled by `defineStarter`. */
   prompt: string;
   /** The choose step: every prompt the user can launch from this category. */
@@ -39,6 +41,7 @@ export const STARTER_PROMPTS: StarterPrompt[] = [
   defineStarter({
     title: 'Explain something',
     description: 'Turn any confusing topic into one clear mental model.',
+    summary: 'Clear mental models',
     icon: Lightbulb,
     extended: true,
     choices: [
@@ -62,6 +65,7 @@ export const STARTER_PROMPTS: StarterPrompt[] = [
   defineStarter({
     title: 'Write something',
     description: 'Draft an email, message, or post that sounds like me.',
+    summary: 'Emails and drafts',
     icon: PenLine,
     extended: true,
     choices: [
@@ -85,6 +89,7 @@ export const STARTER_PROMPTS: StarterPrompt[] = [
   defineStarter({
     title: 'Plan something',
     description: 'Turn a goal into concrete steps with real dates.',
+    summary: 'Steps and trade-offs',
     icon: CalendarRange,
     extended: true,
     choices: [
@@ -108,6 +113,7 @@ export const STARTER_PROMPTS: StarterPrompt[] = [
   defineStarter({
     title: 'Research something',
     description: 'Compare sources and tell me what is actually true.',
+    summary: 'Evidence across sources',
     icon: Microscope,
     deepResearch: true,
     choices: [
@@ -144,6 +150,7 @@ export function StarterPrompts({
 }) {
   const [active, setActive] = useState<StarterPrompt | null>(null);
   const [open, setOpen] = useState(false);
+  const summaryId = useId();
   // The chip that opened the chooser — focus returns here on a plain dismiss.
   const chipRef = useRef<HTMLButtonElement | null>(null);
   const firstChoiceRef = useRef<HTMLButtonElement | null>(null);
@@ -186,20 +193,40 @@ export function StarterPrompts({
   return (
     <section className="kv-starter-chips" aria-label="Starter prompts">
       <div className="kv-starter-chip-row">
-        {STARTER_PROMPTS.map((starter) => {
+        {STARTER_PROMPTS.map((starter, index) => {
           const Icon = starter.icon;
+          const descriptionId = `${summaryId}-${index}`;
           return (
             <button
               key={starter.title}
               type="button"
               className="kv-starter-chip"
               title={starter.description}
+              aria-label={starter.title}
+              aria-describedby={descriptionId}
               aria-haspopup="dialog"
               disabled={disabled}
               onClick={(event) => handleOpen(starter, event)}
             >
-              <Icon size={15} strokeWidth={1.75} />
-              {starter.title}
+              <Icon
+                className="kv-starter-icon"
+                size={18}
+                strokeWidth={1.75}
+                aria-hidden="true"
+                focusable="false"
+              />
+              <span className="kv-starter-copy">
+                <span className="kv-starter-title">{starter.title}</span>
+                <span id={descriptionId} className="kv-starter-summary">
+                  {starter.summary}
+                </span>
+              </span>
+              <ChevronRight
+                className="kv-starter-arrow"
+                size={16}
+                aria-hidden="true"
+                focusable="false"
+              />
             </button>
           );
         })}

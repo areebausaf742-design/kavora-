@@ -25,8 +25,14 @@ const LINKS_KEY = 'kavora.workspace.api-sync.v1';
 const workspaceSync = read('src/hooks/workspace-api-sync.ts');
 const tokens = read('src/styles/tokens.css');
 const premium = read('src/styles/premium.css');
+const shell = read('src/styles/shell.css');
+const sidebar = read('src/components/layout/Sidebar.tsx');
+const pluginsWorkspace = read('src/components/plugins/PluginsWorkspace.tsx');
 
-const snapshot = (threads: WorkspaceSnapshot['threads'], conversations: WorkspaceSnapshot['conversations']): WorkspaceSnapshot => ({
+const snapshot = (
+  threads: WorkspaceSnapshot['threads'],
+  conversations: WorkspaceSnapshot['conversations'],
+): WorkspaceSnapshot => ({
   version: 1,
   threads,
   conversations,
@@ -43,8 +49,7 @@ const localThread = (id: string, title: string) => ({
   updatedAt: '2026-12-01T00:00:00.000Z',
 });
 
-const reply = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status });
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 const seedLinks = (threads: Record<string, unknown>) => {
   localStorage.setItem(LINKS_KEY, JSON.stringify({ threads, artifacts: {}, deletedArtifacts: [] }));
@@ -72,10 +77,7 @@ describe('P3.1 — phantom threads cannot wedge the sync', () => {
         return reply({ error: { code: 'THREAD_NOT_FOUND' } }, 404);
       }
       if (method === 'POST' && path === '/api/threads') {
-        return reply(
-          { thread: { id: 'srv-2', version: 1 }, messages: [{ id: 'srv-msg' }] },
-          201,
-        );
+        return reply({ thread: { id: 'srv-2', version: 1 }, messages: [{ id: 'srv-msg' }] }, 201);
       }
       if (path.startsWith('/api/artifacts')) return reply({ items: [], nextCursor: null });
       throw new Error(`Unexpected fetch ${method} ${path}`);
@@ -83,10 +85,9 @@ describe('P3.1 — phantom threads cannot wedge the sync', () => {
     vi.stubGlobal('fetch', fetcher);
 
     const api = createWorkspaceApiSync();
-    const state = snapshot(
-      [localThread('local-2', 'Real thread')],
-      { 'local-2': [{ id: 'm1', role: 'user', content: 'Hello' }] },
-    );
+    const state = snapshot([localThread('local-2', 'Real thread')], {
+      'local-2': [{ id: 'm1', role: 'user', content: 'Hello' }],
+    });
 
     // Before the fix the 404 threw out of `sync`, so the POST below never ran
     // and every later sync retried the phantom delete forever.
@@ -141,10 +142,7 @@ describe('P3.1 — phantom threads cannot wedge the sync', () => {
 
     const api = createWorkspaceApiSync();
     const state = snapshot(
-      [
-        localThread('new-thread', 'New thread'),
-        localThread('t1', 'Kept thread'),
-      ],
+      [localThread('new-thread', 'New thread'), localThread('t1', 'Kept thread')],
       { 'new-thread': [], t1: [{ id: 'm1', role: 'user', content: 'Kept' }] },
     );
 
@@ -170,13 +168,16 @@ describe('P3.3 — dead code stays dead', () => {
 });
 
 describe('P3.1 — plugins sidebar matches chat', () => {
-  it('keeps the New chat icon treatment for both shells', () => {
-    // The accent-circle Plus icon is defined once for each shell surface.
-    expect(premium).toMatch(
-      /\.kv-shell \.sidebar-new-thread svg,\s*\n\.kv-plugins-shell \.sidebar-new-thread svg\s*\{/,
+  it('uses the same quiet Sidebar and shell-owned row/icon treatment in both workspaces', () => {
+    expect(pluginsWorkspace).toContain("import { Sidebar } from '@/components/layout/Sidebar'");
+    expect(pluginsWorkspace).toContain('<Sidebar');
+    expect(sidebar).toContain('action sidebar-new-thread');
+    expect(shell).toMatch(
+      /\.kv-sidebar \.action svg\s*\{[^}]*width:\s*16px[^}]*color:\s*var\(--text-muted\)/,
     );
-    expect(premium).toMatch(
-      /\.kv-shell \.sidebar-new-thread,\s*\n\.kv-plugins-shell \.sidebar-new-thread\s*\{/,
+    expect(shell).toMatch(
+      /\.kv-sidebar \.sidebar-new-thread,\s*\n\.kv-sidebar \.sidebar-new-thread:hover\s*\{[^}]*background:\s*transparent/,
     );
+    expect(premium).not.toContain('sidebar-new-thread');
   });
 });

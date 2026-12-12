@@ -1,90 +1,48 @@
 .kv-typewriter-greeting {
-  min-height: 1.25em;
-  margin-bottom: 18px;
-  font-family: var(--font-heading, var(--font-ui));
-  font-size: clamp(2rem, 4.8vw, 3.75rem);
-  line-height: 1.04;
-  font-weight: 540;
-  letter-spacing: -0.055em;
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: var(--kv-greeting-size);
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: var(--kv-greeting-leading);
+  text-align: center;
   text-wrap: balance;
 }
 
-.kv-greeting-letters {
-  display: inline;
+.kv-typewriter-greeting[data-animated='true'] {
+  animation: kv-greeting-enter var(--duration-slow) var(--ease-enter) both;
 }
 
-.kv-greeting-letter {
-  display: inline-block;
-  transform-origin: 50% 78%;
-  backface-visibility: hidden;
-}
-
-.kv-typewriter-greeting[data-animated='true'] .kv-greeting-letter {
-  animation: kv-greeting-liquid-in 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-@keyframes kv-greeting-liquid-in {
-  0% {
+@keyframes kv-greeting-enter {
+  from {
     opacity: 0;
-    transform: translate3d(0, -0.58em, 0) scale3d(0.84, 1.22, 1);
+    transform: translate3d(0, var(--space-1), 0);
   }
-  62% {
+  to {
     opacity: 1;
-    transform: translate3d(0, 0.075em, 0) scale3d(1.035, 0.94, 1);
-  }
-  82% {
-    transform: translate3d(0, -0.025em, 0) scale3d(0.99, 1.025, 1);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
-.kv-typewriter-cursor {
-  display: inline-block;
-  width: 0.075em;
-  height: 0.82em;
-  margin-left: 0.09em;
-  border-radius: 999px;
-  background: currentColor;
-  vertical-align: -0.03em;
-  animation: kv-cursor-blink 920ms steps(1, end) infinite;
-}
-
-/* No static caret once the greeting has finished typing (P2.4). */
-.kv-typewriter-greeting[data-complete='true'] .kv-typewriter-cursor {
-  display: none;
-}
-
-@keyframes kv-cursor-blink {
-  0%,
-  46% {
-    opacity: 0.82;
-  }
-  47%,
-  100% {
-    opacity: 0.12;
+@media (min-width: 768px) and (max-width: 1023px) {
+  .kv-typewriter-greeting {
+    font-size: var(--kv-greeting-size-tablet);
+    line-height: var(--kv-greeting-leading-tablet);
   }
 }
 
 @media (max-width: 767px) {
   .kv-typewriter-greeting {
-    margin-bottom: 18px;
-    font-size: clamp(2rem, 10vw, 2.8rem);
-    letter-spacing: -0.045em;
+    font-size: var(--kv-greeting-size-mobile);
+    line-height: var(--kv-greeting-leading-mobile);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .kv-typewriter-greeting[data-animated='true'] .kv-greeting-letter {
+  .kv-typewriter-greeting[data-animated='true'] {
     animation: none;
     opacity: 1;
     transform: none;
-  }
-
-  .kv-typewriter-cursor {
-    animation: none;
-    opacity: 0.55;
   }
 }

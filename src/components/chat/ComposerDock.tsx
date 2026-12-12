@@ -1,6 +1,5 @@
 'use client';
 import '@/styles/composer.css';
-import '@/styles/composer-flagship.css';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
@@ -13,6 +12,7 @@ import {
   Plug,
   Plus,
   Square,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { DropdownMenu, MenuItem } from '@/components/ui';
@@ -525,10 +525,52 @@ export const ComposerDock = memo(function ComposerDock({
           send();
         }}
       >
-        <span className="kv-composer-aurora" aria-hidden="true" />
         <label className="sr-only" htmlFor="composer-message">
           Message Kavora
         </label>
+        {(webSearch || deepResearch || extended) && (
+          <div className="kv-composer-active-modes" aria-label="Active modes">
+            {webSearch && (
+              <button
+                type="button"
+                className="kv-composer-context-chip"
+                aria-label="Turn off Web Search"
+                disabled={streaming}
+                onClick={handleToggleWebSearch}
+              >
+                <Globe aria-hidden="true" />
+                <span>Search</span>
+                <X className="kv-composer-context-chip-close" aria-hidden="true" />
+              </button>
+            )}
+            {deepResearch && (
+              <button
+                type="button"
+                className="kv-composer-context-chip"
+                aria-label="Turn off Deep Research"
+                disabled={streaming}
+                onClick={handleToggleDeepResearch}
+              >
+                <Microscope aria-hidden="true" />
+                <span>Deep Research</span>
+                <X className="kv-composer-context-chip-close" aria-hidden="true" />
+              </button>
+            )}
+            {extended && (
+              <button
+                type="button"
+                className="kv-composer-context-chip"
+                aria-label="Turn off Think"
+                disabled={streaming}
+                onClick={handleToggleExtended}
+              >
+                <Lightbulb aria-hidden="true" />
+                <span>Think</span>
+                <X className="kv-composer-context-chip-close" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
         <Textarea
           ref={textarea}
           id="composer-message"
@@ -682,11 +724,15 @@ export const ComposerDock = memo(function ComposerDock({
                   <button
                     type="button"
                     aria-label="Select model"
+                    aria-describedby="kv-composer-active-model"
+                    title={`Model: ${activeModelName}`}
                     data-testid="composer-model-picker"
                     disabled={streaming}
                     className="kv-composer-model-btn"
                   >
-                    <span className="kv-composer-model-name">{activeModelName}</span>
+                    <span id="kv-composer-active-model" className="kv-composer-model-name">
+                      {activeModelName}
+                    </span>
                     <ChevronDown
                       className="kv-composer-model-chevron"
                       strokeWidth={1.75}

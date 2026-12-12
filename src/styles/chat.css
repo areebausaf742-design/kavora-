@@ -12,10 +12,6 @@
    and the code block are allowed a surface.
 */
 
-:root {
-  --kv-web: #80bfa7;
-}
-
 /* --------------------------------------------------------------------------
    Reading column — 680px (--content-width) centered, 24px side padding (16px on phones)
    -------------------------------------------------------------------------- */
@@ -78,10 +74,9 @@
   max-width: var(--content-width);
   margin-left: auto;
   margin-right: auto;
-  /* Mirrors the `pb-40` utility on the container: the tall tail pad (10rem)
-     is the clearance that keeps the last line of a long answer — and the
-     floating jump button — above the composer dock instead of underneath it. */
-  padding: 24px 24px 10rem;
+  /* The composer is an in-flow sibling, so the tail only needs comfortable
+     reading space and clearance for the jump control — not a second dock. */
+  padding: 24px 24px 64px;
   gap: 32px;
 }
 
@@ -127,9 +122,7 @@
 
 @media (max-width: 768px) {
   .message-list.kv-msg-list {
-    /* Same 10rem composer clearance as desktop: on phones the dock is the
-       tallest chrome in the stack, so the tail pad matters even more. */
-    padding: 16px 16px 10rem;
+    padding: 16px 16px 56px;
     gap: 28px;
   }
 
@@ -960,10 +953,11 @@
   flex-shrink: 0;
   border: 1px solid var(--hairline);
   border-radius: 999px;
-  background: var(--elevated);
-  color: var(--text);
-  font-family: var(--font-display);
-  font-size: 12px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
   line-height: 1;
 }
 
@@ -976,22 +970,16 @@
 }
 
 /* --------------------------------------------------------------------------
-   Response action toolbar — 32px desktop, 44px on touch, quiet until needed
+   Response actions — persistent, quiet, and reachable without hover
    -------------------------------------------------------------------------- */
 .response-actions.kv-msg-actions {
   display: flex;
   align-items: center;
-  /* gap-2 between the icons (and between the prose above and the row). */
   gap: 8px;
   margin: 12px 0 0;
   min-height: 32px;
-  opacity: 0;
-  transition: opacity 140ms var(--ease-standard);
-}
-
-.assistant-turn:hover .response-actions.kv-msg-actions,
-.assistant-turn:focus-within .response-actions.kv-msg-actions {
   opacity: 1;
+  transition: opacity 140ms var(--ease-standard);
 }
 
 .assistant-turn[data-status='streaming'] .response-actions.kv-msg-actions {
@@ -1424,11 +1412,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   pointer-events: auto;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border: 1px solid var(--control-border);
   border-radius: 9999px;
   background: var(--elevated);
   color: var(--text-muted);
@@ -1572,10 +1560,10 @@
 
   .kv-shell .jump-to-latest,
   .jump-to-latest {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    min-height: 36px;
+    width: var(--kv-touch-target);
+    height: var(--kv-touch-target);
+    min-width: var(--kv-touch-target);
+    min-height: var(--kv-touch-target);
   }
 
   .thought-process.kv-msg-reasoning .kv-msg-reasoning-toggle {

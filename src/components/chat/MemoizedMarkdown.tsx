@@ -2,9 +2,11 @@
 import { memo, useMemo, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import Markdown, { type Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 const STREAMING_SPLIT_THRESHOLD = 1000;
 const MIN_BLOCK_CHUNK_CHARS = 600;
+const REMARK_PLUGINS = [remarkGfm];
 
 /** Optional source metadata used to label inline citation pills on hover. */
 export interface CitationSource {
@@ -27,8 +29,16 @@ function CopyablePre({ children }: { children?: React.ReactNode }) {
     }
   }
   return (
-    <pre ref={ref} className="kv-code-body relative max-w-full overflow-x-auto border border-[var(--hairline)] bg-[var(--surface)]">
-      <button type="button" onClick={copy} className="kv-code-copy sticky left-full top-2 z-10" aria-label={status}>
+    <pre
+      ref={ref}
+      className="kv-code-body relative max-w-full overflow-x-auto border border-[var(--hairline)] bg-[var(--surface)]"
+    >
+      <button
+        type="button"
+        onClick={copy}
+        className="kv-code-copy sticky left-full top-2 z-10"
+        aria-label={status}
+      >
         {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
       </button>
       {children}
@@ -39,17 +49,14 @@ function CopyablePre({ children }: { children?: React.ReactNode }) {
 function citationTitle(sources: CitationSource[] | undefined, href: string): string {
   const match = /(\d+)$/.exec(href);
   const index = match ? Number(match[1]) : Number.NaN;
-  const source =
-    sources && Number.isFinite(index) ? sources[index - 1] : undefined;
+  const source = sources && Number.isFinite(index) ? sources[index - 1] : undefined;
   const domain = source?.domain?.trim() ?? '';
   const title = source?.title?.trim() ?? '';
   if (domain || title) return [domain, title].filter(Boolean).join(' — ');
   return 'View source';
 }
 
-function createMarkdownComponents(
-  sources?: CitationSource[],
-): Components {
+function createMarkdownComponents(sources?: CitationSource[]): Components {
   return {
     pre: ({ node, children }) => {
       void node;
@@ -117,9 +124,19 @@ function createMarkdownComponents(
 
 export const markdownComponents: Components = createMarkdownComponents();
 
-const MemoMarkdownBlock = memo(function MemoMarkdownBlock({ content, sources }: { content: string; sources?: CitationSource[] }) {
+const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
+  content,
+  sources,
+}: {
+  content: string;
+  sources?: CitationSource[];
+}) {
   const components = useMemo(() => createMarkdownComponents(sources), [sources]);
-  return <Markdown components={components}>{content}</Markdown>;
+  return (
+    <Markdown remarkPlugins={REMARK_PLUGINS} components={components}>
+      {content}
+    </Markdown>
+  );
 });
 
 function isUnsafeBoundaryLine(line: string): boolean {
