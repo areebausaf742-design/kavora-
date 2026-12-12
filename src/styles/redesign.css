@@ -48,16 +48,16 @@ html {
 
 /* ---------- Sidebar ---------- */
 
-.kv-shell .kv-sidebar {
+html .kv-sidebar {
   background: var(--surface);
   border-right-color: var(--hairline);
 }
 
-.kv-shell .kv-sidebar .sidebar-header {
+html .kv-sidebar .sidebar-header {
   padding: 0 10px 0 14px;
 }
 
-.kv-shell .kv-sidebar .kv-wordmark {
+html .kv-sidebar .kv-wordmark {
   gap: 10px;
   font-size: 15px;
   font-weight: 600;
@@ -65,7 +65,7 @@ html {
 }
 
 /* Monochrome product mark drawn in CSS so the header needs no new markup. */
-.kv-shell .kv-sidebar .sidebar-header .kv-wordmark::before {
+html .kv-sidebar .sidebar-header .kv-wordmark::before {
   content: 'K';
   display: inline-grid;
   place-items: center;
@@ -80,29 +80,29 @@ html {
   line-height: 1;
 }
 
-.kv-shell .kv-sidebar.is-collapsed .sidebar-header .kv-wordmark::before {
+html .kv-sidebar.is-collapsed .sidebar-header .kv-wordmark::before {
   display: none;
 }
 
-.kv-shell .kv-sidebar .action {
+html .kv-sidebar .action {
   border-radius: 10px;
   color: var(--text);
   font-weight: 450;
 }
 
-.kv-shell .kv-sidebar .sidebar-new-thread {
+html .kv-sidebar .sidebar-new-thread {
   font-weight: 550;
 }
 
-.kv-shell .kv-sidebar .action svg {
+html .kv-sidebar .action svg {
   color: var(--text-muted);
 }
 
-.kv-shell .kv-sidebar .action:hover svg {
+html .kv-sidebar .action:hover svg {
   color: var(--text);
 }
 
-.kv-shell .kv-sidebar .group-label {
+html .kv-sidebar .group-label {
   margin: 22px 18px 6px;
   font-size: 11.5px;
   font-weight: 500;
@@ -110,25 +110,25 @@ html {
   color: var(--text-faint);
 }
 
-.kv-shell .kv-sidebar .row {
+html .kv-sidebar .row {
   margin-inline: 8px;
   border-radius: 10px;
   color: var(--text-muted);
 }
 
-.kv-shell .kv-sidebar .row:hover {
+html .kv-sidebar .row:hover {
   background: var(--hover);
   color: var(--text);
 }
 
-.kv-shell .kv-sidebar .row.active,
-.kv-shell .kv-sidebar .row.active:hover {
+html .kv-sidebar .row.active,
+html .kv-sidebar .row.active:hover {
   background: var(--active);
   color: var(--text);
   box-shadow: none;
 }
 
-.kv-shell .kv-sidebar .footer {
+html .kv-sidebar .footer {
   border-top: 1px solid var(--hairline);
 }
 
@@ -152,8 +152,10 @@ html {
 
 .kv-shell .kv-typewriter-greeting {
   font-family: var(--font-ui);
+  font-size: clamp(28px, 2.6vw, 34px);
+  line-height: 1.2;
   font-weight: 600;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.032em;
 }
 
 .kv-shell .kv-welcome-subtitle {
@@ -165,14 +167,23 @@ html {
 
 /* Starting points: quiet bordered chips (title only on desktop). */
 .kv-shell .kv-starter-chips {
-  width: min(100%, var(--content-width));
+  width: min(100%, 760px);
+}
+
+@media (min-width: 1024px) {
+  /* Let the four chips sit on one line even though the column is composer-
+     wide; the centred flex parent overflows them evenly on both sides. */
+  .kv-shell .kv-starter-chips {
+    width: max-content;
+    max-width: calc(100vw - var(--sidebar-width) - 48px);
+  }
 }
 
 .kv-shell .kv-starter-chip-row {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
   border-top: 0;
 }
 
@@ -180,8 +191,8 @@ html {
   display: inline-flex;
   width: auto;
   min-height: var(--control-target);
-  gap: 8px;
-  padding: 0 16px 0 14px;
+  gap: 7px;
+  padding: 0 13px 0 11px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: transparent;
@@ -211,7 +222,7 @@ html {
 
 .kv-shell .kv-starter-title {
   color: inherit;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -532,4 +543,33 @@ html {
   border-color: var(--border);
   border-radius: 14px;
   box-shadow: var(--shadow-menu);
+}
+
+/* The copy button sat in the flow of the first code line and pushed it right
+   by the button's width. Floating it keeps it pinned in the corner (still
+   sticky while scrolling sideways) and lets every line start at one column. */
+.kv-shell pre.kv-code-body > .kv-code-copy {
+  float: right;
+  position: sticky;
+  top: 0;
+  left: auto;
+  right: 0;
+  margin: -8px -12px 0 12px;
+  border-radius: 8px;
+  color: var(--text-faint);
+}
+
+.kv-shell pre.kv-code-body > .kv-code-copy:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+html .kv-sidebar .sidebar-plugin-link:hover,
+html .kv-sidebar .sidebar-plugin-link.active {
+  background: var(--active);
+  color: var(--text);
+}
+
+html .kv-sidebar .sidebar-plugin-link.active svg {
+  color: var(--text);
 }
