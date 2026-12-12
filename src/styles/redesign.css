@@ -1,0 +1,535 @@
+/*
+ * Kavora product redesign layer.
+ *
+ * Visual-only: no markup, routes, or behaviour change here. Palette lives in
+ * tokens.css (neutral graphite, monochrome primary, one calm blue for focus);
+ * this file owns the shared surface language — sidebar, top bar, welcome
+ * stage, composer, conversation, and code — so every screen reads as one
+ * product. Selectors are scoped under `.kv-shell` so they outrank the
+ * component sheets that load after globals.css.
+ *
+ * Touch targets stay at 44px everywhere. Where a control should *look*
+ * smaller (composer pills, send), a transparent border insets the painted
+ * surface while the hit area keeps its full size.
+ */
+
+/* ---------- Base ---------- */
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: 'cv11', 'ss01';
+}
+
+.kv-shell {
+  --kv-rd-ring: color-mix(in srgb, var(--brand) 55%, transparent);
+  --kv-rd-bubble: #232326;
+  --kv-rd-code: #0a0a0b;
+  --kv-rd-chip-hover: rgb(255 255 255 / 0.04);
+  background: var(--bg);
+}
+
+[data-theme='light'] .kv-shell,
+.light .kv-shell {
+  --kv-rd-bubble: #f2f2f4;
+  --kv-rd-code: #f7f7f8;
+  --kv-rd-chip-hover: rgb(14 14 16 / 0.03);
+}
+
+[data-theme='light'],
+.light {
+  --composer-shadow: 0 1px 2px rgb(14 14 16 / 0.04), 0 10px 32px -12px rgb(14 14 16 / 0.12);
+}
+
+.kv-shell * {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text) 16%, transparent) transparent;
+}
+
+/* ---------- Sidebar ---------- */
+
+.kv-shell .kv-sidebar {
+  background: var(--surface);
+  border-right-color: var(--hairline);
+}
+
+.kv-shell .kv-sidebar .sidebar-header {
+  padding: 0 10px 0 14px;
+}
+
+.kv-shell .kv-sidebar .kv-wordmark {
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+/* Monochrome product mark drawn in CSS so the header needs no new markup. */
+.kv-shell .kv-sidebar .sidebar-header .kv-wordmark::before {
+  content: 'K';
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 1;
+}
+
+.kv-shell .kv-sidebar.is-collapsed .sidebar-header .kv-wordmark::before {
+  display: none;
+}
+
+.kv-shell .kv-sidebar .action {
+  border-radius: 10px;
+  color: var(--text);
+  font-weight: 450;
+}
+
+.kv-shell .kv-sidebar .sidebar-new-thread {
+  font-weight: 550;
+}
+
+.kv-shell .kv-sidebar .action svg {
+  color: var(--text-muted);
+}
+
+.kv-shell .kv-sidebar .action:hover svg {
+  color: var(--text);
+}
+
+.kv-shell .kv-sidebar .group-label {
+  margin: 22px 18px 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--text-faint);
+}
+
+.kv-shell .kv-sidebar .row {
+  margin-inline: 8px;
+  border-radius: 10px;
+  color: var(--text-muted);
+}
+
+.kv-shell .kv-sidebar .row:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.kv-shell .kv-sidebar .row.active,
+.kv-shell .kv-sidebar .row.active:hover {
+  background: var(--active);
+  color: var(--text);
+  box-shadow: none;
+}
+
+.kv-shell .kv-sidebar .footer {
+  border-top: 1px solid var(--hairline);
+}
+
+/* ---------- Top bar ---------- */
+
+.kv-shell .kv-topbar,
+.kv-shell:has(main.has-messages) .kv-topbar {
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  border-bottom: 1px solid transparent;
+  backdrop-filter: saturate(140%) blur(12px);
+  -webkit-backdrop-filter: saturate(140%) blur(12px);
+}
+
+.kv-shell .kv-topbar :is(h1, h2, [class*='title']) {
+  font-size: 14px;
+  font-weight: 550;
+  letter-spacing: -0.005em;
+}
+
+/* ---------- Welcome stage ---------- */
+
+.kv-shell .kv-typewriter-greeting {
+  font-family: var(--font-ui);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+
+.kv-shell .kv-welcome-subtitle {
+  margin-top: 10px;
+  color: var(--text-muted);
+  font-size: 15px;
+  letter-spacing: -0.005em;
+}
+
+/* Starting points: quiet bordered chips (title only on desktop). */
+.kv-shell .kv-starter-chips {
+  width: min(100%, var(--content-width));
+}
+
+.kv-shell .kv-starter-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  border-top: 0;
+}
+
+.kv-shell .kv-starter-chip {
+  display: inline-flex;
+  width: auto;
+  min-height: var(--control-target);
+  gap: 8px;
+  padding: 0 16px 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.kv-shell .kv-starter-chip:hover:not(:disabled) {
+  background: var(--kv-rd-chip-hover);
+  border-color: color-mix(in srgb, var(--text) 22%, var(--border));
+  color: var(--text);
+}
+
+.kv-shell .kv-starter-chip .kv-starter-icon {
+  width: 16px;
+  height: 16px;
+  color: currentColor;
+}
+
+.kv-shell .kv-starter-chip > svg:last-child:not(:first-child),
+.kv-shell .kv-starter-summary {
+  display: none;
+}
+
+.kv-shell .kv-starter-title {
+  color: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Desktop: greeting, composer and starting points sit together as one centred
+   group (the ChatGPT/Codex pattern) instead of leaving the composer pinned to
+   the bottom edge. The wrapper uses `display: contents` so the existing DOM
+   order (greeting → chips → dock) can be re-sequenced visually with `order`. */
+@media (min-width: 768px) and (min-height: 600px) {
+  .kv-shell main > div:has(> .kv-welcome-inner) {
+    justify-content: center;
+    align-items: center;
+    gap: 0;
+    padding: 0 24px 10vh;
+    overflow-y: auto;
+  }
+
+  .kv-shell main > div:has(> .kv-welcome-inner) > .kv-welcome-inner {
+    display: contents;
+  }
+
+  .kv-shell main > div:has(> .kv-welcome-inner) .kv-typewriter-greeting {
+    order: 1;
+  }
+
+  .kv-shell main > div:has(> .kv-welcome-inner) .kv-welcome-subtitle {
+    order: 2;
+  }
+
+  .kv-shell main > div:has(> .kv-welcome-inner) > .kv-dock {
+    order: 3;
+    position: relative;
+    width: 100%;
+    max-width: calc(var(--content-width) + 48px);
+    margin-top: 32px;
+    padding: 0 24px;
+    background: transparent;
+  }
+
+  .kv-shell main > div:has(> .kv-welcome-inner) .kv-starter-chips {
+    order: 4;
+    margin-top: 20px;
+  }
+}
+
+/* Phones: composer stays at the thumb; starting points become a 2×2 grid of
+   compact cards above it. */
+@media (max-width: 767px) {
+  .kv-shell .kv-starter-chips {
+    margin-top: 28px;
+  }
+
+  .kv-shell .kv-starter-chip-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .kv-shell .kv-starter-chip {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 6px;
+    min-height: 76px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    text-align: left;
+  }
+
+  .kv-shell .kv-starter-summary {
+    display: block;
+    color: var(--text-faint);
+    font-size: 12.5px;
+    line-height: 16px;
+  }
+
+  .kv-shell .kv-starter-copy {
+    gap: 1px;
+  }
+
+  .kv-shell .kv-starter-title {
+    color: var(--text);
+  }
+}
+
+/* ---------- Composer ---------- */
+
+.kv-shell .kv-composer-box {
+  padding: 8px 8px 6px 14px;
+  background: var(--elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-composer);
+  box-shadow: var(--composer-shadow);
+}
+
+.kv-shell .kv-composer-box:hover {
+  border-color: color-mix(in srgb, var(--text) 16%, var(--border));
+}
+
+.kv-shell .kv-composer-box:focus-within {
+  border-color: color-mix(in srgb, var(--text) 26%, var(--border));
+  box-shadow: var(--composer-shadow);
+}
+
+.kv-shell .kv-composer-input::placeholder {
+  color: var(--text-faint);
+}
+
+/* Pills keep a 44px hit area; the painted pill is inset to 34px. */
+.kv-shell .kv-composer-pill,
+.kv-shell .kv-composer-model-btn {
+  border: 5px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  padding-inline: 11px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.kv-shell .kv-composer-icon-btn {
+  border: 5px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+.kv-shell .kv-composer-pill:hover:not(:disabled),
+.kv-shell .kv-composer-model-btn:hover:not(:disabled),
+.kv-shell .kv-composer-icon-btn:hover:not(:disabled) {
+  background: var(--hover);
+  background-clip: padding-box;
+  color: var(--text);
+}
+
+.kv-shell .kv-composer-pill[aria-pressed='true'],
+.kv-shell .kv-composer-pill-web[aria-pressed='true'],
+.kv-shell .kv-composer-pill[aria-pressed='true']:hover:not(:disabled),
+.kv-shell .kv-composer-pill-web[aria-pressed='true']:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--brand) 14%, transparent);
+  background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 40%, transparent);
+  color: var(--brand);
+  font-weight: 550;
+}
+
+/* Send: 36px painted circle inside the 44px target. Monochrome primary. */
+.kv-shell .kv-composer-send {
+  border: 4px solid transparent;
+  background: var(--accent);
+  background-clip: padding-box;
+  color: var(--accent-contrast);
+}
+
+.kv-shell .kv-composer-send:hover:not(:disabled) {
+  background: var(--accent-hover);
+  background-clip: padding-box;
+}
+
+.kv-shell .kv-composer-send:disabled {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  background-clip: padding-box;
+  color: var(--text-faint);
+}
+
+.kv-shell .kv-composer-send svg {
+  stroke-width: 2.25;
+}
+
+.kv-shell .kv-dock {
+  background: linear-gradient(to bottom, transparent, var(--bg) 28%);
+}
+
+/* ---------- Conversation ---------- */
+
+.kv-shell .user-prompt.kv-msg-user-bubble {
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--kv-rd-bubble);
+  font-size: 15.5px;
+  line-height: 26px;
+}
+
+.kv-shell .kv-msg-identity {
+  gap: 10px;
+}
+
+.kv-shell .kv-msg-avatar {
+  border: 0;
+  border-radius: 7px;
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+.kv-shell .kv-msg-identity-name {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--text);
+}
+
+.kv-shell .kv-msg-thought-toggle {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.kv-shell .kv-msg-thought-toggle:hover {
+  color: var(--text);
+}
+
+.kv-shell .kv-msg-thought-body {
+  margin-top: 8px;
+  padding: 2px 0 2px 14px;
+  border-left: 2px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 22px;
+  opacity: 1;
+}
+
+.kv-shell .editorial-prose.kv-msg-prose {
+  color: var(--text);
+  font-size: 16px;
+  line-height: 28px;
+  letter-spacing: -0.003em;
+}
+
+.kv-shell .editorial-prose.kv-msg-prose :is(h1, h2, h3) {
+  color: var(--text);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.kv-shell .editorial-prose.kv-msg-prose h2 {
+  margin-top: 28px;
+  font-size: 19px;
+  line-height: 28px;
+}
+
+.kv-shell .editorial-prose.kv-msg-prose h3 {
+  margin-top: 22px;
+  font-size: 16.5px;
+  line-height: 26px;
+}
+
+.kv-shell .editorial-prose.kv-msg-prose :is(p, li) {
+  line-height: 28px;
+}
+
+.kv-shell .editorial-prose.kv-msg-prose li::marker {
+  color: var(--text-faint);
+}
+
+.kv-shell .editorial-prose.kv-msg-prose strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.kv-shell .editorial-prose.kv-msg-prose a {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--text) 35%, transparent);
+  text-underline-offset: 3px;
+}
+
+.kv-shell .editorial-prose.kv-msg-prose a:hover {
+  text-decoration-color: var(--text);
+}
+
+.kv-shell .editorial-prose.kv-msg-prose :not(pre) > code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  font-size: 0.875em;
+}
+
+.kv-shell .editorial-prose.kv-msg-prose pre,
+.kv-shell .kv-code-body {
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--kv-rd-code);
+}
+
+.kv-shell .kv-msg-table-wrap {
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+}
+
+.kv-shell .kv-msg-table-wrap th {
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+}
+
+.kv-shell .kv-msg-action-btn {
+  border-radius: 8px;
+  color: var(--text-faint);
+}
+
+.kv-shell .kv-msg-action-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* ---------- Menus and popovers ---------- */
+
+.kv-shell [role='menu'],
+.kv-shell [role='listbox'],
+.kv-shell [data-radix-popper-content-wrapper] > * {
+  border-color: var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-menu);
+}
