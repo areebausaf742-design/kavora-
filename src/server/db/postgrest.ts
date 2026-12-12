@@ -4,14 +4,13 @@
  * This intentionally uses the server Supabase credentials directly instead of
  * the UI-facing anon client. Reads are version-checked and mutations are sent
  * to a single Postgres RPC so a failed request cannot leave a partially saved
- * thread, message, or artifact set behind.
+ * thread or message set behind.
  */
 import { resolveSecureSupabaseUrl } from '@/server/supabase/url-policy';
 
 export interface RepositoryRecords {
   threads: unknown[];
   messages: unknown[];
-  artifacts: unknown[];
 }
 
 export interface LoadedRepositoryRecords extends RepositoryRecords {
@@ -52,7 +51,6 @@ interface RevisionRow {
 const TABLES = {
   threads: 'kavora_threads',
   messages: 'kavora_messages',
-  artifacts: 'kavora_artifacts',
 } as const;
 const VERSION_TABLE = 'kavora_repository_versions';
 const REPLACE_RPC = 'kavora_replace_thread_records';
@@ -251,13 +249,12 @@ export async function loadPostgrestRepositoryRecords(
 
   for (let attempt = 0; attempt < MAX_SNAPSHOT_ATTEMPTS; attempt += 1) {
     const before = await readRevision(config, ownerId, options);
-    const [threads, messages, artifacts] = await Promise.all([
+    const [threads, messages] = await Promise.all([
       readTable(config, TABLES.threads, ownerId, options),
       readTable(config, TABLES.messages, ownerId, options),
-      readTable(config, TABLES.artifacts, ownerId, options),
     ]);
     const after = await readRevision(config, ownerId, options);
-    if (before === after) return { revision: after, threads, messages, artifacts };
+    if (before === after) return { revision: after, threads, messages };
   }
   throw new PostgrestStorageError('conflict');
 }
@@ -290,7 +287,6 @@ export async function replacePostgrestRepositoryRecords(
         p_expected_revision: expectedRevision,
         p_threads: records.threads,
         p_messages: records.messages,
-        p_artifacts: records.artifacts,
       }),
     },
     options.signal,

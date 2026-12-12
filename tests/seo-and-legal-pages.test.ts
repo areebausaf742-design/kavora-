@@ -58,7 +58,6 @@ describe('sitemap.xml', () => {
         `${base}/`,
         `${base}/chat`,
         `${base}/plugins`,
-        `${base}/artifacts`,
         `${base}/privacy`,
         `${base}/terms`,
       ]),
@@ -66,6 +65,8 @@ describe('sitemap.xml', () => {
     // Owner-scoped screens must never be advertised to crawlers.
     expect(urls.some((url) => url.includes('/settings'))).toBe(false);
     expect(urls.some((url) => url.includes('/memory'))).toBe(false);
+    // `/artifacts` was removed with the Artifact feature; it must not be advertised.
+    expect(urls.some((url) => url.includes('/artifacts'))).toBe(false);
   });
 
   it('uses absolute URLs and valid priority/changeFrequency values', () => {

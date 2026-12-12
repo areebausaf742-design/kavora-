@@ -104,18 +104,11 @@ describe('Composer & streaming UI responsiveness contracts', () => {
       { id: 'a2', role: 'assistant', content: 'Initial chunk', status: 'streaming' },
     ];
 
-    const onOpen = vi.fn();
     const onRevise = vi.fn();
     const onBranch = vi.fn();
 
     const { rerender } = render(
-      <MessageList
-        messages={baseMessages}
-        busy={true}
-        onOpen={onOpen}
-        onRevise={onRevise}
-        onBranch={onBranch}
-      />,
+      <MessageList messages={baseMessages} busy={true} onRevise={onRevise} onBranch={onBranch} />,
     );
 
     const firstTurnEl = screen.getByText('First question').closest('.message-turn');
@@ -134,7 +127,6 @@ describe('Composer & streaming UI responsiveness contracts', () => {
         <MessageList
           messages={updatedMessages}
           busy={true}
-          onOpen={onOpen}
           onRevise={onRevise}
           onBranch={onBranch}
         />,
@@ -163,13 +155,7 @@ describe('Composer & streaming UI responsiveness contracts', () => {
       status: 'complete',
     };
     const stableTree = (
-      <MessageTurn
-        message={settledMsg}
-        busy={false}
-        onOpen={vi.fn()}
-        onRevise={vi.fn()}
-        onBranch={vi.fn()}
-      />
+      <MessageTurn message={settledMsg} busy={false} onRevise={vi.fn()} onBranch={vi.fn()} />
     );
     const { container, rerender } = render(stableTree);
     const turnNode = container.querySelector('.message-turn');

@@ -34,17 +34,11 @@ const messages: Message[] = [
         previewUrl: 'blob:in-memory-thumbnail',
       },
     ],
-    artifact: {
-      id: 'art1',
-      title: 'launch-plan.ts',
-      language: 'typescript',
-      code: 'export const plan = "ship";',
-    },
   },
 ];
 
 describe('share payload', () => {
-  it('round-trips title, content and artifacts through encode/decode', () => {
+  it('round-trips title and content through encode/decode', () => {
     const payload = createSharePayload(thread, messages);
     const token = encodeShareToken(payload);
     const decoded = decodeShareToken(token);
@@ -57,10 +51,9 @@ describe('share payload', () => {
       role: 'user',
       content: 'How should we sequence the launch?',
     });
-    expect(decoded.payload.messages[1]?.artifact).toEqual({
-      title: 'launch-plan.ts',
-      language: 'typescript',
-      code: 'export const plan = "ship";',
+    expect(decoded.payload.messages[1]).toEqual({
+      role: 'assistant',
+      content: 'Ship the narrow wedge first.',
     });
   });
 
@@ -70,7 +63,7 @@ describe('share payload', () => {
     expect(encoded).not.toContain('internal reasoning');
     expect(encoded).not.toContain('blob:in-memory-thumbnail');
     expect(encoded).not.toContain('draft.png');
-    expect(Object.keys(payload.messages[1] ?? {})).toEqual(['role', 'content', 'artifact']);
+    expect(Object.keys(payload.messages[1] ?? {})).toEqual(['role', 'content']);
   });
 
   it('builds a fragment link so payloads never reach server logs', () => {
@@ -109,8 +102,6 @@ describe('share token validation', () => {
       { id: 'big', role: 'assistant', content: 'x'.repeat(100_000) },
       { id: 'big2', role: 'assistant', content: 'y'.repeat(100_000) },
     ];
-    expect(() => encodeShareToken(createSharePayload(thread, longMessages))).toThrow(
-      /too large/i,
-    );
+    expect(() => encodeShareToken(createSharePayload(thread, longMessages))).toThrow(/too large/i);
   });
 });

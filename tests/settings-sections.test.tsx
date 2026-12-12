@@ -1,7 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { VoiceErrorBoundary, VoiceSection, VOICE_SETTINGS_STORAGE_KEY } from '@/features/settings/sections/VoiceSection';
+import {
+  VoiceErrorBoundary,
+  VoiceSection,
+  VOICE_SETTINGS_STORAGE_KEY,
+} from '@/features/settings/sections/VoiceSection';
 import { PlanSection } from '@/features/settings/sections/PlanSection';
 import { PersonalizeSection } from '@/features/settings/sections/PersonalizeSection';
 import { AboutSection } from '@/features/settings/sections/AboutSection';
@@ -73,7 +77,9 @@ describe('Settings sections & /settings/voice SSR fix', () => {
     await waitFor(() => {
       expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
     });
-    expect(await screen.findByRole('button', { name: /Stop microphone test/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: /Stop microphone test/i }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Stop microphone test/i }));
     expect(stopTrack).toHaveBeenCalled();
@@ -126,12 +132,6 @@ describe('Settings sections & /settings/voice SSR fix', () => {
               id: 'm2',
               role: 'assistant',
               content: 'Here is a TypeScript snippet.',
-              artifact: {
-                id: 'art-1',
-                title: 'Sample.ts',
-                language: 'typescript',
-                code: 'export const x = 1;',
-              },
             },
           ],
         },
@@ -162,7 +162,7 @@ describe('Settings sections & /settings/voice SSR fix', () => {
       expect(screen.getByLabelText('Chats')).toHaveTextContent('1');
     });
     expect(screen.getByLabelText('Messages')).toHaveTextContent('2');
-    expect(screen.getByLabelText('Artifacts')).toHaveTextContent('1');
+    expect(screen.queryByLabelText('Artifacts')).toBeNull();
     expect(screen.getByLabelText('Memory items')).toHaveTextContent('1');
     expect(screen.getByLabelText('Usage scope')).toHaveTextContent('Guest Local Usage');
   });
@@ -178,8 +178,8 @@ describe('Settings sections & /settings/voice SSR fix', () => {
       if (url.startsWith('/api/threads?')) {
         return Response.json({
           items: [
-            { id: 'srv-1', messageCount: 4, artifactCount: 1 },
-            { id: 'srv-2', messageCount: 2, artifactCount: 0 },
+            { id: 'srv-1', messageCount: 4 },
+            { id: 'srv-2', messageCount: 2 },
           ],
           total: 2,
           nextCursor: null,
@@ -188,7 +188,11 @@ describe('Settings sections & /settings/voice SSR fix', () => {
       if (url === '/api/threads/srv-1') {
         return Response.json({
           messages: [
-            { id: '1', role: 'user', content: 'Explain distributed consensus algorithms in detail.' },
+            {
+              id: '1',
+              role: 'user',
+              content: 'Explain distributed consensus algorithms in detail.',
+            },
             { id: '2', role: 'assistant', content: 'Raft and Paxos are consensus protocols.' },
           ],
         });
@@ -199,13 +203,6 @@ describe('Settings sections & /settings/voice SSR fix', () => {
             { id: '3', role: 'user', content: 'Hi' },
             { id: '4', role: 'assistant', content: 'Hello!' },
           ],
-        });
-      }
-      if (url.startsWith('/api/artifacts?')) {
-        return Response.json({
-          items: [{ id: 'a1' }, { id: 'a2' }, { id: 'a3' }],
-          total: 3,
-          nextCursor: null,
         });
       }
       return Response.json({});
@@ -219,7 +216,7 @@ describe('Settings sections & /settings/voice SSR fix', () => {
       expect(screen.getByLabelText('Chats')).toHaveTextContent('2');
     });
     expect(screen.getByLabelText('Messages')).toHaveTextContent('6');
-    expect(screen.getByLabelText('Artifacts')).toHaveTextContent('3');
+    expect(screen.queryByLabelText('Artifacts')).toBeNull();
   });
 
   it('PersonalizeSection saves locally as guest and to account when signed in', async () => {

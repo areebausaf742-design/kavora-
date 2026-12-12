@@ -25,9 +25,6 @@ export const CODE_CHARS_PER_TOKEN = 3.5;
 /** Fixed per-message overhead (role + separators) in tokens. */
 export const MESSAGE_OVERHEAD_TOKENS = 4;
 
-/** Fixed overhead added when a message carries a code artifact. */
-export const ARTIFACT_OVERHEAD_TOKENS = 8;
-
 /** Fraction of the window at/above which usage is considered "near limit". */
 export const NEAR_LIMIT_THRESHOLD = 0.9;
 
@@ -36,7 +33,6 @@ export interface EstimatorMessage {
   role: string;
   content: string;
   thoughts?: readonly string[] | null;
-  artifact?: { code: string; language?: string } | null;
 }
 
 /** Context-window utilization snapshot. */
@@ -115,10 +111,7 @@ export function estimateMarkdownTokens(markdown: string): number {
   return total;
 }
 
-/**
- * Estimate tokens for a single chat message, including role overhead,
- * reasoning thoughts, and any attached code artifact.
- */
+/** Estimate tokens for a single chat message, including role overhead and thoughts. */
 export function estimateMessageTokens(message: EstimatorMessage): number {
   if (!message || typeof message !== 'object') return 0;
   let total = MESSAGE_OVERHEAD_TOKENS;
@@ -127,10 +120,6 @@ export function estimateMessageTokens(message: EstimatorMessage): number {
     for (const thought of message.thoughts) {
       total += estimateTokens(typeof thought === 'string' ? thought : '');
     }
-  }
-  if (message.artifact && typeof message.artifact.code === 'string') {
-    total += ARTIFACT_OVERHEAD_TOKENS;
-    total += estimateCodeTokens(message.artifact.code);
   }
   return total;
 }

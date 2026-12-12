@@ -32,7 +32,9 @@ function openSseResponse() {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'delta', content: 'Ok' })}\n\n`));
+      controller.enqueue(
+        encoder.encode(`data: ${JSON.stringify({ type: 'delta', content: 'Ok' })}\n\n`),
+      );
       release = () => {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done' })}\n\n`));
         controller.close();
@@ -50,9 +52,9 @@ function openSseResponse() {
  * present in the unit-test runtime, so the suite starts a fresh thread like the
  * UI does and reads only that thread.
  */
-const activeMessages = (
-  result: { current: ReturnType<typeof useWorkspace> },
-): Array<{
+const activeMessages = (result: {
+  current: ReturnType<typeof useWorkspace>;
+}): Array<{
   role: string;
   content: string;
   status?: string;
@@ -112,7 +114,6 @@ describe('optimistic send', () => {
       createElement(MessageList, {
         messages: messages as never,
         busy: result.current.streaming,
-        onOpen: noop,
         onRevise: noop,
         onBranch: noop,
       }),
@@ -263,8 +264,8 @@ describe('tool activity', () => {
     });
     vi.stubGlobal(
       'fetch',
-      vi.fn<typeof fetch>(async () =>
-        new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }),
+      vi.fn<typeof fetch>(
+        async () => new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }),
       ),
     );
 
@@ -281,7 +282,6 @@ describe('tool activity', () => {
       createElement(MessageList, {
         messages: activeMessages(result) as never,
         busy: result.current.streaming,
-        onOpen: () => {},
         onRevise: () => {},
         onBranch: () => {},
       }),

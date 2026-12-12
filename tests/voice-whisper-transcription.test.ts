@@ -81,7 +81,6 @@ describe('POST /api/tools voice.transcribe (Groq Whisper LPU)', () => {
   it('adds zero new route directories under src/app/api/**', () => {
     const apiDirs = readdirSync(join(process.cwd(), 'src/app/api')).sort();
     expect(apiDirs).toEqual([
-      'artifacts',
       'attachments',
       'chat',
       'favicon',

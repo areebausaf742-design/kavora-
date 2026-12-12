@@ -120,7 +120,7 @@ describe('POST /api/chat', () => {
     const events = await readEvents(response);
     const eventTypes = events.map((event) => event.type);
     expect(eventTypes).toContain('delta');
-    expect(eventTypes).toContain('artifact');
+    expect(eventTypes).not.toContain('artifact');
     expect(eventTypes).toContain('meta');
     expect(eventTypes.at(-1)).toBe('done');
 
@@ -156,7 +156,7 @@ describe('POST /api/chat', () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it('uses BYOK headers, forwards user preferences, and streams live artifacts', async () => {
+  it('uses BYOK headers, forwards user preferences, and streams the live answer', async () => {
     const key = 'unit-test-runtime-key';
     const answer = '## Example\n\n```ts\nexport const value = 42;\n```';
     const upstream = mockOpenAIStream(answer);
@@ -195,7 +195,8 @@ describe('POST /api/chat', () => {
         .map(({ content }) => content)
         .join(''),
     ).toBe(sanitizePlainText(answer));
-    expect(events.slice(-3).map(({ type }) => type)).toEqual(['artifact', 'meta', 'done']);
+    expect(events.slice(-2).map(({ type }) => type)).toEqual(['meta', 'done']);
+    expect(events.some(({ type }) => type === 'artifact')).toBe(false);
     expect(events.find(({ type }) => type === 'meta')?.usage).toMatchObject({
       mode: 'live',
     });
@@ -266,15 +267,7 @@ describe('POST /api/chat', () => {
       .join('');
     expect(text).toContain('Descending binary search');
     expect(text).toContain('Target 7 in [9, 7, 7, 3] returns 2');
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        type: 'artifact',
-        artifact: expect.objectContaining({
-          language: 'python',
-          code: expect.stringContaining('value > target or value == target'),
-        }),
-      }),
-    );
+    expect(events.some(({ type }) => type === 'artifact')).toBe(false);
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'meta',

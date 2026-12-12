@@ -1,5 +1,4 @@
 import type {
-  Artifact,
   Message,
   MessageAttachment,
   MessageToolActivity,
@@ -175,11 +174,6 @@ function isSettings(value: unknown): value is WorkspaceSettings {
     typeof settings.defaultExtendedThinking === 'boolean'
   );
 }
-function isArtifact(value: unknown): value is Artifact {
-  if (!value || typeof value !== 'object') return false;
-  const a = value as Artifact;
-  return [a.id, a.title, a.language, a.code].every(text);
-}
 const ATTACHMENT_KINDS: readonly AttachmentKind[] = [
   'image',
   'pdf',
@@ -275,7 +269,6 @@ function isMessage(value: unknown): value is Message {
     (m.attachments === undefined ||
       (Array.isArray(m.attachments) &&
         m.attachments.every((a) => a && typeof a.id === 'string'))) &&
-    (!m.artifact || isArtifact(m.artifact)) &&
     (!m.thoughts || (Array.isArray(m.thoughts) && m.thoughts.every(text))) &&
     (m.thought === undefined || text(m.thought)) &&
     (m.thoughtMs === undefined ||
@@ -368,6 +361,10 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
           status: m.status === 'streaming' ? 'stopped' : m.status,
         };
         if (restored.pdfReading) restored.pdfReading = false;
+        // Snapshots written before the Artifact feature was removed still carry
+        // a per-message `artifact`. Drop it instead of failing validation, so a
+        // legacy conversation keeps loading as ordinary chat.
+        if ('artifact' in restored) delete (restored as { artifact?: unknown }).artifact;
         if (m.attachments !== undefined) {
           const attachments = sanitizeMessageAttachments(m.attachments);
           if (attachments) restored.attachments = attachments;

@@ -22,7 +22,6 @@ vi.mock('@/server/db/repository', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/db/repository')>()),
   getDatabaseForRequest: async () => ({
     listThreads: () => ({ items: [], nextCursor: null }),
-    listArtifacts: () => ({ items: [], nextCursor: null }),
   }),
 }));
 import { GET as settings } from '@/app/api/settings/route';

@@ -24,16 +24,13 @@ function subscribeToHash(onChange: () => void) {
   return () => window.removeEventListener('hashchange', onChange);
 }
 
-/** Render one shared message block, artifacts included as code sections. */
+/** Render one shared message block. */
 function SharedMessage({ message }: { message: ShareMessage }) {
-  const content = message.artifact
-    ? `${message.content}\n\n### ${message.artifact.title || 'artifact'}\n\n\`\`\`${message.artifact.language}\n${message.artifact.code}\n\`\`\``
-    : message.content;
   return (
     <article className="kv-share-turn">
       <p className="kv-share-role">{message.role === 'user' ? 'You' : 'Kavora'}</p>
       <div className="kv-share-body">
-        <MemoizedMarkdown content={content} />
+        <MemoizedMarkdown content={message.content} />
       </div>
     </article>
   );
@@ -91,9 +88,6 @@ export function ShareTranscript() {
                       id: `shared-${index}`,
                       role: message.role,
                       content: message.content,
-                      ...(message.artifact
-                        ? { artifact: { id: 'shared-artifact', ...message.artifact } }
-                        : {}),
                     })),
                   }),
                 )

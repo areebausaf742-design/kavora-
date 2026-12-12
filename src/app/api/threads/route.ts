@@ -10,7 +10,6 @@ import {
   validationResponse,
 } from '@/server/db/repository';
 import {
-  checkOwnerArtifactQuota,
   checkOwnerThreadQuota,
   ownerQuotaExceededResponse,
   withRequestOwner,
@@ -74,25 +73,12 @@ export async function POST(request: Request): Promise<Response> {
       if (!threadQuota.allowed) {
         return ownerQuotaExceededResponse(threadQuota);
       }
-      const inlineArtifacts =
-        parsed.value.branchFrom === null
-          ? parsed.value.messages.filter((message) => message.artifact !== null).length
-          : 0;
-      if (inlineArtifacts > 0) {
-        const artifactQuota = checkOwnerArtifactQuota(database, ownerId, {
-          newArtifacts: inlineArtifacts,
-        });
-        if (!artifactQuota.allowed) {
-          return ownerQuotaExceededResponse(artifactQuota);
-        }
-      }
       const result = database.createThread(ownerId, parsed.value);
       await persistDatabase(database, ownerId, { signal: request.signal });
       return Response.json(
         {
           thread: result.thread,
           messages: result.messages,
-          artifacts: result.artifacts,
         },
         { status: 201, headers: NO_STORE_HEADERS },
       );

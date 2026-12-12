@@ -9,11 +9,7 @@ import {
   requestTooLargeResponse,
   validationResponse,
 } from '@/server/db/repository';
-import {
-  checkOwnerArtifactQuota,
-  ownerQuotaExceededResponse,
-  withRequestOwner,
-} from '@/server/db/request-owner';
+import { withRequestOwner } from '@/server/db/request-owner';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,9 +38,8 @@ function missingIdResponse(): Response {
 /**
  * GET /api/threads/[id]
  *
- * Returns the thread metadata, its full ordered message history, and the
- * latest artifact revision of every artifact attached to the thread. Unknown
- * or another owner's ids return 404.
+ * Returns the thread metadata and its full ordered message history. Unknown or
+ * another owner's ids return 404.
  */
 export async function GET(
   request: Request,
@@ -69,7 +64,7 @@ export async function GET(
  * PATCH /api/threads/[id]
  *
  * Renames the thread, moves it between pinned groups, switches its model, or
- * appends one or more conversation turns (each turn may carry an artifact).
+ * appends one or more conversation turns.
  * Optimistic concurrency: send `expectedVersion` in the body or an `If-Match`
  * header to receive 409 instead of overwriting a newer version.
  */
@@ -104,17 +99,6 @@ export async function PATCH(
       }
       const expectedVersion = parsed.value.expectedVersion ?? ifMatch.value;
       const database = await getDatabaseForRequest(ownerId, { signal: request.signal });
-      const inlineArtifacts = parsed.value.messages.filter(
-        (message) => message.artifact !== null,
-      ).length;
-      if (inlineArtifacts > 0) {
-        const artifactQuota = checkOwnerArtifactQuota(database, ownerId, {
-          newArtifacts: inlineArtifacts,
-        });
-        if (!artifactQuota.allowed) {
-          return ownerQuotaExceededResponse(artifactQuota);
-        }
-      }
       const result = database.updateThread(ownerId, threadId, {
         ...parsed.value,
         expectedVersion,
@@ -129,9 +113,8 @@ export async function PATCH(
 /**
  * DELETE /api/threads/[id]
  *
- * Deletes the thread and every message it owns. Artifacts are preserved for
- * the artifact library and detached from the removed rows. Returns 404 when
- * the thread does not exist or belongs to another owner.
+ * Deletes the thread and every message it owns. Returns 404 when the thread
+ * does not exist or belongs to another owner.
  */
 export async function DELETE(
   request: Request,

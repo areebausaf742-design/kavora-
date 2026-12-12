@@ -10,7 +10,6 @@ import {
   ServerDatabase,
   parseThreadQuery,
   resetDatabase,
-  summarizeLineDiff,
   tokenizeText,
 } from '@/server/db/repository';
 import { resetDbRateLimiters } from '@/server/db/request-owner';
@@ -20,7 +19,6 @@ import {
   GET as getThread,
   PATCH as patchThread,
 } from '@/app/api/threads/[id]/route';
-import { GET as listArtifacts, POST as createArtifact } from '@/app/api/artifacts/route';
 
 /* -------------------------------------------------------------------------- */
 /* Harness                                                                    */
@@ -76,14 +74,6 @@ async function remove(id: string): Promise<ApiResponse> {
   return read(
     await deleteThread(new Request(`${BASE}/api/threads/${id}`, { method: 'DELETE' }), params(id)),
   );
-}
-
-async function artifacts(query = ''): Promise<ApiResponse> {
-  return read(await listArtifacts(new Request(`${BASE}/api/artifacts${query}`)));
-}
-
-async function addArtifact(body: unknown): Promise<ApiResponse> {
-  return read(await createArtifact(jsonRequest(`${BASE}/api/artifacts`, 'POST', body)));
 }
 
 function errorCode(response: ApiResponse): unknown {
@@ -163,11 +153,6 @@ describe('POST /api/threads', () => {
           content: 'Start with the consumer contract, then the error surface.',
           thoughts: ['Contract first'],
           status: 'complete',
-          artifact: {
-            title: 'api-contract.ts',
-            language: 'typescript',
-            code: 'export type Result<T> = { ok: true; data: T };',
-          },
         },
       ],
     });
@@ -181,7 +166,6 @@ describe('POST /api/threads', () => {
       modelId: 'kavora-pro',
       version: 1,
       messageCount: 2,
-      artifactCount: 1,
       branchedFrom: null,
     });
     expect(typeof thread.id).toBe('string');
@@ -191,19 +175,7 @@ describe('POST /api/threads', () => {
     expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
     expect(messages.map((message) => message.sequence)).toEqual([1, 2]);
     expect(messages.every((message) => message.threadId === thread.id)).toBe(true);
-
-    const artifacts = response.body.artifacts as Array<Record<string, unknown>>;
-    expect(artifacts).toHaveLength(1);
-    expect(artifacts[0]).toMatchObject({
-      title: 'api-contract.ts',
-      language: 'typescript',
-      category: 'TypeScript',
-      revision: 1,
-      version: 'v1',
-      previousCode: null,
-      threadId: thread.id,
-    });
-    expect(messages[1].artifactId).toBe(artifacts[0].id);
+    expect(response.body).not.toHaveProperty('artifacts');
   });
 
   it('applies defaults for an empty thread and aliases legacy model ids', async () => {
@@ -214,10 +186,8 @@ describe('POST /api/threads', () => {
       group: 'Today',
       modelId: 'kavora-light',
       messageCount: 0,
-      artifactCount: 0,
     });
     expect(response.body.messages).toEqual([]);
-    expect(response.body.artifacts).toEqual([]);
   });
 
   it('validates the payload field by field with 400 responses', async () => {
@@ -251,32 +221,6 @@ describe('POST /api/threads', () => {
     expect(paths).toContain('messages[0].content');
 
     expect((await create({ title: 'Too many', messages: 'nope' })).status).toBe(400);
-    expect(
-      (
-        await create({
-          title: 'Bad artifact',
-          messages: [{ role: 'user', content: 'hi', artifact: { title: 'x' } }],
-        })
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await create({
-          title: 'Both artifact fields',
-          messages: [
-            { role: 'user', content: 'hi', artifactId: 'a', artifact: { title: 't', code: 'c' } },
-          ],
-        })
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await create({
-          title: 'Unknown artifact ref',
-          messages: [{ role: 'user', content: 'hi', artifactId: 'missing-artifact' }],
-        })
-      ).status,
-    ).toBe(400);
   });
 
   it('rejects malformed JSON with a 400 instead of throwing', async () => {
@@ -323,7 +267,7 @@ describe('GET /api/threads', () => {
     const timestamps = items.map((item) => item.updatedAt as string);
     expect([...timestamps].sort().reverse()).toEqual(timestamps);
     const listed = items.find((item) => item.id === roadmap);
-    expect(listed).toMatchObject({ messageCount: 2, artifactCount: 0 });
+    expect(listed).toMatchObject({ messageCount: 2 });
     expect(listed?.matchScore).toBeUndefined();
   });
 
@@ -437,18 +381,12 @@ describe('GET /api/threads', () => {
 /* -------------------------------------------------------------------------- */
 
 describe('GET /api/threads/[id]', () => {
-  it('returns metadata, ordered history, and attached artifacts', async () => {
+  it('returns metadata and ordered history', async () => {
     const { roadmap } = await seedThreads();
     await patch(roadmap, {
       message: {
         role: 'assistant',
-        content: 'Here is the roadmap as code.',
-        artifact: {
-          title: 'launch-plan.ts',
-          language: 'typescript',
-          code: 'export const phases = ["discover", "craft", "learn"];',
-          summary: 'Four-week launch plan',
-        },
+        content: 'Here is the roadmap as text.',
       },
     });
 
@@ -456,22 +394,15 @@ describe('GET /api/threads/[id]', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('ETag')).toBe('"2"');
     const thread = response.body.thread as Record<string, unknown>;
-    expect(thread).toMatchObject({ id: roadmap, messageCount: 3, artifactCount: 1, version: 2 });
+    expect(thread).toMatchObject({ id: roadmap, messageCount: 3, version: 2 });
+    expect(thread).not.toHaveProperty('artifactCount');
     const messages = response.body.messages as Array<Record<string, unknown>>;
     expect(messages).toHaveLength(3);
     expect(messages.map((message) => message.sequence)).toEqual([1, 2, 3]);
-    expect(messages[2].content).toBe('Here is the roadmap as code.');
-
-    const attached = response.body.artifacts as Array<Record<string, unknown>>;
-    expect(attached).toHaveLength(1);
-    expect(attached[0]).toMatchObject({
-      title: 'launch-plan.ts',
-      revision: 1,
-      lineCount: 1,
-      hasPreviousRevision: false,
-    });
-    expect(attached[0].previousCode).toBeUndefined();
-    expect(messages[2].artifactId).toBe(attached[0].id);
+    expect(messages[2].content).toBe('Here is the roadmap as text.');
+    // The Artifact feature is gone: no attachment payload is ever returned.
+    expect(response.body).not.toHaveProperty('artifacts');
+    expect(messages[2]).not.toHaveProperty('artifactId');
   });
 
   it('persists the <thought> transcript and duration in the message metadata', async () => {
@@ -572,7 +503,7 @@ describe('PATCH /api/threads/[id]', () => {
     const messages = appended.body.messages as Array<Record<string, unknown>>;
     expect(messages).toHaveLength(1);
     expect(messages[0]).toMatchObject({ sequence: 2, threadId: mountain, version: 1 });
-    expect(appended.body.artifacts).toEqual([]);
+    expect(appended.body).not.toHaveProperty('artifacts');
 
     const batch = await patch(mountain, {
       messages: [
@@ -647,21 +578,12 @@ describe('PATCH /api/threads/[id]', () => {
 /* -------------------------------------------------------------------------- */
 
 describe('DELETE /api/threads/[id]', () => {
-  it('deletes the thread and its messages while preserving artifacts', async () => {
+  it('deletes the thread and its messages', async () => {
     const created = await create({
       title: 'Disposable thread',
-      messages: [
-        {
-          role: 'assistant',
-          content: 'A stored artifact.',
-          artifact: { title: 'snippet.ts', language: 'typescript', code: 'export const x = 1;' },
-        },
-      ],
+      messages: [{ role: 'assistant', content: 'A stored reply.' }],
     });
     const threadId = idOf(created);
-    const artifactId = (
-      (await detail(threadId)).body.artifacts as Array<Record<string, unknown>>
-    )[0].id as string;
 
     const deleted = await remove(threadId);
     expect(deleted.status).toBe(200);
@@ -669,15 +591,11 @@ describe('DELETE /api/threads/[id]', () => {
       deleted: true,
       threadId,
       messagesDeleted: 1,
-      artifactsDetached: 1,
     });
+    expect(deleted.body).not.toHaveProperty('artifactsDetached');
 
     expect((await detail(threadId)).status).toBe(404);
     expect(itemsOf(await list()).map((item) => item.id)).not.toContain(threadId);
-
-    const library = await artifacts();
-    const preserved = itemsOf(library).find((item) => item.id === artifactId);
-    expect(preserved).toMatchObject({ id: artifactId, threadId: null });
   });
 
   it('returns 404 for unknown or malformed ids', async () => {
@@ -749,249 +667,11 @@ describe('thread branching', () => {
 });
 
 /* -------------------------------------------------------------------------- */
-/* /api/artifacts                                                             */
-/* -------------------------------------------------------------------------- */
-
-describe('POST /api/artifacts', () => {
-  it('stores a new artifact as v1 with inferred metadata', async () => {
-    const response = await addArtifact({
-      title: 'ledger-service.ts',
-      language: 'TypeScript',
-      code: 'export class Ledger {\n  entries: string[] = [];\n}',
-      summary: 'Append-only execution ledger',
-    });
-    expect(response.status).toBe(201);
-    const artifact = response.body.artifact as Record<string, unknown>;
-    expect(artifact).toMatchObject({
-      title: 'ledger-service.ts',
-      language: 'TypeScript',
-      category: 'TypeScript',
-      revision: 1,
-      version: 'v1',
-      previousArtifactId: null,
-      previousCode: null,
-      threadId: null,
-    });
-    expect(response.body).toMatchObject({ lineCount: 3, revisionOf: null, diff: null });
-  });
-
-  it('creates a versioned revision that preserves previousCode and a diff', async () => {
-    const first = await addArtifact({
-      title: 'context-schema.sql',
-      language: 'sql',
-      code: 'create table turns (id uuid primary key);',
-    });
-    const v1 = (first.body.artifact as Record<string, unknown>).id as string;
-
-    const second = await addArtifact({
-      artifactId: v1,
-      code: 'create table turns (\n  id uuid primary key,\n  role text not null\n);',
-      summary: 'Roles added',
-    });
-    expect(second.status).toBe(200);
-    const v2 = second.body.artifact as Record<string, unknown>;
-    expect(v2).toMatchObject({
-      revision: 2,
-      version: 'v2',
-      previousArtifactId: v1,
-      previousCode: 'create table turns (id uuid primary key);',
-      title: 'context-schema.sql',
-      language: 'sql',
-      category: 'SQL / Schema',
-      summary: 'Roles added',
-    });
-    expect(v2.lineageId).toBe((first.body.artifact as Record<string, unknown>).lineageId);
-    expect(second.body.revisionOf).toBe(v1);
-    expect(second.body.diff).toMatchObject({
-      previousLineCount: 1,
-      currentLineCount: 4,
-      removedLines: 1,
-      addedLines: 4,
-      unchangedLines: 0,
-    });
-
-    const third = await addArtifact({ artifactId: v2.id, code: 'create table turns ();' });
-    expect((third.body.artifact as Record<string, unknown>).version).toBe('v3');
-    expect((third.body.artifact as Record<string, unknown>).previousCode).toBe(v2.code);
-
-    // The library defaults to the newest revision only.
-    const latest = await artifacts();
-    const lineage = itemsOf(latest).filter((item) => item.lineageId === v2.lineageId);
-    expect(lineage).toHaveLength(1);
-    expect(lineage[0]).toMatchObject({ revision: 3, version: 'v3', hasPreviousRevision: true });
-
-    // Full history is available on request, newest first like every listing page.
-    const history = itemsOf(await artifacts(`?includeHistory=true&q=context-schema`));
-    expect(history.map((item) => item.version).sort()).toEqual(['v1', 'v2', 'v3']);
-    const revisionOrder = history
-      .filter((item) => item.lineageId === (v2 as Record<string, unknown>).lineageId)
-      .map((item) => item.revision as number)
-      .sort((a, b) => a - b);
-    expect(revisionOrder).toEqual([1, 2, 3]);
-    const lineageIds = new Set(history.map((item) => item.lineageId));
-    expect(lineageIds.size).toBe(1);
-  });
-
-  it('rejects stale, unknown, and malformed revisions', async () => {
-    const first = await addArtifact({ title: 'a.ts', code: 'const a = 1;' });
-    const v1 = (first.body.artifact as Record<string, unknown>).id as string;
-
-    const stale = await addArtifact({ artifactId: v1, code: 'const a = 2;', expectedRevision: 7 });
-    expect(stale.status).toBe(409);
-    expect(errorCode(stale)).toBe('REVISION_CONFLICT');
-
-    await addArtifact({ artifactId: v1, code: 'const a = 3;', expectedRevision: 1 });
-
-    const unknown = await addArtifact({ artifactId: 'ghost-artifact', code: 'x' });
-    expect(unknown.status).toBe(404);
-    expect(errorCode(unknown)).toBe('ARTIFACT_NOT_FOUND');
-  });
-
-  it('validates titles, code, language limits, and attachment targets', async () => {
-    expect((await addArtifact({ code: 'x' })).status).toBe(400);
-    expect((await addArtifact({ title: 'no code' })).status).toBe(400);
-    expect((await addArtifact({ title: '  ', code: 'x' })).status).toBe(400);
-    expect((await addArtifact({ title: 'x'.repeat(MAX_TITLE_LENGTH + 1), code: 'x' })).status).toBe(
-      400,
-    );
-    expect((await addArtifact({ title: 'cat', code: 'x', category: 'Poetry' })).status).toBe(400);
-    expect((await addArtifact({ title: 'lang', code: 'x', language: 'l'.repeat(61) })).status).toBe(
-      400,
-    );
-    expect(
-      (await addArtifact({ title: 'thread', code: 'x', threadId: 'missing-thread' })).status,
-    ).toBe(404);
-    expect(
-      (await addArtifact({ title: 'message', code: 'x', messageId: 'missing-message' })).status,
-    ).toBe(404);
-    expect((await addArtifact([])).status).toBe(400);
-  });
-
-  it('attaches artifacts to a real thread and promotes revisions on its messages', async () => {
-    const created = await create({
-      title: 'Artifact host',
-      messages: [
-        { role: 'user', content: 'Save this snippet.' },
-        { role: 'assistant', content: 'Saved it as an artifact.', status: 'complete' },
-      ],
-    });
-    const threadId = idOf(created);
-    const messageId = ((await detail(threadId)).body.messages as Array<Record<string, unknown>>)[1]
-      .id as string;
-
-    const attached = await addArtifact({
-      title: 'snippet.ts',
-      code: 'export const x = 1;',
-      threadId,
-      messageId,
-    });
-    expect(attached.status).toBe(201);
-    const artifactId = (attached.body.artifact as Record<string, unknown>).id as string;
-
-    const revised = await addArtifact({ artifactId, code: 'export const x = 2;' });
-    expect(revised.status).toBe(200);
-
-    const thread = await detail(threadId);
-    const messages = thread.body.messages as Array<Record<string, unknown>>;
-    const latestArtifactId = (revised.body.artifact as Record<string, unknown>).id as string;
-    // The linked message now points at the newest revision of its artifact.
-    const linked = messages.map((message) => message.artifactId);
-    expect(linked).toContain(latestArtifactId);
-    expect(linked).not.toContain(artifactId);
-    const attachedNow = thread.body.artifacts as Array<Record<string, unknown>>;
-    expect(attachedNow).toHaveLength(1);
-    expect(attachedNow[0]).toMatchObject({ id: latestArtifactId, revision: 2, version: 'v2' });
-  });
-});
-
-describe('GET /api/artifacts', () => {
-  async function seedLibrary() {
-    await addArtifact({
-      title: 'ledger.ts',
-      language: 'TypeScript',
-      code: 'export const append = (x: unknown) => x;',
-      summary: 'Execution ledger append helper',
-    });
-    await addArtifact({
-      title: 'schema.sql',
-      language: 'SQL',
-      code: 'create table runs (id uuid primary key);',
-    });
-    await addArtifact({
-      title: 'orchestrator-spec.md',
-      language: 'Markdown',
-      code: '# Orchestrator\n\nThe runner owns sequencing.',
-      summary: 'Architecture outline for the nebula runner',
-    });
-  }
-
-  it('filters by language, category, and query text', async () => {
-    await seedLibrary();
-
-    const all = await artifacts();
-    expect(all.status).toBe(200);
-    expect(all.headers.get('Cache-Control')).toBe('no-store');
-    expect(all.body.total).toBe(3);
-    expect(itemsOf(all)).toHaveLength(3);
-    expect(itemsOf(all).every((item) => item.previousCode === undefined)).toBe(true);
-
-    const byLanguage = await artifacts('?language=sql');
-    expect(itemsOf(byLanguage).map((item) => item.title)).toEqual(['schema.sql']);
-
-    const byCategory = await artifacts('?category=Architecture%20Spec');
-    expect(itemsOf(byCategory).map((item) => item.title)).toEqual(['orchestrator-spec.md']);
-
-    expect(itemsOf(await artifacts('?category=typescript')).map((item) => item.title)).toEqual([
-      'ledger.ts',
-    ]);
-
-    const byQuery = await artifacts('?q=nebula');
-    expect(itemsOf(byQuery).map((item) => item.title)).toEqual(['orchestrator-spec.md']);
-    expect(String(itemsOf(byQuery)[0].snippet)).toContain('nebula');
-
-    // Searching code bodies works too.
-    expect(itemsOf(await artifacts('?q=append')).map((item) => item.title)).toEqual(['ledger.ts']);
-
-    // Combined filters intersect.
-    expect(itemsOf(await artifacts('?q=runner&language=markdown'))).toHaveLength(1);
-    expect(itemsOf(await artifacts('?q=runner&category=TypeScript'))).toHaveLength(0);
-    expect(itemsOf(await artifacts('?q=unfindable'))).toHaveLength(0);
-  });
-
-  it('validates filters, rejects unknown categories, and paginates', async () => {
-    await seedLibrary();
-
-    const badCategory = await artifacts('?category=Poetry');
-    expect(badCategory.status).toBe(400);
-    expect((badCategory.body.error as { details: Array<{ path: string }> }).details[0].path).toBe(
-      'category',
-    );
-    expect((await artifacts('?includeHistory=maybe')).status).toBe(400);
-    expect((await artifacts('?limit=0')).status).toBe(400);
-    expect((await artifacts('?language=')).status).toBe(400);
-    expect((await artifacts('?cursor=bad')).status).toBe(400);
-
-    const first = await artifacts('?limit=2');
-    expect(itemsOf(first)).toHaveLength(2);
-    expect(first.body.hasMore).toBe(true);
-    const cursor = first.body.nextCursor as string;
-    const second = await artifacts(`?limit=2&cursor=${encodeURIComponent(cursor)}`);
-    expect(itemsOf(second)).toHaveLength(1);
-    expect(second.body.hasMore).toBe(false);
-    expect(
-      itemsOf(second)
-        .map((item) => item.id)
-        .filter((id) => itemsOf(first).some((item) => item.id === id)),
-    ).toEqual([]);
-  });
-});
-
-/* -------------------------------------------------------------------------- */
 /* Repository internals                                                       */
 /* -------------------------------------------------------------------------- */
 
 describe('repository engine', () => {
-  it('commits atomically: a failed message append leaves no partial rows', async () => {
+  it('commits atomically: a failed append leaves no partial rows', async () => {
     const database = resetDatabase();
     const created = database.createThread({
       title: 'Atomicity check',
@@ -1001,39 +681,38 @@ describe('repository engine', () => {
       branchFrom: null,
     });
     const before = database.stats();
+    const createdId = created.thread.id;
 
+    // The optimistic-concurrency guard aborts inside the transaction, after the
+    // draft state has already been mutated.
     expect(() =>
-      database.updateThread(created.thread.id, {
-        title: null,
+      database.updateThread(createdId, {
+        title: 'Should roll back',
         group: null,
         modelId: null,
-        expectedVersion: null,
+        expectedVersion: 99,
         messages: [
           {
             role: 'user',
             content: 'valid first turn',
             thoughts: [],
             status: 'complete',
-            artifact: null,
-            artifactId: null,
           },
           {
             role: 'user',
             content: 'second turn',
             thoughts: [],
             status: 'complete',
-            artifact: null,
-            artifactId: 'missing-artifact',
           },
         ],
       }),
-    ).toThrowError(/does not exist/);
+    ).toThrowError(/is at version/);
 
     const after = database.stats();
     expect(after.messages).toBe(before.messages);
-    expect(after.artifacts).toBe(before.artifacts);
     expect(after.walEntries).toBe(before.walEntries);
-    expect(database.getThreadDetail(created.thread.id).thread.messageCount).toBe(0);
+    expect(database.getThreadDetail(createdId).thread.messageCount).toBe(0);
+    expect(database.getThreadDetail(createdId).thread.title).toBe('Atomicity check');
   });
 
   it('writes a validated JSON document to disk and reloads it', () => {
@@ -1051,22 +730,9 @@ describe('repository engine', () => {
             content: 'Remember the alpine trail.',
             thoughts: [],
             status: 'complete',
-            artifact: null,
-            artifactId: null,
           },
         ],
         branchFrom: null,
-      });
-      writer.createArtifact({
-        title: 'note.md',
-        language: 'markdown',
-        category: null,
-        summary: null,
-        code: '# Note',
-        threadId: created.thread.id,
-        messageId: null,
-        artifactId: null,
-        expectedRevision: null,
       });
 
       const document = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
@@ -1077,7 +743,6 @@ describe('repository engine', () => {
       const stats = reader.stats();
       expect(stats.threads).toBe(1);
       expect(stats.messages).toBe(1);
-      expect(stats.artifacts).toBe(1);
       expect(stats.persistence).toMatchObject({ enabled: true, path: file, lastError: null });
       expect(stats.indexes.threads).toBe(1);
       expect(reader.getThreadDetail(created.thread.id).messages[0].content).toBe(
@@ -1154,45 +819,9 @@ describe('repository engine', () => {
     expect(page.items[0].id).not.toBe(page.items[1].id);
   });
 
-  it('computes line diffs and tokenizes deterministically', () => {
-    expect(summarizeLineDiff('a\nb\nc', 'a\nB\nc')).toEqual({
-      addedLines: 1,
-      removedLines: 1,
-      unchangedLines: 2,
-      previousLineCount: 3,
-      currentLineCount: 3,
-    });
-    expect(summarizeLineDiff('', 'one\ntwo')).toMatchObject({
-      addedLines: 2,
-      removedLines: 0,
-      previousLineCount: 0,
-    });
-    expect(summarizeLineDiff('same', 'same')).toMatchObject({ unchangedLines: 1, addedLines: 0 });
+  it('tokenizes search text deterministically', () => {
     expect(tokenizeText('Nebula, the Trail! a x')).toEqual(['nebula', 'the', 'trail']);
     expect(tokenizeText('')).toEqual([]);
-  });
-
-  it('handles a 4,000-line artifact revision with an edit-proportional diff', async () => {
-    const original = Array.from(
-      { length: 4000 },
-      (_, index) => `export const value${index} = ${index};`,
-    ).join('\n');
-    const edited = original.replace('value2000 = 2000;', 'value2000 = 9999;');
-
-    const created = await addArtifact({ title: 'bulk.ts', code: original });
-    expect(created.status).toBe(201);
-    const v1 = (created.body.artifact as Record<string, unknown>).id as string;
-
-    const revised = await addArtifact({ artifactId: v1, code: edited });
-    expect(revised.status).toBe(200);
-    expect(revised.body.diff).toEqual({
-      addedLines: 1,
-      removedLines: 1,
-      unchangedLines: 3999,
-      previousLineCount: 4000,
-      currentLineCount: 4000,
-    });
-    expect((revised.body.artifact as Record<string, unknown>).previousCode).toBe(original);
   });
 
   it('lets three concurrent clients make progress without lost writes', () => {

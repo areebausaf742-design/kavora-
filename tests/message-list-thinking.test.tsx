@@ -32,7 +32,6 @@ function renderTurn(message: Message, extra: Partial<Parameters<typeof MessageTu
     createElement(MessageTurn, {
       message,
       busy: true,
-      onOpen: noop,
       onRevise: noop,
       onBranch: noop,
       ...extra,
@@ -40,8 +39,7 @@ function renderTurn(message: Message, extra: Partial<Parameters<typeof MessageTu
   );
 }
 
-const activityLine = (container: HTMLElement) =>
-  container.querySelector('[data-tool-activity]');
+const activityLine = (container: HTMLElement) => container.querySelector('[data-tool-activity]');
 
 describe('tool activity while a plugin runs', () => {
   it('names the running tool instead of showing the generic sweep', () => {
@@ -74,7 +72,9 @@ describe('tool activity while a plugin runs', () => {
       streamingMessage({ tools: [activity()], research: { status: 'planning' } }),
     );
     expect(activityLine(research.container)).toBeNull();
-    expect(research.container.querySelectorAll('[data-streaming-indicator="true"]')).toHaveLength(1);
+    expect(research.container.querySelectorAll('[data-streaming-indicator="true"]')).toHaveLength(
+      1,
+    );
   });
 
   it('switches back to the optimistic ThinkingBlock when the running tool settles and no text exists yet', () => {
@@ -87,7 +87,6 @@ describe('tool activity while a plugin runs', () => {
           tools: [activity({ state: 'succeeded', durationMs: 240 })],
         }),
         busy: true,
-        onOpen: noop,
         onRevise: noop,
         onBranch: noop,
       }),
@@ -145,7 +144,6 @@ describe('optimistic ThinkingBlock on send', () => {
       createElement(MessageList, {
         messages: [{ id: 'u1', role: 'user', content: 'Hi' }] as Message[],
         busy: true,
-        onOpen: noop,
         onRevise: noop,
         onBranch: noop,
       }),
@@ -168,7 +166,6 @@ describe('optimistic ThinkingBlock on send', () => {
           streamingMessage({ tools: [activity()] }),
         ] as Message[],
         busy: true,
-        onOpen: noop,
         onRevise: noop,
         onBranch: noop,
       }),

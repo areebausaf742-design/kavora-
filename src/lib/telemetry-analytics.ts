@@ -22,7 +22,6 @@ type ObservableWorkspace = {
 interface ReplySample extends ReplySignals {
   tokens: number;
   steps: number;
-  hasArtifact: boolean;
 }
 
 export interface SessionSample {
@@ -38,7 +37,7 @@ export function modelName(id: ModelId | null) {
   return id ? MODEL_PROFILES[id].name : 'Unassigned';
 }
 
-/** Retain numbers and thread identifiers, not message bodies, trace text or artifact code. */
+/** Retain numbers and thread identifiers, never message bodies or trace text. */
 export function workspaceSamples(workspace: ObservableWorkspace | null): SessionSample[] {
   if (!workspace) return [];
   return workspace.threads.map((thread) => {
@@ -53,7 +52,6 @@ export function workspaceSamples(workspace: ObservableWorkspace | null): Session
           steps: Array.isArray(message.thoughts)
             ? message.thoughts.filter((step) => step.trim()).length
             : 0,
-          hasArtifact: Boolean(message.artifact),
           firstTokenMs: message.telemetry?.firstTokenMs,
           generationMs: message.telemetry?.generationMs,
           reasoningCorrect: message.telemetry?.reasoningCorrect,
@@ -118,7 +116,6 @@ function benchmarkSamples(asOf: number): SessionSample[] {
       return {
         tokens: Math.round(tokens),
         steps: n % 4 === 0 ? 0 : 1 + (n % (modelId === 'kavora-pro' ? 6 : 3)),
-        hasArtifact: n % 7 === 0,
         firstTokenMs: Math.round(ref.firstTokenMs * (0.84 + (n % 17) / 50)),
         generationMs: Math.round((Math.round(tokens) / speed) * 1000),
         reasoningCorrect: (n * 31) % 100 < ref.accuracyPct,
@@ -174,7 +171,6 @@ function sessionRow({ replies, ...session }: SessionSample) {
     ...session,
     completionTokens,
     totalTokens: session.promptTokens + completionTokens,
-    artifactCount: replies.filter((r) => r.hasArtifact).length,
   };
 }
 
@@ -242,7 +238,6 @@ export function buildTelemetryReport(
       completionTokens,
       totalTokens,
       activeThreadCount: active.length,
-      artifactCount: threads.reduce((sum, row) => sum + row.artifactCount, 0),
       contextEfficiencyPct: capacity ? (totalTokens / capacity) * 100 : 0,
       reasoningSteps: steps,
       reasoningDepthIndex: replies.length ? steps / replies.length : null,

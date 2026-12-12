@@ -1,10 +1,5 @@
 import { resolveSecureSupabaseUrl } from '@/server/supabase/url-policy';
-import {
-  NO_STORE_HEADERS,
-  getDatabaseForRequest,
-  parseArtifactQuery,
-  parseThreadQuery,
-} from '@/server/db/repository';
+import { NO_STORE_HEADERS, getDatabaseForRequest, parseThreadQuery } from '@/server/db/repository';
 import { withRequestOwner } from '@/server/db/request-owner';
 import { getAuthedUser } from '@/server/supabase/user';
 import { DEFAULT_SETTINGS, parseStoredSettings } from '@/features/settings/settings-schema';
@@ -16,16 +11,15 @@ export const dynamic = 'force-dynamic';
  * GET /api/user/export
  *
  * Deterministic, auditable JSON archive of everything the server holds for
- * the request's workspace: chats (threads + ordered messages), artifacts
- * (latest revision per lineage, full records), memory documents (RAG rows
- * for the owner), and account settings (Supabase Auth user, or defaults for
- * guests). The client merges this with its localStorage copy so guests and
- * signed-in users both get a complete archive.
+ * the request's workspace: chats (threads + ordered messages), memory
+ * documents (RAG rows for the owner), and account settings (Supabase Auth
+ * user, or defaults for guests). The client merges this with its localStorage
+ * copy so guests and signed-in users both get a complete archive.
  *
  * Determinism: threads sort by updatedAt desc then id asc, messages by
- * sequence asc then id asc, artifacts by updatedAt desc then id asc, and
- * memory by id asc. The payload carries a checksum over its canonical JSON
- * so a downloaded archive can be verified byte-for-byte.
+ * sequence asc then id asc, and memory by id asc. The payload carries a
+ * checksum over its canonical JSON so a downloaded archive can be verified
+ * byte-for-byte.
  */
 
 const PAGE_LIMIT = 100;
@@ -222,39 +216,6 @@ export async function GET(request: Request): Promise<Response> {
         );
       });
 
-      // Artifacts: latest revision per lineage as full records (with history).
-      const artifacts: unknown[] = [];
-      let artifactCursor: string | null = null;
-      for (;;) {
-        const params = new URLSearchParams(`limit=${PAGE_LIMIT}`);
-        if (artifactCursor) params.set('cursor', artifactCursor);
-        const parsed = parseArtifactQuery(params);
-        if (!parsed.ok) {
-          return Response.json(
-            { error: { code: 'VALIDATION_ERROR', message: 'Invalid artifact query.' } },
-            { status: 400, headers: NO_STORE_HEADERS },
-          );
-        }
-        const page = database.listArtifacts(ownerId, parsed.value);
-        for (const summary of page.items) {
-          try {
-            artifacts.push(database.getArtifact(ownerId, summary.id));
-          } catch {
-            artifacts.push(summary);
-          }
-        }
-        artifactCursor = page.nextCursor;
-        if (!artifactCursor) break;
-      }
-      artifacts.sort((a, b) => {
-        const artifactA = a as { updatedAt: string; id: string };
-        const artifactB = b as { updatedAt: string; id: string };
-        return (
-          artifactB.updatedAt.localeCompare(artifactA.updatedAt) ||
-          artifactA.id.localeCompare(artifactB.id)
-        );
-      });
-
       // Memory documents for this owner (best effort, audited via warnings).
       const memory = await readMemoryDocuments(ownerId, request.signal);
       if (memory.warning) warnings.push(memory.warning);
@@ -277,13 +238,11 @@ export async function GET(request: Request): Promise<Response> {
         ownerId,
         userId: user?.id ?? null,
         chats,
-        artifacts,
         memory: memory.documents,
         settings: { account: account.settings, source: account.source },
         counts: {
           chats: chats.length,
           messages: messageCount,
-          artifacts: artifacts.length,
           memory: memory.documents.length,
         },
         warnings,

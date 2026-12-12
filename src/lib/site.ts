@@ -31,7 +31,6 @@ export function sitemapEntries(now: Date = new Date()): MetadataRoute.Sitemap {
     // to (next.config.ts), so the alias does not look like an orphan.
     { url: `${base}/chat`, lastModified: now, changeFrequency: 'weekly', priority: 0.9 },
     { url: `${base}/plugins`, lastModified: now, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${base}/artifacts`, lastModified: now, changeFrequency: 'weekly', priority: 0.6 },
     { url: `${base}/privacy`, lastModified: now, changeFrequency: 'yearly', priority: 0.3 },
     { url: `${base}/terms`, lastModified: now, changeFrequency: 'yearly', priority: 0.3 },
   ];

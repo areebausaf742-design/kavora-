@@ -1,4 +1,4 @@
-import type { Artifact, Message, Thread, WorkspaceSnapshot } from '@/types/workspace';
+import type { Message, Thread, WorkspaceSnapshot } from '@/types/workspace';
 
 // The database assigns its own IDs and only supports appending turns. Keep the
 // correspondence beside the instant workspace cache, including across reloads.
@@ -10,29 +10,23 @@ type ThreadLink = {
   messages: string[];
   messageIds?: string[];
 };
-type ArtifactLink = {
-  remoteId: string;
-  fingerprint: string;
-  revision: number;
-  /** Local parent IDs let thread deletion preserve its detached library artifacts. */
-  threadId?: string;
-  messageId?: string;
-};
+/**
+ * Links persisted by earlier builds also carried artifact maps for the removed
+ * Artifact feature. Reads ignore them and writes never recreate them, so old
+ * storage keys keep loading without throwing.
+ */
 type Links = {
   threads: Record<string, ThreadLink>;
-  artifacts: Record<string, ArtifactLink>;
-  deletedArtifacts: string[];
 };
 type RemoteThread = Thread & { version: number };
-type RemoteMessage = Message & { artifactId: string | null; sequence: number };
-type RemoteArtifact = Artifact & {
-  threadId: string | null;
-  messageId: string | null;
-  revision: number;
-  updatedAt: string;
-};
+type RemoteMessage = Message & { artifactId?: string | null; sequence: number };
 type Page<T> = { items: T[]; nextCursor: string | null };
-type Detail = { thread: RemoteThread; messages: RemoteMessage[]; artifacts: RemoteArtifact[] };
+type Detail = {
+  thread: RemoteThread;
+  messages: RemoteMessage[];
+  /** Tolerated for older backends; never read. */
+  artifacts?: unknown[];
+};
 
 const syncableStatus = (status: Message['status']): 'complete' | 'streaming' | 'stopped' =>
   status === 'error' ? 'stopped' : (status ?? 'complete');
@@ -46,7 +40,6 @@ const fingerprint = (m: Message) =>
     m.thought ?? '',
     m.thoughtMs ?? null,
   ]);
-const artifactFingerprint = (a: Artifact) => JSON.stringify([a.title, a.language, a.code]);
 // Browsers cap the aggregate keepalive request body to 64 KiB. Leave room for
 // other requests in flight, and fall back to an ordinary fetch for larger turns.
 const KEEPALIVE_BODY_LIMIT = 60_000;
@@ -87,23 +80,13 @@ const messageInput = (m: Message) => ({
   ...(m.thought ? { thought: m.thought } : {}),
   ...(m.thoughtMs === undefined ? {} : { thoughtMs: m.thoughtMs }),
 });
-const artifactFor = (a: RemoteArtifact): Artifact => ({
-  id: a.id,
-  title: a.title,
-  language: a.language,
-  code: a.code,
-});
 
 function readLinks(): Links {
   try {
     const parsed = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Links>;
-    return {
-      threads: parsed.threads ?? {},
-      artifacts: parsed.artifacts ?? {},
-      deletedArtifacts: parsed.deletedArtifacts ?? [],
-    };
+    return { threads: parsed.threads ?? {} };
   } catch {
-    return { threads: {}, artifacts: {}, deletedArtifacts: [] };
+    return { threads: {} };
   }
 }
 
@@ -115,44 +98,6 @@ export function createWorkspaceApiSync() {
       localStorage.setItem(KEY, JSON.stringify(links));
     } catch {
       /* offline/private storage */
-    }
-  };
-  const markRemovedArtifacts = (snapshot: WorkspaceSnapshot) => {
-    const present = new Set(
-      snapshot.threads.flatMap((thread) =>
-        (snapshot.conversations[thread.id] ?? []).flatMap((message) =>
-          message.artifact ? [message.artifact.id] : [],
-        ),
-      ),
-    );
-    for (const [id, link] of Object.entries(links.artifacts)) {
-      // A deleted conversation detaches its artifact, but does not delete the
-      // artifact library row. Only an artifact removed from a surviving thread
-      // is treated as an explicit workspace deletion.
-      if (!link.threadId || !snapshot.threads.some((thread) => thread.id === link.threadId))
-        continue;
-      if (!present.has(id) && !links.deletedArtifacts.includes(id)) links.deletedArtifacts.push(id);
-    }
-    save();
-  };
-  const flushArtifactDeletions = async (keepalive: boolean) => {
-    for (const id of [...links.deletedArtifacts]) {
-      const link = links.artifacts[id];
-      if (!link) continue;
-      const response = await fetch(`/api/artifacts/${encodeURIComponent(link.remoteId)}`, {
-        method: 'DELETE',
-        credentials: 'include',
-        ...(keepalive ? { keepalive: true } : {}),
-      });
-      // A previous successful delete may have lost its response. 404 is the
-      // idempotent completion of that pending local tombstone.
-      if (!response.ok && response.status !== 404) {
-        throw new Error(`Workspace artifact deletion unavailable: ${response.status}`);
-      }
-      delete links.artifacts[id];
-      if (!links.deletedArtifacts.includes(link.remoteId))
-        links.deletedArtifacts.push(link.remoteId);
-      save();
     }
   };
   const pages = async <T>(url: string): Promise<T[]> => {
@@ -169,12 +114,8 @@ export function createWorkspaceApiSync() {
   };
 
   async function hydrate(readCurrent: () => WorkspaceSnapshot): Promise<WorkspaceSnapshot> {
-    // Record local deletions before fetching; a remote artifact must not
-    // reappear even when the delete request is still pending offline.
-    markRemovedArtifacts(readCurrent());
-    // Fetch the thread list before changing state: a 503 must leave the
-    // local cache untouched. Attached artifacts arrive with each thread
-    // detail (the route contract), so no separate artifact list is needed.
+    // Fetch the thread list before changing state: a 503 must leave the local
+    // cache untouched.
     const threads = await pages<RemoteThread>('/api/threads');
     const details = await Promise.all(threads.map((thread) => request<Detail>(urlFor(thread.id))));
     const current = readCurrent();
@@ -183,9 +124,6 @@ export function createWorkspaceApiSync() {
     const remoteIds = new Map(
       Object.entries(links.threads).map(([id, link]) => [link.remoteId, id]),
     );
-    const artifactById = new Map<string, RemoteArtifact>();
-    for (const detail of details)
-      for (const artifact of detail.artifacts) artifactById.set(artifact.id, artifact);
     let changed = false;
     for (const detail of details) {
       if (detail.messages.length === 0) continue;
@@ -196,21 +134,11 @@ export function createWorkspaceApiSync() {
       const localMessages = conversations[id] ?? [];
       // Never discard offline edits or a still-streaming reply just because the
       // server clock is ahead of the last local timestamp.
-      const remoteArtifactMessages = new Set(
-        detail.messages.filter((m) => m.artifactId).map((m) => m.sequence - 1),
-      );
       const dirty =
         link &&
         (link.metadata !== metadata(previous ?? remote) ||
           localMessages.length !== link.messages.length ||
-          localMessages.some(
-            (m, i) =>
-              fingerprint(m) !== link.messages[i] ||
-              (remoteArtifactMessages.has(i) && !m.artifact) ||
-              (m.artifact &&
-                links.artifacts[m.artifact.id]?.fingerprint !== artifactFingerprint(m.artifact)) ||
-              (m.artifact && !links.artifacts[m.artifact.id]),
-          ));
+          localMessages.some((m, i) => fingerprint(m) !== link.messages[i]));
       if (previous && (dirty || Date.parse(previous.updatedAt) > Date.parse(remote.updatedAt))) {
         if (!link) {
           links.threads[id] = {
@@ -223,17 +151,8 @@ export function createWorkspaceApiSync() {
         }
         continue;
       }
-      const byMessage = new Map(detail.artifacts.map((a) => [a.messageId, a]));
-      const artifactLocalIds = new Map(
-        Object.entries(links.artifacts).map(([localId, value]) => [value.remoteId, localId]),
-      );
       const restored: Message[] = detail.messages.map((m) => {
-        const a = artifactById.get(m.artifactId ?? '') ?? byMessage.get(m.id);
         const localId = link?.messageIds?.[m.sequence - 1] ?? m.id;
-        const artifact =
-          a && !links.deletedArtifacts.includes(artifactLocalIds.get(a.id) ?? a.id)
-            ? { ...artifactFor(a), id: artifactLocalIds.get(a.id) ?? a.id }
-            : undefined;
         return {
           id: localId,
           role: m.role,
@@ -242,7 +161,6 @@ export function createWorkspaceApiSync() {
           status: m.status,
           ...(m.thought ? { thought: m.thought } : {}),
           ...(m.thoughtMs === undefined ? {} : { thoughtMs: m.thoughtMs }),
-          ...(artifact ? { artifact } : {}),
         };
       });
       const next: Thread = {
@@ -261,17 +179,6 @@ export function createWorkspaceApiSync() {
         messages: restored.map(fingerprint),
         messageIds: detail.messages.map((m) => m.id),
       };
-      for (const m of restored)
-        if (m.artifact) {
-          const a = artifactById.get(links.artifacts[m.artifact.id]?.remoteId ?? m.artifact.id);
-          links.artifacts[m.artifact.id] = {
-            remoteId: a?.id ?? m.artifact.id,
-            fingerprint: artifactFingerprint(m.artifact),
-            revision: a?.revision ?? 1,
-            threadId: id,
-            messageId: m.id,
-          };
-        }
       changed = true;
     }
     save();
@@ -300,12 +207,6 @@ export function createWorkspaceApiSync() {
     snapshot: WorkspaceSnapshot,
     { keepalive = true }: { keepalive?: boolean } = {},
   ): Promise<void> {
-    markRemovedArtifacts(snapshot);
-    // Avoid an empty await: on pagehide the first fetch must start in the
-    // current task, before the browser can freeze the page's microtask queue.
-    if (links.deletedArtifacts.some((id) => links.artifacts[id])) {
-      await flushArtifactDeletions(keepalive);
-    }
     const present = new Set(snapshot.threads.map((t) => t.id));
     for (const [id, link] of Object.entries(links.threads)) {
       if (present.has(id)) continue;
@@ -314,8 +215,7 @@ export function createWorkspaceApiSync() {
       } catch (error) {
         // The row is already gone — a previous delete lost its response, or
         // the server never saw the thread. 404 is the idempotent completion
-        // of that pending tombstone (same contract as artifact deletes);
-        // anything else still surfaces as a real failure.
+        // of that pending tombstone; anything else is a real failure.
         if ((error as { status?: number }).status !== 404) throw error;
       }
       delete links.threads[id];
@@ -412,45 +312,6 @@ export function createWorkspaceApiSync() {
         link.metadata = metadata(thread);
         save();
       }
-    }
-    const embedded = snapshot.threads.flatMap((t) =>
-      (snapshot.conversations[t.id] ?? []).flatMap((m, index) =>
-        m.artifact ? [{ artifact: m.artifact, threadId: t.id, index }] : [],
-      ),
-    );
-    for (const { artifact: a, threadId, index } of embedded) {
-      const hash = artifactFingerprint(a);
-      const link = links.artifacts[a.id];
-      if (link?.fingerprint === hash) {
-        link.threadId = threadId;
-        link.messageId = snapshot.conversations[threadId]?.[index]?.id;
-        links.deletedArtifacts = links.deletedArtifacts.filter((id) => id !== a.id);
-        continue;
-      }
-      const result = await write<{ artifact: RemoteArtifact }>(
-        '/api/artifacts',
-        'POST',
-        {
-          ...(link
-            ? { artifactId: link.remoteId, expectedRevision: link.revision }
-            : { title: a.title }),
-          title: a.title,
-          language: a.language,
-          code: a.code,
-          threadId: links.threads[threadId]?.remoteId,
-          messageId: links.threads[threadId]?.messageIds?.[index],
-        },
-        keepalive,
-      );
-      links.artifacts[a.id] = {
-        remoteId: result.artifact.id,
-        revision: result.artifact.revision,
-        fingerprint: hash,
-        threadId,
-        messageId: snapshot.conversations[threadId]?.[index]?.id,
-      };
-      links.deletedArtifacts = links.deletedArtifacts.filter((id) => id !== a.id);
-      save();
     }
     save();
   }

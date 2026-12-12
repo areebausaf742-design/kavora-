@@ -44,7 +44,6 @@ function renderTurn(content: string) {
         { id: 'a1', role: 'assistant' as const, content: 'Reply.', status: 'complete' as const },
       ],
       busy: false,
-      onOpen: noop,
       onRevise: noop,
       onBranch: noop,
     }),

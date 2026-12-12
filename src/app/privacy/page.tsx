@@ -27,10 +27,9 @@ export default function PrivacyPage() {
         <h2>What is stored</h2>
         <ul>
           <li>
-            <strong>Chats, messages, and artifacts.</strong> Saved in your browser and, when the
-            deployment has a database configured, synchronized to the workspace backend
-            (<code>kavora_threads</code>, <code>kavora_messages</code>, and{' '}
-            <code>kavora_artifacts</code>).
+            <strong>Chats and messages.</strong> Saved in your browser and, when the deployment
+            has a database configured, synchronized to the workspace backend
+            (<code>kavora_threads</code> and <code>kavora_messages</code>).
           </li>
           <li>
             <strong>Memory documents.</strong> Stored only when you add them to the Memory Vault.
@@ -81,8 +80,8 @@ export default function PrivacyPage() {
       <section>
         <h2>Exporting and deleting your data</h2>
         <p>
-          Settings → Data controls can export a JSON archive containing chats, artifacts, memories,
-          and settings, or delete all chats. Settings → Privacy can delete chats, clear memory, or
+          Settings → Data controls can export a JSON archive containing chats, memories, and
+          settings, or delete all chats. Settings → Privacy can delete chats, clear memory, or
           delete all application data for the current workspace. They request deletion from the
           configured workspace backend and clear the corresponding browser data only after that
           request succeeds. If the backend is not configured or a deletion request fails, the data

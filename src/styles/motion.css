@@ -81,7 +81,6 @@
 .kv-composer-menu-item,
 .kv-plugin-menu-item,
 .kv-memory-row,
-.kv-artifact-row,
 .kv-feature-nav a,
 .kv-settings-link {
   --press-scale: var(--press-scale-row);

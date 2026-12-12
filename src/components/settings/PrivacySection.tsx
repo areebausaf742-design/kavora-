@@ -29,7 +29,7 @@ const SCOPE_COPY: Record<DeleteScope, { title: string; copy: string; action: str
   },
   all: {
     title: 'Delete all data?',
-    copy: 'This permanently deletes every chat, artifact, memory, and saved setting on this device and on the server. This cannot be undone.',
+    copy: 'This permanently deletes every chat, memory, and saved setting on this device and on the server. This cannot be undone.',
     action: 'Delete all data',
   },
 };
@@ -37,8 +37,7 @@ const SCOPE_COPY: Record<DeleteScope, { title: string; copy: string; action: str
 /**
  * Purge local chat state so deleted chats never resurrect on reload: write
  * an empty workspace snapshot (preserving model/settings), clear thread
- * sync links (artifact links survive a chats-only delete because thread
- * deletion detaches artifacts), and notify any mounted workspace.
+ * sync links, and notify any mounted workspace.
  */
 function purgeChatsLocal(resetSettings = false): void {
   try {
@@ -76,7 +75,7 @@ function purgeChatsLocal(resetSettings = false): void {
         const links = JSON.parse(raw) as Record<string, unknown>;
         localStorage.setItem(
           SYNC_LINKS_KEY,
-          JSON.stringify({ ...links, threads: {}, deletedArtifacts: [] }),
+          JSON.stringify({ ...links, threads: {} }),
         );
       } catch {
         localStorage.removeItem(SYNC_LINKS_KEY);
