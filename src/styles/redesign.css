@@ -369,6 +369,29 @@ html .kv-sidebar .footer {
   font-weight: 550;
 }
 
+/* Quiet, mode-specific treatment for the three composer controls. */
+.kv-shell .kv-composer-pill[data-mode='search'] { --mode-accent: 103, 190, 220; }
+.kv-shell .kv-composer-pill[data-mode='research'] { --mode-accent: 190, 190, 200; }
+.kv-shell .kv-composer-pill[data-mode='think'] { --mode-accent: 167, 139, 250; }
+
+.kv-shell .kv-composer-pill[data-mode]:hover:not(:disabled) {
+  border-color: color-mix(in srgb, rgb(var(--mode-accent)) 24%, transparent);
+  background: color-mix(in srgb, rgb(var(--mode-accent)) 6%, transparent);
+}
+
+.kv-shell .kv-composer-pill[data-mode][aria-pressed='true'],
+.kv-shell .kv-composer-pill[data-mode][aria-pressed='true']:hover:not(:disabled) {
+  border-color: color-mix(in srgb, rgb(var(--mode-accent)) 42%, transparent);
+  background: color-mix(in srgb, rgb(var(--mode-accent)) 12%, transparent);
+  box-shadow: none;
+  color: rgb(var(--mode-accent));
+}
+
+.kv-shell .kv-composer-pill[data-mode]:focus-visible {
+  outline: 2px solid color-mix(in srgb, rgb(var(--mode-accent)) 80%, white);
+  outline-offset: 2px;
+}
+
 /* Send: 36px painted circle inside the 44px target. Monochrome primary. */
 .kv-shell .kv-composer-send {
   border: 4px solid transparent;
