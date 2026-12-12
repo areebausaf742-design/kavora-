@@ -12,12 +12,15 @@ import { MessageList } from '@/components/chat/MessageList';
 import { MessageTurn } from '@/components/chat/MessageTurn';
 import type { Message, Thread } from '@/types/workspace';
 
+const noop = () => {};
+const originalMatchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  if (originalMatchMedia) Object.defineProperty(window, 'matchMedia', originalMatchMedia);
+  else Reflect.deleteProperty(window, 'matchMedia');
 });
-
-const noop = () => {};
 
 describe('Kavora UI Audit — Shell & conversation', () => {
   describe('Sidebar (D7 & D13)', () => {
@@ -300,24 +303,28 @@ describe('Kavora UI Audit — Shell & conversation', () => {
         writable: true,
         configurable: true,
       });
-      // jsdom's native media queries keep the window's initial 1024px viewport;
+      // jsdom may omit matchMedia or retain its initial 1024px viewport;
       // evaluate width queries against the explicit viewport used by this test.
-      vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => {
-        const minWidth = /\(min-width:\s*(\d+)px\)/.exec(query)?.[1];
-        const maxWidth = /\(max-width:\s*(\d+)px\)/.exec(query)?.[1];
-        const matches =
-          (!minWidth || window.innerWidth >= Number(minWidth)) &&
-          (!maxWidth || window.innerWidth <= Number(maxWidth));
-        return {
-          matches,
-          media: query,
-          onchange: null,
-          addListener: noop,
-          removeListener: noop,
-          addEventListener: noop,
-          removeEventListener: noop,
-          dispatchEvent: () => false,
-        };
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: (query: string) => {
+          const minWidth = /\(min-width:\s*(\d+)px\)/.exec(query)?.[1];
+          const maxWidth = /\(max-width:\s*(\d+)px\)/.exec(query)?.[1];
+          const matches =
+            (!minWidth || window.innerWidth >= Number(minWidth)) &&
+            (!maxWidth || window.innerWidth <= Number(maxWidth));
+          return {
+            matches,
+            media: query,
+            onchange: null,
+            addListener: noop,
+            removeListener: noop,
+            addEventListener: noop,
+            removeEventListener: noop,
+            dispatchEvent: () => false,
+          };
+        },
       });
 
       const { container } = render(createElement(WorkspaceShell));
