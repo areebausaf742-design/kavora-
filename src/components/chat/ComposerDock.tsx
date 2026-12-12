@@ -667,6 +667,7 @@ export const ComposerDock = memo(function ComposerDock({
               disabled={streaming}
               onClick={handleToggleWebSearch}
               className="kv-composer-pill kv-composer-pill-web kv-composer-secondary-tool"
+              data-mode="search"
             >
               <Globe strokeWidth={1.75} aria-hidden="true" focusable="false" />
               <span className="kv-composer-pill-label">Search</span>
@@ -685,6 +686,7 @@ export const ComposerDock = memo(function ComposerDock({
               disabled={streaming}
               onClick={handleToggleDeepResearch}
               className="kv-composer-pill kv-composer-pill-deep kv-composer-secondary-tool"
+              data-mode="research"
             >
               <Microscope strokeWidth={1.75} aria-hidden="true" focusable="false" />
               <span className="kv-composer-pill-label">Deep Research</span>
@@ -702,6 +704,7 @@ export const ComposerDock = memo(function ComposerDock({
               disabled={streaming}
               onClick={handleToggleExtended}
               className="kv-composer-pill kv-composer-pill-think kv-composer-secondary-tool"
+              data-mode="think"
             >
               <Lightbulb strokeWidth={1.75} aria-hidden="true" focusable="false" />
               <span className="kv-composer-pill-label">Think</span>
