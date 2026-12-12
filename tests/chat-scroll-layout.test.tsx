@@ -3,8 +3,8 @@
  * Chat scroll & dock clearance contract.
  *
  * The layout and scroll navigation contract pins:
- *   1. a `pb-40` tail pad on the message list so the last line clears the
- *      dock,
+ *   1. compact tail padding on the message list, sufficient for reading and
+ *      the floating jump control beside the in-flow dock,
  *   2. a stacking ladder of message list (0) < composer (10) < floating
  *      jump button (20), hovering subtly just above the composer input box,
  *   3. no floating "Scroll to top" pill cluttering the reading column,
@@ -46,12 +46,10 @@ function mockGeometry(el: HTMLElement, scrollHeight: number, clientHeight: numbe
 }
 
 describe('message list clearance (bottom padding)', () => {
-  it('keeps a tall tail pad on the container so the last line never hides behind the dock', () => {
-    expect(listSource).toContain('pb-40');
-    expect(chatCss).toMatch(/\.message-list\.kv-msg-list\s*\{[^}]*padding:\s*24px 24px 10rem;/);
-    // Phones get the same clearance — the composer is tallest relative to
-    // the viewport there.
-    expect(chatCss).toContain('padding: 16px 16px 10rem;');
+  it('keeps compact tail padding now that the in-flow dock cannot overlap the thread', () => {
+    expect(listSource).not.toContain('pb-40');
+    expect(chatCss).toMatch(/\.message-list\.kv-msg-list\s*\{[^}]*padding:\s*24px 24px 64px;/);
+    expect(chatCss).toContain('padding: 16px 16px 56px;');
   });
 });
 
@@ -73,7 +71,7 @@ describe('stacking ladder & composer docking', () => {
   });
 
   it('never drops the safe-area aware dock padding contract', () => {
-    expect(shellCss).toContain('padding: 8px 32px calc(24px + env(safe-area-inset-bottom, 0px));');
+    expect(shellCss).toContain('padding: 8px 24px calc(20px + env(safe-area-inset-bottom, 0px));');
   });
 });
 
@@ -105,7 +103,7 @@ describe('Scroll to top removal & circular Jump to latest UX', () => {
     expect(button.className).toContain('jump-to-latest');
     expect(button.textContent).toBe('');
     expect(button.querySelector('svg')).not.toBeNull();
-    expect(chatCss).toMatch(/\.jump-to-latest\s*\{[^}]*width:\s*32px;[^}]*height:\s*32px;/);
+    expect(chatCss).toMatch(/\.jump-to-latest\s*\{[^}]*width:\s*40px;[^}]*height:\s*40px;/);
     expect(chatCss).toMatch(/\.jump-to-latest\s*\{[^}]*border-radius:\s*9999?px;/);
   });
 

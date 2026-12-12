@@ -258,6 +258,7 @@ export const MessageTurn = memo(function MessageTurn({
     (message.thoughts?.length ?? 0) > 0 || (finishedTools.length > 0 && !streaming);
   const messageError = readMessageError(message);
   const showMessageError = Boolean(messageError && !search?.error && !research?.error);
+  const showResponseActions = hasContent || (!messageError && !search?.error && !research?.error);
   const isSearchTurn = sources.length > 0 && !activeSearch && !streaming && !research;
   // A partial brief keeps its warning panel; it must not be captioned as completed research.
   const isDeepResearchTurn =
@@ -385,35 +386,37 @@ export const MessageTurn = memo(function MessageTurn({
           {sources.length > 0 && <SourceList messageId={message.id} sources={sources} />}
         </div>
       )}
-      <div className={`response-actions kv-msg-actions gap-2${isLatest ? ' is-latest' : ''}`}>
-        <Button
-          className="icon kv-msg-action-btn"
-          aria-label="Copy response"
-          title="Copy response"
-          onClick={() => void handleCopyResponse()}
-        >
-          {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-        </Button>
-        <Button
-          className="icon kv-msg-action-btn"
-          aria-label="Regenerate response"
-          title="Regenerate response"
-          data-ux-action="prompt-retry"
-          disabled={busy}
-          onClick={() => onRevise(message.id)}
-        >
-          <RotateCcw aria-hidden="true" />
-        </Button>
-        <Button
-          className="icon kv-msg-action-btn"
-          aria-label="Branch conversation"
-          title="Branch conversation"
-          disabled={busy}
-          onClick={() => onBranch(message.id)}
-        >
-          <GitBranch aria-hidden="true" />
-        </Button>
-      </div>
+      {showResponseActions && (
+        <div className={`response-actions kv-msg-actions gap-2${isLatest ? ' is-latest' : ''}`}>
+          <Button
+            className="icon kv-msg-action-btn"
+            aria-label="Copy response"
+            title="Copy response"
+            onClick={() => void handleCopyResponse()}
+          >
+            {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+          </Button>
+          <Button
+            className="icon kv-msg-action-btn"
+            aria-label="Regenerate response"
+            title="Regenerate response"
+            data-ux-action="prompt-retry"
+            disabled={busy}
+            onClick={() => onRevise(message.id)}
+          >
+            <RotateCcw aria-hidden="true" />
+          </Button>
+          <Button
+            className="icon kv-msg-action-btn"
+            aria-label="Branch conversation"
+            title="Branch conversation"
+            disabled={busy}
+            onClick={() => onBranch(message.id)}
+          >
+            <GitBranch aria-hidden="true" />
+          </Button>
+        </div>
+      )}
     </article>
   );
 });

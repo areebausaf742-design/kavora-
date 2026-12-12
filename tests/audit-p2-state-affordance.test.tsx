@@ -16,9 +16,9 @@ import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
  *    Web Search, Deep Research and Think longer.
  * 2. The empty state was a headline and a box: `.kv-starter-chips` and the
  *    welcome subtitle must be mounted.
- * 3. Assistant messages had no identity; the action row must stay hidden
- *    until hover/focus.
- * 4. The static typewriter bar must disappear once the greeting is complete.
+ * 3. Assistant messages have a quiet identity and persistent action row;
+ *    empty failed turns do not offer Copy/Branch actions.
+ * 4. The complete greeting renders immediately without per-glyph choreography.
  */
 
 const root = process.cwd();
@@ -141,33 +141,45 @@ describe('P2.3 — assistant identity and quiet action row', () => {
     expect(identity?.textContent).toContain('Kavora');
   });
 
-  it('keeps the action row hidden until hover or focus', () => {
+  it('keeps completed-answer actions visible without hover, but omits them on an empty error', () => {
     const base = /(^|\n)\s*\.response-actions\.kv-msg-actions\s*\{/;
     const blockStart = base.exec(chatCss);
     expect(blockStart).not.toBeNull();
     const start = chatCss.indexOf('{', blockStart!.index);
     const block = chatCss.slice(start + 1, chatCss.indexOf('}', start));
-    expect(block).toMatch(/opacity:\s*0/);
-    // No always-visible escape hatch for the latest turn…
-    expect(chatCss).not.toMatch(
-      /\.response-actions\.kv-msg-actions\.is-latest\s*\{[^}]*opacity:\s*1/,
+    expect(block).toMatch(/opacity:\s*1/);
+
+    render(
+      createElement(MessageList, {
+        messages: [
+          messages[0],
+          {
+            id: 'a-error',
+            role: 'assistant',
+            content: '',
+            status: 'error',
+            error: { code: 'rate_limited', message: 'Try again shortly.' },
+          },
+        ],
+        busy: false,
+        onRevise: noop,
+        onBranch: noop,
+      }),
     );
-    // …only the hover / focus-within reveal.
-    expect(chatCss).toMatch(
-      /\.assistant-turn:hover \.response-actions\.kv-msg-actions,\s*\n\.assistant-turn:focus-within \.response-actions\.kv-msg-actions\s*\{[^}]*opacity:\s*1/,
-    );
+    expect(screen.queryByRole('button', { name: 'Copy response' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Branch conversation' })).toBeNull();
   });
 });
 
 describe('P2.4 — welcome greeting entrance', () => {
-  it('keeps one accessible sentence while rendering individual liquid-reveal glyphs', () => {
+  it('keeps one complete accessible sentence without per-glyph reveal markup', () => {
     const { container } = render(createElement(WelcomeGreeting, { animate: false }));
     const greeting = container.querySelector('.kv-typewriter-greeting');
     expect(greeting).not.toBeNull();
     expect(greeting?.getAttribute('aria-label')).toBe('How are you today?');
     expect(greeting?.getAttribute('data-animated')).toBe('false');
-    expect(greeting?.querySelector('.kv-greeting-letters')?.textContent).toBe('How are you today?');
-    expect(greeting?.querySelectorAll('.kv-greeting-letter')).toHaveLength(15);
+    expect(greeting).toHaveTextContent('How are you today?');
+    expect(greeting?.querySelectorAll('.kv-greeting-letter')).toHaveLength(0);
     expect(greeting?.getAttribute('data-complete')).toBe('true');
     expect(container.querySelector('.kv-typewriter-cursor')).toBeNull();
   });

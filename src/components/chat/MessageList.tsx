@@ -356,11 +356,9 @@ export const MessageList = memo(function MessageList({
         tabIndex={0}
         onScroll={handleScroll}
       >
-        {/* `pb-40` mirrors the message-list padding contract in chat.css:
-            the tall tail pad keeps the last line of a long answer — and the
-            floating jump button — clear of the composer dock instead of
-            underneath it. */}
-        <div className="message-list kv-msg-list pb-40">
+        {/* Tail padding is owned by chat.css: the in-flow dock cannot cover
+            the last turn, so only jump-control and reading clearance remain. */}
+        <div className="message-list kv-msg-list">
           {messages.length === 0 && !showPendingThinking ? (
             <div className="welcome flex flex-1 flex-col items-center justify-center py-12">
               <h2 className="font-sans text-2xl leading-8 font-medium tracking-tight text-[var(--text)]">

@@ -155,6 +155,14 @@ describe('assistant message typography', () => {
     expect(container.querySelectorAll('li')).toHaveLength(3);
   });
 
+  it('renders GFM tables inside the overflow-safe table wrapper', () => {
+    const content = '| Source | Best for |\n| --- | --- |\n| NASA | Cycle context |';
+    const { container } = render(createElement(MemoizedMarkdown, { content }));
+    expect(container.querySelector('.kavora-table-wrap table')).not.toBeNull();
+    expect(container.querySelectorAll('th')).toHaveLength(2);
+    expect(container.querySelectorAll('tbody td')).toHaveLength(2);
+  });
+
   it('keeps nested and ordered lists styled as lists', () => {
     const content = '1. first\n2. second\n\n   - nested a\n   - nested b';
     const { container } = render(createElement(MemoizedMarkdown, { content }));

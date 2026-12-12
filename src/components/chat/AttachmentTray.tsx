@@ -1,7 +1,18 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, File, FileArchive, FileImage, FileSpreadsheet, FileText, Loader2, Presentation, RotateCcw, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  File,
+  FileArchive,
+  FileImage,
+  FileSpreadsheet,
+  FileText,
+  Loader2,
+  Presentation,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import {
   attachmentInputAccept,
@@ -54,9 +65,15 @@ function statusLabel(item: TrayItem): string {
     const processed = item.processed;
     const details = [
       formatBytes(item.size),
-      processed?.pageCount ? `${processed.pageCount} page${processed.pageCount === 1 ? '' : 's'}` : '',
-      processed?.slideCount ? `${processed.slideCount} slide${processed.slideCount === 1 ? '' : 's'}` : '',
-      processed?.sheetNames?.length ? `${processed.sheetNames.length} sheet${processed.sheetNames.length === 1 ? '' : 's'}` : '',
+      processed?.pageCount
+        ? `${processed.pageCount} page${processed.pageCount === 1 ? '' : 's'}`
+        : '',
+      processed?.slideCount
+        ? `${processed.slideCount} slide${processed.slideCount === 1 ? '' : 's'}`
+        : '',
+      processed?.sheetNames?.length
+        ? `${processed.sheetNames.length} sheet${processed.sheetNames.length === 1 ? '' : 's'}`
+        : '',
       processed?.entryCount !== undefined ? `${processed.entryCount} entries` : '',
     ].filter(Boolean);
     return details.join(' · ');
@@ -89,8 +106,12 @@ export function AttachmentTray({
   const attachmentsRef = useRef(attachments);
   const onChangeRef = useRef(onChange);
 
-  useEffect(() => { attachmentsRef.current = attachments; }, [attachments]);
-  useEffect(() => { onChangeRef.current = onChange; }, [onChange]);
+  useEffect(() => {
+    attachmentsRef.current = attachments;
+  }, [attachments]);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
 
   useEffect(() => {
     if (openSignal === 0 || disabled) return;
@@ -113,92 +134,131 @@ export function AttachmentTray({
     commit([]);
   }, [resetSignal, commit]);
 
-  const updateItem = useCallback((id: string, patch: Partial<TrayItem>) => {
-    const next = itemsRef.current.map((item) => (item.id === id ? { ...item, ...patch } : item));
-    commit(next);
-  }, [commit]);
+  const updateItem = useCallback(
+    (id: string, patch: Partial<TrayItem>) => {
+      const next = itemsRef.current.map((item) => (item.id === id ? { ...item, ...patch } : item));
+      commit(next);
+    },
+    [commit],
+  );
 
-  const upload = useCallback(async (item: TrayItem) => {
-    try {
-      const [processed] = await uploadAttachments([item.file], {
-        onProgress: ({ loaded, total }) => {
-          updateItem(item.id, { status: 'uploading', progress: total ? (loaded / total) * 100 : 0 });
-        },
-      });
-      if (!processed) throw new Error('The server returned no attachment data.');
-      if (!itemsRef.current.some((candidate) => candidate.id === item.id)) return;
-      updateItem(item.id, { status: 'ready', progress: 100, processed, error: undefined });
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return;
-      if (!itemsRef.current.some((candidate) => candidate.id === item.id)) return;
-      updateItem(item.id, {
-        status: 'error',
-        error: error instanceof Error ? error.message : 'The file could not be processed.',
-      });
-    }
-  }, [updateItem]);
-
-  const add = useCallback(async (files: File[]) => {
-    const existing = itemsRef.current.length;
-    const room = Math.max(0, MAX_ATTACHMENTS - existing);
-    if (room === 0) {
-      toast.error(`Attach up to ${MAX_ATTACHMENTS} files at once.`);
-      return;
-    }
-    const accepted: TrayItem[] = [];
-    const errors: string[] = [];
-    for (const file of files.slice(0, room)) {
-      const validation = validateAttachment(file);
-      if (!validation.ok) {
-        errors.push(validation.message);
-        continue;
+  const upload = useCallback(
+    async (item: TrayItem) => {
+      try {
+        const [processed] = await uploadAttachments([item.file], {
+          onProgress: ({ loaded, total }) => {
+            updateItem(item.id, {
+              status: 'uploading',
+              progress: total ? (loaded / total) * 100 : 0,
+            });
+          },
+        });
+        if (!processed) throw new Error('The server returned no attachment data.');
+        if (!itemsRef.current.some((candidate) => candidate.id === item.id)) return;
+        updateItem(item.id, { status: 'ready', progress: 100, processed, error: undefined });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        if (!itemsRef.current.some((candidate) => candidate.id === item.id)) return;
+        updateItem(item.id, {
+          status: 'error',
+          error: error instanceof Error ? error.message : 'The file could not be processed.',
+        });
       }
-      accepted.push({
-        id: crypto.randomUUID(),
-        file,
-        name: sanitizeAttachmentName(file.name),
-        kind: validation.kind,
-        size: file.size,
-        status: 'uploading',
-        progress: 0,
-        ...(file.type.startsWith('image/') ? { previewUrl: URL.createObjectURL(file) } : {}),
-      });
-    }
-    if (files.length > room) errors.push(`Only ${room} more file${room === 1 ? '' : 's'} can be attached.`);
-    const batchErrors = validateAttachmentBatch([...itemsRef.current.map((item) => item.file), ...accepted.map((item) => item.file)]);
-    if (batchErrors.length) {
-      for (const item of accepted) revokeAttachmentPreviews([{
-        id: item.id, name: item.name, mimeType: item.file.type, size: item.size, kind: item.kind,
-        status: 'error', previewUrl: item.previewUrl,
-      }]);
-      toast.error(batchErrors[0] ?? 'Those files cannot be attached together.');
-      return;
-    }
-    if (errors.length) toast.error(errors[0]!);
-    if (accepted.length === 0) return;
-    commit([...itemsRef.current, ...accepted]);
-    for (const item of accepted) await upload(item);
-  }, [commit, upload]);
+    },
+    [updateItem],
+  );
+
+  const add = useCallback(
+    async (files: File[]) => {
+      const existing = itemsRef.current.length;
+      const room = Math.max(0, MAX_ATTACHMENTS - existing);
+      if (room === 0) {
+        toast.error(`Attach up to ${MAX_ATTACHMENTS} files at once.`);
+        return;
+      }
+      const accepted: TrayItem[] = [];
+      const errors: string[] = [];
+      for (const file of files.slice(0, room)) {
+        const validation = validateAttachment(file);
+        if (!validation.ok) {
+          errors.push(validation.message);
+          continue;
+        }
+        accepted.push({
+          id: crypto.randomUUID(),
+          file,
+          name: sanitizeAttachmentName(file.name),
+          kind: validation.kind,
+          size: file.size,
+          status: 'uploading',
+          progress: 0,
+          ...(file.type.startsWith('image/') ? { previewUrl: URL.createObjectURL(file) } : {}),
+        });
+      }
+      if (files.length > room)
+        errors.push(`Only ${room} more file${room === 1 ? '' : 's'} can be attached.`);
+      const batchErrors = validateAttachmentBatch([
+        ...itemsRef.current.map((item) => item.file),
+        ...accepted.map((item) => item.file),
+      ]);
+      if (batchErrors.length) {
+        for (const item of accepted)
+          revokeAttachmentPreviews([
+            {
+              id: item.id,
+              name: item.name,
+              mimeType: item.file.type,
+              size: item.size,
+              kind: item.kind,
+              status: 'error',
+              previewUrl: item.previewUrl,
+            },
+          ]);
+        toast.error(batchErrors[0] ?? 'Those files cannot be attached together.');
+        return;
+      }
+      if (errors.length) toast.error(errors[0]!);
+      if (accepted.length === 0) return;
+      commit([...itemsRef.current, ...accepted]);
+      for (const item of accepted) await upload(item);
+    },
+    [commit, upload],
+  );
 
   useEffect(() => {
-    onBusyChange?.(items.some((item) => item.status === 'uploading' || item.status === 'processing'));
+    onBusyChange?.(
+      items.some((item) => item.status === 'uploading' || item.status === 'processing'),
+    );
   }, [items, onBusyChange]);
 
-  useEffect(() => () => {
-    revokeAttachmentPreviews(itemsRef.current.map((item) => ({
-      id: item.id, name: item.name, mimeType: item.file.type, size: item.size, kind: item.kind,
-      status: 'ready', previewUrl: item.previewUrl,
-    })));
-  }, []);
+  useEffect(
+    () => () => {
+      revokeAttachmentPreviews(
+        itemsRef.current.map((item) => ({
+          id: item.id,
+          name: item.name,
+          mimeType: item.file.type,
+          size: item.size,
+          kind: item.kind,
+          status: 'ready',
+          previewUrl: item.previewUrl,
+        })),
+      );
+    },
+    [],
+  );
 
   useEffect(() => {
-    const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
+    const hasFiles = (event: DragEvent) =>
+      Array.from(event.dataTransfer?.types ?? []).includes('Files');
     const onDragEnter = (event: DragEvent) => {
       if (!hasFiles(event) || disabled) return;
       event.preventDefault();
       setDragging(true);
     };
-    const onDragOver = (event: DragEvent) => { if (hasFiles(event) && !disabled) event.preventDefault(); };
+    const onDragOver = (event: DragEvent) => {
+      if (hasFiles(event) && !disabled) event.preventDefault();
+    };
     const onDragLeave = (event: DragEvent) => {
       if (!event.relatedTarget || (event.relatedTarget as Node).nodeType === 1) setDragging(false);
     };
@@ -224,7 +284,10 @@ export function AttachmentTray({
     const paste = (event: ClipboardEvent) => {
       if (disabled) return;
       const files = Array.from(event.clipboardData?.files ?? []);
-      if (files.length) { event.preventDefault(); void add(files); }
+      if (files.length) {
+        event.preventDefault();
+        void add(files);
+      }
     };
     document.addEventListener('paste', paste);
     return () => document.removeEventListener('paste', paste);
@@ -252,7 +315,10 @@ export function AttachmentTray({
         }}
       />
       {items.length > 0 && (
-        <div aria-label="Attached files" className="flex max-w-full gap-2 overflow-x-auto px-1 py-2">
+        <div
+          aria-label="Attached files"
+          className="flex max-w-full gap-2 overflow-x-auto px-1 py-2"
+        >
           {items.map((item) => (
             <div
               key={item.id}
@@ -260,9 +326,17 @@ export function AttachmentTray({
               title={item.status === 'error' ? item.error : item.name}
             >
               {item.previewUrl && item.kind === 'image' ? (
-                <img src={item.previewUrl} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" />
+                <img
+                  src={item.previewUrl}
+                  alt=""
+                  className="h-9 w-9 shrink-0 rounded-lg object-cover"
+                />
               ) : item.processed?.imageDataUrl ? (
-                <img src={item.processed.imageDataUrl} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" />
+                <img
+                  src={item.processed.imageDataUrl}
+                  alt=""
+                  className="h-9 w-9 shrink-0 rounded-lg object-cover"
+                />
               ) : (
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[var(--muted)]">
                   <FileKindIcon kind={item.kind} />
@@ -270,30 +344,64 @@ export function AttachmentTray({
               )}
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{item.name}</span>
-                <span className={item.status === 'error' ? 'block truncate text-xs text-red-500' : 'block truncate text-xs text-[var(--muted-foreground)]'}>
+                <span
+                  className={
+                    item.status === 'error'
+                      ? 'block truncate text-xs text-[var(--danger)]'
+                      : 'block truncate text-xs text-[var(--muted-foreground)]'
+                  }
+                >
                   {statusLabel(item)}
                 </span>
                 {item.status === 'uploading' && (
                   <span className="mt-1 block h-1 overflow-hidden rounded-full bg-[var(--border)]">
-                    <span className="block h-full rounded-full bg-[var(--accent)] transition-[width]" style={{ width: `${Math.max(4, item.progress)}%` }} />
+                    <span
+                      className="block h-full rounded-full bg-[var(--accent)] transition-[width]"
+                      style={{ width: `${Math.max(4, item.progress)}%` }}
+                    />
                   </span>
                 )}
               </span>
-              {item.status === 'uploading' && <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />}
-              {item.status === 'ready' && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" aria-hidden="true" />}
+              {item.status === 'uploading' && (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+              )}
+              {item.status === 'ready' && (
+                <CheckCircle2
+                  className="h-4 w-4 shrink-0 text-[var(--success)]"
+                  aria-hidden="true"
+                />
+              )}
               {item.status === 'error' && (
-                <button type="button" aria-label={`Retry ${item.name}`} onClick={() => { updateItem(item.id, { status: 'uploading', progress: 0, error: undefined }); void upload(item); }}>
+                <button
+                  type="button"
+                  aria-label={`Retry ${item.name}`}
+                  onClick={() => {
+                    updateItem(item.id, { status: 'uploading', progress: 0, error: undefined });
+                    void upload(item);
+                  }}
+                >
                   <RotateCcw className="h-4 w-4" aria-hidden="true" />
                 </button>
               )}
-              <button type="button" aria-label={`Remove ${item.name}`} onClick={() => remove(item.id)}>
+              <button
+                type="button"
+                aria-label={`Remove ${item.name}`}
+                onClick={() => remove(item.id)}
+              >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
           ))}
         </div>
       )}
-      <div aria-hidden={!dragging} className={dragging ? 'fixed inset-4 z-50 grid place-items-center rounded-3xl border-2 border-dashed border-[var(--accent)] bg-[var(--surface)]/95 text-lg font-medium' : 'pointer-events-none fixed inset-0'}>
+      <div
+        aria-hidden={!dragging}
+        className={
+          dragging
+            ? 'fixed inset-4 z-50 grid place-items-center rounded-3xl border-2 border-dashed border-[var(--accent)] bg-[var(--surface)]/95 text-lg font-medium'
+            : 'pointer-events-none fixed inset-0'
+        }
+      >
         {dragging ? 'Drop photos, documents, and archives here' : null}
       </div>
     </div>

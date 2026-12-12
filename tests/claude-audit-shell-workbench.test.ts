@@ -12,11 +12,15 @@ import { MessageList } from '@/components/chat/MessageList';
 import { MessageTurn } from '@/components/chat/MessageTurn';
 import type { Message, Thread } from '@/types/workspace';
 
+const noop = () => {};
+const originalMatchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  if (originalMatchMedia) Object.defineProperty(window, 'matchMedia', originalMatchMedia);
+  else Reflect.deleteProperty(window, 'matchMedia');
 });
-
-const noop = () => {};
 
 describe('Kavora UI Audit — Shell & conversation', () => {
   describe('Sidebar (D7 & D13)', () => {
@@ -268,15 +272,15 @@ describe('Kavora UI Audit — Shell & conversation', () => {
   });
 
   describe('WorkspaceShell layout', () => {
-    it('uses clean flex layout with the intro shader, ComposerDock, and the sans-serif greeting', () => {
+    it('uses clean flex layout with WelcomeGreeting and ComposerDock, without a decorative shader', () => {
       const source = readFileSync(
         resolve(process.cwd(), 'src/components/layout/WorkspaceShell.tsx'),
         'utf8',
       );
       expect(source).toContain('className="workspace kv-shell flex');
       expect(source).toContain('className="stage flex flex-1 flex-col min-w-0 min-h-0"');
-      expect(source).toContain('How are you today?');
-      expect(source).toContain('IntroShader');
+      expect(source).toContain('WelcomeGreeting');
+      expect(source).not.toContain('IntroShader');
       expect(source).toContain('ComposerDock');
     });
 
@@ -298,6 +302,29 @@ describe('Kavora UI Audit — Shell & conversation', () => {
         value: 1280,
         writable: true,
         configurable: true,
+      });
+      // jsdom may omit matchMedia or retain its initial 1024px viewport;
+      // evaluate width queries against the explicit viewport used by this test.
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: (query: string) => {
+          const minWidth = /\(min-width:\s*(\d+)px\)/.exec(query)?.[1];
+          const maxWidth = /\(max-width:\s*(\d+)px\)/.exec(query)?.[1];
+          const matches =
+            (!minWidth || window.innerWidth >= Number(minWidth)) &&
+            (!maxWidth || window.innerWidth <= Number(maxWidth));
+          return {
+            matches,
+            media: query,
+            onchange: null,
+            addListener: noop,
+            removeListener: noop,
+            addEventListener: noop,
+            removeEventListener: noop,
+            dispatchEvent: () => false,
+          };
+        },
       });
 
       const { container } = render(createElement(WorkspaceShell));

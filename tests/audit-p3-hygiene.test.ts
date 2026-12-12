@@ -23,6 +23,9 @@ const LINKS_KEY = 'kavora.workspace.api-sync.v1';
 
 const tokens = read('src/styles/tokens.css');
 const premium = read('src/styles/premium.css');
+const shell = read('src/styles/shell.css');
+const sidebar = read('src/components/layout/Sidebar.tsx');
+const pluginsWorkspace = read('src/components/plugins/PluginsWorkspace.tsx');
 
 const snapshot = (
   threads: WorkspaceSnapshot['threads'],
@@ -157,13 +160,16 @@ describe('P3.3 — dead code stays dead', () => {
 });
 
 describe('P3.1 — plugins sidebar matches chat', () => {
-  it('keeps the New chat icon treatment for both shells', () => {
-    // The accent-circle Plus icon is defined once for each shell surface.
-    expect(premium).toMatch(
-      /\.kv-shell \.sidebar-new-thread svg,\s*\n\.kv-plugins-shell \.sidebar-new-thread svg\s*\{/,
+  it('uses the same quiet Sidebar and shell-owned row/icon treatment in both workspaces', () => {
+    expect(pluginsWorkspace).toContain("import { Sidebar } from '@/components/layout/Sidebar'");
+    expect(pluginsWorkspace).toContain('<Sidebar');
+    expect(sidebar).toContain('action sidebar-new-thread');
+    expect(shell).toMatch(
+      /\.kv-sidebar \.action svg\s*\{[^}]*width:\s*16px[^}]*color:\s*var\(--text-muted\)/,
     );
-    expect(premium).toMatch(
-      /\.kv-shell \.sidebar-new-thread,\s*\n\.kv-plugins-shell \.sidebar-new-thread\s*\{/,
+    expect(shell).toMatch(
+      /\.kv-sidebar \.sidebar-new-thread,\s*\n\.kv-sidebar \.sidebar-new-thread:hover\s*\{[^}]*background:\s*transparent/,
     );
+    expect(premium).not.toContain('sidebar-new-thread');
   });
 });

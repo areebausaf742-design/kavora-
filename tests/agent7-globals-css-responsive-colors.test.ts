@@ -160,15 +160,16 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     const chatCss = readFileSync(join(projectRoot, 'src/styles/chat.css'), 'utf8');
 
     expect(composerCss).toContain('.kv-composer-box');
-    // The artifact workbench (and its `workbench-in` keyframes) was removed with
-    // the Artifact feature; no panel geometry may linger in the chat surface.
+    // The artifact workbench was removed with the Artifact feature.
     expect(chatCss).not.toMatch(/\.workbench\.kv-wb-panel/);
     expect(chatCss).not.toMatch(/@keyframes workbench-in/);
-    expect(globalsCss).toMatch(/translate3d\(/);
-    expect(globalsCss).toMatch(/scale3d\(/);
-    expect(globalsCss).toMatch(
-      /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.kavora-chip-enter[\s\S]*?animation:\s*none\s*!important/,
+
+    const motionCss = readFileSync(join(projectRoot, 'src/styles/motion.css'), 'utf8');
+    expect(motionCss).toMatch(/scale3d\(/);
+    expect(motionCss).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?transform:\s*none/,
     );
+    expect(globalsCss).not.toContain('.kavora-chip-enter');
   });
 
   it('supports dynamic viewport height (100dvh / --kavora-vvh), safe-area insets, keyboard-open state, and .no-scrollbar', () => {
@@ -224,21 +225,21 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     const rootMatch = tokensCss.match(/:root\s*\{([\s\S]*?)\}/);
     expect(rootMatch).not.toBeNull();
     const rootBlock = rootMatch?.[1] ?? '';
-    expect(rootBlock).toMatch(/--text-faint:\s*#8a877f;/i);
-    expect(rootBlock).toMatch(/--hairline:\s*#262623;/i);
+    expect(rootBlock).toMatch(/--text-faint:\s*#9d978c;/i);
+    expect(rootBlock).toMatch(/--hairline:\s*#2b2a26;/i);
 
     // Light theme block checks ([data-theme="light"], .light)
-    expect(tokensCss).toContain('[data-theme="light"]');
+    expect(tokensCss).toMatch(/\[data-theme=['"]light['"]\]/);
     expect(tokensCss).toContain('.light {');
     const lightMatch = tokensCss.match(/\.light\s*\{([\s\S]*?)\}/);
     expect(lightMatch).not.toBeNull();
     const lightBlock = lightMatch?.[1] ?? '';
-    expect(lightBlock).toMatch(/--text-faint:\s*#6c6962;/i);
-    expect(lightBlock).toMatch(/--hairline:\s*#e5e2da;/i);
+    expect(lightBlock).toMatch(/--text-faint:\s*#686257;/i);
+    expect(lightBlock).toMatch(/--hairline:\s*#e3ded4;/i);
 
     // Contrast sanity checks against theme backgrounds
-    expect(contrastRatio('#8a877f', '#111110')).toBeGreaterThan(4.5);
-    expect(contrastRatio('#6c6962', '#f6f5f1')).toBeGreaterThan(4.5);
+    expect(contrastRatio('#9d978c', '#141413')).toBeGreaterThan(4.5);
+    expect(contrastRatio('#686257', '#f7f5f0')).toBeGreaterThan(4.5);
 
     // 4px geometry spacing contract in :root
     const expectedSpacing: Record<string, string> = {
@@ -262,7 +263,7 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     // Mathematical component geometry tokens
     expect(rootBlock).toMatch(/--sidebar-width:\s*248px;/);
     expect(rootBlock).toMatch(/--sidebar-rail-width:\s*64px;/);
-    expect(rootBlock).toMatch(/--header-height:\s*52px;/);
+    expect(rootBlock).toMatch(/--header-height:\s*56px;/);
     expect(rootBlock).toMatch(/--control-target:\s*44px;/);
     expect(rootBlock).toMatch(/--reading-width:\s*720px;/);
     expect(rootBlock).toMatch(/--modal-max-width:\s*480px;/);

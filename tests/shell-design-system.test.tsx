@@ -15,6 +15,7 @@ const read = (relative: string) => readFileSync(join(root, relative), 'utf8');
 const tokens = read('src/styles/tokens.css');
 const shell = read('src/styles/shell.css');
 const globals = read('src/app/globals.css');
+const greetingCss = read('src/styles/welcome-greeting.css');
 
 const noop = () => {};
 
@@ -53,16 +54,16 @@ describe('shell palette tokens', () => {
   const lightBlock = tokens.slice(tokens.indexOf('.light {'));
 
   it.each([
-    ['bg', '#111110', '#f6f5f1'],
-    ['surface', '#151514', '#efece6'],
-    ['elevated', '#1c1c1a', '#faf9f5'],
-    ['border', '#353531', '#d9d6ce'],
-    ['hairline', '#262623', '#e5e2da'],
-    ['text', '#f2f0eb', '#1a1917'],
-    ['text-muted', '#a7a49b', '#5c5a54'],
-    ['text-faint', '#8a877f', '#6c6962'],
-    ['accent', '#d8be98', '#201a13'],
-    ['accent-contrast', '#201a13', '#f6f5f1'],
+    ['bg', '#141413', '#f7f5f0'],
+    ['surface', '#1b1b19', '#f0ede6'],
+    ['elevated', '#22221f', '#fcfbf7'],
+    ['border', '#3b3933', '#d2cbc0'],
+    ['hairline', '#2b2a26', '#e3ded4'],
+    ['text', '#f2efe8', '#211f1b'],
+    ['text-muted', '#b4afa4', '#575248'],
+    ['text-faint', '#9d978c', '#686257'],
+    ['accent', '#d2b88f', '#745535'],
+    ['accent-contrast', '#251d14', '#fffdf8'],
     ['kv-web', '#56b8a8', '#0b7a6c'],
     ['kv-think', '#d9ae62', '#8f5f0a'],
   ])('defines --%s for dark and light themes', (name, dark, light) => {
@@ -75,9 +76,8 @@ describe('shell palette tokens', () => {
     expect(darkBlock).toContain('--active: rgb(242 240 235 / 0.09);');
     expect(lightBlock).toContain('--hover: rgb(26 25 23 / 0.05);');
     expect(lightBlock).toContain('--active: rgb(26 25 23 / 0.08);');
-    // shell.css re-asserts exact rgb hover/active values from tokens.css.
-    expect(shell).toContain('--hover: rgb(255 255 255 / 0.05);');
-    expect(shell).toContain('--active: rgb(17 17 16 / 0.08);');
+    expect(shell).not.toContain('--hover: rgb(');
+    expect(shell).not.toContain('--active: rgb(');
   });
 
   it('defines the menu shadow per theme', () => {
@@ -85,20 +85,19 @@ describe('shell palette tokens', () => {
     expect(lightBlock).toContain('--shadow-menu: 0 8px 24px -6px rgb(17 17 16 / 0.14);');
   });
 
-  it('keeps the radius scale: 8 rows/inputs, 12 cards/menus/code, 16 dialogs, 20 composer, 999 pills', () => {
+  it('keeps the radius scale: 8 rows/inputs, 12 cards/menus/code, 16 dialogs, 18 composer, 999 pills', () => {
     expect(darkBlock).toContain('--radius-sm: 8px;');
     expect(darkBlock).toContain('--radius-md: 12px;');
     expect(darkBlock).toContain('--radius-lg: 16px;');
     expect(darkBlock).toContain('--radius-card: 12px;');
-    expect(darkBlock).toContain('--radius-composer: 20px;');
+    expect(darkBlock).toContain('--radius-composer: 18px;');
     expect(darkBlock).toContain('--pill-radius: 999px;');
   });
 
   it('updates the browser theme colors to the real body backgrounds', () => {
     expect(viewport.themeColor).toEqual([
-      { media: '(prefers-color-scheme: dark)', color: '#111110' },
-      // Matches the effective light --bg from the premium layer (#f6f7f4).
-      { media: '(prefers-color-scheme: light)', color: '#F6F7F4' },
+      { media: '(prefers-color-scheme: dark)', color: '#141413' },
+      { media: '(prefers-color-scheme: light)', color: '#F7F5F0' },
     ]);
   });
 });
@@ -127,6 +126,7 @@ describe('shell stylesheet contract', () => {
       'row-button',
       'row-menu',
       'footer',
+      'has-messages',
       'dialog',
       'dialog-close',
     ]);
@@ -140,16 +140,15 @@ describe('shell stylesheet contract', () => {
     expect(tokens).toContain('--sidebar-rail-width: 64px;');
     expect(tokens).toContain('--kv-sidebar-header-height: 56px;');
     expect(tokens).toContain('--kv-footer-height: 56px;');
-    expect(tokens).toContain('--kv-row-height: 36px;');
-    expect(tokens).toContain('--kv-icon-button: 32px;');
-    expect(tokens).toContain('--kv-row-menu-button: 28px;');
+    expect(tokens).toContain('--kv-row-height: 40px;');
+    expect(tokens).toContain('--kv-icon-button: 40px;');
+    expect(tokens).toContain('--kv-row-menu-button: 32px;');
     expect(tokens).toContain('--kv-menu-width: 280px;');
     expect(tokens).toContain('--kv-menu-row-height: 52px;');
     expect(tokens).toContain('--duration-menu: 140ms;');
     expect(shell).toContain('width: min(480px, calc(100vw - 32px));');
     expect(shell).toContain('width: min(300px, 86vw);');
-    expect(shell).toContain('padding: 8px 32px calc(24px + env(safe-area-inset-bottom, 0px));');
-    expect(shell).toContain('margin: 0 0 24px;');
+    expect(shell).toContain('padding: 8px 24px calc(20px + env(safe-area-inset-bottom, 0px));');
     expect(shell).toContain('margin: 20px 10px 6px;');
     expect(shell).toMatch(
       /@media \(pointer: coarse\)[\s\S]*?min-height: var\(--kv-touch-target\);/,
@@ -157,7 +156,7 @@ describe('shell stylesheet contract', () => {
     expect(tokens).toContain('--kv-touch-target: 44px;');
   });
 
-  it('defines the type scale and the sans-serif greeting', () => {
+  it('defines the type scale and the editorial serif greeting', () => {
     for (const [cls, size, leading, weight] of [
       ['kv-caption', '12px', '16px', '500'],
       ['kv-control', '13px', '20px', '500'],
@@ -173,20 +172,22 @@ describe('shell stylesheet contract', () => {
       expect(rule).toContain(`line-height: ${leading};`);
       expect(rule).toContain(`font-weight: ${weight};`);
     }
-    expect(tokens).toContain('--font-greeting: var(--font-ui);');
-    expect(tokens).toContain('--kv-greeting-size: 48px;');
-    expect(tokens).toContain('--kv-greeting-leading: 54px;');
-    expect(tokens).toContain('--kv-greeting-size-tablet: 40px;');
-    expect(tokens).toContain('--kv-greeting-leading-tablet: 46px;');
+    expect(tokens).toContain('--font-greeting: var(--font-display);');
+    expect(tokens).toContain('--kv-greeting-size: 44px;');
+    expect(tokens).toContain('--kv-greeting-leading: 50px;');
+    expect(tokens).toContain('--kv-greeting-size-tablet: 38px;');
+    expect(tokens).toContain('--kv-greeting-leading-tablet: 44px;');
     expect(tokens).toContain('--kv-greeting-size-mobile: 32px;');
     expect(tokens).toContain('--kv-greeting-leading-mobile: 38px;');
-    expect(shell).toMatch(/\.kv-greeting\s*\{[\s\S]*?font-family: var\(--font-ui\);/);
-    expect(shell).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.kv-greeting/);
+    expect(greetingCss).toMatch(
+      /\.kv-typewriter-greeting\s*\{[\s\S]*?font-family: var\(--font-display\);/,
+    );
+    expect(greetingCss).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.kv-typewriter-greeting/);
   });
 });
 
 describe('shell components', () => {
-  it('renders the sans-serif greeting and no legacy heading in the empty state', () => {
+  it('renders the complete greeting and no legacy heading in the empty state', () => {
     render(createElement(WorkspaceShell));
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
     const greeting = screen.getByRole('heading', { name: 'How are you today?' });

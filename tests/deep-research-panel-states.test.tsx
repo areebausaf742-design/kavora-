@@ -20,7 +20,12 @@ describe('deep research panel — honest brief states', () => {
           sourcesRead: 3,
           searchesUsed: 5,
           sources: [
-            { title: 'Alpha', url: 'https://alpha-source.com/a', domain: 'alpha-source.com', snippet: '' },
+            {
+              title: 'Alpha',
+              url: 'https://alpha-source.com/a',
+              domain: 'alpha-source.com',
+              snippet: '',
+            },
           ],
         }}
         busy={false}
@@ -87,19 +92,20 @@ describe('deep research panel — honest brief states', () => {
     ];
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
-          headers: { 'Content-Type': 'text/event-stream' },
-        }),
+      vi.fn(
+        async () =>
+          new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+            headers: { 'Content-Type': 'text/event-stream' },
+          }),
       ),
     );
     const { result } = renderHook(() => useWorkspace({ transport: 'sse', sync: false }));
     await waitFor(() => expect(result.current.ready).toBe(true));
 
     act(() => {
-      expect(result.current.send('Research container home durability', false, false, undefined, true)).toBe(
-        true,
-      );
+      expect(
+        result.current.send('Research container home durability', false, false, undefined, true),
+      ).toBe(true);
     });
     await waitFor(() => expect(result.current.streaming).toBe(false));
 
@@ -116,7 +122,6 @@ describe('deep research panel — honest brief states', () => {
     ]);
   });
 });
-
 
 describe('deep research panel — recovery actions', () => {
   it('offers a retry action for a transient timeout', () => {
@@ -141,6 +146,28 @@ describe('deep research panel — recovery actions', () => {
     const retry = screen.getByRole('button', { name: /try again/i });
     retry.click();
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('distinguishes domains still being read from completed reads', () => {
+    render(
+      <DeepResearchPanel
+        research={{
+          status: 'running',
+          startedAt: new Date().toISOString(),
+          domains: [
+            { domain: 'reading.example', status: 'reading' },
+            { domain: 'done.example', status: 'read' },
+          ],
+        }}
+        busy
+        onBanDomain={vi.fn()}
+        onAddHint={vi.fn()}
+        onSkipBranch={vi.fn()}
+        onStopEarly={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByLabelText('Read')).toHaveLength(1);
+    expect(screen.getByLabelText('Reading')).toBeInTheDocument();
   });
 
   it('shows elapsed time while a run is in flight', () => {

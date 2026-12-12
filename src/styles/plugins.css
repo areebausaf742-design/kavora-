@@ -735,17 +735,9 @@ a.kv-plugin-action svg {
   overflow: visible;
 }
 
-/* Keep the composer menu and picker above the empty-state greeting stacking layer. */
-.kv-welcome:has(.kv-plugins-command-menu),
-.kv-welcome:has(.kv-plugin-picker),
+/* Keep the composer menu and picker above the dock and conversation. */
 .kv-dock:has(.kv-plugins-command-menu),
 .kv-dock:has(.kv-plugin-picker) {
-  z-index: var(--z-menu);
-}
-
-.kv-welcome:has(.kv-plugins-command-menu) .kv-welcome-inner > :nth-child(2),
-.kv-welcome:has(.kv-plugin-picker) .kv-welcome-inner > :nth-child(2) {
-  position: relative;
   z-index: var(--z-menu);
 }
 

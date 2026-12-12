@@ -10,7 +10,7 @@ import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { useShortcuts } from '@/hooks/use-shortcuts';
 import { copyShareLink, downloadThreadMarkdown } from '@/lib/share-actions';
 import { ComposerDock } from '@/components/chat/ComposerDock';
-import '@/styles/welcome-greeting.css';
+import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
 import { StarterPrompts, type StarterPrompt } from '@/components/chat/StarterPrompts';
 import { MessageList } from '@/components/chat/MessageList';
 import type { Message, Thread } from '@/types/workspace';
@@ -81,8 +81,6 @@ function WorkspaceShellContent() {
     null,
   );
   const [trackedDefault, setTrackedDefault] = useState(settings.defaultExtendedThinking);
-  const [introComplete, setIntroComplete] = useState(false);
-  const [focusMode, setFocusMode] = useState(false);
   const [hasEverSent, setHasEverSent] = useState(() => messages.length > 0);
 
   useEffect(() => {
@@ -90,40 +88,6 @@ function WorkspaceShellContent() {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setHasEverSent(true);
     }
-  }, [messages.length]);
-
-  useEffect(() => {
-    if (messages.length) return;
-    const desktop = window.matchMedia('(min-width: 768px)');
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const blocked = () => {
-      const composer = document.querySelector<HTMLTextAreaElement>('#composer-message');
-      return !desktop.matches || reduced.matches || !!composer?.value ||
-        !!composer?.closest('.kv-dock')?.contains(document.activeElement) ||
-        !!document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [aria-expanded="true"], [data-state="open"][data-radix-popper-content-wrapper]');
-    };
-    const activity = () => {
-      clearTimeout(timer);
-      setFocusMode(false);
-      if (!blocked()) timer = setTimeout(() => {
-        if (!blocked()) setFocusMode(true);
-      }, 3500);
-    };
-    const events = ['mousemove', 'pointerdown', 'keydown', 'touchstart', 'scroll', 'focusin', 'focusout', 'input'];
-    events.forEach((event) => window.addEventListener(event, activity, true));
-    desktop.addEventListener('change', activity);
-    reduced.addEventListener('change', activity);
-    const observer = new MutationObserver(activity);
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'data-state'] });
-    activity();
-    return () => {
-      clearTimeout(timer);
-      observer.disconnect();
-      events.forEach((event) => window.removeEventListener(event, activity, true));
-      desktop.removeEventListener('change', activity);
-      reduced.removeEventListener('change', activity);
-    };
   }, [messages.length]);
 
   const speculation = useSpeculativeInput({
@@ -409,12 +373,7 @@ function WorkspaceShellContent() {
     // (`flex-1 overflow-y-auto`), the composer is docked under it without
     // shrinking, and `overscroll-none` stops iOS rubber-banding the page —
     // which is what dragged the composer off-screen on mobile.
-    <div
-      className={`workspace kv-shell flex h-[100dvh] min-h-0 w-full overflow-hidden overscroll-none ${!messages.length ? 'kv-empty-screen' : ''} ${!messages.length && !hasEverSent && !introComplete ? 'kv-opening' : ''} ${!messages.length && focusMode ? 'kv-focus-mode' : ''}`}
-      onAnimationEnd={(event) => {
-        if (event.animationName === 'kv-open-chip' && (event.target as Element).matches('.kv-starter-chip:last-child')) setIntroComplete(true);
-      }}
-    >
+    <div className="workspace kv-shell flex h-[100dvh] min-h-0 w-full overflow-hidden overscroll-none">
       <aside
         className={`desktop-sidebar hidden shrink-0 overflow-hidden transition-[width] md:flex ${
           collapsed
@@ -487,19 +446,8 @@ function WorkspaceShellContent() {
                  the dock and is centered in it on both axes, so it stays
                  optically centered whatever the keyboard or viewport does. */
               <div className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-center justify-center">
-                {/* The shader shares the greeting's stacking context so the
-                    glow sits exactly behind the headline (P0.4). */}
-                <div className="kv-greeting-anchor">
-                  <h2 className="kv-greeting kv-typewriter-greeting" aria-label="How are you today?" data-testid="welcome-greeting">
-                    <span aria-hidden="true">{['How', 'are', 'you', 'today?'].map((word, index) => (
-                      <span key={word}>{index > 0 && ' '}<span className="kv-greeting-word" style={{ animationDelay: `calc(var(--kv-word-delay) + ${index} * var(--kv-word-stagger))` }}>{word}</span></span>
-                    ))}</span>
-                    <span className="kv-glow-streak" aria-hidden="true" />
-                  </h2>
-                </div>
-                <p className="kv-welcome-subtitle">
-                  Ask anything, or pick a prompt below to get started.
-                </p>
+                <WelcomeGreeting animate={!hasEverSent} />
+                <p className="kv-welcome-subtitle">Ask anything, or choose a starting point.</p>
                 <StarterPrompts onSelect={handleStarterSelect} />
               </div>
             )}
@@ -507,11 +455,7 @@ function WorkspaceShellContent() {
                 the flex column and keep the thread length from ever pushing it
                 off-screen or squeezing it. */}
             <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">
-              <div
-                className="w-full kv-composer-reveal"
-              >
-                {composer}
-              </div>
+              {composer}
             </div>
           </div>
         </main>

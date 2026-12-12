@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ExternalLink,
   HelpCircle,
+  LoaderCircle,
   Quote,
   ShieldCheck,
   Square,
@@ -177,12 +178,7 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
           </p>
           <p className="kv-dr-error-metadata">{metadata.join(' · ')}</p>
           {onRetry && isRetryableResearchError(research.error?.code) && (
-            <button
-              type="button"
-              className="kv-dr-retry"
-              onClick={onRetry}
-              disabled={busy}
-            >
+            <button type="button" className="kv-dr-retry" onClick={onRetry} disabled={busy}>
               Try again
             </button>
           )}
@@ -220,7 +216,8 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
       `${research.searchesUsed ?? 0} searches`,
     ];
     if (research.stoppedEarly) parts.push('stopped early');
-    if ((research.conflictCount ?? 0) > 0) parts.push(`${research.conflictCount} conflict${research.conflictCount === 1 ? '' : 's'}`);
+    if ((research.conflictCount ?? 0) > 0)
+      parts.push(`${research.conflictCount} conflict${research.conflictCount === 1 ? '' : 's'}`);
     if ((research.unverifiedCount ?? 0) > 0) parts.push(`${research.unverifiedCount} unverified`);
     return (
       <div className="kv-dr-summary" data-testid="deep-research-summary" role="status">
@@ -284,7 +281,10 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
       {domains.length > 0 && (
         <ul className="kv-dr-domains" aria-label="Domains being read">
           {domains.map((entry) => (
-            <li key={`${entry.citationIndex ?? 0}-${entry.domain}`} className={`kv-dr-domain is-${entry.status}`}>
+            <li
+              key={`${entry.citationIndex ?? 0}-${entry.domain}`}
+              className={`kv-dr-domain is-${entry.status}`}
+            >
               {/* eslint-disable-next-line @next/next/no-img-element -- Favicons are arbitrary bytes from the local /api/favicon proxy (SVG/ICO included); the image optimizer cannot process them and at this size they gain nothing from it. */}
               <img
                 src={faviconUrl(entry.domain)}
@@ -304,7 +304,15 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
                 </span>
               ) : (
                 <>
-                  <Check aria-hidden="true" className="kv-dr-domain-read" aria-label="Read" />
+                  {entry.status === 'read' ? (
+                    <Check aria-hidden="true" className="kv-dr-domain-read" aria-label="Read" />
+                  ) : (
+                    <LoaderCircle
+                      aria-hidden="true"
+                      className="kv-dr-domain-reading"
+                      aria-label="Reading"
+                    />
+                  )}
                   <button
                     type="button"
                     className="kv-dr-domain-ban"
@@ -343,12 +351,16 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
             type="text"
             value={hintDraft}
             onChange={(event) => setHintDraft(event.target.value)}
-            placeholder="Add a hint — e.g. “prefer primary sources”"
+            placeholder="Add a research hint"
             maxLength={280}
             disabled={!busy}
             autoComplete="off"
           />
-          <button type="submit" className="kv-dr-hint-submit" disabled={!busy || hintDraft.trim().length < 3}>
+          <button
+            type="submit"
+            className="kv-dr-hint-submit"
+            disabled={!busy || hintDraft.trim().length < 3}
+          >
             Add hint
           </button>
         </form>
@@ -366,7 +378,8 @@ export const DeepResearchPanel = memo(function DeepResearchPanel({
 
       {banned.length > 0 && (
         <p className="kv-dr-banned-note">
-          Ignoring {banned.length} banned domain{banned.length === 1 ? '' : 's'}: {banned.join(', ')}
+          Ignoring {banned.length} banned domain{banned.length === 1 ? '' : 's'}:{' '}
+          {banned.join(', ')}
         </p>
       )}
     </section>
@@ -403,7 +416,10 @@ const ClaimRow = memo(function ClaimRow({ claim }: { claim: VerifiedClaim }) {
         >
           <Quote aria-hidden="true" />
           {open ? 'Hide verbatim quote' : 'Show verbatim quote'}
-          <ChevronDown aria-hidden="true" className={`kv-dr-quote-chevron${open ? ' is-open' : ''}`} />
+          <ChevronDown
+            aria-hidden="true"
+            className={`kv-dr-quote-chevron${open ? ' is-open' : ''}`}
+          />
         </button>
         <span className="kv-dr-claim-source">
           <span className="kv-dr-claim-index">[{claim.citationIndex}]</span>
@@ -416,7 +432,10 @@ const ClaimRow = memo(function ClaimRow({ claim }: { claim: VerifiedClaim }) {
             <span className="kv-dr-claim-link is-plain">{claim.sourceDomain}</span>
           )}
           {formatRetrieved(claim.retrievedAt) && (
-            <span className="kv-dr-claim-retrieved"> · read {formatRetrieved(claim.retrievedAt)}</span>
+            <span className="kv-dr-claim-retrieved">
+              {' '}
+              · read {formatRetrieved(claim.retrievedAt)}
+            </span>
           )}
         </span>
       </div>
@@ -432,7 +451,11 @@ const ClaimRow = memo(function ClaimRow({ claim }: { claim: VerifiedClaim }) {
   );
 });
 
-export const VerifiedClaims = memo(function VerifiedClaims({ claims }: { claims: VerifiedClaim[] }) {
+export const VerifiedClaims = memo(function VerifiedClaims({
+  claims,
+}: {
+  claims: VerifiedClaim[];
+}) {
   const summary = useMemo(
     () => ({
       verified: claims.filter((claim) => claim.status === 'verified').length,
@@ -447,7 +470,8 @@ export const VerifiedClaims = memo(function VerifiedClaims({ claims }: { claims:
       <header className="kv-dr-claims-head">
         <span className="kv-dr-claims-title">Claim verification</span>
         <span className="kv-dr-claims-summary">
-          {summary.verified} verified · {summary.conflicting} conflicting · {summary.unverified} unverified
+          {summary.verified} verified · {summary.conflicting} conflicting · {summary.unverified}{' '}
+          unverified
         </span>
       </header>
       {claims.some((claim) => claim.status === 'unverified') && (
