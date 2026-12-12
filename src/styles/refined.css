@@ -1,0 +1,57 @@
+/* ==========================================================================
+   Kavora refined layer: a short list of layout and detail fixes on top of the
+   quiet, token-owned workspace. Token values only, no new colours, no
+   behaviour changes. Composer surface and controls stay owned by composer.css.
+   ========================================================================== */
+
+/* ---------- Brand ---------- */
+/* The editorial serif already used by the greeting carries the wordmark, so
+   the brand reads as one voice from the sidebar to the welcome stage. */
+.kv-shell .kv-wordmark {
+  font-family: var(--font-instrument-serif), Georgia, serif;
+  font-size: 24px;
+  line-height: 28px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+/* ---------- Welcome stage (desktop) ---------- */
+/* Greeting, starting points and composer centre together as one group, like
+   the leading assistants open, instead of the composer sitting ~130px below
+   the last starter at the bottom edge. Phones keep the thumb-reachable dock. */
+@media (min-width: 768px) and (min-height: 600px) {
+  .kv-shell .chat-main.is-empty > .kv-welcome {
+    justify-content: center;
+    padding-bottom: 8vh;
+  }
+  .kv-shell .chat-main.is-empty > .kv-welcome > .kv-welcome-inner {
+    flex: 0 0 auto;
+    padding-bottom: 32px;
+  }
+  .kv-shell .chat-main.is-empty > .kv-welcome > .kv-dock {
+    margin-top: 0;
+  }
+}
+
+/* ---------- Thread ---------- */
+/* Breathing room between the top bar and the first message. */
+.kv-shell .message-list.kv-msg-list {
+  padding-top: 32px;
+}
+.kv-shell .kv-msg-prose li + li {
+  margin-top: 6px;
+}
+
+/* ---------- Code blocks ---------- */
+/* The copy control was an inline-block at the start of <pre>, which pushed
+   the first line of code right by the button's width. Floating it keeps it
+   pinned in the corner (still sticky while scrolling sideways) and lets every
+   line start at the same column. */
+.kv-shell pre.kv-code-body > .kv-code-copy {
+  float: right;
+  position: sticky;
+  top: 0;
+  left: auto;
+  right: 0;
+  margin: -8px -12px 0 12px;
+}
