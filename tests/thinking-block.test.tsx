@@ -16,7 +16,6 @@ function turn(message: Message) {
   return createElement(MessageTurn, {
     message,
     busy: message.status === 'streaming',
-    onOpen: noop,
     onRevise: noop,
     onBranch: noop,
   });
@@ -24,9 +23,7 @@ function turn(message: Message) {
 
 describe('ThinkingBlock', () => {
   it('shows an optimistic skeleton shimmer saying "Thinking..." when empty and active, then replaces it on the first thought_delta', () => {
-    const { container, rerender } = render(
-      block({ text: '', active: true, streaming: true }),
-    );
+    const { container, rerender } = render(block({ text: '', active: true, streaming: true }));
 
     const root = container.querySelector('.kv-msg-thought')!;
     expect(root).toHaveAttribute('data-open', 'true');

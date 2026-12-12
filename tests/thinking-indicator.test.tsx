@@ -20,7 +20,6 @@ function renderTurn(message: Message, extra: Partial<Parameters<typeof MessageTu
     createElement(MessageTurn, {
       message,
       busy: true,
-      onOpen: noop,
       onRevise: noop,
       onBranch: noop,
       ...extra,
@@ -33,7 +32,6 @@ function renderList(messages: Message[]) {
     createElement(MessageList, {
       messages,
       busy: true,
-      onOpen: noop,
       onRevise: noop,
       onBranch: noop,
     }),
@@ -126,7 +124,6 @@ describe('MessageTurn thinking indicator', () => {
       createElement(MessageTurn, {
         message: streamingMessage({ content: 'Hello' }),
         busy: true,
-        onOpen: noop,
         onRevise: noop,
         onBranch: noop,
       }),
@@ -158,7 +155,6 @@ describe('MessageTurn thinking indicator', () => {
           tools: [{ ...running, state: 'succeeded', durationMs: 120 }],
         }),
         busy: true,
-        onOpen: noop,
         onRevise: noop,
         onBranch: noop,
       }),
@@ -228,7 +224,6 @@ describe('thinking indicator across a generation', () => {
       createElement(MessageList, {
         messages: [user, streamingMessage()],
         busy: true,
-        onOpen: noop,
         onRevise: noop,
         onBranch: noop,
       }),
@@ -244,7 +239,6 @@ describe('thinking indicator across a generation', () => {
       createElement(MessageList, {
         messages: [user, streamingMessage({ content: 'Hello there' })],
         busy: true,
-        onOpen: noop,
         onRevise: noop,
         onBranch: noop,
       }),

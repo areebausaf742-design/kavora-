@@ -1,11 +1,10 @@
 /**
  * Kavora server-side database repository.
  *
- * A dependency-free, transactional storage engine for threads, messages,
- * artifacts, and the audit log. It backs the REST layer in
- * `src/app/api/threads` and `src/app/api/artifacts`, so every mutation is
- * validated up front and committed atomically against a cloned state: a
- * failed request never leaves partial rows behind.
+ * A dependency-free, transactional storage engine for threads, messages, and
+ * the audit log. It backs the REST layer in `src/app/api/threads`, so every
+ * mutation is validated up front and committed atomically against a cloned
+ * state: a failed request never leaves partial rows behind.
  *
  * Storage
  * - Request routes use the owner-scoped PostgREST adapter when Supabase is
@@ -15,14 +14,13 @@
  *   never treated as a production or serverless durability mechanism.
  *
  * Concurrency
- * - Threads and messages carry a monotonic `version` counter; artifacts carry
- *   a `revision` counter and a display label (`v1`, `v2`, ...). Callers may
- *   pass `expectedVersion` / `expectedRevision` (or an `If-Match` header on
- *   threads) to receive a 409 instead of clobbering a newer write.
+ * - Threads and messages carry a monotonic `version` counter. Callers may pass
+ *   `expectedVersion` (or an `If-Match` header on threads) to receive a 409
+ *   instead of clobbering a newer write.
  *
  * The module also exports the small HTTP adapter helpers shared by the route
- * handlers so all three endpoints keep one error contract without duplicating
- * transport plumbing across the five-file backend boundary.
+ * handlers so both endpoints keep one error contract without duplicating
+ * transport plumbing across the backend boundary.
  */
 import { randomUUID } from 'node:crypto';
 import {
@@ -49,14 +47,10 @@ export const REPOSITORY_SCHEMA_VERSION = 2;
 /** @deprecated Legacy path constant; no longer used as a persistence default. */
 export const DEFAULT_PERSIST_PATH = '/tmp/kavora-db.json';
 export const MAX_THREAD_REQUEST_BYTES = 16 * 1024 * 1024;
-export const MAX_ARTIFACT_REQUEST_BYTES = 512 * 1024;
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;
 export const MAX_TITLE_LENGTH = 200;
 export const MAX_MESSAGE_LENGTH = 32_000;
-export const MAX_CODE_LENGTH = 200_000;
-export const MAX_SUMMARY_LENGTH = 500;
-export const MAX_LANGUAGE_LENGTH = 60;
 export const MAX_QUERY_LENGTH = 200;
 export const MAX_ID_LENGTH = 200;
 export const MAX_MESSAGES_PER_REQUEST = 50;
@@ -64,7 +58,6 @@ export const MAX_THOUGHTS = 32;
 export const MAX_THOUGHT_LENGTH = 2_000;
 export const MAX_THREADS = 10_000;
 export const MAX_MESSAGES_PER_THREAD = 2_000;
-export const MAX_ARTIFACTS = 10_000;
 export const MAX_AUDIT_ENTRIES = 1_000;
 export const MAX_WAL_ENTRIES = 250;
 
@@ -88,32 +81,17 @@ export type ServerMessageRole = (typeof MESSAGE_ROLES)[number];
 export const MESSAGE_STATUSES = ['complete', 'streaming', 'stopped'] as const;
 export type MessageStatus = (typeof MESSAGE_STATUSES)[number];
 
-export const ARTIFACT_CATEGORIES = [
-  'TypeScript',
-  'Architecture Spec',
-  'SQL / Schema',
-  'UI Component',
-  'Text',
-] as const;
-export type ArtifactCategory = (typeof ARTIFACT_CATEGORIES)[number];
-
 export const AUDIT_ACTIONS = [
   'thread.create',
   'thread.branch',
   'thread.update',
   'thread.delete',
   'message.append',
-  'artifact.create',
-  'artifact.revise',
-  'artifact.delete',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 const THREAD_GROUP_LOOKUP = new Map<string, ThreadGroup>(
   THREAD_GROUPS.map((group) => [group.toLowerCase(), group]),
-);
-const ARTIFACT_CATEGORY_LOOKUP = new Map<string, ArtifactCategory>(
-  ARTIFACT_CATEGORIES.map((category) => [category.toLowerCase(), category]),
 );
 
 /* -------------------------------------------------------------------------- */
@@ -143,8 +121,6 @@ export interface ServerMessage {
   content: string;
   thoughts: string[];
   status: MessageStatus;
-  /** Latest artifact revision referenced by this turn, when one exists. */
-  artifactId: string | null;
   /** 1-based position within the thread. */
   sequence: number;
   version: number;
@@ -155,36 +131,11 @@ export interface ServerMessage {
   thoughtMs?: number;
 }
 
-/**
- * A stored code/spec artifact. Revisions form a lineage: `v1` -> `v2` keeps
- * `previousCode` so the server can diff revisions without the client resending
- * history. `revision` is the optimistic-concurrency token.
- */
-export interface ServerArtifact {
-  id: string;
-  ownerId: string;
-  lineageId: string;
-  previousArtifactId: string | null;
-  threadId: string | null;
-  messageId: string | null;
-  title: string;
-  language: string;
-  category: ArtifactCategory;
-  summary: string;
-  code: string;
-  previousCode: string | null;
-  revision: number;
-  /** Display revision label, e.g. `v1`. */
-  version: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export interface AuditLogEntry {
   id: string;
   at: string;
   action: AuditAction;
-  entity: 'thread' | 'message' | 'artifact';
+  entity: 'thread' | 'message';
   entityId: string;
   threadId: string | null;
   version: number;
@@ -206,7 +157,6 @@ export interface WalEntry {
 
 export interface ThreadSummary extends Omit<ServerThread, 'ownerId'> {
   messageCount: number;
-  artifactCount: number;
   matchScore?: number;
   snippet?: string;
 }
@@ -220,62 +170,21 @@ export interface ThreadPage {
 }
 
 export type PublicServerMessage = Omit<ServerMessage, 'ownerId'>;
-export type PublicServerArtifact = Omit<ServerArtifact, 'ownerId'>;
 
 export interface ThreadDetail {
   thread: ThreadSummary;
   messages: PublicServerMessage[];
-  artifacts: ArtifactSummary[];
 }
 
 export interface ThreadWriteResult {
   thread: ThreadSummary;
   messages: PublicServerMessage[];
-  artifacts: PublicServerArtifact[];
 }
 
 export interface DeleteThreadResult {
   deleted: true;
   threadId: string;
   messagesDeleted: number;
-  artifactsDetached: number;
-}
-
-export interface DeleteArtifactResult {
-  deleted: true;
-  artifactId: string;
-  revisionsDeleted: number;
-  messagesDetached: number;
-}
-
-export interface LineDiff {
-  addedLines: number;
-  removedLines: number;
-  unchangedLines: number;
-  previousLineCount: number;
-  currentLineCount: number;
-}
-
-export interface ArtifactSummary extends Omit<ServerArtifact, 'previousCode' | 'ownerId'> {
-  lineCount: number;
-  hasPreviousRevision: boolean;
-  matchScore?: number;
-  snippet?: string;
-}
-
-export interface ArtifactPage {
-  items: ArtifactSummary[];
-  nextCursor: string | null;
-  hasMore: boolean;
-  total: number;
-  limit: number;
-}
-
-export interface ArtifactWriteResult {
-  artifact: PublicServerArtifact;
-  lineCount: number;
-  revisionOf: string | null;
-  diff: LineDiff | null;
 }
 
 export interface AuditLogPage {
@@ -287,10 +196,9 @@ export interface DatabaseStats {
   schemaVersion: number;
   threads: number;
   messages: number;
-  artifacts: number;
   auditEntries: number;
   walEntries: number;
-  indexes: { threads: number; artifacts: number };
+  indexes: { threads: number };
   persistence: { enabled: boolean; path: string | null; lastError: string | null };
 }
 
@@ -455,120 +363,15 @@ export function normalizeServerModelId(value: string): ServerModelId | null {
   return SERVER_MODEL_ALIASES[value.trim().toLowerCase()] ?? null;
 }
 
-/** Infer an artifact category from its language, mirroring the artifact gallery. */
-export function inferArtifactCategory(language: string): ArtifactCategory {
-  const normalized = language.trim().toLowerCase();
-  if (['sql', 'postgres', 'postgresql', 'prisma'].includes(normalized)) return 'SQL / Schema';
-  if (['typescript', 'ts', 'tsx', 'javascript', 'js', 'jsx'].includes(normalized)) {
-    return 'TypeScript';
-  }
-  if (['markdown', 'md', 'mdx', 'spec'].includes(normalized)) return 'Architecture Spec';
-  if (['css', 'html', 'scss'].includes(normalized)) return 'UI Component';
-  return 'Text';
-}
-
-export function countCodeLines(code: string): number {
-  if (code.length === 0) return 0;
-  return code.replace(/\r\n?/g, '\n').split('\n').length;
-}
-
-function splitCodeLines(code: string): string[] {
-  if (code.length === 0) return [];
-  const lines = code.replace(/\r\n?/g, '\n').split('\n');
-  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
-  return lines;
-}
-
-/**
- * Longest-common-subsequence length via Myers' greedy O((N+M)·D) algorithm.
- *
- * A row-level dynamic-programming table is O(N·M) memory, which explodes on
- * large artifacts (4,000 lines x 4,000 lines is 16M cells). Myers only walks
- * the edit frontier, so cost scales with the number of changed lines. A plain
- * prefix/suffix trim keeps the common case — a small edit in a long file —
- * effectively linear. Extreme rewrites fall back to "no common lines" rather
- * than allocating unbounded memory.
- */
-function longestCommonSubsequenceLength(a: readonly string[], b: readonly string[]): number {
-  let prefix = 0;
-  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < a.length - prefix &&
-    suffix < b.length - prefix &&
-    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
-  const left = a.slice(prefix, a.length - suffix);
-  const right = b.slice(prefix, b.length - suffix);
-  if (left.length === 0 || right.length === 0) return prefix + suffix;
-  const maximumEdits = left.length + right.length;
-  if (maximumEdits > 2_000_000) return prefix + suffix;
-  const offset = maximumEdits;
-  const frontier = new Int32Array(2 * maximumEdits + 1).fill(-1);
-  frontier[offset + 1] = 0;
-  for (let distance = 0; distance <= maximumEdits; distance += 1) {
-    for (let diagonal = -distance; diagonal <= distance; diagonal += 2) {
-      const position = offset + diagonal;
-      let x =
-        diagonal === -distance ||
-        (diagonal !== distance && frontier[position - 1] < frontier[position + 1])
-          ? frontier[position + 1]
-          : frontier[position - 1] + 1;
-      let y = x - diagonal;
-      while (x < left.length && y < right.length && left[x] === right[y]) {
-        x += 1;
-        y += 1;
-      }
-      frontier[position] = x;
-      if (x >= left.length && y >= right.length) {
-        // One matching diagonal step per edit distance: LCS = (N + M - D) / 2.
-        return prefix + (left.length + right.length - distance) / 2 + suffix;
-      }
-    }
-  }
-  return prefix + suffix;
-}
-
-/**
- * Summarise a line diff with a longest-common-subsequence walk. Pathological
- * inputs fall back to "everything replaced" instead of allocating a huge table.
- */
-export function summarizeLineDiff(previousCode: string, currentCode: string): LineDiff {
-  const previous = splitCodeLines(previousCode);
-  const current = splitCodeLines(currentCode);
-  const previousLineCount = previous.length;
-  const currentLineCount = current.length;
-  const unchangedLines = longestCommonSubsequenceLength(previous, current);
-  return {
-    addedLines: currentLineCount - unchangedLines,
-    removedLines: previousLineCount - unchangedLines,
-    unchangedLines,
-    previousLineCount,
-    currentLineCount,
-  };
-}
-
 /* -------------------------------------------------------------------------- */
 /* Request payload parsing                                                    */
 /* -------------------------------------------------------------------------- */
-
-export interface MessageArtifactInput {
-  title: string;
-  language: string;
-  category: ArtifactCategory;
-  code: string;
-  summary: string;
-}
 
 export interface MessageInput {
   role: ServerMessageRole;
   content: string;
   thoughts: string[];
   status: MessageStatus;
-  artifact: MessageArtifactInput | null;
-  artifactId: string | null;
   /** Raw chain-of-thought transcript streamed before the answer, when the turn had one. */
   thought?: string;
   /** Milliseconds the <thought> phase ran. */
@@ -597,65 +400,11 @@ export interface UpdateThreadInput {
   expectedVersion: number | null;
 }
 
-export interface CreateArtifactInput {
-  title: string | null;
-  language: string | null;
-  category: ArtifactCategory | null;
-  summary: string | null;
-  code: string;
-  threadId: string | null;
-  messageId: string | null;
-  artifactId: string | null;
-  expectedRevision: number | null;
-}
-
 export interface NormalizedThreadQuery {
   q: string;
   group: ThreadGroup | null;
   limit: number;
   cursor: string | null;
-}
-
-export interface NormalizedArtifactQuery {
-  q: string;
-  language: string | null;
-  category: ArtifactCategory | null;
-  includeHistory: boolean;
-  limit: number;
-  cursor: string | null;
-}
-
-function validateMessageArtifactInput(
-  value: unknown,
-  path: string,
-  issues: ValidationIssue[],
-): MessageArtifactInput | null {
-  if (!isRecord(value)) {
-    pushIssue(issues, path, 'invalid_type', `${path} must be an object.`);
-    return null;
-  }
-  const before = issues.length;
-  const title = validateString(value.title, `${path}.title`, issues, { max: MAX_TITLE_LENGTH });
-  const language =
-    validateOptionalString(value.language, `${path}.language`, issues, {
-      max: MAX_LANGUAGE_LENGTH,
-    }) ?? 'text';
-  const category = validateOptionalEnum(
-    value.category,
-    ARTIFACT_CATEGORIES,
-    `${path}.category`,
-    issues,
-  );
-  const code = validateString(value.code, `${path}.code`, issues, {
-    max: MAX_CODE_LENGTH,
-    trim: false,
-  });
-  const summary =
-    validateOptionalString(value.summary, `${path}.summary`, issues, {
-      max: MAX_SUMMARY_LENGTH,
-    }) ?? '';
-  if (issues.length > before || title === null || code === null) return null;
-  return { title, language, category: category ?? inferArtifactCategory(language), code, summary };
 }
 
 function validateMessageInput(
@@ -680,13 +429,6 @@ function validateMessageInput(
     }) ?? [];
   const status =
     validateOptionalEnum(value.status, MESSAGE_STATUSES, `${path}.status`, issues) ?? 'complete';
-  const artifact =
-    value.artifact === undefined
-      ? null
-      : validateMessageArtifactInput(value.artifact, `${path}.artifact`, issues);
-  const artifactId = validateOptionalString(value.artifactId, `${path}.artifactId`, issues, {
-    max: MAX_ID_LENGTH,
-  });
   // Optional raw chain-of-thought fields: bounded like the answer itself, and
   // an empty transcript is treated as absent rather than invalid.
   const thought =
@@ -697,22 +439,12 @@ function validateMessageInput(
           trim: false,
         }) ?? undefined);
   const thoughtMs = validateThoughtDuration(value.thoughtMs, `${path}.thoughtMs`, issues);
-  if (value.artifact !== undefined && value.artifactId !== undefined) {
-    pushIssue(
-      issues,
-      path,
-      'conflicting_fields',
-      `${path} must not set both artifact and artifactId.`,
-    );
-  }
   if (issues.length > before || role === null || content === null) return null;
   return {
     role,
     content,
     thoughts,
     status,
-    artifact,
-    artifactId,
     ...(thought === undefined ? {} : { thought }),
     ...(thoughtMs === undefined ? {} : { thoughtMs }),
   };
@@ -884,66 +616,6 @@ export function parseUpdateThreadInput(payload: unknown): ValidationResult<Updat
   return { ok: true, value: { title, group, modelId, messages, expectedVersion } };
 }
 
-/** Validate an untrusted `POST /api/artifacts` payload. */
-export function parseCreateArtifactInput(payload: unknown): ValidationResult<CreateArtifactInput> {
-  if (!isRecord(payload)) {
-    return {
-      ok: false,
-      issues: [{ path: '', code: 'invalid_type', message: 'Request body must be a JSON object.' }],
-    };
-  }
-  const issues: ValidationIssue[] = [];
-  const artifactId = validateOptionalString(payload.artifactId, 'artifactId', issues, {
-    max: MAX_ID_LENGTH,
-  });
-  const title = validateOptionalString(payload.title, 'title', issues, { max: MAX_TITLE_LENGTH });
-  if (artifactId === null && title === null) {
-    pushIssue(
-      issues,
-      'title',
-      'required',
-      'title is required when creating an artifact; it may be omitted when revising.',
-    );
-  }
-  const language = validateOptionalString(payload.language, 'language', issues, {
-    max: MAX_LANGUAGE_LENGTH,
-  });
-  const category = validateOptionalEnum(payload.category, ARTIFACT_CATEGORIES, 'category', issues);
-  const summary = validateOptionalString(payload.summary, 'summary', issues, {
-    max: MAX_SUMMARY_LENGTH,
-  });
-  const code = validateString(payload.code, 'code', issues, {
-    max: MAX_CODE_LENGTH,
-    trim: false,
-  });
-  const threadId = validateOptionalString(payload.threadId, 'threadId', issues, {
-    max: MAX_ID_LENGTH,
-  });
-  const messageId = validateOptionalString(payload.messageId, 'messageId', issues, {
-    max: MAX_ID_LENGTH,
-  });
-  const expectedRevision = validateExpectedVersion(
-    payload.expectedRevision,
-    'expectedRevision',
-    issues,
-  );
-  if (issues.length > 0 || code === null) return { ok: false, issues };
-  return {
-    ok: true,
-    value: {
-      title,
-      language,
-      category,
-      summary,
-      code,
-      threadId,
-      messageId,
-      artifactId,
-      expectedRevision,
-    },
-  };
-}
-
 function parseLimitParam(raw: string | null, issues: ValidationIssue[]): number {
   if (raw === null || raw.trim().length === 0) return DEFAULT_PAGE_SIZE;
   if (!/^\d+$/.test(raw.trim())) {
@@ -992,14 +664,6 @@ function parseGroupParam(raw: string | null, issues: ValidationIssue[]): ThreadG
   return group;
 }
 
-function parseBooleanParam(raw: string | null): boolean | null {
-  if (raw === null) return false;
-  const normalized = raw.trim().toLowerCase();
-  if (['1', 'true', 'yes'].includes(normalized)) return true;
-  if (['0', 'false', 'no'].includes(normalized)) return false;
-  return null;
-}
-
 /** Validate `GET /api/threads` query parameters. */
 export function parseThreadQuery(params: URLSearchParams): ValidationResult<NormalizedThreadQuery> {
   const issues: ValidationIssue[] = [];
@@ -1009,41 +673,6 @@ export function parseThreadQuery(params: URLSearchParams): ValidationResult<Norm
   const cursor = parseCursorParam(params.get('cursor'), issues);
   if (issues.length > 0) return { ok: false, issues };
   return { ok: true, value: { q, group, limit, cursor } };
-}
-
-/** Validate `GET /api/artifacts` query parameters. */
-export function parseArtifactQuery(
-  params: URLSearchParams,
-): ValidationResult<NormalizedArtifactQuery> {
-  const issues: ValidationIssue[] = [];
-  const q = parseSearchParam(params.get('q'), issues);
-  const language = validateOptionalString(params.get('language'), 'language', issues, {
-    max: MAX_LANGUAGE_LENGTH,
-  });
-  const categoryRaw = params.get('category');
-  const category =
-    categoryRaw === null
-      ? null
-      : (ARTIFACT_CATEGORY_LOOKUP.get(categoryRaw.trim().toLowerCase()) ?? null);
-  if (categoryRaw !== null && category === null) {
-    pushIssue(
-      issues,
-      'category',
-      'invalid_value',
-      `category must be one of: ${ARTIFACT_CATEGORIES.join(', ')}.`,
-    );
-  }
-  const includeHistory = parseBooleanParam(params.get('includeHistory'));
-  if (includeHistory === null) {
-    pushIssue(issues, 'includeHistory', 'invalid_value', 'includeHistory must be true or false.');
-  }
-  const limit = parseLimitParam(params.get('limit'), issues);
-  const cursor = parseCursorParam(params.get('cursor'), issues);
-  if (issues.length > 0) return { ok: false, issues };
-  return {
-    ok: true,
-    value: { q, language, category, includeHistory: includeHistory ?? false, limit, cursor },
-  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1266,7 +895,6 @@ interface DatabaseState {
   threads: Record<string, ServerThread>;
   messages: Record<string, ServerMessage>;
   messageOrder: Record<string, string[]>;
-  artifacts: Record<string, ServerArtifact>;
   auditLog: AuditLogEntry[];
   wal: WalEntry[];
   meta: { createdAt: string; updatedAt: string; transaction: number };
@@ -1316,7 +944,6 @@ function isServerMessage(value: unknown): value is ServerMessage {
     Array.isArray(value.thoughts) &&
     value.thoughts.every((thought) => typeof thought === 'string') &&
     MESSAGE_STATUSES.includes(value.status as MessageStatus) &&
-    (value.artifactId === null || typeof value.artifactId === 'string') &&
     typeof value.sequence === 'number' &&
     Number.isInteger(value.sequence) &&
     value.sequence >= 1 &&
@@ -1330,38 +957,13 @@ function isServerMessage(value: unknown): value is ServerMessage {
   );
 }
 
-function isServerArtifact(value: unknown): value is ServerArtifact {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.id === 'string' &&
-    typeof value.ownerId === 'string' &&
-    value.ownerId.length > 0 &&
-    typeof value.lineageId === 'string' &&
-    (value.previousArtifactId === null || typeof value.previousArtifactId === 'string') &&
-    (value.threadId === null || typeof value.threadId === 'string') &&
-    (value.messageId === null || typeof value.messageId === 'string') &&
-    typeof value.title === 'string' &&
-    typeof value.language === 'string' &&
-    ARTIFACT_CATEGORIES.includes(value.category as ArtifactCategory) &&
-    typeof value.summary === 'string' &&
-    typeof value.code === 'string' &&
-    (value.previousCode === null || typeof value.previousCode === 'string') &&
-    typeof value.revision === 'number' &&
-    Number.isInteger(value.revision) &&
-    value.revision >= 1 &&
-    typeof value.version === 'string' &&
-    isIsoTimestamp(value.createdAt) &&
-    isIsoTimestamp(value.updatedAt)
-  );
-}
-
 function isAuditLogEntry(value: unknown): value is AuditLogEntry {
   if (!isRecord(value)) return false;
   return (
     typeof value.id === 'string' &&
     isIsoTimestamp(value.at) &&
     AUDIT_ACTIONS.includes(value.action as AuditAction) &&
-    ['thread', 'message', 'artifact'].includes(value.entity as string) &&
+    ['thread', 'message'].includes(value.entity as string) &&
     typeof value.entityId === 'string' &&
     (value.threadId === null || typeof value.threadId === 'string') &&
     typeof value.version === 'number' &&
@@ -1386,7 +988,10 @@ function isWalEntry(value: unknown): value is WalEntry {
 function isDatabaseState(value: unknown): value is DatabaseState {
   if (!isRecord(value)) return false;
   if (value.schemaVersion !== REPOSITORY_SCHEMA_VERSION) return false;
-  if (!isRecord(value.threads) || !isRecord(value.messages) || !isRecord(value.artifacts)) {
+  // Legacy in-memory documents persisted before the Artifact feature was
+  // removed still carry an `artifacts` record. It is ignored, never read, and
+  // never written back.
+  if (!isRecord(value.threads) || !isRecord(value.messages)) {
     return false;
   }
   if (!isRecord(value.messageOrder)) return false;
@@ -1408,34 +1013,10 @@ function isDatabaseState(value: unknown): value is DatabaseState {
     messages.push(message);
   }
   const messagesById = new Map(messages.map((message) => [message.id, message]));
-  const artifacts: ServerArtifact[] = [];
-  for (const artifact of Object.values(value.artifacts)) {
-    if (!isServerArtifact(artifact)) return false;
-    artifacts.push(artifact);
-  }
-  const artifactsById = new Map(artifacts.map((artifact) => [artifact.id, artifact]));
 
   for (const message of messages) {
     const thread = threadsById.get(message.threadId);
     if (!thread || thread.ownerId !== message.ownerId) return false;
-    if (message.artifactId !== null) {
-      const artifact = artifactsById.get(message.artifactId);
-      if (!artifact || artifact.ownerId !== message.ownerId) return false;
-    }
-  }
-  for (const artifact of artifacts) {
-    if (artifact.threadId !== null) {
-      const thread = threadsById.get(artifact.threadId);
-      if (!thread || thread.ownerId !== artifact.ownerId) return false;
-    }
-    if (artifact.messageId !== null) {
-      const message = messagesById.get(artifact.messageId);
-      if (!message || message.ownerId !== artifact.ownerId) return false;
-    }
-    if (artifact.previousArtifactId !== null) {
-      const previous = artifactsById.get(artifact.previousArtifactId);
-      if (!previous || previous.ownerId !== artifact.ownerId) return false;
-    }
   }
   const orderEntries = Object.entries(value.messageOrder);
   if (orderEntries.length !== threadIds.size) return false;
@@ -1494,7 +1075,6 @@ function createEmptyState(timestamp: string): DatabaseState {
     threads: {},
     messages: {},
     messageOrder: {},
-    artifacts: {},
     auditLog: [],
     wal: [],
     meta: { createdAt: timestamp, updatedAt: timestamp, transaction: 0 },
@@ -1548,10 +1128,8 @@ export class ServerDatabase {
   private readonly now: () => number;
   private lastPersistenceError: string | null = null;
   private readonly threadIndex = new InvertedIndex();
-  private readonly artifactIndex = new InvertedIndex();
   /** Derived counters, refreshed by `reindex()` on every commit. */
   private readonly messageCountByThread = new Map<string, number>();
-  private readonly artifactCountByThread = new Map<string, number>();
 
   constructor(options: RepositoryOptions = {}) {
     this.persistPath =
@@ -1588,10 +1166,9 @@ export class ServerDatabase {
       schemaVersion: REPOSITORY_SCHEMA_VERSION,
       threads: Object.keys(this.state.threads).length,
       messages: Object.keys(this.state.messages).length,
-      artifacts: Object.keys(this.state.artifacts).length,
       auditEntries: this.state.auditLog.length,
       walEntries: this.state.wal.length,
-      indexes: { threads: this.threadIndex.size, artifacts: this.artifactIndex.size },
+      indexes: { threads: this.threadIndex.size },
       persistence: {
         enabled: this.persistPath !== null,
         path: this.persistPath,
@@ -1605,15 +1182,10 @@ export class ServerDatabase {
     records: {
       threads: unknown[];
       messages: unknown[];
-      artifacts: unknown[];
     },
     ownerId: string,
   ): void {
-    if (
-      !Array.isArray(records.threads) ||
-      !Array.isArray(records.messages) ||
-      !Array.isArray(records.artifacts)
-    ) {
+    if (!Array.isArray(records.threads) || !Array.isArray(records.messages)) {
       throw new RepositoryError(
         503,
         'PERSISTENCE_UNAVAILABLE',
@@ -1626,7 +1198,6 @@ export class ServerDatabase {
     state.threads = Object.create(null) as Record<string, ServerThread>;
     state.messages = Object.create(null) as Record<string, ServerMessage>;
     state.messageOrder = Object.create(null) as Record<string, string[]>;
-    state.artifacts = Object.create(null) as Record<string, ServerArtifact>;
 
     for (const value of records.threads) {
       if (!isServerThread(value) || value.ownerId !== ownerId || state.threads[value.id]) {
@@ -1649,16 +1220,6 @@ export class ServerDatabase {
       }
       state.messages[value.id] = value;
       state.messageOrder[value.threadId]?.push(value.id);
-    }
-    for (const value of records.artifacts) {
-      if (!isServerArtifact(value) || value.ownerId !== ownerId || state.artifacts[value.id]) {
-        throw new RepositoryError(
-          503,
-          'PERSISTENCE_UNAVAILABLE',
-          'Persistent storage is unavailable.',
-        );
-      }
-      state.artifacts[value.id] = value;
     }
     for (const order of Object.values(state.messageOrder)) {
       order.sort((left, right) => {
@@ -1683,12 +1244,10 @@ export class ServerDatabase {
   exportRepositoryRecords(): {
     threads: ServerThread[];
     messages: ServerMessage[];
-    artifacts: ServerArtifact[];
   } {
     return {
       threads: Object.values(this.state.threads),
       messages: Object.values(this.state.messages),
-      artifacts: Object.values(this.state.artifacts),
     };
   }
 
@@ -1717,7 +1276,6 @@ export class ServerDatabase {
       draft.changed = true;
       let thread: ServerThread;
       let messages: ServerMessage[] = [];
-      let artifacts: ServerArtifact[] = [];
       // Fix the clock for the whole write so `createdAt` and `updatedAt` agree
       // even when the transaction spans several real milliseconds.
       this.clockOverride = timestamp;
@@ -1755,14 +1313,10 @@ export class ServerDatabase {
           content: message.content,
           thoughts: [...message.thoughts],
           status: message.status,
-          artifact: null,
-          artifactId: message.artifactId,
           ...(message.thought === undefined ? {} : { thought: message.thought }),
           ...(message.thoughtMs === undefined ? {} : { thoughtMs: message.thoughtMs }),
         }));
-        const appended = this.appendMessagesToThread(thread, copied, ownerId);
-        messages = appended.messages;
-        artifacts = appended.artifacts;
+        messages = this.appendMessagesToThread(thread, copied, ownerId);
       } else {
         if (!input.title) {
           throw new RepositoryError(400, 'MISSING_TITLE', 'A thread title is required.');
@@ -1792,9 +1346,7 @@ export class ServerDatabase {
           thread.version,
         );
         if (input.messages.length > 0) {
-          const appended = this.appendMessagesToThread(thread, input.messages, ownerId);
-          messages = appended.messages;
-          artifacts = appended.artifacts;
+          messages = this.appendMessagesToThread(thread, input.messages, ownerId);
         }
       }
 
@@ -1802,7 +1354,6 @@ export class ServerDatabase {
       return {
         thread: this.summarizeThread(thread),
         messages: messages.map(withoutOwner),
-        artifacts: artifacts.map(withoutOwner),
       };
     });
   }
@@ -1841,7 +1392,7 @@ export class ServerDatabase {
           thread.version,
         );
         this.recordOperation('thread.create', thread.id, thread.id);
-        return { thread: this.summarizeThread(thread), messages: [], artifacts: [] };
+        return { thread: this.summarizeThread(thread), messages: [] };
       },
       {
         clone: cloneStateForEmptyThread,
@@ -1855,7 +1406,6 @@ export class ServerDatabase {
             createdThread.ownerId,
           );
           this.messageCountByThread.set(createdThread.id, 0);
-          this.artifactCountByThread.set(createdThread.id, 0);
         },
       },
     );
@@ -1890,11 +1440,9 @@ export class ServerDatabase {
     const threadId = maybeThreadId ?? ownerOrThreadId;
     const thread = this.requireThread(threadId, ownerId);
     const messages = this.messagesFor(threadId, ownerId);
-    const artifacts = this.artifactsForThread(threadId, ownerId);
     return {
       thread: this.summarizeThread(thread),
       messages: messages.map(withoutOwner),
-      artifacts: artifacts.map((artifact) => this.summarizeArtifact(artifact)),
     };
   }
 
@@ -1934,7 +1482,6 @@ export class ServerDatabase {
         changedFields.push('modelId');
       }
       let messages: ServerMessage[] = [];
-      let artifacts: ServerArtifact[] = [];
       const appendedAt = this.nowIso();
       if (patch.messages.length > 0) {
         // Pin the clock so the thread header and its new turns agree even if the
@@ -1948,9 +1495,7 @@ export class ServerDatabase {
             `A thread may contain at most ${MAX_MESSAGES_PER_THREAD} messages.`,
           );
         }
-        const appended = this.appendMessagesToThread(thread, patch.messages, ownerId);
-        messages = appended.messages;
-        artifacts = appended.artifacts;
+        messages = this.appendMessagesToThread(thread, patch.messages, ownerId);
         changedFields.push('messages');
       }
       if (changedFields.length === 0) {
@@ -1974,7 +1519,6 @@ export class ServerDatabase {
       return {
         thread: this.summarizeThread(thread),
         messages: messages.map(withoutOwner),
-        artifacts: artifacts.map(withoutOwner),
       };
     });
   }
@@ -1993,19 +1537,6 @@ export class ServerDatabase {
       }
       delete this.state.messageOrder[threadId];
       delete this.state.threads[threadId];
-      let artifactsDetached = 0;
-      for (const artifact of Object.values(this.state.artifacts)) {
-        if (
-          artifact.ownerId === ownerId &&
-          (artifact.threadId === threadId ||
-            (artifact.messageId !== null &&
-              messages.some((message) => message.id === artifact.messageId)))
-        ) {
-          artifact.threadId = null;
-          artifact.messageId = null;
-          artifactsDetached += 1;
-        }
-      }
       this.appendAudit(
         'thread.delete',
         'thread',
@@ -2014,7 +1545,6 @@ export class ServerDatabase {
         {
           title: thread.title,
           messagesDeleted: messages.length,
-          artifactsDetached,
         },
         thread.version,
       );
@@ -2023,7 +1553,6 @@ export class ServerDatabase {
         deleted: true as const,
         threadId,
         messagesDeleted: messages.length,
-        artifactsDetached,
       };
     });
   }
@@ -2080,245 +1609,6 @@ export class ServerDatabase {
         title: options.title ?? null,
       },
     });
-  }
-
-  /* ------------------------------ artifacts ------------------------------- */
-
-  createArtifact(input: CreateArtifactInput): ArtifactWriteResult;
-  createArtifact(ownerId: string, input: CreateArtifactInput): ArtifactWriteResult;
-  createArtifact(
-    ownerOrInput: string | CreateArtifactInput,
-    maybeInput?: CreateArtifactInput,
-  ): ArtifactWriteResult {
-    const ownerId = resolveOwnerId(typeof ownerOrInput === 'string' ? ownerOrInput : undefined);
-    const input = typeof ownerOrInput === 'string' ? maybeInput : ownerOrInput;
-    if (!input) throw new RepositoryError(400, 'INVALID_INPUT', 'Artifact input is required.');
-    return this.transaction((draft) => {
-      draft.changed = true;
-      const base =
-        input.artifactId === null ? null : this.requireArtifact(input.artifactId, ownerId);
-      if (base && input.expectedRevision !== null && base.revision !== input.expectedRevision) {
-        throw new RepositoryError(
-          409,
-          'REVISION_CONFLICT',
-          `Artifact ${base.id} is at revision ${base.revision}, not ${input.expectedRevision}.`,
-        );
-      }
-      let threadId = input.threadId ?? base?.threadId ?? null;
-      if (input.threadId !== null) this.requireThread(input.threadId, ownerId);
-      if (input.messageId !== null) {
-        const message = this.state.messages[input.messageId];
-        if (!message || message.ownerId !== ownerId) {
-          throw new RepositoryError(
-            404,
-            'MESSAGE_NOT_FOUND',
-            `Message ${input.messageId} was not found.`,
-          );
-        }
-        if (threadId !== null && message.threadId !== threadId) {
-          throw new RepositoryError(
-            400,
-            'MESSAGE_THREAD_MISMATCH',
-            `Message ${input.messageId} does not belong to thread ${threadId}.`,
-          );
-        }
-        threadId = message.threadId;
-      }
-      if (threadId !== null) this.requireThread(threadId, ownerId);
-      if (
-        base === null &&
-        Object.values(this.state.artifacts).filter((artifact) => artifact.ownerId === ownerId)
-          .length >= MAX_ARTIFACTS
-      ) {
-        throw new RepositoryError(400, 'CAPACITY_EXCEEDED', 'The artifact limit has been reached.');
-      }
-      this.clockOverride = this.nowIso();
-      const title = input.title ?? base?.title ?? null;
-      if (title === null) {
-        throw new RepositoryError(
-          400,
-          'MISSING_TITLE',
-          'A title is required when creating an artifact.',
-        );
-      }
-      const language = input.language ?? base?.language ?? 'text';
-      const revision = base === null ? 1 : base.revision + 1;
-      const id = randomUUID();
-      const timestamp = this.nowIso();
-      const artifact: ServerArtifact = {
-        id,
-        ownerId,
-        lineageId: base?.lineageId ?? randomUUID(),
-        previousArtifactId: base?.id ?? null,
-        threadId,
-        messageId: input.messageId ?? null,
-        title,
-        language,
-        category: input.category ?? base?.category ?? inferArtifactCategory(language),
-        summary: input.summary ?? base?.summary ?? '',
-        code: input.code,
-        previousCode: base?.code ?? null,
-        revision,
-        version: `v${revision}`,
-        createdAt: timestamp,
-        updatedAt: timestamp,
-      };
-      this.state.artifacts[artifact.id] = artifact;
-
-      if (base) {
-        // Promote every message that referenced the previous revision, then link
-        // the originating message when it is not carrying an artifact of its own.
-        let promoted = false;
-        for (const message of Object.values(this.state.messages)) {
-          if (message.ownerId === ownerId && message.artifactId === base.id) {
-            message.artifactId = artifact.id;
-            if (message.id === artifact.messageId) promoted = true;
-          }
-        }
-        if (
-          !promoted &&
-          artifact.messageId !== null &&
-          this.state.messages[artifact.messageId]?.artifactId === null
-        ) {
-          this.state.messages[artifact.messageId].artifactId = artifact.id;
-        }
-        this.appendAudit(
-          'artifact.revise',
-          'artifact',
-          artifact.id,
-          threadId,
-          {
-            previousArtifactId: base.id,
-            previousRevision: base.revision,
-            revision: artifact.revision,
-          },
-          artifact.revision,
-        );
-      } else {
-        // A brand-new artifact belongs to the message that anchors it, unless
-        // that message already carries an artifact of its own.
-        if (
-          artifact.messageId !== null &&
-          this.state.messages[artifact.messageId]?.artifactId === null
-        ) {
-          this.state.messages[artifact.messageId].artifactId = artifact.id;
-        }
-        this.appendAudit(
-          'artifact.create',
-          'artifact',
-          artifact.id,
-          threadId,
-          {
-            title: artifact.title,
-            language: artifact.language,
-            revision: artifact.revision,
-          },
-          artifact.revision,
-        );
-      }
-      this.recordOperation(base ? 'artifact.revise' : 'artifact.create', artifact.id, threadId);
-      this.refreshCounts();
-      return {
-        artifact: withoutOwner(artifact),
-        lineCount: countCodeLines(artifact.code),
-        revisionOf: base?.id ?? null,
-        diff: base ? summarizeLineDiff(base.code, artifact.code) : null,
-      };
-    });
-  }
-
-  listArtifacts(query: NormalizedArtifactQuery): ArtifactPage;
-  listArtifacts(ownerId: string, query: NormalizedArtifactQuery): ArtifactPage;
-  listArtifacts(
-    ownerOrQuery: string | NormalizedArtifactQuery,
-    maybeQuery?: NormalizedArtifactQuery,
-  ): ArtifactPage {
-    const ownerId = resolveOwnerId(typeof ownerOrQuery === 'string' ? ownerOrQuery : undefined);
-    const query = typeof ownerOrQuery === 'string' ? maybeQuery : ownerOrQuery;
-    if (!query) throw new RepositoryError(400, 'INVALID_QUERY', 'Artifact query is required.');
-    const terms = tokenizeText(query.q);
-    const hits = terms.length > 0 ? this.artifactIndex.search(query.q, ownerId) : null;
-    const candidates = query.includeHistory
-      ? Object.values(this.state.artifacts).filter((artifact) => artifact.ownerId === ownerId)
-      : this.latestArtifacts(ownerId);
-    let artifacts = candidates;
-    if (query.language) {
-      const language = query.language.toLowerCase();
-      artifacts = artifacts.filter((artifact) => artifact.language.toLowerCase() === language);
-    }
-    if (query.category) {
-      artifacts = artifacts.filter((artifact) => artifact.category === query.category);
-    }
-    if (hits) artifacts = artifacts.filter((artifact) => hits.has(artifact.id));
-    const summaries = artifacts.map((artifact) =>
-      this.summarizeArtifact(artifact, hits?.get(artifact.id), terms),
-    );
-    const signature = `artifacts|${ownerId}|${query.q}|${query.language ?? ''}|${query.category ?? ''}|${query.includeHistory ? '1' : '0'}`;
-    const page = paginate(summaries, query.limit, query.cursor, signature);
-    return { ...page, limit: query.limit };
-  }
-
-  getArtifact(artifactId: string): ServerArtifact;
-  getArtifact(ownerId: string, artifactId: string): ServerArtifact;
-  getArtifact(ownerOrArtifactId: string, maybeArtifactId?: string): ServerArtifact {
-    const ownerId = resolveOwnerId(maybeArtifactId === undefined ? undefined : ownerOrArtifactId);
-    const artifactId = maybeArtifactId ?? ownerOrArtifactId;
-    return this.requireArtifact(artifactId, ownerId);
-  }
-
-  /** Delete the complete lineage so an older revision cannot reappear as latest. */
-  deleteArtifact(artifactId: string): DeleteArtifactResult;
-  deleteArtifact(ownerId: string, artifactId: string): DeleteArtifactResult;
-  deleteArtifact(ownerOrArtifactId: string, maybeArtifactId?: string): DeleteArtifactResult {
-    const ownerId = resolveOwnerId(maybeArtifactId === undefined ? undefined : ownerOrArtifactId);
-    const artifactId = maybeArtifactId ?? ownerOrArtifactId;
-    return this.transaction((draft) => {
-      const target = this.requireArtifact(artifactId, ownerId);
-      const lineage = Object.values(this.state.artifacts).filter(
-        (artifact) => artifact.ownerId === ownerId && artifact.lineageId === target.lineageId,
-      );
-      const deletedIds = new Set(lineage.map((artifact) => artifact.id));
-      let messagesDetached = 0;
-      for (const message of Object.values(this.state.messages)) {
-        if (
-          message.ownerId === ownerId &&
-          message.artifactId !== null &&
-          deletedIds.has(message.artifactId)
-        ) {
-          message.artifactId = null;
-          messagesDetached += 1;
-        }
-      }
-      for (const artifact of lineage) delete this.state.artifacts[artifact.id];
-      draft.changed = true;
-      this.appendAudit(
-        'artifact.delete',
-        'artifact',
-        artifactId,
-        target.threadId,
-        { revisionsDeleted: lineage.length, messagesDetached },
-        target.revision,
-      );
-      this.recordOperation('artifact.delete', artifactId, target.threadId);
-      return {
-        deleted: true as const,
-        artifactId,
-        revisionsDeleted: lineage.length,
-        messagesDetached,
-      };
-    });
-  }
-
-  /** All revisions in a lineage ordered oldest to newest. */
-  getArtifactHistory(artifactId: string): ServerArtifact[];
-  getArtifactHistory(ownerId: string, artifactId: string): ServerArtifact[];
-  getArtifactHistory(ownerOrArtifactId: string, maybeArtifactId?: string): ServerArtifact[] {
-    const ownerId = resolveOwnerId(maybeArtifactId === undefined ? undefined : ownerOrArtifactId);
-    const artifactId = maybeArtifactId ?? ownerOrArtifactId;
-    const artifact = this.requireArtifact(artifactId, ownerId);
-    return Object.values(this.state.artifacts)
-      .filter((entry) => entry.ownerId === ownerId && entry.lineageId === artifact.lineageId)
-      .sort((a, b) => a.revision - b.revision || a.id.localeCompare(b.id));
   }
 
   /* -------------------------------- audit -------------------------------- */
@@ -2460,80 +1750,16 @@ export class ServerDatabase {
     thread: ServerThread,
     inputs: MessageInput[],
     ownerId: string,
-  ): { messages: ServerMessage[]; artifacts: ServerArtifact[] } {
+  ): ServerMessage[] {
     if (thread.ownerId !== ownerId) {
       throw new RepositoryError(404, 'THREAD_NOT_FOUND', `Thread ${thread.id} was not found.`);
     }
     const order = this.state.messageOrder[thread.id] ?? [];
     this.state.messageOrder[thread.id] = order;
     const messages: ServerMessage[] = [];
-    const artifacts: ServerArtifact[] = [];
     const timestamp = this.nowIso();
     for (const input of inputs) {
       const messageId = randomUUID();
-      let artifactId = input.artifactId;
-      if (input.artifact) {
-        if (
-          Object.values(this.state.artifacts).filter((artifact) => artifact.ownerId === ownerId)
-            .length >= MAX_ARTIFACTS
-        ) {
-          throw new RepositoryError(
-            400,
-            'CAPACITY_EXCEEDED',
-            'The artifact limit has been reached.',
-          );
-        }
-        const language = input.artifact.language;
-        const artifact: ServerArtifact = {
-          id: randomUUID(),
-          ownerId,
-          lineageId: randomUUID(),
-          previousArtifactId: null,
-          threadId: thread.id,
-          messageId,
-          title: input.artifact.title,
-          language,
-          category: input.artifact.category,
-          summary: input.artifact.summary,
-          code: input.artifact.code,
-          previousCode: null,
-          revision: 1,
-          version: 'v1',
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        };
-        this.state.artifacts[artifact.id] = artifact;
-        artifacts.push(artifact);
-        artifactId = artifact.id;
-        this.appendAudit(
-          'artifact.create',
-          'artifact',
-          artifact.id,
-          thread.id,
-          {
-            title: artifact.title,
-            language: artifact.language,
-            revision: artifact.revision,
-          },
-          artifact.revision,
-        );
-      } else if (artifactId !== null) {
-        const referenced = this.state.artifacts[artifactId];
-        if (!referenced) {
-          throw new RepositoryError(
-            400,
-            'UNKNOWN_ARTIFACT',
-            `Artifact ${artifactId} does not exist.`,
-          );
-        }
-        if (referenced.ownerId !== ownerId) {
-          throw new RepositoryError(
-            404,
-            'ARTIFACT_NOT_FOUND',
-            `Artifact ${artifactId} was not found.`,
-          );
-        }
-      }
       const message: ServerMessage = {
         id: messageId,
         ownerId,
@@ -2542,7 +1768,6 @@ export class ServerDatabase {
         content: input.content,
         thoughts: [...input.thoughts],
         status: input.status,
-        artifactId,
         sequence: order.length + 1,
         version: 1,
         createdAt: timestamp,
@@ -2568,7 +1793,7 @@ export class ServerDatabase {
       thread.updatedAt = timestamp;
       this.refreshCounts();
     }
-    return { messages, artifacts };
+    return messages;
   }
 
   private messagesFor(threadId: string, ownerId: string): ServerMessage[] {
@@ -2583,41 +1808,6 @@ export class ServerDatabase {
     return messages;
   }
 
-  private latestArtifacts(ownerId: string): ServerArtifact[] {
-    const latest = new Map<string, ServerArtifact>();
-    for (const artifact of Object.values(this.state.artifacts)) {
-      if (artifact.ownerId !== ownerId) continue;
-      const current = latest.get(artifact.lineageId);
-      if (!current || artifact.revision > current.revision)
-        latest.set(artifact.lineageId, artifact);
-    }
-    return [...latest.values()];
-  }
-
-  private artifactsForThread(threadId: string, ownerId: string): ServerArtifact[] {
-    const referenced = new Set<string>();
-    for (const message of this.messagesFor(threadId, ownerId)) {
-      if (message.artifactId !== null) referenced.add(message.artifactId);
-    }
-    for (const artifact of Object.values(this.state.artifacts)) {
-      if (artifact.ownerId === ownerId && artifact.threadId === threadId) {
-        referenced.add(artifact.id);
-      }
-    }
-    const latestByLineage = new Map<string, ServerArtifact>();
-    for (const id of referenced) {
-      const artifact = this.state.artifacts[id];
-      if (!artifact || artifact.ownerId !== ownerId) continue;
-      const current = latestByLineage.get(artifact.lineageId);
-      if (!current || artifact.revision > current.revision) {
-        latestByLineage.set(artifact.lineageId, artifact);
-      }
-    }
-    return [...latestByLineage.values()].sort(
-      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
-    );
-  }
-
   private summarizeThread(
     thread: ServerThread,
     hit?: SearchHit,
@@ -2626,7 +1816,6 @@ export class ServerDatabase {
     const summary: ThreadSummary = {
       ...withoutOwner(thread),
       messageCount: this.messageCountByThread.get(thread.id) ?? 0,
-      artifactCount: this.artifactCountByThread.get(thread.id) ?? 0,
     };
     if (hit) {
       summary.matchScore = Number(hit.score.toFixed(4));
@@ -2659,40 +1848,6 @@ export class ServerDatabase {
     return buildSearchSnippet(thread.title, terms);
   }
 
-  private summarizeArtifact(
-    artifact: ServerArtifact,
-    hit?: SearchHit,
-    terms: readonly string[] = [],
-  ): ArtifactSummary {
-    const summary: ArtifactSummary = {
-      id: artifact.id,
-      lineageId: artifact.lineageId,
-      previousArtifactId: artifact.previousArtifactId,
-      threadId: artifact.threadId,
-      messageId: artifact.messageId,
-      title: artifact.title,
-      language: artifact.language,
-      category: artifact.category,
-      summary: artifact.summary,
-      code: artifact.code,
-      revision: artifact.revision,
-      version: artifact.version,
-      createdAt: artifact.createdAt,
-      updatedAt: artifact.updatedAt,
-      lineCount: countCodeLines(artifact.code),
-      hasPreviousRevision:
-        typeof artifact.previousCode === 'string' && artifact.previousCode.length > 0,
-    };
-    if (hit) {
-      summary.matchScore = Number(hit.score.toFixed(4));
-      summary.snippet = buildSearchSnippet(
-        [artifact.title, artifact.summary, artifact.code].join('\n'),
-        terms,
-      );
-    }
-    return summary;
-  }
-
   private requireThread(threadId: string, ownerId: string): ServerThread {
     const thread = this.state.threads[threadId];
     if (!thread || thread.ownerId !== ownerId) {
@@ -2701,24 +1856,11 @@ export class ServerDatabase {
     return thread;
   }
 
-  private requireArtifact(artifactId: string, ownerId: string): ServerArtifact {
-    const artifact = this.state.artifacts[artifactId];
-    if (!artifact || artifact.ownerId !== ownerId) {
-      throw new RepositoryError(404, 'ARTIFACT_NOT_FOUND', `Artifact ${artifactId} was not found.`);
-    }
-    return artifact;
-  }
-
-  /**
-   * Recompute the per-thread counters. Artifacts are counted by lineage: a
-   * lineage belongs to the thread that owns or references its latest revision.
-   */
+  /** Recompute the per-thread message counters. */
   private refreshCounts(): void {
     this.messageCountByThread.clear();
-    this.artifactCountByThread.clear();
     for (const thread of Object.values(this.state.threads)) {
       this.messageCountByThread.set(thread.id, 0);
-      this.artifactCountByThread.set(thread.id, 0);
     }
     for (const message of Object.values(this.state.messages)) {
       if (this.state.threads[message.threadId]?.ownerId !== message.ownerId) continue;
@@ -2727,31 +1869,10 @@ export class ServerDatabase {
         (this.messageCountByThread.get(message.threadId) ?? 0) + 1,
       );
     }
-    const lineageOwner = new Map<string, string>();
-    for (const artifact of Object.values(this.state.artifacts)) {
-      if (
-        artifact.threadId !== null &&
-        this.state.threads[artifact.threadId]?.ownerId !== artifact.ownerId
-      ) {
-        continue;
-      }
-      const message = artifact.messageId === null ? null : this.state.messages[artifact.messageId];
-      if (message && message.ownerId !== artifact.ownerId) continue;
-      const owner = artifact.threadId ?? message?.threadId ?? null;
-      if (owner === null) continue;
-      const lineageKey = `${artifact.ownerId}\u0000${artifact.lineageId}`;
-      const existing = lineageOwner.get(lineageKey);
-      if (existing === undefined) lineageOwner.set(lineageKey, owner);
-    }
-    for (const owner of lineageOwner.values()) {
-      if (!this.artifactCountByThread.has(owner)) continue;
-      this.artifactCountByThread.set(owner, (this.artifactCountByThread.get(owner) ?? 0) + 1);
-    }
   }
 
   private reindex(): void {
     this.threadIndex.clear();
-    this.artifactIndex.clear();
     this.refreshCounts();
     for (const thread of Object.values(this.state.threads)) {
       const parts = [thread.title, thread.group];
@@ -2759,19 +1880,6 @@ export class ServerDatabase {
         parts.push(message.content, ...message.thoughts);
       }
       this.threadIndex.setDocument(thread.id, parts.join('\n'), thread.ownerId);
-    }
-    for (const artifact of Object.values(this.state.artifacts)) {
-      this.artifactIndex.setDocument(
-        artifact.id,
-        [
-          artifact.title,
-          artifact.summary,
-          artifact.language,
-          artifact.category,
-          artifact.code,
-        ].join('\n'),
-        artifact.ownerId,
-      );
     }
   }
 
@@ -3076,8 +2184,7 @@ export async function persistDatabase(
   const records = database.exportRepositoryRecords();
   if (
     records.threads.some((thread) => thread.ownerId !== normalizedOwnerId) ||
-    records.messages.some((message) => message.ownerId !== normalizedOwnerId) ||
-    records.artifacts.some((artifact) => artifact.ownerId !== normalizedOwnerId)
+    records.messages.some((message) => message.ownerId !== normalizedOwnerId)
   ) {
     throw new RepositoryError(503, 'PERSISTENCE_UNAVAILABLE', 'Persistent storage is unavailable.');
   }

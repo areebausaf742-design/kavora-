@@ -272,16 +272,17 @@ describe('feature removal', () => {
     }
   });
 
-  it('keeps memory, artifacts, and the research engine used by /api/research', () => {
+  it('keeps memory and the research engine used by /api/research', () => {
     for (const path of [
       'src/app/memory/page.tsx',
-      'src/app/artifacts/page.tsx',
       'src/app/api/research/route.ts',
       'src/features/research/research-engine.ts',
     ]) {
       expect(existsSync(join(root, path)), path).toBe(true);
     }
     expect(existsSync(join(root, 'src/app/providers/page.tsx'))).toBe(false);
+    // The Artifact studio page was removed with the Artifact feature.
+    expect(existsSync(join(root, 'src/app/artifacts/page.tsx'))).toBe(false);
   });
 
   it('keeps emoji and banned iconography out of shell sources', () => {

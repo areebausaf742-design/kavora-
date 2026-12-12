@@ -119,7 +119,7 @@
    The document must never scroll or rubber-band behind that shell — a body
    that can scroll is what made the whole page drift on mobile, taking the
    docked composer with it. The lock is scoped to a mounted `.kv-shell`, so
-   document pages (settings, plugins, memory, artifacts, legal) keep normal
+   document pages (settings, plugins, memory, legal) keep normal
    scrolling and pull-to-refresh behaviour is only given up where the app
    really is a fixed surface.
    ========================================================================== */
@@ -154,8 +154,7 @@ html:has(.kv-shell) body {
 }
 
 .workspace,
-.drawer,
-.artifact-dialog.dialog.drawer {
+.drawer {
   height: var(--kavora-vvh, 100dvh);
 }
 

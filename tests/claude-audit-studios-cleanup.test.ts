@@ -4,18 +4,15 @@ import { createElement } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ArtifactGallery } from '@/features/artifacts/ArtifactGallery';
 import { MemoryVault } from '@/features/memory/MemoryVault';
 
 // Real application routes only. `/compare` and `/workflows` were retired along
-// with their pages, so linking to them produced dead navigation.
-const STUDIO_ROUTES = ['/', '/memory', '/artifacts', '/settings'] as const;
-const RETIRED_ROUTES = ['/compare', '/workflows', '/prompts', '/analytics'] as const;
+// with their pages, so linking to them produced dead navigation. `/artifacts`
+// was removed with the Artifact feature and must not reappear here.
+const STUDIO_ROUTES = ['/', '/memory', '/settings'] as const;
+const RETIRED_ROUTES = ['/compare', '/workflows', '/prompts', '/analytics', '/artifacts'] as const;
 
-const STUDIO_FILES = [
-  'src/features/memory/MemoryVault.tsx',
-  'src/features/artifacts/ArtifactGallery.tsx',
-] as const;
+const STUDIO_FILES = ['src/features/memory/MemoryVault.tsx'] as const;
 
 beforeAll(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({
@@ -64,44 +61,41 @@ describe('Claude Audit Priority #5 — Studio Navigation, 100dvh Geometry & Prod
       title: 'Memory',
       currentHref: '/memory',
     },
-    {
-      name: 'ArtifactGallery',
-      Component: ArtifactGallery,
-      title: 'Artifacts',
-      currentHref: '/artifacts',
+  ])(
+    '$name renders unified studio navigation, clean h1 title, and min-h-dvh root',
+    ({ Component, title, currentHref }) => {
+      const { container } = render(createElement(Component));
+
+      // Fix D8: min-h-dvh on studio root instead of min-h-screen
+      const root = container.firstElementChild;
+      expect(root).not.toBeNull();
+      expect(root?.className).toContain('min-h-dvh');
+      expect(root?.className).not.toContain('min-h-screen');
+
+      // Fix C6: clean studio h1 text content
+      const h1 = container.querySelector('h1');
+      expect(h1).not.toBeNull();
+      expect(h1?.textContent?.trim()).toBe(title);
+
+      // Fix D7: top Studio navigation strip includes /, /memory, /settings and no retired route.
+      const nav = screen.getByRole('navigation', { name: 'Studio navigation' });
+      const links = within(nav).getAllByRole('link');
+      const hrefs = links.map((link) => link.getAttribute('href'));
+      for (const route of STUDIO_ROUTES) {
+        expect(hrefs).toContain(route);
+      }
+      for (const route of RETIRED_ROUTES) {
+        expect(hrefs).not.toContain(route);
+      }
+      expect(hrefs).toHaveLength(STUDIO_ROUTES.length);
+
+      const activeLink = links.find((link) => link.getAttribute('href') === currentHref);
+      expect(activeLink).toBeDefined();
+      expect(activeLink).toHaveAttribute('aria-current', 'page');
     },
-  ])('$name renders unified studio navigation, clean h1 title, and min-h-dvh root', ({ Component, title, currentHref }) => {
-    const { container } = render(createElement(Component));
+  );
 
-    // Fix D8: min-h-dvh on studio root instead of min-h-screen
-    const root = container.firstElementChild;
-    expect(root).not.toBeNull();
-    expect(root?.className).toContain('min-h-dvh');
-    expect(root?.className).not.toContain('min-h-screen');
-
-    // Fix C6: clean studio h1 text content
-    const h1 = container.querySelector('h1');
-    expect(h1).not.toBeNull();
-    expect(h1?.textContent?.trim()).toBe(title);
-
-    // Fix D7: top Studio navigation strip includes /, /providers, /memory, /artifacts, /settings
-    const nav = screen.getByRole('navigation', { name: 'Studio navigation' });
-    const links = within(nav).getAllByRole('link');
-    const hrefs = links.map((link) => link.getAttribute('href'));
-    for (const route of STUDIO_ROUTES) {
-      expect(hrefs).toContain(route);
-    }
-    for (const route of RETIRED_ROUTES) {
-      expect(hrefs).not.toContain(route);
-    }
-    expect(hrefs).toHaveLength(STUDIO_ROUTES.length);
-
-    const activeLink = links.find((link) => link.getAttribute('href') === currentHref);
-    expect(activeLink).toBeDefined();
-    expect(activeLink).toHaveAttribute('aria-current', 'page');
-  });
-
-  it('guarantees min-h-dvh and zero min-h-screen usage across all 4 studio source files', () => {
+  it('guarantees min-h-dvh and zero min-h-screen usage across the studio source files', () => {
     for (const relativePath of STUDIO_FILES) {
       const source = readFileSync(join(process.cwd(), relativePath), 'utf8');
       expect(source, relativePath).toContain('min-h-dvh');
@@ -123,7 +117,8 @@ describe('Claude Audit Priority #5 — Studio Navigation, 100dvh Geometry & Prod
                   {
                     id: 'mem-design-tokens:0',
                     title: 'Design Token & Zero-Raw-Pixel Law',
-                    content: 'Never introduce raw color values or raw dimensional values in component sources.',
+                    content:
+                      'Never introduce raw color values or raw dimensional values in component sources.',
                     rrfScore: 0.031,
                     vectorScore: 0.88,
                     bm25Score: 0.74,
@@ -163,16 +158,15 @@ describe('Claude Audit Priority #5 — Studio Navigation, 100dvh Geometry & Prod
     unmount();
   });
 
-  it('uses dimensional tokens and concise studio copy in MemoryVault and ArtifactGallery', () => {
-    const memorySource = readFileSync(join(process.cwd(), 'src/features/memory/MemoryVault.tsx'), 'utf8');
-    const artifactSource = readFileSync(join(process.cwd(), 'src/features/artifacts/ArtifactGallery.tsx'), 'utf8');
+  it('uses dimensional tokens and concise studio copy in MemoryVault', () => {
+    const memorySource = readFileSync(
+      join(process.cwd(), 'src/features/memory/MemoryVault.tsx'),
+      'utf8',
+    );
 
     // ChatGPT Audit 2.6 / 3.1 / 4.6: zero raw 44px literals, tokenised control target instead.
     expect(memorySource).not.toContain('min-h-[44px]');
-    expect(artifactSource).not.toContain('min-h-[44px]');
-    expect(artifactSource).toContain('min-h-[var(--control-target)]');
     expect(memorySource).not.toMatch(/\b\d+(?:\.\d+)?(?:px|rem|em|ms)\b/i);
-    expect(artifactSource).not.toMatch(/\b\d+(?:\.\d+)?(?:px|rem|em|ms)\b/i);
 
     // Concise copy: MemoryVault
     expect(memorySource).toContain('Your memory');
@@ -184,19 +178,8 @@ describe('Claude Audit Priority #5 — Studio Navigation, 100dvh Geometry & Prod
     expect(memorySource).not.toContain('Keyword match');
     expect(memorySource).not.toContain('Search Memory');
     expect(memorySource).not.toContain('New Memory Entry');
-    expect(memorySource).not.toContain('Write headings, paragraphs, and lists Kavora should remember');
-
-    // Concise copy: ArtifactGallery
-    expect(artifactSource).toContain('New revision');
-    expect(artifactSource).toContain('Download');
-    expect(artifactSource).toContain('Copy code');
-    expect(artifactSource).toContain('Specification');
-    expect(artifactSource).toContain('Library');
-    expect(artifactSource).toContain('Code and diff inspector');
-    expect(artifactSource).not.toContain('Create New Artifact Revision');
-    expect(artifactSource).not.toContain('Download File');
-    expect(artifactSource).not.toContain('Copy Code');
-    expect(artifactSource).not.toContain('Spec Summary');
-    expect(artifactSource).not.toContain('Artifact library');
+    expect(memorySource).not.toContain(
+      'Write headings, paragraphs, and lists Kavora should remember',
+    );
   });
 });

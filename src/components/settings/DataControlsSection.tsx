@@ -25,18 +25,8 @@ interface LocalChat {
   messages: Message[];
 }
 
-interface LocalArtifact {
-  id: string;
-  title: string;
-  language: string;
-  code: string;
-  threadId: string;
-  messageId: string;
-}
-
 interface LocalArchive {
   chats: LocalChat[];
-  artifacts: LocalArtifact[];
   memory: MemoryItem[];
   settings: { account: KavoraSettings; workspace: WorkspaceSettings };
 }
@@ -44,10 +34,9 @@ interface LocalArchive {
 interface ServerExport {
   version: number;
   chats: Array<{ thread: { id: string; updatedAt?: string }; messages: unknown[] }>;
-  artifacts: Array<{ id: string; updatedAt?: string }>;
   memory: Array<{ id: string }>;
   settings: unknown;
-  counts: { chats: number; messages: number; artifacts: number; memory: number };
+  counts: { chats: number; messages: number; memory: number };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -57,7 +46,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isServerExport(value: unknown): value is ServerExport {
   if (!isRecord(value)) return false;
   if (value.version !== EXPORT_VERSION) return false;
-  if (!Array.isArray(value.chats) || !Array.isArray(value.artifacts)) return false;
+  if (!Array.isArray(value.chats)) return false;
   if (!Array.isArray(value.memory) || !isRecord(value.settings)) return false;
   if (!isRecord(value.counts)) return false;
   return true;
@@ -79,7 +68,6 @@ function exportStamp(exportedAt: string): string {
 /** Read the local workspace snapshot, memory vault, and settings cache. */
 function readLocalArchive(): LocalArchive {
   let chats: LocalChat[] = [];
-  let artifacts: LocalArtifact[] = [];
   let workspaceSettings: WorkspaceSettings = {
     systemInstructions: '',
     defaultExtendedThinking: false,
@@ -99,26 +87,9 @@ function readLocalArchive(): LocalArchive {
         },
         messages: snapshot.conversations[thread.id] ?? [],
       }));
-      const seen = new Set<string>();
-      for (const chat of chats) {
-        for (const message of chat.messages) {
-          const artifact = message.artifact;
-          if (!artifact || seen.has(artifact.id)) continue;
-          seen.add(artifact.id);
-          artifacts.push({
-            id: artifact.id,
-            title: artifact.title,
-            language: artifact.language,
-            code: artifact.code,
-            threadId: chat.thread.id,
-            messageId: message.id,
-          });
-        }
-      }
     }
   } catch {
     chats = [];
-    artifacts = [];
   }
 
   let memory: MemoryItem[] = [];
@@ -141,20 +112,13 @@ function readLocalArchive(): LocalArchive {
     account = parseStoredSettings({});
   }
 
-  return { chats, artifacts, memory, settings: { account, workspace: workspaceSettings } };
+  return { chats, memory, settings: { account, workspace: workspaceSettings } };
 }
 
 function sortChats<T extends { thread: { updatedAt?: string; id: string } }>(chats: T[]): T[] {
   return [...chats].sort((a, b) => {
     const byTime = (b.thread.updatedAt ?? '').localeCompare(a.thread.updatedAt ?? '');
     return byTime !== 0 ? byTime : a.thread.id.localeCompare(b.thread.id);
-  });
-}
-
-function sortArtifacts<T extends { updatedAt?: string; id: string }>(artifacts: T[]): T[] {
-  return [...artifacts].sort((a, b) => {
-    const byTime = (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '');
-    return byTime !== 0 ? byTime : a.id.localeCompare(b.id);
   });
 }
 
@@ -179,17 +143,6 @@ function mergeArchives(local: LocalArchive, server: ServerExport | null) {
     })),
   );
 
-  const artifactMap = new Map<string, unknown>();
-  if (server) {
-    for (const artifact of server.artifacts) {
-      if (typeof artifact.id === 'string') artifactMap.set(artifact.id, artifact);
-    }
-  }
-  for (const artifact of local.artifacts) artifactMap.set(artifact.id, artifact);
-  const artifacts = sortArtifacts(
-    [...artifactMap.values()].map((artifact) => artifact as { id: string; updatedAt?: string }),
-  );
-
   const memoryMap = new Map<string, unknown>();
   if (server) {
     for (const item of server.memory) {
@@ -207,7 +160,6 @@ function mergeArchives(local: LocalArchive, server: ServerExport | null) {
     exportedAt,
     source: server ? 'server+local' : 'local',
     chats,
-    artifacts,
     memory,
     settings: {
       server: server?.settings ?? null,
@@ -216,7 +168,6 @@ function mergeArchives(local: LocalArchive, server: ServerExport | null) {
     counts: {
       chats: chats.length,
       messages: chats.reduce((sum, chat) => sum + chat.messages.length, 0),
-      artifacts: artifacts.length,
       memory: memory.length,
     },
   };
@@ -246,8 +197,7 @@ function downloadJson(filename: string, text: string): void {
 /**
  * Purge local chat state so deleted chats never resurrect on reload: write
  * an empty workspace snapshot (preserving model/settings), clear thread
- * sync links (artifact links survive because thread deletion detaches
- * artifacts), and notify any mounted workspace to re-hydrate.
+ * sync links, and notify any mounted workspace to re-hydrate.
  */
 function purgeChatsLocal(): void {
   try {
@@ -274,7 +224,7 @@ function purgeChatsLocal(): void {
         const links = JSON.parse(raw) as Record<string, unknown>;
         localStorage.setItem(
           SYNC_LINKS_KEY,
-          JSON.stringify({ ...links, threads: {}, deletedArtifacts: [] }),
+          JSON.stringify({ ...links, threads: {} }),
         );
       } catch {
         localStorage.removeItem(SYNC_LINKS_KEY);
@@ -332,7 +282,7 @@ export function DataControlsSection() {
         toast.warning('Exported local data only — server data could not be loaded.');
       } else {
         toast.success(
-          `Exported ${archive.counts.chats} chats, ${archive.counts.artifacts} artifacts, ${archive.counts.memory} memories`,
+          `Exported ${archive.counts.chats} chats and ${archive.counts.memory} memories`,
         );
       }
     } catch {
@@ -392,7 +342,7 @@ export function DataControlsSection() {
           />
         </SettingsCard>
         <p className="kv-settings-note">
-          Export downloads a JSON archive of your chats, artifacts, memories, and settings.
+          Export downloads a JSON archive of your chats, memories, and settings.
           Delete all chats removes every chat from this device and the server.
         </p>
       </div>

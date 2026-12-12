@@ -8,7 +8,7 @@
    These used to be unscoped (`button`, `input`, `svg`). shell.css is imported
    after Tailwind, so unlayered element selectors beat every Base Nova
    utility — which silently restyled buttons, inputs and icons on Providers,
-   Memory, Artifacts and Settings. They are now scoped to the shell surfaces.
+   Memory and Settings. They are now scoped to the shell surfaces.
    `:where()` keeps the original specificity (0,0,1 / 0,1,1) so nothing inside
    the shell changes, while feature pages fall back to Base Nova defaults.
    -------------------------------------------------------------------------- */
@@ -946,7 +946,7 @@
    styles. The composer uses the shared 18px --radius-composer token from tokens.css. */
 
 /* ==========================================================================
-   Feature pages — Providers, Memory, Artifacts
+   Feature pages — Providers, Memory
    One geometry for all three screens so they read as a single product.
    ========================================================================== */
 
@@ -1233,81 +1233,6 @@
   color: var(--text);
 }
 
-/* Artifacts --------------------------------------------------------------- */
-.kv-artifact-split {
-  display: grid;
-  gap: 32px;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-  min-width: 0;
-}
-
-.kv-artifact-list {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  background: var(--surface);
-  overflow: hidden;
-}
-
-.kv-artifact-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-  padding: 14px 16px;
-  border: 0;
-  border-bottom: 1px solid var(--hairline);
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  transition: background-color var(--duration-focus) var(--ease-standard);
-}
-
-.kv-artifact-row:last-child {
-  border-bottom: 0;
-}
-
-.kv-artifact-row:hover {
-  background: var(--hover);
-}
-
-.kv-artifact-row[aria-pressed='true'] {
-  background: var(--elevated);
-}
-
-.kv-artifact-inspector {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding: 20px;
-}
-
-.kv-artifact-preview {
-  min-width: 0;
-  overflow-x: auto;
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  background: var(--bg);
-}
-
-.kv-artifact-preview > * {
-  min-width: 0;
-}
-
-.kv-artifact-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 32px 20px;
-  border: 1px dashed var(--border);
-  border-radius: 12px;
-  background: transparent;
-}
-
 .kv-feature-empty {
   display: flex;
   flex-direction: column;
@@ -1317,94 +1242,6 @@
   border: 1px dashed var(--border);
   border-radius: 12px;
   background: transparent;
-}
-
-/* Workbench (chat side panel) ---------------------------------------------
-   chat.css owns `.workbench-tab.kv-wb-tab` at (0,2,0). These selectors carry
-   `aside.kv-wb-panel` so the shared tab sizing wins regardless of the
-   CSS bundle order, keeping gallery and workbench tabs identical. */
-.kv-wb-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  width: 100%;
-  min-height: 48px;
-}
-
-.kv-wb-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.kv-wb-divider {
-  width: 1px;
-  height: 20px;
-  margin: 0 4px;
-  background: var(--hairline);
-}
-
-.kv-wb-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  transition:
-    background-color var(--duration-focus) var(--ease-standard),
-    color var(--duration-focus) var(--ease-standard);
-}
-
-.kv-wb-action:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.kv-wb-action svg {
-  width: 16px;
-  height: 16px;
-}
-
-aside.kv-wb-panel .kv-wb-tabs {
-  height: 44px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-
-aside.kv-wb-panel .kv-wb-tab {
-  height: 40px;
-  min-height: 40px;
-  padding: 0 14px;
-  border-radius: var(--radius-sm);
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-  color: var(--text-muted);
-}
-
-aside.kv-wb-panel .kv-wb-tab svg {
-  width: 14px;
-  height: 14px;
-}
-
-aside.kv-wb-panel .kv-wb-tab:hover:not(:disabled):not([aria-selected='true']) {
-  background: var(--hover);
-  color: var(--text);
-}
-
-aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
-  background: var(--elevated);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 /* Native disclosure used for secondary scoring detail. */
@@ -1460,10 +1297,6 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
     grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
     gap: 40px;
   }
-
-  .kv-artifact-split {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  }
 }
 
 @media (pointer: coarse) {
@@ -1475,14 +1308,8 @@ aside.kv-wb-panel .kv-wb-tab[aria-selected='true'] {
     min-height: var(--control-target);
   }
 
-  .kv-feature-page .kv-segment,
-  aside.kv-wb-panel .kv-wb-tab {
+  .kv-feature-page .kv-segment {
     min-height: var(--control-target);
-  }
-
-  .kv-wb-action,
-  aside.kv-wb-panel .kv-wb-tab {
-    min-width: var(--control-target);
   }
 }
 

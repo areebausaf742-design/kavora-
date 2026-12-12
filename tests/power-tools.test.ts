@@ -57,12 +57,6 @@ const sampleMessages: Message[] = [
     role: 'assistant',
     content: 'Here is a focused plan.',
     thoughts: ['Identify the constraint.', 'Sequence the milestones.'],
-    artifact: {
-      id: 'a1',
-      title: 'plan.ts',
-      language: 'typescript',
-      code: 'export const plan = ["discover", "craft", "learn"];',
-    },
     status: 'complete',
   },
   { id: 'm3', role: 'user', content: 'What should we measure?' },
@@ -135,7 +129,7 @@ describe('token estimator', () => {
     );
   });
 
-  it('adds per-message overhead and includes thoughts and artifacts', () => {
+  it('adds per-message overhead and includes thoughts', () => {
     const plain = estimateMessageTokens({ role: 'user', content: 'hello' });
     expect(plain).toBe(4 + estimateTokens('hello'));
     const withThoughts = estimateMessageTokens({
@@ -144,12 +138,6 @@ describe('token estimator', () => {
       thoughts: ['thinking step'],
     });
     expect(withThoughts).toBe(plain + estimateTokens('thinking step'));
-    const withArtifact = estimateMessageTokens({
-      role: 'assistant',
-      content: 'hello',
-      artifact: { code: 'const a = 1;', language: 'typescript' },
-    });
-    expect(withArtifact).toBe(plain + 8 + estimateCodeTokens('const a = 1;'));
   });
 
   it('sums multi-turn message arrays and handles empty arrays', () => {
@@ -255,7 +243,6 @@ describe('session export', () => {
       messageCount: 4,
       userCount: 2,
       assistantCount: 2,
-      artifactCount: 1,
     });
     expect(sampleSession.messages[1].thoughts).toEqual([
       'Identify the constraint.',
@@ -263,7 +250,7 @@ describe('session export', () => {
     ]);
   });
 
-  it('exports publication-ready Markdown with header, details, and fenced artifacts', () => {
+  it('exports publication-ready Markdown with header and reasoning details', () => {
     const markdown = exportSessionToMarkdown(sampleSession);
     expect(markdown).toContain('# Product launch roadmap');
     expect(markdown).toContain('Exported from Kavora');
@@ -274,9 +261,7 @@ describe('session export', () => {
     expect(markdown).toContain('<details>');
     expect(markdown).toContain('<summary>Reasoning trace (2 steps)</summary>');
     expect(markdown).toContain('- Identify the constraint.');
-    expect(markdown).toContain('### Artifact: plan.ts');
-    expect(markdown).toContain('```typescript');
-    expect(markdown).toContain('export const plan');
+    expect(markdown).toContain('Measure the return visit.');
     expect(markdown.endsWith('\n')).toBe(true);
   });
 
@@ -287,7 +272,8 @@ describe('session export', () => {
     });
     expect(markdown).not.toContain('Exported from Kavora');
     expect(markdown).not.toContain('<details>');
-    expect(markdown).toContain('### Artifact: plan.ts');
+    expect(markdown).toContain('## Assistant');
+    expect(markdown).toContain('Here is a focused plan.');
   });
 
   it('handles empty conversations in Markdown', () => {
@@ -297,21 +283,6 @@ describe('session export', () => {
     });
     expect(markdown).toContain('# Empty');
     expect(markdown).toContain('_No messages._');
-  });
-
-  it('uses a longer fence when artifact code contains backticks', () => {
-    const markdown = exportSessionToMarkdown({
-      thread: { id: 't', title: 'Ticks', modelId: 'kavora', updatedAt: '2026-11-28T06:00:00.000Z' },
-      messages: [
-        {
-          id: 'm',
-          role: 'assistant',
-          content: 'see code',
-          artifact: { id: 'a', title: 'ticks.md', language: 'markdown', code: '```\ninner\n```' },
-        },
-      ],
-    });
-    expect(markdown).toContain('````markdown');
   });
 
   it('accepts raw Kavora input for Markdown export', () => {

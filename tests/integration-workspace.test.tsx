@@ -10,7 +10,6 @@ import {
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { useWorkspace } from '@/hooks/use-workspace';
-import type { Artifact } from '@/types/workspace';
 
 beforeAll(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({
@@ -41,16 +40,6 @@ const streamEvents = [
   { type: 'delta', content: 'Here is ' },
   { type: 'delta', content: 'the typed plan.' },
   {
-    type: 'artifact',
-    artifact: {
-      id: 'art-1',
-      title: 'plan.ts',
-      language: 'typescript',
-      code: 'export const plan = ["discover", "craft"];',
-      summary: 'A typed plan artifact.',
-    },
-  },
-  {
     type: 'meta',
     usage: {
       promptTokens: 120,
@@ -73,10 +62,7 @@ describe('workspace integration', () => {
       },
     );
     vi.stubGlobal('fetch', fetchMock);
-    const artifacts: Artifact[] = [];
-    const { result } = renderHook(() =>
-      useWorkspace({ transport: 'sse', onArtifact: (artifact) => artifacts.push(artifact) }),
-    );
+    const { result } = renderHook(() => useWorkspace({ transport: 'sse' }));
 
     act(() => {
       result.current.updateSettings({ systemInstructions: 'Always be concise.' });
@@ -96,10 +82,7 @@ describe('workspace integration', () => {
     expect(reply.role).toBe('assistant');
     expect(reply.content).toBe('Here is the typed plan.');
     expect(reply.thoughts).toContain('Reading the request and the recent thread context.');
-    expect(reply.artifact?.title).toBe('plan.ts');
     expect(reply.status).toBe('complete');
-    expect(artifacts).toHaveLength(1);
-    expect(artifacts[0].title).toBe('plan.ts');
 
     // Real token usage + latency telemetry from the `meta` event.
     expect(result.current.telemetry).toMatchObject({
@@ -127,6 +110,37 @@ describe('workspace integration', () => {
       content: 'Write a typed launch plan',
     });
     expect(body.messages.filter((message) => message.role === 'assistant')).toHaveLength(2);
+  });
+
+  it('ignores a retired Artifact stream event and keeps the ordinary answer intact', async () => {
+    // Old proxies and replayed streams can still emit `{ type: 'artifact' }`.
+    // It must be ignored — not thrown, not rendered, and never persisted.
+    const fetchMock = vi.fn(async (): Promise<Response> =>
+      sseResponse([
+        { type: 'delta', content: 'Plain ' },
+        {
+          type: 'artifact',
+          artifact: { title: 'legacy.ts', language: 'typescript', code: 'export {}' },
+        },
+        { type: 'delta', content: 'answer.' },
+        { type: 'done' },
+      ]),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const { result } = renderHook(() => useWorkspace({ transport: 'sse' }));
+
+    act(() => {
+      result.current.send('Give me a plain answer', false);
+    });
+    await waitFor(() => expect(result.current.streaming).toBe(false));
+
+    const threadId = result.current.state.activeId ?? '';
+    const messages = result.current.state.conversations[threadId] ?? [];
+    const reply = messages[messages.length - 1];
+    expect(reply.role).toBe('assistant');
+    expect(reply.content).toBe('Plain answer.');
+    expect(reply.status).toBe('complete');
+    expect(JSON.stringify(messages)).not.toContain('legacy.ts');
   });
 
   it('wires the Stop button abort signal into the live stream', async () => {

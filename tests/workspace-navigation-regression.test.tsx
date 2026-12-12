@@ -29,8 +29,6 @@ it('opens a fresh empty chat on initial load while preserving saved threads', as
     'fetch',
     vi.fn((input: RequestInfo | URL) => {
       if (String(input).startsWith('/api/threads?')) return delayed;
-      if (String(input).startsWith('/api/artifacts?'))
-        return Promise.resolve(json({ items: [], nextCursor: null }));
       if (String(input) === '/api/threads/remote')
         return Promise.resolve(
           json({
@@ -45,7 +43,6 @@ it('opens a fresh empty chat on initial load while preserving saved threads', as
                 sequence: 1,
               },
             ],
-            artifacts: [],
           }),
         );
       return Promise.reject(new Error('No remote writes needed for this test'));

@@ -155,15 +155,15 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     }
   });
 
-  it('uses hardware-grade monochrome composer focus and GPU-accelerated workbench animation', () => {
+  it('uses hardware-grade monochrome composer focus and GPU-accelerated transitions', () => {
     const composerCss = readFileSync(join(projectRoot, 'src/styles/composer.css'), 'utf8');
     const chatCss = readFileSync(join(projectRoot, 'src/styles/chat.css'), 'utf8');
 
     expect(composerCss).toContain('.kv-composer-box');
-    expect(chatCss).toMatch(
-      /\.workbench\.kv-wb-panel\s*\{[\s\S]*?width:\s*clamp\(440px,\s*42vw,\s*720px\)/,
-    );
-    expect(chatCss).toMatch(/@keyframes workbench-in\s*\{[\s\S]*?transform:\s*translateX\(/);
+    // The artifact workbench was removed with the Artifact feature.
+    expect(chatCss).not.toMatch(/\.workbench\.kv-wb-panel/);
+    expect(chatCss).not.toMatch(/@keyframes workbench-in/);
+
     const motionCss = readFileSync(join(projectRoot, 'src/styles/motion.css'), 'utf8');
     expect(motionCss).toMatch(/scale3d\(/);
     expect(motionCss).toMatch(

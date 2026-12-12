@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GET as listArtifacts, POST as createArtifact } from '@/app/api/artifacts/route';
 import { PATCH as updateThread } from '@/app/api/threads/[id]/route';
 import { POST as createThread, GET as listThreads } from '@/app/api/threads/route';
 import {
-  MAX_ARTIFACT_REQUEST_BYTES,
   MAX_THREAD_REQUEST_BYTES,
   getDatabaseForRequest,
   resetDatabase,
@@ -13,7 +11,7 @@ import { resetDbRateLimiters } from '@/server/db/request-owner';
 const SUPABASE_URL = 'https://storage.test.supabase.co';
 const TEST_SERVICE_KEY = 'test-only-service-key';
 
-type TableName = 'kavora_threads' | 'kavora_messages' | 'kavora_artifacts';
+type TableName = 'kavora_threads' | 'kavora_messages';
 type StoredRow = { owner_id: string | null; payload: Record<string, unknown> };
 
 function jsonRequest(url: string, method: string, body: unknown, cookie?: string): Request {
@@ -44,7 +42,6 @@ function mockPostgrest(options: { failWrite?: boolean } = {}) {
   const rows: Record<TableName, StoredRow[]> = {
     kavora_threads: [],
     kavora_messages: [],
-    kavora_artifacts: [],
   };
   const revisions = new Map<string, number>();
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
@@ -90,7 +87,6 @@ function mockPostgrest(options: { failWrite?: boolean } = {}) {
         p_expected_revision: number;
         p_threads: Record<string, unknown>[];
         p_messages: Record<string, unknown>[];
-        p_artifacts: Record<string, unknown>[];
       };
       const revision = revisions.get(payload.p_scope_key) ?? 0;
       if (payload.p_expected_revision !== revision) {
@@ -104,9 +100,6 @@ function mockPostgrest(options: { failWrite?: boolean } = {}) {
       );
       rows.kavora_messages.push(
         ...payload.p_messages.map((record) => ({ owner_id: payload.p_owner_id, payload: record })),
-      );
-      rows.kavora_artifacts.push(
-        ...payload.p_artifacts.map((record) => ({ owner_id: payload.p_owner_id, payload: record })),
       );
       revisions.set(payload.p_scope_key, revision + 1);
       return Response.json(revision + 1);
@@ -147,7 +140,7 @@ describe('durable thread repository adapter', () => {
     expect(body.error.message).not.toContain(TEST_SERVICE_KEY);
   });
 
-  it('rejects oversized thread and artifact bodies with 413 before parsing', async () => {
+  it('rejects oversized thread bodies with 413 before parsing', async () => {
     const threadResponse = await createThread(
       new Request(`${SUPABASE_URL}/api/threads`, {
         method: 'POST',
@@ -169,20 +162,8 @@ describe('durable thread repository adapter', () => {
       }),
       { params: { id: 'oversized' } },
     );
-    const artifactResponse = await createArtifact(
-      new Request(`${SUPABASE_URL}/api/artifacts`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': String(MAX_ARTIFACT_REQUEST_BYTES + 1),
-        },
-        body: '{}',
-      }),
-    );
-
     expect(threadResponse.status).toBe(413);
     expect(updateResponse.status).toBe(413);
-    expect(artifactResponse.status).toBe(413);
   });
 
   it('isolates PostgREST snapshots by the signed request owner', async () => {
@@ -221,7 +202,7 @@ describe('durable thread repository adapter', () => {
     );
   });
 
-  it('reloads persisted threads, messages, and artifacts into a fresh repository', async () => {
+  it('reloads persisted threads and messages into a fresh repository', async () => {
     mockPostgrest();
     const created = await createThread(
       jsonRequest(`${SUPABASE_URL}/api/threads`, 'POST', {
@@ -230,7 +211,6 @@ describe('durable thread repository adapter', () => {
           {
             role: 'assistant',
             content: 'The stored answer.',
-            artifact: { title: 'note.md', language: 'markdown', code: '# Saved' },
           },
         ],
       }),
@@ -248,14 +228,13 @@ describe('durable thread repository adapter', () => {
     );
     expect(detailResponse.status).toBe(200);
     const page = (await detailResponse.json()) as {
-      items: Array<{ id: string; title: string; messageCount: number; artifactCount: number }>;
+      items: Array<{ id: string; title: string; messageCount: number }>;
     };
     expect(page.items).toContainEqual(
       expect.objectContaining({
         id: createdBody.thread.id,
         title: 'Durable conversation',
         messageCount: 1,
-        artifactCount: 1,
       }),
     );
 
@@ -263,15 +242,5 @@ describe('durable thread repository adapter', () => {
     const freshRepository = await getDatabaseForRequest(ownerId);
     const detail = freshRepository.getThreadDetail(ownerId, createdBody.thread.id);
     expect(detail.messages.map((message) => message.content)).toEqual(['The stored answer.']);
-    expect(detail.artifacts.map((artifact) => artifact.title)).toEqual(['note.md']);
-
-    const artifactResponse = await listArtifacts(
-      new Request(`${SUPABASE_URL}/api/artifacts`, { headers: { cookie: ownerCookie } }),
-    );
-    expect(artifactResponse.status).toBe(200);
-    const artifacts = (await artifactResponse.json()) as {
-      items: Array<{ title: string }>;
-    };
-    expect(artifacts.items.map((artifact) => artifact.title)).toEqual(['note.md']);
   });
 });

@@ -2,8 +2,8 @@
  * Kavora session export & import engine.
  *
  * Pure functions to serialize any Kavora conversation into:
- * - Clean, publication-ready Markdown (.md) with a metadata header,
- *   collapsible <details> reasoning traces, and fenced code artifacts.
+ * - Clean, publication-ready Markdown (.md) with a metadata header and
+ *   collapsible <details> reasoning traces.
  * - Structured JSON (.json) with full schema validation on import so
  *   users can back up and restore sessions safely.
  */
@@ -19,19 +19,11 @@ export const MAX_EXPORT_MESSAGES = 500;
 /** Maximum characters allowed for a single text field. */
 export const MAX_EXPORT_CONTENT_LENGTH = 100_000;
 
-export interface ExportedArtifact {
-  id: string;
-  title: string;
-  language: string;
-  code: string;
-}
-
 export interface ExportedMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   thoughts?: string[];
-  artifact?: ExportedArtifact;
   status?: 'complete' | 'stopped';
   createdAt?: string;
 }
@@ -48,7 +40,6 @@ export interface ExportedSessionMetadata {
   messageCount: number;
   userCount: number;
   assistantCount: number;
-  artifactCount: number;
 }
 
 export interface ExportedSession {
@@ -97,17 +88,14 @@ function normalizeStatus(status: unknown): 'complete' | 'stopped' | undefined {
 function countMetadata(messages: readonly ExportedMessage[]): ExportedSessionMetadata {
   let userCount = 0;
   let assistantCount = 0;
-  let artifactCount = 0;
   for (const message of messages) {
     if (message.role === 'user') userCount += 1;
     if (message.role === 'assistant') assistantCount += 1;
-    if (message.artifact) artifactCount += 1;
   }
   return {
     messageCount: messages.length,
     userCount,
     assistantCount,
-    artifactCount,
   };
 }
 
@@ -130,14 +118,6 @@ function toExportedMessage(message: Message | ExportedMessage): ExportedMessage 
   };
   if (Array.isArray(message.thoughts) && message.thoughts.length > 0) {
     exported.thoughts = [...message.thoughts];
-  }
-  if (message.artifact) {
-    exported.artifact = {
-      id: message.artifact.id,
-      title: message.artifact.title,
-      language: message.artifact.language,
-      code: message.artifact.code,
-    };
   }
   const status = normalizeStatus(message.status);
   if (status) exported.status = status;
@@ -209,29 +189,9 @@ function normalizeSession(session: ExportedSession | SessionInput): ExportedSess
   return createExportedSession(session as SessionInput);
 }
 
-function fenceForCode(code: string): string {
-  let longest = 0;
-  let current = 0;
-  for (const char of code) {
-    if (char === '`') {
-      current += 1;
-      longest = Math.max(longest, current);
-    } else {
-      current = 0;
-    }
-  }
-  return '`'.repeat(Math.max(3, longest + 1));
-}
-
-function sanitizeLanguage(language: string): string {
-  const cleaned = language.replace(/[`\r\n]/g, '').trim();
-  return cleaned || 'text';
-}
-
 /**
  * Serialize a session to publication-ready Markdown.
- * Includes a metadata header, collapsible <details> reasoning traces,
- * and fenced code artifacts.
+ * Includes a metadata header and collapsible <details> reasoning traces.
  */
 export function exportSessionToMarkdown(
   session: ExportedSession | SessionInput,
@@ -271,16 +231,6 @@ export function exportSessionToMarkdown(
       }
       lines.push('');
       lines.push('</details>');
-      lines.push('');
-    }
-    if (message.artifact) {
-      const artifactTitle = message.artifact.title.trim() || 'artifact';
-      lines.push(`### Artifact: ${artifactTitle}`);
-      lines.push('');
-      const fence = fenceForCode(message.artifact.code);
-      lines.push(`${fence}${sanitizeLanguage(message.artifact.language)}`);
-      lines.push(message.artifact.code);
-      lines.push(fence);
       lines.push('');
     }
     lines.push('---');

@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GET as listArtifacts, POST as createArtifact } from '@/app/api/artifacts/route';
 import {
   DELETE as deleteThread,
   GET as getThread,
   PATCH as patchThread,
 } from '@/app/api/threads/[id]/route';
 import { GET as listThreads, POST as createThread } from '@/app/api/threads/route';
-import { getDatabase, resetDatabase } from '@/server/db/repository';
+import { resetDatabase } from '@/server/db/repository';
 import { resetDbRateLimiters } from '@/server/db/request-owner';
 
 const BASE = 'http://localhost:3000';
@@ -71,7 +70,7 @@ afterEach(() => {
   resetDbRateLimiters();
 });
 
-describe('thread and artifact owner isolation', () => {
+describe('thread owner isolation', () => {
   it("returns another owner's thread as 404 for list, read, update, append, and delete", async () => {
     const ownerB = await createOwnedThread('Owner B private thread', undefined, [
       { role: 'user', content: 'Owner B secret message' },
@@ -152,109 +151,5 @@ describe('thread and artifact owner isolation', () => {
       routeParams(ownerB.threadId),
     );
     expect(ownerBStillExists.status).toBe(200);
-  });
-
-  it('filters artifacts and returns 404 when another owner reads or revises one', async () => {
-    const ownerB = await createOwnedThread('Owner B thread', undefined, [
-      { role: 'user', content: 'Owner B private message' },
-    ]);
-    const ownerA = await createOwnedThread('Owner A thread');
-    const ownerBArtifactResponse = await createArtifact(
-      request(
-        `${BASE}/api/artifacts`,
-        'POST',
-        {
-          title: 'owner-b.ts',
-          code: 'export const privateValue = true;',
-          ownerId: ownerIdFromCookie(ownerA.cookie),
-        },
-        ownerB.cookie,
-      ),
-    );
-    expect(ownerBArtifactResponse.status).toBe(201);
-    const ownerBArtifact = (await ownerBArtifactResponse.json()) as {
-      artifact: { id: string };
-    };
-    const ownerAArtifactResponse = await createArtifact(
-      request(
-        `${BASE}/api/artifacts`,
-        'POST',
-        { title: 'owner-a.ts', code: 'export const own = 1;' },
-        ownerA.cookie,
-      ),
-    );
-    expect(ownerAArtifactResponse.status).toBe(201);
-    const ownerAArtifact = (await ownerAArtifactResponse.json()) as {
-      artifact: { id: string };
-    };
-
-    const ownerAList = await listArtifacts(
-      request(`${BASE}/api/artifacts`, 'GET', undefined, ownerA.cookie),
-    );
-    const ownerAItems = (await ownerAList.json()) as { items: Array<{ id: string }> };
-    expect(ownerAItems.items.map((item) => item.id)).toEqual([ownerAArtifact.artifact.id]);
-    const ownerASearch = await listArtifacts(
-      request(`${BASE}/api/artifacts?q=privateValue`, 'GET', undefined, ownerA.cookie),
-    );
-    expect((await ownerASearch.json()).items).toEqual([]);
-
-    const foreignThreadArtifact = await createArtifact(
-      request(
-        `${BASE}/api/artifacts`,
-        'POST',
-        { title: 'foreign-thread.ts', code: 'export {}', threadId: ownerB.threadId },
-        ownerA.cookie,
-      ),
-    );
-    const foreignMessageArtifact = await createArtifact(
-      request(
-        `${BASE}/api/artifacts`,
-        'POST',
-        { title: 'foreign-message.ts', code: 'export {}', messageId: ownerB.messages[0].id },
-        ownerA.cookie,
-      ),
-    );
-    expect(foreignThreadArtifact.status).toBe(404);
-    expect(foreignMessageArtifact.status).toBe(404);
-
-    const reviseForeign = await createArtifact(
-      request(
-        `${BASE}/api/artifacts`,
-        'POST',
-        { artifactId: ownerBArtifact.artifact.id, code: 'export const privateValue = false;' },
-        ownerA.cookie,
-      ),
-    );
-    expect(reviseForeign.status).toBe(404);
-    const reviseOwnerAFromB = await createArtifact(
-      request(
-        `${BASE}/api/artifacts`,
-        'POST',
-        { artifactId: ownerAArtifact.artifact.id, code: 'export const own = 2;' },
-        ownerB.cookie,
-      ),
-    );
-    expect(reviseOwnerAFromB.status).toBe(404);
-
-    const database = getDatabase();
-    const ownerAId = ownerIdFromCookie(ownerA.cookie);
-    const ownerBId = ownerIdFromCookie(ownerB.cookie);
-    expect(database.getArtifact(ownerAId, ownerAArtifact.artifact.id).ownerId).toBe(ownerAId);
-    expect(() => database.getArtifact(ownerAId, ownerBArtifact.artifact.id)).toThrowError(
-      /was not found/,
-    );
-    expect(() => database.getArtifactHistory(ownerAId, ownerBArtifact.artifact.id)).toThrowError(
-      /was not found/,
-    );
-    expect(() => database.getArtifact(ownerBId, ownerAArtifact.artifact.id)).toThrowError(
-      /was not found/,
-    );
-    expect(database.getArtifact(ownerBId, ownerBArtifact.artifact.id).ownerId).toBe(ownerBId);
-
-    const ownerBThreadStillExists = await getThread(
-      request(`${BASE}/api/threads/${ownerB.threadId}`, 'GET', undefined, ownerB.cookie),
-      routeParams(ownerB.threadId),
-    );
-    expect(ownerBThreadStillExists.status).toBe(200);
   });
 });

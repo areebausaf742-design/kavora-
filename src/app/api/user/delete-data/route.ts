@@ -9,8 +9,14 @@ export const dynamic = 'force-dynamic';
 
 const scopeSchema = z.object({ scope: z.enum(['chats', 'memory', 'all']).optional() }).strict();
 type Scope = 'chats' | 'memory' | 'all';
+/**
+ * The database RPC still reports how many legacy artifact rows it detached or
+ * removed. Those counts are tolerated on the wire but not surfaced, because the
+ * Artifact feature is no longer part of the product.
+ */
 type DeleteCounts = {
-  threads: number; messages: number; artifacts: number; artifactsDetached: number;
+  threads: number; messages: number;
+  artifacts?: number; artifactsDetached?: number;
   memoryDocuments: number; settings: boolean;
 };
 
@@ -35,7 +41,7 @@ async function deleteOwnerData(
     p_settings_user_id: settingsUserId,
   }, { signal });
   const data = result.ok ? result.data : null;
-  if (!data || ['threads', 'messages', 'artifacts', 'artifactsDetached', 'memoryDocuments'].some(
+  if (!data || ['threads', 'messages', 'memoryDocuments'].some(
     (key) => !Number.isSafeInteger(data[key as keyof DeleteCounts]) || Number(data[key as keyof DeleteCounts]) < 0,
   ) || typeof data.settings !== 'boolean') {
     throw new RepositoryError(503, 'PERSISTENCE_UNAVAILABLE', 'Atomic owner-data deletion failed.');

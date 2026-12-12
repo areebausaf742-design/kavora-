@@ -13,8 +13,7 @@ import type { WorkspaceSnapshot } from '@/types/workspace';
  *    that 404s used to wedge the whole sync — leaving a junk "New thread" row
  *    in the sidebar. The 404 is now the idempotent completion of the delete,
  *    and the transient placeholder is dropped even when nothing merged.
- * 3. Dead code: the unused `/api/artifacts?limit=100` hydration fetch and the
- *    unused `--workbench-width` variable.
+ * 3. Dead code: the unused `--workbench-width` variable.
  */
 
 const root = process.cwd();
@@ -22,7 +21,6 @@ const read = (relative: string) => readFileSync(join(root, relative), 'utf8');
 
 const LINKS_KEY = 'kavora.workspace.api-sync.v1';
 
-const workspaceSync = read('src/hooks/workspace-api-sync.ts');
 const tokens = read('src/styles/tokens.css');
 const premium = read('src/styles/premium.css');
 const shell = read('src/styles/shell.css');
@@ -52,7 +50,7 @@ const localThread = (id: string, title: string) => ({
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 const seedLinks = (threads: Record<string, unknown>) => {
-  localStorage.setItem(LINKS_KEY, JSON.stringify({ threads, artifacts: {}, deletedArtifacts: [] }));
+  localStorage.setItem(LINKS_KEY, JSON.stringify({ threads }));
 };
 
 beforeEach(() => localStorage.clear());
@@ -79,7 +77,6 @@ describe('P3.1 — phantom threads cannot wedge the sync', () => {
       if (method === 'POST' && path === '/api/threads') {
         return reply({ thread: { id: 'srv-2', version: 1 }, messages: [{ id: 'srv-msg' }] }, 201);
       }
-      if (path.startsWith('/api/artifacts')) return reply({ items: [], nextCursor: null });
       throw new Error(`Unexpected fetch ${method} ${path}`);
     });
     vi.stubGlobal('fetch', fetcher);
@@ -135,7 +132,6 @@ describe('P3.1 — phantom threads cannot wedge the sync', () => {
       const path = String(input);
       calls.push(path);
       if (path.startsWith('/api/threads')) return reply({ items: [], nextCursor: null });
-      if (path.startsWith('/api/artifacts')) return reply({ items: [], nextCursor: null });
       throw new Error(`Unexpected fetch ${path}`);
     });
     vi.stubGlobal('fetch', fetcher);
@@ -152,16 +148,12 @@ describe('P3.1 — phantom threads cannot wedge the sync', () => {
     // no-op (the old code returned early on `!changed` and kept it).
     expect(merged.threads.map((thread) => thread.id)).toEqual(['t1']);
     expect(merged.conversations['new-thread']).toBeUndefined();
-    // Hydration reads thread details — not the artifact list.
+    // Hydration reads thread details only; there is no artifact collection route.
     expect(calls.some((path) => path.startsWith('/api/artifacts'))).toBe(false);
   });
 });
 
 describe('P3.3 — dead code stays dead', () => {
-  it('removes the unused /api/artifacts?limit=100 hydration fetch', () => {
-    expect(workspaceSync).not.toMatch(/pages<RemoteArtifact>\('\/api\/artifacts'\)/);
-  });
-
   it('removes the unused --workbench-width variable', () => {
     expect(tokens).not.toContain('--workbench-width');
   });

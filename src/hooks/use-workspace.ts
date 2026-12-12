@@ -42,7 +42,6 @@ import {
 } from '@/types/deep-research';
 import { steerResearchRun } from '@/lib/deep-research-client';
 import type {
-  Artifact,
   Message,
   MessageAttachment,
   MessageToolActivity,
@@ -72,8 +71,6 @@ export interface UseWorkspaceOptions {
   transport?: StreamTransport;
   /** Enable database synchronization in unit tests (normally only enabled in the browser). */
   sync?: boolean;
-  /** Called when a live stream emits a generated artifact (opens the Workbench). */
-  onArtifact?: (artifact: Artifact) => void;
   /** Called when a chat request is explicitly rejected (e.g. 429 rate limit or 400 validation). */
   onError?: (error: WorkspaceError) => void;
 }
@@ -726,12 +723,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     };
     void run();
   }, []);
-  const onArtifactRef = useRef(options.onArtifact);
   const onErrorRef = useRef(options.onError);
 
   useEffect(() => {
     transportRef.current = transportOption;
-    onArtifactRef.current = options.onArtifact;
     onErrorRef.current = options.onError;
   });
 
@@ -1146,7 +1141,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         ...s,
         conversations: {
           ...s.conversations,
-          [threadId]: [...base, { ...reply, content: '', artifact: undefined }],
+          [threadId]: [...base, { ...reply, content: '' }],
         },
       }));
       timer.current = setInterval(() => {
@@ -1165,7 +1160,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           const nextMessages = updateMessageById(existing, reply.id, () => ({
             ...reply,
             content: contentSnapshot,
-            artifact: complete ? reply.artifact : undefined,
             status: complete ? ('complete' as const) : ('streaming' as const),
           }));
           if (nextMessages === existing) return s;
@@ -1270,7 +1264,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       let hasFirstFrame = false;
       let errored = false;
       let timedOut = false;
-      let openedArtifact = false;
       // The error card's "Try again" runs once silently before any error is
       // shown: a normal chat turn that fails with nothing visible is re-run
       // once, and only a second failure surfaces the retryable error card.
@@ -1897,21 +1890,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 receivedText = true;
                 accumulatedText += content;
                 scheduleDelta(content);
-                break;
-              }
-              case 'artifact': {
-                flushPendingDelta();
-                const artifact: Artifact = {
-                  id: event.artifact.id,
-                  title: event.artifact.title,
-                  language: event.artifact.language,
-                  code: event.artifact.code,
-                };
-                patchMessage(threadId, replyId, (m) => ({ ...m, artifact }));
-                if (!openedArtifact) {
-                  openedArtifact = true;
-                  onArtifactRef.current?.(artifact);
-                }
                 break;
               }
               case 'meta':

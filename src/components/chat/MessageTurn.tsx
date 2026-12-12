@@ -15,15 +15,15 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { Textarea } from '@/components/ui/textarea';
+import { toast } from 'sonner';
 import {
   isRetryableSearchError,
   RETRYABLE_SEARCH_ERRORS,
   searchErrorMessage,
 } from '@/lib/web-search-client';
 import type { WebSearchErrorCode } from '@/types/web-search';
-import type { Artifact, Message } from '@/types/workspace';
+import type { Message } from '@/types/workspace';
 import type { SteeringAction } from '@/types/deep-research';
-import { copyText } from './CodeBlock';
 import { MemoizedMarkdown } from './MemoizedMarkdown';
 import { ThinkingBlock } from './ThinkingBlock';
 import { linkCitations, SearchErrorNotice, SearchStatusLine, SourceList } from './WebSearch';
@@ -52,6 +52,17 @@ function isRetryableCode(code: string | undefined): boolean {
   return true;
 }
 
+/** Copy plain text, with an honest failure message when the clipboard is blocked. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    toast.error('Copy unavailable. Select the text and copy it manually.');
+    return false;
+  }
+}
+
 export const MessageTurn = memo(function MessageTurn({
   message,
   busy,
@@ -65,7 +76,6 @@ export const MessageTurn = memo(function MessageTurn({
   busy: boolean;
   isActiveStream?: boolean;
   isLatest?: boolean;
-  onOpen?: (artifact: Artifact) => void;
   onRevise: (id: string, text?: string) => void;
   onBranch: (id: string) => void;
   /** Queues a mid-flight steering action for a deep-research run owned by the requester. */
@@ -100,12 +110,8 @@ export const MessageTurn = memo(function MessageTurn({
 
   const markdown = useMemo(() => {
     if (message.role !== 'assistant') return message.content;
-    const content =
-      message.artifact && !message.content.includes(message.artifact.code)
-        ? `${message.content}\n\n\`\`\`${message.artifact.language}\n${message.artifact.code}\n\`\`\``
-        : message.content;
-    return linkCitations(content, message.id, sources.length);
-  }, [message.role, message.content, message.artifact, message.id, sources.length]);
+    return linkCitations(message.content, message.id, sources.length);
+  }, [message.role, message.content, message.id, sources.length]);
 
   if (message.role === 'user')
     return (
