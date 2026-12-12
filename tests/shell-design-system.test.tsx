@@ -54,18 +54,18 @@ describe('shell palette tokens', () => {
   const lightBlock = tokens.slice(tokens.indexOf('.light {'));
 
   it.each([
-    ['bg', '#141413', '#f7f5f0'],
-    ['surface', '#1b1b19', '#f0ede6'],
-    ['elevated', '#22221f', '#fcfbf7'],
-    ['border', '#3b3933', '#d2cbc0'],
-    ['hairline', '#2b2a26', '#e3ded4'],
-    ['text', '#f2efe8', '#211f1b'],
-    ['text-muted', '#b4afa4', '#575248'],
-    ['text-faint', '#9d978c', '#686257'],
-    ['accent', '#d2b88f', '#745535'],
-    ['accent-contrast', '#251d14', '#fffdf8'],
-    ['kv-web', '#56b8a8', '#0b7a6c'],
-    ['kv-think', '#d9ae62', '#8f5f0a'],
+    ['bg', '#0e0e10', '#fcfcfc'],
+    ['surface', '#161618', '#f7f7f8'],
+    ['elevated', '#1e1e21', '#ffffff'],
+    ['border', '#2c2c30', '#e3e3e7'],
+    ['hairline', '#212124', '#ececef'],
+    ['text', '#ededef', '#0e0e10'],
+    ['text-muted', '#a3a3aa', '#52525a'],
+    ['text-faint', '#8c8c94', '#62626a'],
+    ['accent', '#f2f2f3', '#18181b'],
+    ['accent-contrast', '#0e0e10', '#ffffff'],
+    ['kv-web', '#5ec4b6', '#0b7a6c'],
+    ['kv-think', '#c9a7ff', '#6d3fd1'],
   ])('defines --%s for dark and light themes', (name, dark, light) => {
     expect(darkBlock).toMatch(new RegExp(`--${name}:\\s*${dark};`, 'i'));
     expect(lightBlock).toMatch(new RegExp(`--${name}:\\s*${light};`, 'i'));
@@ -81,23 +81,23 @@ describe('shell palette tokens', () => {
   });
 
   it('defines the menu shadow per theme', () => {
-    expect(darkBlock).toContain('--shadow-menu: 0 8px 24px -4px rgb(0 0 0 / 0.5);');
+    expect(darkBlock).toContain('--shadow-menu: 0 0 0 1px rgb(255 255 255 / 0.04), 0 12px 32px -8px rgb(0 0 0 / 0.6);');
     expect(lightBlock).toContain('--shadow-menu: 0 8px 24px -6px rgb(17 17 16 / 0.14);');
   });
 
-  it('keeps the radius scale: 8 rows/inputs, 12 cards/menus/code, 16 dialogs, 18 composer, 999 pills', () => {
+  it('keeps the radius scale: 8 rows/inputs, 12 cards/menus/code, 16 dialogs, 26 composer, 999 pills', () => {
     expect(darkBlock).toContain('--radius-sm: 8px;');
     expect(darkBlock).toContain('--radius-md: 12px;');
     expect(darkBlock).toContain('--radius-lg: 16px;');
     expect(darkBlock).toContain('--radius-card: 12px;');
-    expect(darkBlock).toContain('--radius-composer: 18px;');
+    expect(darkBlock).toContain('--radius-composer: 26px;');
     expect(darkBlock).toContain('--pill-radius: 999px;');
   });
 
   it('updates the browser theme colors to the real body backgrounds', () => {
     expect(viewport.themeColor).toEqual([
-      { media: '(prefers-color-scheme: dark)', color: '#141413' },
-      { media: '(prefers-color-scheme: light)', color: '#F7F5F0' },
+      { media: '(prefers-color-scheme: dark)', color: '#0E0E10' },
+      { media: '(prefers-color-scheme: light)', color: '#FCFCFC' },
     ]);
   });
 });
