@@ -7,7 +7,7 @@ import { viewport } from '@/app/layout';
  * P1 brand & accessibility defects from the professional UI/UX audit:
  *
  * 1. Light mode used near-black (`#201a13`) for accents — a dedicated `--brand`
- *    token (`#745535` light / `#D2B88F` dark) now drives focus rings, active
+ *    token (`#2563EB` light / `#7EA6FF` dark) now drives focus rings, active
  *    nav and links.
  * 2. Focus rings must be `0 0 0 2px var(--brand)` with `outline-offset: 2px`
  *    so they clear WCAG non-text contrast against both themes.
@@ -40,9 +40,9 @@ const ruleBlock = (source: string, pattern: RegExp) => {
 };
 
 describe('P1.1 — dedicated --brand token per theme', () => {
-  it('defines the warm brand color for dark and light', () => {
-    expect(tokenValue(darkBlock, 'brand')?.toUpperCase()).toBe('#D2B88F');
-    expect(tokenValue(lightBlock, 'brand')?.toUpperCase()).toBe('#745535');
+  it('defines the calm blue brand color for dark and light', () => {
+    expect(tokenValue(darkBlock, 'brand')?.toUpperCase()).toBe('#7EA6FF');
+    expect(tokenValue(lightBlock, 'brand')?.toUpperCase()).toBe('#2563EB');
   });
 
   it('uses --brand for focus rings, active nav, and links', () => {
@@ -83,13 +83,13 @@ describe('P1.2 — WCAG focus rings', () => {
 });
 
 describe('P1.3 — theme-color matches the real body background', () => {
-  it('declares the token-owned graphite and ivory backgrounds', () => {
+  it('declares the token-owned graphite and white backgrounds', () => {
     expect(viewport.themeColor).toEqual([
-      { media: '(prefers-color-scheme: dark)', color: '#141413' },
-      { media: '(prefers-color-scheme: light)', color: '#F7F5F0' },
+      { media: '(prefers-color-scheme: dark)', color: '#0E0E10' },
+      { media: '(prefers-color-scheme: light)', color: '#FCFCFC' },
     ]);
-    expect(tokenValue(darkBlock, 'bg')?.toUpperCase()).toBe('#141413');
-    expect(tokenValue(lightBlock, 'bg')?.toUpperCase()).toBe('#F7F5F0');
+    expect(tokenValue(darkBlock, 'bg')?.toUpperCase()).toBe('#0E0E10');
+    expect(tokenValue(lightBlock, 'bg')?.toUpperCase()).toBe('#FCFCFC');
     expect(read('src/styles/premium.css')).not.toMatch(/--bg\s*:/);
   });
 });

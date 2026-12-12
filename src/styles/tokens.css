@@ -6,7 +6,7 @@
     --surface: #161618;
     --elevated: #1e1e21;
     --border: #2c2c30;
-    --control-border: #5b5b62;
+    --control-border: #6b6b73;
     --hairline: #212124;
     --text: #ededef;
     --text-muted: #a3a3aa;
@@ -119,7 +119,7 @@
     --font-code: var(--font-jetbrains), monospace;
     --font-mono: var(--font-code);
     --font-heading: var(--font-ui);
-    --font-display: var(--font-ui);
+    --font-display: var(--font-instrument-serif), Georgia, serif;
     --font-greeting: var(--font-display);
     --background: var(--bg);
     --foreground: var(--text);
@@ -193,7 +193,7 @@
   .light {
     color-scheme: light;
     /* Clean white canvas, near-black ink, neutral control boundaries. */
-    --bg: #ffffff;
+    --bg: #fcfcfc;
     --surface: #f7f7f8;
     --elevated: #ffffff;
     --border: #e3e3e7;
@@ -208,7 +208,7 @@
     --accent-hover: #000000;
     --accent-contrast: #ffffff;
     --accent-subtle: #f0f0f2;
-    --brand: #2f6fed;
+    --brand: #2563eb;
     --selection: #d6e3ff;
     --selection-text: #0e0e10;
     --kv-web: #0b7a6c;
@@ -217,7 +217,7 @@
     --danger: #c42b22;
     --success: #1d7a4c;
     --warning: #8a5a00;
-    --info: #2f6fed;
+    --info: #2563eb;
     --shadow-sm: 0 1px 2px rgb(17 17 16 / 0.04);
     --shadow-md: 0 4px 12px rgb(17 17 16 / 0.06);
     --shadow-lg: 0 12px 32px rgb(17 17 16 / 0.08);
