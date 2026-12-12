@@ -74,6 +74,25 @@ Important upgrade files:
   Destructive maintenance is outside automatic migrations under
   `supabase/operations/`; ordinary migration replay never purges legacy RAG.
 
+### Thread persistence RPC rollout
+
+The application sends five named arguments to `kavora_replace_thread_records`.
+If PostgREST returns `404 PGRST202`, compare the migration history and actual RPC
+signatures before deploying. The old six-argument RPC replaces artifact rows;
+never pass an empty or null `p_artifacts` to make that call succeed.
+
+1. Verify no running or rollback application version still needs the retired
+   six-argument signature. Test migration replay on a staging database first.
+2. Apply pending tracked migrations in order, including
+   `20261211090000_remove_artifact_rpc.sql` and then
+   `20261212190000_harden_thread_records_rpc.sql`. The first adds the five-argument
+   signature without deleting historical artifacts; the second restores invoker
+   execution and the previous timeout settings, and signals a schema-cache reload.
+3. Confirm that PostgREST recognizes the five-argument signature and that a
+   service-role write succeeds on a disposable staging owner. Confirm a stale
+   revision returns application HTTP 409 without another write. Then deploy the
+   application change and monitor `PGRST202` and `PERSISTENCE_CONFLICT` separately.
+
 ### Duplicate version fixed: stop and inspect existing installations
 
 The old tree had both an event-index migration and a tool-audit migration named

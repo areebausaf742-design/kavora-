@@ -38,7 +38,7 @@ function ownerIdFromResponse(response: Response): string {
   return ownerId;
 }
 
-function mockPostgrest(options: { failWrite?: boolean } = {}) {
+function mockPostgrest(options: { writeError?: () => Response } = {}) {
   const rows: Record<TableName, StoredRow[]> = {
     kavora_threads: [],
     kavora_messages: [],
@@ -80,7 +80,7 @@ function mockPostgrest(options: { failWrite?: boolean } = {}) {
     }
 
     if (pathname.endsWith('/rpc/kavora_replace_thread_records')) {
-      if (options.failWrite) return Response.json({ code: 'injected_failure' }, { status: 500 });
+      if (options.writeError) return options.writeError();
       const payload = JSON.parse(String(init?.body ?? '{}')) as {
         p_owner_id: string;
         p_scope_key: string;
@@ -88,9 +88,15 @@ function mockPostgrest(options: { failWrite?: boolean } = {}) {
         p_threads: Record<string, unknown>[];
         p_messages: Record<string, unknown>[];
       };
+      if (
+        Object.keys(payload).sort().join(',') !==
+        'p_expected_revision,p_messages,p_owner_id,p_scope_key,p_threads'
+      ) {
+        return Response.json({ code: 'PGRST202' }, { status: 404 });
+      }
       const revision = revisions.get(payload.p_scope_key) ?? 0;
       if (payload.p_expected_revision !== revision) {
-        return Response.json({ code: '40001' }, { status: 400 });
+        return Response.json({ code: '40001' }, { status: 500 });
       }
       for (const tableName of Object.keys(rows) as TableName[]) {
         rows[tableName] = rows[tableName].filter((row) => row.owner_id !== payload.p_owner_id);
@@ -127,8 +133,14 @@ afterEach(() => {
 });
 
 describe('durable thread repository adapter', () => {
-  it('returns 503 when a mutation cannot be persisted', async () => {
-    mockPostgrest({ failWrite: true });
+  it.each([
+    ['unrelated code', () => Response.json({ code: 'XX000', message: '40001' }, { status: 500 })],
+    ['similar code', () => Response.json({ code: '40001x' }, { status: 500 })],
+    ['non-JSON response', () => new Response('upstream 40001', { status: 500 })],
+    ['uniqueness violation', () => Response.json({ code: '23505' }, { status: 409 })],
+    ['missing RPC', () => Response.json({ code: 'PGRST202' }, { status: 404 })],
+  ] as const)('returns a sanitized 503 for %s', async (_kind, writeError) => {
+    mockPostgrest({ writeError });
 
     const response = await createThread(
       jsonRequest(`${SUPABASE_URL}/api/threads`, 'POST', { title: 'Must not report success' }),
@@ -137,8 +149,29 @@ describe('durable thread repository adapter', () => {
     expect(response.status).toBe(503);
     const body = (await response.json()) as { error: { code: string; message: string } };
     expect(body.error.code).toBe('PERSISTENCE_UNAVAILABLE');
+    expect(body.error.message).toBe('Persistent storage is unavailable. Please retry shortly.');
     expect(body.error.message).not.toContain(TEST_SERVICE_KEY);
   });
+
+  it.each([400, 409, 500])(
+    'surfaces SQLSTATE 40001 at HTTP %i as a 409 without replaying the write',
+    async (status) => {
+      const writeError = vi.fn(() =>
+        Response.json({ code: '40001', details: 'private upstream detail' }, { status }),
+      );
+      mockPostgrest({ writeError });
+
+      const response = await createThread(
+        jsonRequest(`${SUPABASE_URL}/api/threads`, 'POST', { title: 'Stale mutation' }),
+      );
+
+      expect(response.status).toBe(409);
+      const body = (await response.json()) as { error: { code: string; message: string } };
+      expect(body.error.code).toBe('PERSISTENCE_CONFLICT');
+      expect(body.error.message).not.toContain('private upstream detail');
+      expect(writeError).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('rejects oversized thread bodies with 413 before parsing', async () => {
     const threadResponse = await createThread(
