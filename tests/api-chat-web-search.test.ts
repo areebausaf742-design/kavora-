@@ -263,7 +263,7 @@ describe('POST /api/chat with web search', () => {
     );
     expect(system).toContain('database-style table of sources unless the user explicitly asks');
     expect(system).toContain('When sources conflict, briefly summarize your approach');
-    expect(system).toContain('inside <thought> and </thought> tags');
+    expect(system).toContain('brief public approach summary');
     expect(system.split(THOUGHT_PROTOCOL_PROMPT)).toHaveLength(2);
     expect(system).toContain('descriptive inline Markdown link');
     expect(system).toContain('bracketed numeric citations');

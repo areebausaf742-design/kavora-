@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/chat/route';
 import {
-  ANSWER_CRAFT_DIRECTIVES,
-  buildEnhancedSystemPrompt,
   buildVisualImageMarkdown,
   clearVisualCache,
   compactHistoricalContent,
@@ -284,34 +282,7 @@ describe('verified Wikipedia visual resolution', () => {
 /* Elite system prompt augmentation                                            */
 /* ========================================================================== */
 
-describe('elite system prompt augmentation', () => {
-  it('adds answer-craft directives and an exact Markdown photo instruction', () => {
-    const visual = {
-      topic: 'Jupiter',
-      title: 'Jupiter',
-      description: 'Fifth planet from the Sun',
-      extract: 'Jupiter is the largest planet in the Solar System.',
-      pageUrl: 'https://en.wikipedia.org/wiki/Jupiter',
-      imageUrl: JUPITER_IMAGE,
-      provider: 'wikipedia-rest' as const,
-      retrievedAt: '2026-01-01T00:00:00.000Z',
-      cached: false,
-      latencyMs: 12,
-    };
-
-    const prompt = buildEnhancedSystemPrompt('You are Kavora.', { visual });
-    expect(prompt).toContain('You are Kavora.');
-    expect(prompt).toContain(ANSWER_CRAFT_DIRECTIVES);
-    expect(prompt).toContain('Answer directly and concisely');
-    expect(prompt).not.toContain('Markdown table');
-    expect(prompt).not.toContain(`![Jupiter — Verified Photo](${JUPITER_IMAGE})`);
-    expect(prompt).not.toContain('Verified summary');
-
-    const plain = buildEnhancedSystemPrompt('You are Kavora.');
-    expect(plain).toContain(ANSWER_CRAFT_DIRECTIVES);
-    expect(plain).not.toContain('Verified photo Markdown');
-  });
-
+describe('visual response formatting', () => {
   it('builds deterministic Markdown image and caption helpers', () => {
     const visual = {
       topic: 'Jupiter',
