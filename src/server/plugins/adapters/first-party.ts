@@ -154,7 +154,7 @@ const TOOL_CATALOG: Readonly<Record<FirstPartyProviderId, readonly PluginAdapter
       'github',
       'files.get',
       'Read repository file',
-      'Read a bounded UTF-8 text excerpt from a file on the default branch. Omit path to read the repository README.',
+      'Read a bounded UTF-8 text excerpt from a file on the default branch. Omit path to check for a README and read it if present.',
       ['repo.read'],
       repositorySchema({ path: string('Optional file path relative to the repository root') }),
     ),
@@ -429,6 +429,20 @@ async function readBoundedJson(
   return text ? (JSON.parse(text) as unknown) : null;
 }
 
+/** Only report an absent README for metadata identifying the requested repository. */
+function missingReadmeFinding(payload: unknown, args: AdapterInvokeInput['args']) {
+  if (!isRecord(payload)) return null;
+  const { name, full_name: fullName, owner } = payload;
+  const matches = (value: unknown, expected: string) =>
+    typeof value === 'string' && value.toLowerCase() === expected.toLowerCase();
+  if (name === undefined && fullName === undefined) return null;
+  if (name !== undefined && !matches(name, String(args.repo))) return null;
+  if (fullName !== undefined && !matches(fullName, `${args.owner}/${args.repo}`)) return null;
+  if (owner !== undefined && (!isRecord(owner) || !matches(owner.login, String(args.owner))))
+    return null;
+  return { title: 'README not found' };
+}
+
 /**
  * Project a raw provider payload onto the minimal shape that is safe to hand
  * to the model. Keep the fields understood by the findings verifier, not
@@ -619,14 +633,28 @@ class FirstPartyAdapter implements PluginProviderAdapter {
       ? AbortSignal.any([input.signal, controller.signal])
       : controller.signal;
     try {
-      const response = await fetch(request.url, {
+      const init: RequestInit = {
         method: request.method,
         headers: request.headers,
         ...(request.body ? { body: request.body } : {}),
         signal,
         cache: 'no-store',
         redirect: 'error',
-      });
+      };
+      let response = await fetch(request.url, init);
+      const missingReadme =
+        this.providerId === 'github' &&
+        input.toolName === 'files.get' &&
+        input.args.path === undefined &&
+        response.status === 404;
+      if (missingReadme) {
+        // GitHub also returns 404 for inaccessible repositories. The starter's
+        // metadata read runs concurrently, and model calls run independently.
+        // Confirm access with this exact credential and the same timeout/limits.
+        void response.body?.cancel().catch(() => {});
+        const metadata = buildRequest({ ...input, toolName: 'repos.get' }, 'github');
+        response = await fetch(metadata.url, init);
+      }
       if (!response.ok) {
         // Error bodies and request URLs may contain echoed credentials and
         // private repository data. Diagnose with fixed fields only; do not
@@ -679,7 +707,11 @@ class FirstPartyAdapter implements PluginProviderAdapter {
         response,
         projected ? MAX_PROJECTED_RESPONSE_BYTES : MAX_RESPONSE_BYTES,
       );
-      const data = projected ? projectToolOutput(input.toolName, raw) : raw;
+      const data = missingReadme
+        ? missingReadmeFinding(raw, input.args)
+        : projected
+          ? projectToolOutput(input.toolName, raw)
+          : raw;
       if (projected && data === null) {
         return safeError(
           this.providerId,

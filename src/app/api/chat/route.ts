@@ -44,7 +44,8 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const GITHUB_REVIEW_INSTRUCTIONS =
-  'Review only the requested GitHub repository. Its metadata, README, root directory and open issues were read for you. ' +
+  'Review only the requested GitHub repository. Its metadata, root directory and open issues were read for you. ' +
+  'The README was checked but may not exist. If absent, continue with the other findings. Do not invent README contents or retry with guessed paths. ' +
   'Use the GitHub tools for more detail. Base suggestions on those findings, state any evidence limits and never ask the user to paste files, a directory tree or issues.';
 
 const SPECULATION_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
