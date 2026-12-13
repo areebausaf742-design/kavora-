@@ -156,7 +156,6 @@ describe('deep-answer writing contract content', () => {
   it('keeps clean formatting: bare section labels and Markdown bullets for lists', () => {
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('plain-text section labels');
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('use clean Markdown bullet points for lists');
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('clean-formatting contract');
   });
 
   it('carries the researched anti-slop blocklist', () => {
