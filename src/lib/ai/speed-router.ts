@@ -193,6 +193,7 @@ const OUTPUT_TOKENS = {
 /** Service objectives for telemetry and the generating UI state (ms). */
 const TARGETS = {
   fastSimple: { firstTokenMs: 1_500, totalMs: 12_000 },
+  fastModerate: { firstTokenMs: 1_500, totalMs: 15_000 },
   deepStandardThinking: { firstTokenMs: 2_500, totalMs: 45_000 },
   deepHighThinking: { firstTokenMs: 6_000, totalMs: 60_000 },
   webSearch: { firstTokenMs: 6_000, totalMs: 45_000 },
