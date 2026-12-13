@@ -17,6 +17,8 @@ import { isPluginProviderConfigured } from '@/server/plugins/providers/registry'
 import { isVerifiedAuthConfigured } from '@/server/plugins/connections/auth';
 import { isServerProvidersEnabled } from '@/lib/ai/rate-limit';
 import { registerAdapters } from '@/server/plugins/registry/adapters';
+import { scrubSecrets } from '@/server/plugins/runtime/redact';
+import { isGitHubRepository } from '@/features/plugins/github-starter';
 
 const OWNER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_RESPONSE_BYTES = 256_000;
@@ -66,7 +68,7 @@ const MAX_SUMMARY_FIELD_LENGTH = 500;
 
 function boundedText(value: unknown): string {
   if (typeof value !== 'string') return '';
-  return value.length > MAX_SUMMARY_FIELD_LENGTH ? value.slice(0, MAX_SUMMARY_FIELD_LENGTH) : value;
+  return scrubSecrets(value).slice(0, MAX_SUMMARY_FIELD_LENGTH);
 }
 
 /**
@@ -111,6 +113,12 @@ const string = (description: string, maxLength = 200) => ({
   maxLength,
 });
 
+const repositorySchema = (extra: PluginToolInputSchema['properties'] = {}) =>
+  objectSchema({ owner: string('Repository owner'), repo: string('Repository name'), ...extra }, [
+    'owner',
+    'repo',
+  ]);
+
 function tool(
   providerId: FirstPartyProviderId,
   toolName: string,
@@ -140,10 +148,23 @@ const TOOL_CATALOG: Readonly<Record<FirstPartyProviderId, readonly PluginAdapter
       'Get repository',
       'Use for a known GitHub repository to read its metadata, including its default branch. Requires the repository owner and name; it does not list the user’s repositories or recent activity. Returns only the repository summary: name, full name, private flag, default branch and description.',
       ['repo.read'],
-      objectSchema({ owner: string('Repository owner'), repo: string('Repository name') }, [
-        'owner',
-        'repo',
-      ]),
+      repositorySchema(),
+    ),
+    tool(
+      'github',
+      'files.get',
+      'Read repository file',
+      'Read a bounded UTF-8 text excerpt from a file on the default branch. Omit path to read the repository README.',
+      ['repo.read'],
+      repositorySchema({ path: string('Optional file path relative to the repository root') }),
+    ),
+    tool(
+      'github',
+      'directories.list',
+      'List repository directory',
+      'List files and subdirectories on the default branch. Omit path for the repository root. Not recursive.',
+      ['repo.read'],
+      repositorySchema({ path: string('Optional directory path relative to the repository root') }),
     ),
     tool(
       'github',
@@ -162,14 +183,7 @@ const TOOL_CATALOG: Readonly<Record<FirstPartyProviderId, readonly PluginAdapter
       'List issues',
       'Use to inspect the open issues and pull requests returned by GitHub for a known repository. Requires the owner and repository name; returns up to perPage items (default 20, maximum 50), not a complete issue history.',
       ['issues.read'],
-      objectSchema(
-        {
-          owner: string('Repository owner'),
-          repo: string('Repository name'),
-          perPage: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
-        },
-        ['owner', 'repo'],
-      ),
+      repositorySchema({ perPage: { type: 'integer', minimum: 1, maximum: 50, default: 20 } }),
     ),
     tool(
       'github',
@@ -251,8 +265,12 @@ function safeError(
   code: StructuredPluginError['code'],
   message: string,
   retryable = false,
+  status?: number,
 ): { ok: false; error: StructuredPluginError } {
-  return { ok: false, error: { code, message, providerId, retryable } };
+  return {
+    ok: false,
+    error: { code, message, providerId, retryable, ...(status ? { details: { status } } : {}) },
+  };
 }
 
 function argumentString(args: Readonly<Record<string, unknown>>, key: string): string {
@@ -306,6 +324,22 @@ function buildRequest(
         const owner = encodeURIComponent(argumentString(args, 'owner'));
         const repo = encodeURIComponent(argumentString(args, 'repo'));
         url = new URL(`/repos/${owner}/${repo}`, API_BASES.github);
+      } else if (input.toolName === 'files.get' || input.toolName === 'directories.list') {
+        const repository = `${argumentString(args, 'owner')}/${argumentString(args, 'repo')}`;
+        if (!isGitHubRepository(repository)) throw new TypeError('Invalid repository.');
+        const path = optionalString(args, 'path');
+        const parts = path?.split('/') ?? [];
+        // URL normalizes dot segments even when percent encoded. Reject them
+        // before constructing a path; never follow a provider's download_url.
+        if (parts.some((part) => !part || part === '.' || part === '..' || part.includes('\\'))) {
+          throw new TypeError('Invalid repository path.');
+        }
+        const resource = path
+          ? `contents/${parts.map(encodeURIComponent).join('/')}`
+          : input.toolName === 'files.get'
+            ? 'readme'
+            : 'contents';
+        url = new URL(`/repos/${repository}/${resource}`, API_BASES.github);
       } else if (input.toolName === 'issues.list') {
         const owner = encodeURIComponent(argumentString(args, 'owner'));
         const repo = encodeURIComponent(argumentString(args, 'repo'));
@@ -397,10 +431,8 @@ async function readBoundedJson(
 
 /**
  * Project a raw provider payload onto the minimal shape that is safe to hand
- * to the model. GitHub repository payloads are by far the largest (each
- * repository carries every API URL, permission bit and owner profile), so
- * they are reduced to {@link GitHubRepoSummary} records. Every other tool
- * result is returned unchanged.
+ * to the model. Keep the fields understood by the findings verifier, not
+ * GitHub's raw base64, download URLs, user profiles or API links.
  */
 function projectToolOutput(toolName: string, payload: unknown): unknown {
   if (toolName === 'repos.list') {
@@ -416,12 +448,55 @@ function projectToolOutput(toolName: string, payload: unknown): unknown {
   if (toolName === 'repos.get') {
     return isRecord(payload) ? toGitHubRepoSummary(payload) : null;
   }
+  if (toolName === 'files.get') {
+    if (
+      !isRecord(payload) ||
+      payload.type !== 'file' ||
+      payload.encoding !== 'base64' ||
+      typeof payload.content !== 'string'
+    )
+      return null;
+    const bytes = Buffer.from(payload.content, 'base64');
+    if (bytes.includes(0)) return null;
+    // Never send binary data or base64 to the model. The verifier applies its
+    // own per-finding and per-turn budgets to the scrubbed excerpt.
+    try {
+      const text = scrubSecrets(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      return { path: boundedText(payload.path), text: text.slice(0, 4_000) };
+    } catch {
+      return null;
+    }
+  }
+  if (toolName === 'directories.list') {
+    if (!Array.isArray(payload)) return null;
+    const entries = payload
+      .filter(isRecord)
+      .slice(0, 80)
+      .map((item) => `${boundedText(item.path ?? item.name)}${item.type === 'dir' ? '/' : ''}`);
+    return { title: 'Directory listing', detail: entries.join(', ').slice(0, 4_000) };
+  }
+  if (toolName === 'issues.list') {
+    if (!Array.isArray(payload)) return null;
+    if (payload.length === 0) return { title: 'No open issues or pull requests' };
+    return payload
+      .filter(isRecord)
+      .slice(0, 50)
+      .map((item) => {
+        const number = typeof item.number === 'number' ? ` #${item.number}` : '';
+        return {
+          title: `${item.pull_request ? 'Pull request' : 'Issue'}${number}: ${boundedText(item.title)}`,
+          body: boundedText(item.body),
+        };
+      });
+  }
   return payload;
 }
 
 /** Tools whose raw provider payload is reduced before it reaches the model. */
 function isProjectedTool(toolName: string): boolean {
-  return toolName === 'repos.list' || toolName === 'repos.get';
+  return ['repos.list', 'repos.get', 'files.get', 'directories.list', 'issues.list'].includes(
+    toolName,
+  );
 }
 
 class FirstPartyAdapter implements PluginProviderAdapter {
@@ -560,6 +635,15 @@ class FirstPartyAdapter implements PluginProviderAdapter {
         if (this.providerId === 'github') {
           console.error('GitHub API request failed', { status: response.status });
         }
+        if (this.providerId === 'github' && response.status === 404) {
+          return safeError(
+            this.providerId,
+            'TOOL_EXECUTION_FAILED',
+            'GitHub repository or path not found. Check the name and app permissions.',
+            false,
+            response.status,
+          );
+        }
         if (this.providerId === 'github' && (response.status === 401 || response.status === 403)) {
           if (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') {
             return safeError(
@@ -575,6 +659,8 @@ class FirstPartyAdapter implements PluginProviderAdapter {
             response.status === 401
               ? 'GitHub authentication failed. Please reconnect the GitHub plugin.'
               : 'GitHub denied access. Check the plugin permissions or reconnect GitHub.',
+            false,
+            response.status,
           );
         }
         return safeError(
@@ -594,6 +680,13 @@ class FirstPartyAdapter implements PluginProviderAdapter {
         projected ? MAX_PROJECTED_RESPONSE_BYTES : MAX_RESPONSE_BYTES,
       );
       const data = projected ? projectToolOutput(input.toolName, raw) : raw;
+      if (projected && data === null) {
+        return safeError(
+          this.providerId,
+          'TOOL_EXECUTION_FAILED',
+          'GitHub returned no usable data.',
+        );
+      }
       return {
         ok: true,
         output: { data, byteLength: Buffer.byteLength(JSON.stringify(data ?? null)) },
