@@ -126,10 +126,9 @@
     animation: kavora-splash-hit var(--duration-fast) var(--ease-enter);
   }
 
-  /* A keyboard or pointer focus needs to reveal the workspace immediately.
-     Keep the animation clock running so blur cannot restart the splash. */
+  /* Hide the animated visibility on focus without resetting the splash clock. */
   body:has(:focus) .kavora-splash-screen {
-    visibility: hidden !important;
+    --kavora-splash-visibility: hidden;
   }
 
   /* Only the outgoing row adjacent to the active response moves, not the
@@ -144,7 +143,7 @@
   0%,
   35% {
     opacity: 0.94;
-    visibility: visible;
+    visibility: var(--kavora-splash-visibility, visible);
   }
   100% {
     opacity: 0;
