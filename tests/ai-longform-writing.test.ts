@@ -222,7 +222,7 @@ describe('engine injection (mock upstream)', () => {
     await runByok(fake, user('What is the capital of France?'));
     const prompt = systemPromptOf(chatBody(fake));
     expect(prompt).not.toContain(CONTRACT_MARKER);
-    expect(prompt).toContain('Match depth to the question');
+    expect(prompt).toContain('Keep everyday replies brief');
   });
 
   it('withholds the contract for code requests', async () => {

@@ -418,7 +418,8 @@ describe('guaranteed visual Markdown fallback', () => {
       .filter((message) => message.role === 'system')
       .map((message) => message.content)
       .join('\n');
-    expect(system).toContain('Answer directly and concisely');
+    expect(system).toContain('Respond naturally and directly');
+    expect(system).toContain('Keep everyday replies brief');
     expect(system).not.toContain(`![Jupiter — Verified Photo](${JUPITER_IMAGE})`);
     expect(system).not.toContain('Verified photo Markdown');
   });
@@ -446,7 +447,7 @@ describe('non-visual prompts skip visual fetching', () => {
     expect(events.at(-1)?.type).toBe('done');
   });
 
-  it('still adds answer-craft directives without a visual', async () => {
+  it('still guides natural, direct answers without a visual', async () => {
     const fetchMock = routeFetch({ provider: () => sseProviderAnswer('Use a const assertion.') });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -466,7 +467,8 @@ describe('non-visual prompts skip visual fetching', () => {
       .filter((message) => message.role === 'system')
       .map((message) => message.content)
       .join('\n');
-    expect(system).toContain('Answer directly and concisely');
+    expect(system).toContain('Respond naturally and directly');
+    expect(system).toContain('Keep everyday replies brief');
     expect(system).not.toContain('Verified photo Markdown');
   });
 
