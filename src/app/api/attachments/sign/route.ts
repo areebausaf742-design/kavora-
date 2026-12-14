@@ -11,7 +11,7 @@ import {
   validateAttachment,
   type SignedImageUpload,
 } from '@/features/attachments/contracts';
-import { insertAttachmentRecord } from '@/server/attachments/records';
+import { insertAttachmentRecord, isEphemeralBucketReady } from '@/server/attachments/records';
 import { getOwner, withOwnerCookie } from '@/server/identity/owner';
 import { isSameOriginRequest, crossOriginRejectionResponse } from '@/lib/same-origin';
 import {
@@ -31,7 +31,7 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 /** Signing is cheap; only metadata crosses this route, never a photo. */
-export const SIGN_REQUEST_MAX_BYTES = 64 * 1024;
+const SIGN_REQUEST_MAX_BYTES = 64 * 1024;
 
 type SignRequestItem = { name?: unknown; size?: unknown; type?: unknown };
 
@@ -97,6 +97,17 @@ export async function POST(request: Request): Promise<Response> {
     return respond(
       errorResponse(
         'Photo storage is not configured on this deployment.',
+        'STORAGE_UNAVAILABLE',
+        503,
+      ),
+    );
+  }
+  // The bucket is created by the migration only where Supabase Storage exists.
+  // Never hand out an upload URL for a bucket that was never provisioned.
+  if (!(await isEphemeralBucketReady())) {
+    return respond(
+      errorResponse(
+        'Photo uploads are not available on this deployment yet.',
         'STORAGE_UNAVAILABLE',
         503,
       ),

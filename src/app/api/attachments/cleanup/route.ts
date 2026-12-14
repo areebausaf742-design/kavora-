@@ -10,7 +10,7 @@ import { isStorageConfigured, removeObjects } from '@/server/supabase/storage';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 /** Bounded work per invocation so the cron job stays inside its budget. */
-export const CLEANUP_MAX_BATCHES = 5;
+const CLEANUP_MAX_BATCHES = 5;
 
 /**
  * Protected, owner-independent expiry sweep for ephemeral photos.

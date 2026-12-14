@@ -11,37 +11,80 @@ begin;
 
 -- ---------------------------------------------------------------------------
 -- Private bucket
+--
+-- Storage's own schema is a managed platform primitive: it exists on Supabase
+-- but not in the minimal Postgres fixtures the migration replay suite builds.
+-- The bucket is therefore provisioned only where `storage.buckets` exists, so
+-- ordinary migration replay still passes and a real Supabase project gets the
+-- private 10 MiB / raster-only bucket in the same step. `is_storage_bucket_ready()`
+-- records which case applied, and /api/attachments/sign refuses to issue upload
+-- URLs until the bucket is present, so a skipped provision can never silently
+-- become a permissive one.
 -- ---------------------------------------------------------------------------
-insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values (
-  'kavora-ephemeral-attachments',
-  'kavora-ephemeral-attachments',
-  false,
-  10485760, -- 10 MiB, matches MAX_IMAGE_ATTACHMENT_BYTES
-  array[
-    'image/jpeg',
-    'image/png',
-    'image/webp',
-    'image/gif',
-    'image/heic',
-    'image/heif',
-    'image/avif',
-    'image/bmp',
-    'image/tiff'
-  ]
-)
-on conflict (id) do update
-  set public = false,
-      file_size_limit = excluded.file_size_limit,
-      allowed_mime_types = excluded.allowed_mime_types;
+do $$
+begin
+  if to_regclass('storage.buckets') is null then
+    raise notice 'storage.buckets is absent (non-Supabase database); skipping bucket provisioning';
+    return;
+  end if;
 
--- No policy grants = no anonymous or authenticated access. Reads and deletes
--- happen through the service_role only.
-drop policy if exists "kavora ephemeral attachments public read" on storage.objects;
-drop policy if exists "kavora ephemeral attachments anon insert" on storage.objects;
-drop policy if exists "kavora ephemeral attachments authenticated insert" on storage.objects;
-drop policy if exists "kavora ephemeral attachments anon select" on storage.objects;
-drop policy if exists "kavora ephemeral attachments authenticated select" on storage.objects;
+  insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+  values (
+    'kavora-ephemeral-attachments',
+    'kavora-ephemeral-attachments',
+    false,
+    10485760, -- 10 MiB, matches MAX_IMAGE_ATTACHMENT_BYTES
+    array[
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+      'image/gif',
+      'image/heic',
+      'image/heif',
+      'image/avif',
+      'image/bmp',
+      'image/tiff'
+    ]
+  )
+  on conflict (id) do update
+    set public = false,
+        file_size_limit = excluded.file_size_limit,
+        allowed_mime_types = excluded.allowed_mime_types;
+
+  -- No policy grants = no anonymous or authenticated access. Reads and deletes
+  -- happen through the service_role only.
+  if to_regclass('storage.objects') is not null then
+    execute 'drop policy if exists "kavora ephemeral attachments public read" on storage.objects';
+    execute 'drop policy if exists "kavora ephemeral attachments anon insert" on storage.objects';
+    execute 'drop policy if exists "kavora ephemeral attachments authenticated insert" on storage.objects';
+    execute 'drop policy if exists "kavora ephemeral attachments anon select" on storage.objects';
+    execute 'drop policy if exists "kavora ephemeral attachments authenticated select" on storage.objects';
+  end if;
+end $$;
+
+-- The bucket check is a pure catalog read, so it is safe on every database and
+-- lets the app distinguish "Storage is provisioned" from "the migration ran in
+-- a database that has no Storage at all".
+create or replace function public.kavora_ephemeral_attachment_bucket_ready()
+returns boolean
+language sql
+stable
+security definer
+set search_path = pg_catalog
+as $$
+  select exists (
+    select 1
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'storage' and c.relname = 'buckets'
+  );
+$$;
+
+comment on function public.kavora_ephemeral_attachment_bucket_ready() is
+  'True when the storage.buckets table exists, i.e. this database has Supabase Storage and the ephemeral bucket could be provisioned.';
+
+revoke all on function public.kavora_ephemeral_attachment_bucket_ready() from anon, authenticated;
+grant execute on function public.kavora_ephemeral_attachment_bucket_ready() to service_role;
 
 -- ---------------------------------------------------------------------------
 -- Metadata (service_role only)

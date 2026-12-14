@@ -96,7 +96,10 @@ The composer is unchanged visually. The tray now shows `N / 10 photos` and `N / 
 
 - Bucket `kavora-ephemeral-attachments`: private, 10 MiB object cap, raster MIME allowlist, **no** public read/write and no anonymous policies.
 - Table `public.kavora_ephemeral_attachments`: RLS enabled, `anon`/`authenticated` revoked, `service_role` only, indexes on `(owner_id, created_at)`, `expires_at` and `(owner_id, status)`.
-- `GET /api/attachments/cleanup` requires `Authorization: Bearer $CRON_SECRET`, is scheduled hourly in `vercel.json`, and deletes in bounded batches (100 rows, up to 5 batches per run): objects first, then metadata, so a Storage failure never orphans a file.
+- `GET /api/attachments/cleanup` requires `Authorization: Bearer $CRON_SECRET` and deletes in bounded batches (100 rows, up to 5 batches per run): objects first, then metadata, so a Storage failure never orphans a file.
+- Expired rows are selected by the `kavora_expired_attachments(batch_size)` RPC (`security definer`, `service_role` only, `batch_size` 1–500), so the sweep is one bounded server-side round trip and cannot be paginated into a table scan by a caller.
+- `vercel.json` schedules the sweep **once a day** (`0 4 * * *`), because Vercel's Hobby plan rejects any cron that runs more than once per day and fails the whole deployment when one is declared. On a Pro plan, tighten it to hourly (`0 * * * *`) for faster reclamation — the route and its batching logic already support that.
+- The bucket is provisioned by the migration only where `storage.buckets` exists (a real Supabase database). Elsewhere the migration records that by creating `kavora_ephemeral_attachment_bucket_ready()`, and `/api/attachments/sign` answers `503 STORAGE_UNAVAILABLE` until that function reports `true`, so a missing bucket can never turn into a permissive one.
 
 ## Required environment
 
@@ -106,10 +109,10 @@ The composer is unchanged visually. The tray now shows `N / 10 photos` and `N / 
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only Storage/PostgREST credential |
 | `CRON_SECRET` | Bearer secret for `/api/attachments/cleanup` |
 
-`connect-src` in `src/proxy.ts` already allows `https://*.supabase.co`, so direct browser uploads need no CSP change. Apply `supabase/migrations/20261214090000_ephemeral_image_attachments.sql` before enabling the feature in an environment.
+`connect-src` in `src/proxy.ts` already allows `https://*.supabase.co`, so direct browser uploads need no CSP change. Apply `supabase/migrations/20261214090000_ephemeral_image_attachments.sql` before enabling the feature in an environment. The migration is safe on databases without Supabase Storage (it skips bucket provisioning and leaves the readiness check `false`), so CI's plain-Postgres migration replay covers it too.
 
 ## Verification
 
 - `tests/multimodal-ten-photo-pipeline.test.ts` — limits, 10-photo hydration/order, manifest, no truncation, vision-model rejection, concurrency 3, cancellation/retry, text-chat and PDF regressions, metadata-only persistence.
-- `tests/attachment-direct-upload-routes.test.ts` — path-bound signed URLs, client-supplied paths ignored, 11th photo rejected, MIME rejection, cross-owner and expiry rejection, size/format verification, cron-secret cleanup.
+- `tests/attachment-direct-upload-routes.test.ts` — path-bound signed URLs, client-supplied paths ignored, 11th photo rejected, MIME rejection, cross-owner and expiry rejection, size/format verification, bucket-readiness fail-closed, cron-secret cleanup.
 - Existing suites: `multimodal-attachments`, `multimodal-extraction`, `attachment-size-limits`, `attachment-client-size-limits`, `chat-attachments-pipeline`, `pdf-gemini-routing`.

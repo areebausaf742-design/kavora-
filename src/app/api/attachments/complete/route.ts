@@ -28,7 +28,7 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 /** One opaque id per photo; this route never receives image bytes. */
-export const COMPLETE_REQUEST_MAX_BYTES = 8 * 1024;
+const COMPLETE_REQUEST_MAX_BYTES = 8 * 1024;
 
 export type CompletedImageAttachment = {
   id: string;

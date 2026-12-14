@@ -49,7 +49,9 @@ function request(path: string, body: unknown, headers: Record<string, string> = 
 }
 
 /** In-memory Storage + PostgREST with per-request routing on the real paths. */
-function mockSupabase(seed: { rows?: Row[]; objects?: Map<string, Buffer> } = {}) {
+function mockSupabase(
+  seed: { rows?: Row[]; objects?: Map<string, Buffer>; bucketReady?: boolean } = {},
+) {
   const rows = seed.rows ?? [];
   const objects = seed.objects ?? new Map<string, Buffer>();
   const signedPaths: string[] = [];
@@ -87,6 +89,23 @@ function mockSupabase(seed: { rows?: Row[]; objects?: Map<string, Buffer> } = {}
       deletedPrefixes.push(prefixes);
       for (const prefix of prefixes) objects.delete(prefix);
       return Response.json(prefixes.map((name) => ({ name, bucket_id: BUCKET })));
+    }
+    if (url.pathname === '/rest/v1/rpc/kavora_ephemeral_attachment_bucket_ready' && method === 'POST') {
+      return Response.json(seed.bucketReady ?? true);
+    }
+    if (url.pathname === '/rest/v1/rpc/kavora_expired_attachments' && method === 'POST') {
+      // Mirrors the migration's service_role-only sweep: expired rows only,
+      // ordered oldest-first and bounded by batch_size.
+      const body = JSON.parse(String(init?.body ?? '{}')) as { batch_size?: number };
+      const limit = Math.max(1, Math.min(500, Math.trunc(body.batch_size ?? 100)));
+      const now = Date.now();
+      return Response.json(
+        rows
+          .filter((row) => Date.parse(row.expires_at) < now)
+          .sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at))
+          .slice(0, limit)
+          .map((row) => ({ id: row.id, object_path: row.object_path })),
+      );
     }
     if (url.pathname === '/rest/v1/kavora_ephemeral_attachments') {
       if (method === 'POST') {
@@ -247,6 +266,20 @@ describe('POST /api/attachments/sign', () => {
     );
     expect(response.status).toBe(403);
     expect(supabase.rows).toHaveLength(0);
+  });
+
+  it('fails closed when the private bucket was never provisioned', async () => {
+    const supabase = mockSupabase({ bucketReady: false });
+    vi.stubGlobal('fetch', supabase.fetchMock);
+    const response = await signUpload(
+      request('/api/attachments/sign', {
+        files: [{ name: 'photo.jpg', size: JPEG.length, type: 'image/jpeg' }],
+      }),
+    );
+    expect(response.status).toBe(503);
+    // No upload URL for a bucket that does not exist, and no metadata row.
+    expect(supabase.signedPaths).toEqual([]);
+    expect(supabase.rows).toEqual([]);
   });
 
   it('fails closed when Supabase Storage is not configured', async () => {

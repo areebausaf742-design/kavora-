@@ -11,7 +11,9 @@ import type { StoredObjectInfo } from '@/server/supabase/storage';
 import { resolveSecureSupabaseUrl } from '@/server/supabase/url-policy';
 import { isAttachmentUuid } from '@/features/attachments/contracts';
 
-export const EPHEMERAL_ATTACHMENTS_TABLE = 'kavora_ephemeral_attachments';
+export const EXPIRED_ATTACHMENTS_RPC = 'kavora_expired_attachments';
+
+const EPHEMERAL_ATTACHMENTS_TABLE = 'kavora_ephemeral_attachments';
 /** Owner-independent expiry sweep batch, kept small so one cron run stays bounded. */
 export const ATTACHMENT_CLEANUP_BATCH = 100;
 
@@ -39,6 +41,41 @@ function config(): Config | null {
 
 export function isAttachmentStoreConfigured(): boolean {
   return config() !== null;
+}
+
+/**
+ * True when the private photo bucket is actually provisioned.
+ *
+ * A migration replay against a database without Supabase Storage (the CI
+ * harness, a plain Postgres) skips bucket creation on purpose, and production
+ * may run this code before the migration is applied. Signing an upload URL in
+ * that state would hand the browser a URL for a missing bucket, so the sign
+ * route treats "cannot confirm the bucket" as "storage is unavailable".
+ */
+export async function isEphemeralBucketReady(
+  options: { fetchImpl?: typeof fetch } = {},
+): Promise<boolean> {
+  const settings = config();
+  if (!settings) return false;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  try {
+    const response = await fetchImpl(`${settings.url}/rest/v1/rpc/kavora_ephemeral_attachment_bucket_ready`, {
+      method: 'POST',
+      headers: { ...headers(settings.key), 'Content-Type': 'application/json' },
+      body: '{}',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: signal(),
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return false;
+    }
+    // PostgREST returns the scalar directly.
+    return (await response.json()) === true;
+  } catch {
+    return false;
+  }
 }
 
 function signal(parent?: AbortSignal): AbortSignal {
@@ -265,12 +302,15 @@ export async function listExpiredAttachments(
   const settings = config();
   if (!settings) return { ok: false, error: 'unavailable' };
   const size = Math.max(1, Math.min(500, Math.trunc(batch)));
-  const query = `select=id,object_path&expires_at=lt.${encodeURIComponent(
-    new Date().toISOString(),
-  )}&order=expires_at.asc&limit=${size}`;
   try {
-    const response = await fetch(`${settings.url}/rest/v1/${EPHEMERAL_ATTACHMENTS_TABLE}?${query}`, {
-      headers: headers(settings.key),
+    // Server-side, service_role-only sweep: one bounded round trip that selects
+    // both the ids and their object paths. Keeping it in the database means the
+    // cleanup route never has to hold a full table scan, and the RPC is the only
+    // caller of `expires_at` ordering so the two can never drift.
+    const response = await fetch(`${settings.url}/rest/v1/rpc/${EXPIRED_ATTACHMENTS_RPC}`, {
+      method: 'POST',
+      headers: { ...headers(settings.key), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ batch_size: size }),
       cache: 'no-store',
       redirect: 'error',
       signal: signal(),
