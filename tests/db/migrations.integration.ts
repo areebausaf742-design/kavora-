@@ -7,6 +7,13 @@ const OWNER = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
 const ORPHAN = '33333333-3333-4333-8333-333333333333';
 const hardening = '20261208120001_security_performance_audit_hardening.sql';
+const retiredArtifacts = '20261211090000_remove_artifact_rpc.sql';
+const THREAD_OWNER = 'thread-rpc-test-owner';
+const OTHER_THREAD_OWNER = 'thread-rpc-other-owner';
+const threadRpc = `select public.kavora_replace_thread_records(
+  p_owner_id => $1, p_scope_key => $2, p_expected_revision => $3,
+  p_threads => $4::jsonb, p_messages => $5::jsonb
+) as revision`;
 let db: Awaited<ReturnType<typeof createTestDatabase>>;
 
 beforeAll(async () => {
@@ -45,6 +52,15 @@ describe('actual PostgreSQL migration + security contracts', () => {
           [OWNER, OTHER, ORPHAN],
         );
       }
+      if (name === retiredArtifacts) {
+        await db.pool.query(
+          `insert into public.kavora_artifacts
+            (id, owner_id, lineage_id, thread_id, message_id, revision, created_at, updated_at, payload)
+          values ('retained-artifact', $1, 'retained-lineage', 'rpc-owner-thread',
+            'rpc-owner-message', 1, now(), now(), '{"private":"retained"}')`,
+          [THREAD_OWNER],
+        );
+      }
       await applyMigration(db.pool, name);
     }
     expect(
@@ -54,6 +70,87 @@ describe('actual PostgreSQL migration + security contracts', () => {
         )
       ).rows[0].n,
     ).toBeGreaterThan(10);
+  });
+
+  it('keeps the five-argument RPC service-only and restores the previous execution settings', async () => {
+    const rpc = 'public.kavora_replace_thread_records(text,text,bigint,jsonb,jsonb)';
+    const { rows } = await db.pool.query(
+      `select prosecdef, proconfig,
+      has_function_privilege('service_role', oid, 'execute') as service_execute,
+      has_function_privilege('anon', oid, 'execute') as anon_execute,
+      has_function_privilege('authenticated', oid, 'execute') as authenticated_execute
+      from pg_proc where oid=to_regprocedure($1)`,
+      [rpc],
+    );
+    expect(rows).toEqual([
+      {
+        prosecdef: false,
+        proconfig: expect.arrayContaining(['statement_timeout=8s', 'lock_timeout=3s']),
+        service_execute: true,
+        anon_execute: false,
+        authenticated_execute: false,
+      },
+    ]);
+  });
+
+  it('writes an owner snapshot without changing artifacts and rejects a stale revision', async () => {
+    const timestamp = '2026-12-11T00:00:00.000Z';
+    const threadsFor = (id: string) =>
+      JSON.stringify([{ id, title: 'current', createdAt: timestamp, updatedAt: timestamp }]);
+    const messages = JSON.stringify([
+      { id: 'rpc-owner-message', threadId: 'rpc-owner-thread', sequence: 1, createdAt: timestamp },
+    ]);
+    const scope = `owner:${THREAD_OWNER}`;
+    const otherScope = `owner:${OTHER_THREAD_OWNER}`;
+    const replace = (revision: number, threads: string, messages: string) =>
+      db.asRole('service_role', threadRpc, [THREAD_OWNER, scope, revision, threads, messages]);
+    const readArtifact = async () =>
+      (
+        await db.pool.query(
+          `select owner_id, thread_id, message_id, revision, payload from public.kavora_artifacts
+          where id='retained-artifact'`,
+        )
+      ).rows;
+    const readThreads = async () =>
+      (
+        await db.pool.query('select id from public.kavora_threads where owner_id in ($1, $2) order by id', [
+          THREAD_OWNER,
+          OTHER_THREAD_OWNER,
+        ])
+      ).rows;
+
+    await expect(
+      db.asRole('service_role', threadRpc, [THREAD_OWNER, otherScope, 0, '[]', '[]']),
+    ).rejects.toMatchObject({ code: '22023' });
+    await db.asRole('service_role', threadRpc, [
+      OTHER_THREAD_OWNER,
+      otherScope,
+      0,
+      threadsFor('rpc-other-thread'),
+      '[]',
+    ]);
+    expect((await replace(0, threadsFor('rpc-owner-thread'), messages)).rows).toEqual([
+      { revision: '1' },
+    ]);
+    await expect(replace(0, '[]', '[]')).rejects.toMatchObject({ code: '40001' });
+    expect(await readThreads()).toEqual([{ id: 'rpc-other-thread' }, { id: 'rpc-owner-thread' }]);
+    expect(
+      (await db.pool.query('select id from public.kavora_messages where owner_id=$1', [THREAD_OWNER]))
+        .rows,
+    ).toEqual([{ id: 'rpc-owner-message' }]);
+
+    // The unchanged revision still authorizes this successful empty replacement.
+    expect((await replace(1, '[]', '[]')).rows).toEqual([{ revision: '2' }]);
+    expect(await readThreads()).toEqual([{ id: 'rpc-other-thread' }]);
+    expect(await readArtifact()).toEqual([
+      {
+        owner_id: THREAD_OWNER,
+        thread_id: 'rpc-owner-thread',
+        message_id: 'rpc-owner-message',
+        revision: 1,
+        payload: { private: 'retained' },
+      },
+    ]);
   });
 
   it('does not execute a manual legacy RAG purge during ordinary migration replay', async () => {
