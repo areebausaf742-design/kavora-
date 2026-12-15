@@ -118,7 +118,6 @@ describe('P2.2 — the empty state mounts chips and the subtitle', () => {
     await waitFor(() => expect(within(dialog).getByLabelText('Your input')).toHaveFocus());
     expect(within(dialog).getByRole('button', { name: 'Send to Kavora' })).toBeDisabled();
   });
-  });
 });
 
 describe('P2.3 — assistant identity and quiet action row', () => {
