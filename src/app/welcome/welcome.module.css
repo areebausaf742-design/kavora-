@@ -20,7 +20,7 @@
   min-height: 100vh;
   background: var(--black);
   color: var(--white);
-  font-family: var(--font-inter, Inter), sans-serif;
+  font-family: 'Inter Variable', sans-serif;
   color-scheme: dark;
 }
 .wrap, .nav { width: min(calc(100% - var(--gutter) * 2), 1240px); margin-inline: auto; }
