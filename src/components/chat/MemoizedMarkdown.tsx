@@ -30,7 +30,7 @@ const PREVIEW_DOCUMENT_START = `<!doctype html><meta charset="utf-8">
         const status = document.createElement('p');
         status.setAttribute('role', 'status');
         status.textContent = 'Some preview code could not run in the isolated preview.';
-        status.style.cssText = 'position:fixed;inset:0 0 auto;z-index:2147483647;margin:0;padding:8px;background:#fff4cc;color:#302600;font:14px system-ui';
+        status.style.cssText = 'position:fixed;inset:0 0 auto;z-index:2147483647;margin:0;padding:0.5lh;background:Canvas;color:CanvasText;font-family:system-ui';
         document.body.prepend(status);
       };
       if (document.body) show();
@@ -59,7 +59,7 @@ function CopyablePre({ children, language }: { children?: React.ReactNode; langu
   }
 
   return (
-    <div className="my-4 min-w-0 overflow-hidden rounded-xl border border-current/15">
+    <div className="kv-code-card my-4 min-w-0 overflow-hidden rounded-xl border border-current/15">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold">{language || 'Code'}</span>
@@ -80,7 +80,7 @@ function CopyablePre({ children, language }: { children?: React.ReactNode; langu
         </button>
       </div>
       {showPreview ? (
-        <div className="h-[70vh] min-h-[320px] w-full overflow-hidden">
+        <div className="h-[70vh] min-h-80 w-full overflow-hidden">
           <iframe
             className="block h-full w-full border-0 bg-white"
             title="HTML preview"
@@ -90,7 +90,7 @@ function CopyablePre({ children, language }: { children?: React.ReactNode; langu
           />
         </div>
       ) : (
-        <pre ref={ref} className="kv-code-body max-h-[32rem] overflow-auto">{children}</pre>
+        <pre ref={ref} className="kv-code-body max-h-128 overflow-auto">{children}</pre>
       )}
     </div>
   );
