@@ -417,13 +417,13 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 }
 
 .kv-shell .kv-composer-box:hover {
-  border-color: color-mix(in srgb, var(--text) 20%, var(--border));
+  border-color: var(--border);
 }
 
 /* Elegant focus state, never remove keyboard focus visibility. */
 
 .kv-shell .kv-composer-box:focus-within {
-  border-color: var(--control-border);
+  border-color: var(--border);
   box-shadow: none;
 }
 
@@ -433,12 +433,21 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 .kv-shell .kv-composer-root .kv-prism-halo,
 .kv-shell .kv-composer-root .kv-prism-plasma,
 .kv-shell .kv-composer-root .kv-prism-rim {
-  display: none;
+  display: none !important;
+  opacity: 0 !important;
+  background: none !important;
+}
+
+.kv-shell .kv-composer-root {
+  padding: 0;
+  border-radius: 18px;
+  animation: none;
+  transform: none;
 }
 
 .kv-shell .kv-composer-root .kv-composer-box {
   background: transparent;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border) !important;
   border-radius: 18px;
   box-shadow: none;
 }
@@ -448,7 +457,8 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 }
 
 .kv-shell .kv-composer-root:focus-within {
-  outline: none;
+  outline: none !important;
+  box-shadow: none;
 }
 
 /* ---------------- Composer toolbar ---------------- */
