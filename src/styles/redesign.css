@@ -427,21 +427,9 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
   box-shadow: none;
 }
 
-/* Keep the composer plain and border-led in every state. The prism layer stays
-   mounted for compatibility with the existing motion hooks, but is visually
-   disabled so the workspace never gets a rainbow halo or colored rim. */
-.kv-shell .kv-composer-root .kv-prism-halo,
-.kv-shell .kv-composer-root .kv-prism-plasma,
-.kv-shell .kv-composer-root .kv-prism-rim {
-  display: none !important;
-  opacity: 0 !important;
-  background: none !important;
-}
-
 .kv-shell .kv-composer-root {
   padding: 0;
   border-radius: 18px;
-  animation: none;
   transform: none;
 }
 
