@@ -87,6 +87,30 @@ describe('buildProviderTranscript', () => {
     expect(result.stats).toMatchObject({ omittedMessages: 0, truncated: false, includedMessages: 3 });
   });
 
+  it('preserves chronological context, explicit corrections, and the latest topic exactly once', () => {
+    const messages: ChatMessage[] = [
+      { role: 'user', content: 'Explain momentum.' },
+      { role: 'assistant', content: 'Momentum is mass multiplied by velocity.' },
+      { role: 'user', content: 'Correction: I meant kinetic energy, not momentum.' },
+      { role: 'assistant', content: 'Kinetic energy is the energy of motion.' },
+      { role: 'user', content: 'Now explain photosynthesis.' },
+    ];
+    const result = buildProviderTranscript({
+      systemPrompt: SYSTEM,
+      messages,
+      inputBudgetTokens: 10_000,
+    });
+
+    expect(result.messages).toEqual(messages);
+    expect(result.messages.at(-1)).toEqual({
+      role: 'user',
+      content: 'Now explain photosynthesis.',
+    });
+    expect(result.messages.filter((message) => message.content === 'Now explain photosynthesis.'))
+      .toHaveLength(1);
+    expect(result.messages[2]?.content).toBe('Correction: I meant kinetic energy, not momentum.');
+  });
+
   it('keeps a contiguous recent window, the latest turn verbatim, and an explicit omission note', () => {
     const messages = longConversation(60, 4000);
     messages.push({ role: 'user', content: 'Final question about the plan.' });
