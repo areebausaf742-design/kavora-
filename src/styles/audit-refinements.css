@@ -1,0 +1,34 @@
+/* Focused UI audit refinements. Keep this layer last in globals.css so the
+   primary composer has one predictable surface across dark and light themes. */
+
+.kv-shell .kv-composer-root .kv-composer-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-composer);
+  box-shadow: var(--composer-shadow);
+  backdrop-filter: none;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.kv-shell .kv-composer-root .kv-composer-box:hover {
+  border-color: color-mix(in srgb, var(--text) 24%, var(--border));
+}
+
+.kv-shell .kv-composer-root .kv-composer-box:focus-within {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--text) 38%, var(--border));
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--text) 7%, transparent),
+    var(--composer-shadow);
+}
+
+/* Make the private-session action a full-size topbar target on touch, mouse,
+   and hybrid devices instead of relying only on pointer: coarse detection. */
+.kv-topbar .kv-private-toggle {
+  min-width: var(--kv-touch-target);
+  min-height: var(--kv-touch-target);
+  padding-inline: 12px;
+}
