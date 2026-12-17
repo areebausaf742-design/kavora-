@@ -4,8 +4,8 @@ import type { ChatMessage } from '@/lib/ai/types';
 // Speed router
 //
 // Decides how much machinery one chat turn deserves before any provider is
-// called: the lane tier (`fast` = cheapest model per provider, `deep` = the
-// user's profile model), the first-token budget a single lane gets before the
+// called: the lane tier (`fast` = cheapest model per provider, `balanced` = the
+// default profile-grade model, `deep` = deep/Pro model), the first-token budget a single lane gets before the
 // engine fails over, the output budget, the thinking depth, and whether the
 // built-in lane may run network lookups first.
 //
