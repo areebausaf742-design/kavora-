@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resolveProviderChain } from '@/lib/ai/engine';
+import { resolveProviderChain, resolveProviderConnection } from '@/lib/ai/engine';
 import { providers } from '@/lib/ai/provider-client';
 import {
   classifySpeed,
@@ -403,6 +403,20 @@ describe('model profiles', () => {
     const balancedLane = resolveProviderChain(request, plan('Write a haiku about rain'), true);
     expect(balancedLane.map((lane) => lane.model)).toContain('gpt-4.1');
     expect(balancedLane.map((lane) => lane.model)).not.toContain('gpt-4.1-mini');
+    expect(
+      resolveProviderConnection(
+        'kavora',
+        { provider: 'openai', apiKey: 'sk-speed-router-test-0001' },
+        false,
+      )?.model,
+    ).toBe('gpt-4.1');
+    expect(
+      resolveProviderConnection(
+        'kavora-light',
+        { provider: 'openai', apiKey: 'sk-speed-router-test-0001' },
+        false,
+      )?.model,
+    ).toBe('gpt-4.1-mini');
 
     const lightRequest = { ...request, modelId: 'kavora-light' as const };
     const lightLane = resolveProviderChain(
