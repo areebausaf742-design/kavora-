@@ -78,7 +78,6 @@ describe('visible composer mode selection', () => {
     expect(rule).not.toContain('background: var(--active)');
     const composerCss = readFileSync('src/styles/composer.css', 'utf8');
     expect(composerCss).not.toContain('.kv-composer-root:has(.kv-composer-input:focus-visible)');
-    expect(composerCss).toContain('width: 24px');
-    expect(composerCss).toContain('height: 2px');
+    expect(composerCss).not.toContain('.kv-composer-input-wrap:has(.kv-composer-input:focus-visible)::after');
   });
 });
