@@ -24,7 +24,7 @@ import type { ChatMessage } from '@/lib/ai/types';
 export type SpeedTier = 'fast' | 'balanced' | 'deep';
 export type ThinkingLevel = 'minimal' | 'low' | 'high';
 
-/** Coarse difficulty of the latest turn. `simple`/`moderate` stay on the fast lane; `complex` goes deep. */
+/** Coarse difficulty of the latest turn. `complex` goes deep; ordinary profile routing is selected separately. */
 export type ComplexityBand = 'simple' | 'moderate' | 'complex';
 
 export interface SpeedPlan {
