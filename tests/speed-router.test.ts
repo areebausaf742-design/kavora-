@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveProviderChain } from '@/lib/ai/engine';
+import { providers } from '@/lib/ai/provider-client';
 import {
   classifySpeed,
   instantKind,
@@ -219,6 +220,19 @@ describe('follow-ups inherit the weight of the answer they build on', () => {
     expect(classification(user('why?'))).toMatchObject({ isFollowUp: false });
   });
 
+  it('does not carry an old topic into a clearly new question or correction', () => {
+    const history: ChatMessage[] = [
+      { role: 'user', content: 'How does momentum work?' },
+      { role: 'assistant', content: LONG_ANSWER },
+      { role: 'user', content: 'What is the capital of France?' },
+    ];
+    expect(classification(history).isFollowUp).toBe(false);
+    history[2] = { role: 'user', content: 'Correction: I meant kinetic energy, not momentum.' };
+    expect(classification(history).isFollowUp).toBe(false);
+  });
+
+
+
   it('reads the latest user turn, not trailing system or assistant messages', () => {
     expect(
       latestUserText([
@@ -350,6 +364,33 @@ describe('model profiles', () => {
       thinkingLevel: 'high',
     });
     expect(plan('Write a haiku about rain', { modelId: 'kavora-light' }).tier).toBe('fast');
+  });
+
+  it('uses explicit profile-grade models across every configured provider', () => {
+    const expectedIndex = {
+      nvidia: 1,
+      openai: 1,
+      anthropic: 0,
+      gemini: 0,
+      groq: 0,
+      openrouter: 1,
+    } as const;
+    const request = {
+      messages: user('Write a haiku about rain'),
+      modelId: 'kavora' as const,
+      extendedThinking: false,
+    };
+
+    vi.stubEnv('KAVORA_PRIMARY_PROVIDER', '');
+    for (const provider of Object.keys(expectedIndex) as Array<keyof typeof expectedIndex>) {
+      for (const configured of Object.values(providers)) vi.stubEnv(configured.env, '');
+      vi.stubEnv(providers[provider].env, 'test-provider-key-1234');
+
+      const chain = resolveProviderChain(request, plan('Write a haiku about rain'), true);
+      expect(chain.find((lane) => lane.provider === provider)?.model).toBe(
+        providers[provider].models[expectedIndex[provider]],
+      );
+    }
   });
 
   it('maps each profile to the intended provider quality tier', () => {
