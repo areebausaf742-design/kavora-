@@ -132,6 +132,37 @@ describe('built-in live model discovery', () => {
     expect(selectBuiltInLiveModel('<html>not json</html>')).toBeNull();
   });
 
+  it('prefers a catalogue-verified reasoning-capable general model when requested', () => {
+    const payload = {
+      object: 'list',
+      data: [
+        entry({
+          id: 'ordinary/first',
+          reasoning: false,
+          capabilities: [],
+          supported_parameters: ['max_tokens', 'stream'],
+        }),
+        entry({
+          id: DOCUMENTED_REASONING_MODEL,
+          reasoning: true,
+          capabilities: ['reasoning'],
+          supported_parameters: ['max_tokens', 'reasoning_effort', 'stream'],
+        }),
+      ],
+    };
+
+    // The default policy preserves catalogue order; the quality preference
+    // promotes a verified reasoning-capable model without requiring Think mode.
+    expect(selectBuiltInLiveModel(payload)?.id).toBe('ordinary/first');
+    expect(selectBuiltInLiveModel(payload, { preferReasoning: true })?.id).toBe(
+      DOCUMENTED_REASONING_MODEL,
+    );
+    // Requiring reasoning remains stricter than preferring it.
+    expect(selectBuiltInLiveModel(payload, { requireReasoning: true })?.id).toBe(
+      DOCUMENTED_REASONING_MODEL,
+    );
+  });
+
   it('produces a safe error for an empty catalogue', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(catalogue([]));
     await expect(resolveBuiltInLiveModelId({ fetchImpl })).rejects.toThrow(
