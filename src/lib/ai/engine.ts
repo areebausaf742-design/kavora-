@@ -2075,6 +2075,7 @@ async function runCorrectionPass(input: {
               fetchImpl: input.fetchImpl,
               firstChunkMs: 12_000,
               noRetry: true,
+              preferReasoning: true,
             })
           : streamProvider(lane, messages, input.signal, {
               maxOutputTokens: Math.min(2048, 4096),
