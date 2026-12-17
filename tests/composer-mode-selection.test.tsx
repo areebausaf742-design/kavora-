@@ -54,11 +54,12 @@ describe('visible composer mode selection', () => {
     fireEvent.click(mode('Think'));
     const input = screen.getByRole('textbox', { name: 'Message Kavora' });
     fireEvent.focus(input);
-    expect(glow()).toHaveAttribute('data-welcome-effects', 'false');
+    expect(glow()).toHaveAttribute('data-welcome-effects', 'true');
     expect(input).toHaveAttribute('placeholder', 'Message Kavora…');
     expect(mode('Web Search')).toHaveAttribute('aria-pressed', 'true');
     expect(mode('Think')).toHaveAttribute('aria-pressed', 'true');
     fireEvent.change(input, { target: { value: 'Research this question' } });
+    expect(glow()).toHaveAttribute('data-welcome-effects', 'true');
     fireEvent.click(mode('Send message'));
     fireEvent.blur(input);
     expect(glow()).toHaveAttribute('data-welcome-effects', 'false');
