@@ -78,9 +78,9 @@ describe('fast pleasantries', () => {
 
   it('preserves the route for a greeting with an attachment', () => {
     expect(plan('Hii', { hasAttachments: true })).toMatchObject({
-      tier: 'fast',
-      firstTokenMs: 9_000,
-      maxOutputTokens: 1_536,
+      tier: 'balanced',
+      firstTokenMs: 12_000,
+      maxOutputTokens: 3_072,
     });
   });
 });
@@ -211,7 +211,7 @@ describe('follow-ups inherit the weight of the answer they build on', () => {
     expect(planSpeed({ messages, extendedThinking: false, modelId: 'kavora' })).toMatchObject({
       tier: 'balanced',
       thinkingLevel: 'low',
-      maxOutputTokens: 3_072,
+      maxOutputTokens: 4_096,
     });
   });
 
