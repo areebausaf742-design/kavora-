@@ -8,6 +8,7 @@
 @import '../styles/markdown.css';
 /* Imported last: the motion layer is the single authority for press timing. */
 @import '../styles/motion.css';
+@import '../styles/audit-refinements.css';
 
 @custom-variant dark (&:is(.dark *));
 
