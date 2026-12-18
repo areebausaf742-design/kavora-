@@ -10,6 +10,7 @@ import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { copyShareLink, downloadThreadMarkdown } from '@/lib/share-actions';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
+import { StarterPrompts, type StarterPrompt } from '@/components/chat/StarterPrompts';
 import { MessageList } from '@/components/chat/MessageList';
 import type { Message, Thread } from '@/types/workspace';
 import type { ProcessedAttachment } from '@/features/attachments/contracts';
@@ -151,6 +152,16 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
       return sent;
     },
     [send, privateMode],
+  );
+
+  const handleStarterTextSend = useCallback(
+    (starter: StarterPrompt, prompt: string) =>
+      sendWithSpeculation(prompt, starter.extended, false),
+    [sendWithSpeculation],
+  );
+  const handleStarterGitHubSend = useCallback(
+    (prompt: string) => sendWithSpeculation(prompt, true, false),
+    [sendWithSpeculation],
   );
 
   const extendedRef = useRef(extended);
@@ -455,6 +466,13 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
               <div className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-center justify-center">
                 <WelcomeGreeting animate={!hasEverSent} />
               </div>
+            )}
+            {messages.length === 0 && !privateMode && (
+              <StarterPrompts
+                onTextSend={handleStarterTextSend}
+                onGitHubSend={handleStarterGitHubSend}
+                disabled={!ready || !historyReady || streaming}
+              />
             )}
             {/* Keep the dock mounted in the same position when a conversation starts. */}
             <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">
