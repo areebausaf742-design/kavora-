@@ -96,7 +96,17 @@ describe('web search turns keep their plan', () => {
       maxOutputTokens: 3_072,
       thinkingLevel: 'low',
       allowNetworkTools: false,
+      synthesisBudgetMs: 120_000,
+      synthesisLaneBudgetMs: 60_000,
     });
+  });
+
+  it('allocates more synthesis time and output for harder research', () => {
+    const moderate = plan('Explain how solar cycles work and summarize the latest NASA update.', { webSearch: true });
+    expect(moderate).toMatchObject({ maxOutputTokens: 4_096, synthesisBudgetMs: 180_000, synthesisLaneBudgetMs: 90_000 });
+
+    const complex = plan('Analyze the implications of the CAP theorem for a multi-region payment system and compare consistency trade-offs.', { webSearch: true });
+    expect(complex).toMatchObject({ tier: 'deep', thinkingLevel: 'high', firstTokenMs: 45_000, maxOutputTokens: 8_192, synthesisBudgetMs: 240_000, synthesisLaneBudgetMs: 120_000 });
   });
 
   it('keeps Web Search plus explicit Deep Reasoning on the deep tier with high thinking', () => {
@@ -113,6 +123,8 @@ describe('web search turns keep their plan', () => {
       firstTokenMs: 35_000,
       maxOutputTokens: 8_192,
       allowNetworkTools: false,
+      synthesisBudgetMs: 240_000,
+      synthesisLaneBudgetMs: 150_000,
     });
   });
 });

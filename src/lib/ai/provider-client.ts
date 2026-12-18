@@ -1125,6 +1125,7 @@ export async function* streamBuiltInFreeProvider(
     timeoutMs?: number;
     headers?: HeadersInit;
     firstChunkMs?: number;
+    totalMs?: number;
     noRetry?: boolean;
     reasoningEffort?: 'low' | 'medium' | 'high';
     requireReasoning?: boolean;
@@ -1176,7 +1177,7 @@ export async function* streamBuiltInFreeProvider(
   const watchdog = createStreamWatchdog(
     signal,
     Math.max(options.timeoutMs ?? STREAM_IDLE_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS),
-    STREAM_TOTAL_CEILING_MS,
+    Math.max(1_000, Math.min(options.totalMs ?? STREAM_TOTAL_CEILING_MS, STREAM_TOTAL_CEILING_MS)),
     builtInFirstChunkMs,
   );
   // Tools are only proposed to a model whose live catalogue entry advertises
@@ -1654,6 +1655,7 @@ export interface ProviderStreamOptions {
   structuredOutput?: boolean;
   thinkingLevel?: 'minimal' | 'low' | 'high';
   firstChunkMs?: number;
+  totalMs?: number;
   noRetry?: boolean;
   /** Read-only functions the model may call this turn. Omitted when empty. */
   tools?: readonly ProviderToolDefinition[];
@@ -1931,7 +1933,7 @@ export async function* streamProvider(
   const watchdog = createStreamWatchdog(
     signal,
     STREAM_IDLE_TIMEOUT_MS,
-    STREAM_TOTAL_CEILING_MS,
+    Math.max(1_000, Math.min(options.totalMs ?? STREAM_TOTAL_CEILING_MS, STREAM_TOTAL_CEILING_MS)),
     effectiveFirstChunkMs,
   );
   try {

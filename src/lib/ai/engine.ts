@@ -20,6 +20,7 @@ import {
   isProvider,
   ProviderHttpError,
   PROVIDER_FAILOVER_DEADLINE_MS,
+  STREAM_TOTAL_CEILING_MS,
   providers,
   ReasoningUnavailableError,
   documentedVisionModel,
@@ -2329,6 +2330,7 @@ async function runWebSearchTurn(
   let finalText = '';
   let providerUsage: ProviderUsage = {};
   let providerFinish: 'length' | 'stop' | 'other' | undefined;
+  const synthesisDeadline = Date.now() + (speedPlan.synthesisBudgetMs ?? 120_000);
   for (let laneIndex = 0; laneIndex < lanes.length; laneIndex += 1) {
     const lane = lanes[laneIndex]!;
     const connection = typeof lane === 'string' ? undefined : lane;
@@ -2337,9 +2339,17 @@ async function runWebSearchTurn(
     // lane, which must be asked without reasoning parameters.
     const connectionThinking = request.extendedThinking && connection?.degradedReasoning !== true;
     let laneEmitted = false;
+    const remainingBudgetMs = synthesisDeadline - Date.now();
+    if (remainingBudgetMs <= 0) break;
+    const laneTotalMs = Math.max(1_000, Math.min(
+      remainingBudgetMs,
+      speedPlan.synthesisLaneBudgetMs ?? STREAM_TOTAL_CEILING_MS,
+      STREAM_TOTAL_CEILING_MS,
+    ));
+    const laneSignal = AbortSignal.any([signal, AbortSignal.timeout(laneTotalMs)]);
     try {
       const chunks = connection
-        ? streamProvider(connection, providerMessages, signal, {
+        ? streamProvider(connection, providerMessages, laneSignal, {
             maxOutputTokens:
               connection.provider === 'gemini'
                 ? Math.max(8192, speedPlan.maxOutputTokens)
@@ -2348,7 +2358,8 @@ async function runWebSearchTurn(
             modelId: request.modelId,
             extendedThinking: connectionThinking,
             thinkingLevel: connection.degradedReasoning ? undefined : speedPlan.thinkingLevel,
-            firstChunkMs: speedPlan.firstTokenMs,
+            firstChunkMs: Math.min(speedPlan.firstTokenMs, laneTotalMs),
+            totalMs: laneTotalMs,
             fetchImpl: options.fetchImpl,
             onUsage: (usage) => {
               providerUsage = { ...providerUsage, ...definedUsage(usage) };
@@ -2357,9 +2368,10 @@ async function runWebSearchTurn(
               providerFinish = reason;
             },
           })
-        : streamBuiltInFreeProvider(providerMessages, prepared.systemPrompt, signal, {
+        : streamBuiltInFreeProvider(providerMessages, prepared.systemPrompt, laneSignal, {
             fetchImpl: options.fetchImpl,
-            firstChunkMs: speedPlan.firstTokenMs,
+            firstChunkMs: Math.min(speedPlan.firstTokenMs, laneTotalMs),
+            totalMs: laneTotalMs,
             requireReasoning: request.extendedThinking,
             reasoningEffort: request.extendedThinking ? 'high' : undefined,
             preferReasoning: request.modelId !== 'kavora-light',
