@@ -18,7 +18,9 @@ const TAVILY_KEY = 'tvly-page-reading-test-0001';
 const PAGE_URL = 'https://example.com/field-report';
 const PAGE_TITLE = 'Nimbus Field Report';
 const PAGE_TEXT =
-  'The Nimbus battery achieved an energy density of 412 watt-hours per kilogram during its 2025 validation run. Independent reviewers reproduced the headline number under IEC 62660-3 test conditions.';
+  'The Nimbus battery achieved an energy density of 412 watt-hours per kilogram during its 2025 validation run. Independent reviewers reproduced the headline number under IEC 62660-3 test conditions. ' +
+  'Detailed laboratory methods and measurement conditions follow in the full report. '.repeat(20) +
+  'FULL_PAGE_ONLY_SENTINEL';
 
 function pageResult(url: string, text = PAGE_TEXT) {
   return {
@@ -179,6 +181,10 @@ describe('live page reading in chat', () => {
       (event) => event.type === 'search' && event.status === 'synthesizing',
     );
     expect(JSON.stringify(streamedSearchEvent)).not.toContain(PAGE_TEXT);
+    expect(JSON.stringify(streamedSearchEvent)).not.toContain('FULL_PAGE_ONLY_SENTINEL');
+    const metadataSources = streamedSearchEvent?.sources as Array<{ snippet: string }>;
+    expect(metadataSources[0].snippet.length).toBeLessThanOrEqual(400);
+    expect(grounding).toContain('FULL_PAGE_ONLY_SENTINEL');
   });
 });
 
@@ -218,7 +224,8 @@ it('keeps direct-read evidence when a redirect target is also a search result', 
   });
   const events = await readEvents(createChatStream(chatRequest('battery collision evidence report', { webSearch: true }), { fetchImpl: fetchMock }));
   const complete = events.find(event => event.type === 'search' && event.status === 'complete');
-  expect(complete).toMatchObject({ sources: [{ url: target, snippet: PAGE_TEXT }] });
+  expect(complete).toMatchObject({ sources: [{ url: target, snippet: expect.stringContaining('412 watt-hours') }] });
+  expect(JSON.stringify(complete)).not.toContain('FULL_PAGE_ONLY_SENTINEL');
   const sources = complete?.sources as Array<{ publishedAt?: string }>;
   expect(sources).toHaveLength(1);
   expect(sources[0].publishedAt).toBeUndefined();
