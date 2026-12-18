@@ -53,6 +53,10 @@ export interface SpeedPlan {
   allowNetworkTools: boolean;
   /** Force a short connected-tool command onto the fast provider lane. */
   fastRoute?: true;
+  /** Shared wall-clock budget for grounded answer synthesis (ms). */
+  synthesisBudgetMs?: number;
+  /** Maximum wall-clock time one provider lane may consume (ms). */
+  synthesisLaneBudgetMs?: number;
 }
 
 export interface SpeedClassification {
@@ -431,25 +435,29 @@ export interface PlanSpeedInput {
  * would only duplicate the search.
  */
 export function planSpeed(input: PlanSpeedInput): SpeedPlan {
+  const classification = classifySpeed(input.messages);
   if (input.webSearch) {
-    const highThinking = input.extendedThinking;
+    const highThinking = input.extendedThinking || classification.complexity === 'complex';
+    const moderate = classification.complexity === 'moderate';
+    const complex = classification.complexity === 'complex';
 
     return {
       tier: highThinking ? 'deep' : 'fast',
-      firstTokenMs: highThinking
+      firstTokenMs: input.extendedThinking
         ? FIRST_TOKEN_BUDGET_MS.deepHighThinking
-        : FIRST_TOKEN_BUDGET_MS.webSearch,
+        : complex ? 45_000 : moderate ? 25_000 : FIRST_TOKEN_BUDGET_MS.webSearch,
       firstTokenTargetMs: highThinking
         ? TARGETS.deepHighThinking.firstTokenMs
         : TARGETS.webSearch.firstTokenMs,
       totalTargetMs: highThinking ? TARGETS.deepHighThinking.totalMs : TARGETS.webSearch.totalMs,
-      maxOutputTokens: highThinking ? OUTPUT_TOKENS.deep : OUTPUT_TOKENS.webSearch,
+      maxOutputTokens: highThinking ? OUTPUT_TOKENS.deep : moderate ? OUTPUT_TOKENS.balancedModerate : OUTPUT_TOKENS.webSearch,
       thinkingLevel: highThinking ? 'high' : 'low',
       allowNetworkTools: false,
+      synthesisBudgetMs: input.extendedThinking || complex ? 240_000 : moderate ? 180_000 : 120_000,
+      synthesisLaneBudgetMs: input.extendedThinking ? 150_000 : complex ? 120_000 : moderate ? 90_000 : 60_000,
     };
   }
 
-  const classification = classifySpeed(input.messages);
 
   // Keep pleasantries fast and off the lookup path, but let the model answer in context.
   if (!input.extendedThinking && !input.hasAttachments && classification.instantKind) {
