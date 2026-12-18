@@ -64,10 +64,806 @@
   border: 0;
 }
 
-/* Keep the focus cue on the full composer, not just the invisible textarea. */
+/* Restore a keyboard-only focus indicator around the complete composer. */
 .kv-composer-box:has(.kv-composer-input:focus-visible) {
   outline: 2px solid var(--brand);
   outline-offset: 3px;
 }
 
-/* Composer content below remains unchanged from the audited main branch. */
+.kv-composer-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 0;
+}
+
+.kv-composer-attachments:has([aria-label='Attached files']) {
+  margin-top: 8px;
+}
+
+.kv-composer-active-modes {
+  display: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.kv-composer-context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border));
+  border-radius: var(--pill-radius);
+  background: var(--accent-subtle);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.kv-composer-context-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.kv-composer-context-chip .kv-composer-context-chip-close {
+  width: 13px;
+  height: 13px;
+  color: var(--text-muted);
+}
+
+.kv-composer-context-chip svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.kv-composer-context-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.kv-composer-context-remove:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.kv-composer-progress-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+}
+
+.kv-composer-progress-track {
+  flex: 1;
+  min-width: 60px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--active);
+  overflow: hidden;
+}
+
+.kv-composer-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 140ms var(--ease-standard);
+}
+
+.kv-composer-error-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text);
+}
+
+.kv-composer-error-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.kv-composer-error-btn {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--elevated);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.kv-composer-error-btn:hover {
+  background: var(--hover);
+}
+
+.kv-composer-rail {
+  margin-top: 8px;
+  min-height: var(--control-target);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+}
+
+.kv-composer-rail-group {
+  display: flex;
+  overflow: visible;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kv-composer-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-target);
+  min-height: var(--control-target);
+  flex-shrink: 0;
+  border-radius: 12px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform var(--duration-fast) var(--ease-press),
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.kv-composer-icon-btn svg {
+  width: var(--composer-icon-size);
+  height: var(--composer-icon-size);
+}
+
+.kv-composer-icon-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.kv-composer-icon-btn:active:not(:disabled) {
+  transform: scale3d(var(--press-scale), var(--press-scale), 1);
+  transition-duration: var(--duration-instant);
+}
+
+.kv-composer-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.kv-composer-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: var(--control-target);
+  min-height: var(--control-target);
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition:
+    transform var(--duration-fast) var(--ease-press),
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.kv-composer-pill svg {
+  width: var(--composer-icon-size);
+  height: var(--composer-icon-size);
+  flex-shrink: 0;
+}
+
+.kv-composer-pill:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.kv-composer-pill:active:not(:disabled) {
+  transform: scale3d(var(--press-scale), var(--press-scale), 1);
+  transition-duration: var(--duration-instant);
+}
+
+.kv-composer-pill:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.kv-composer-pill[aria-pressed='true'],
+.kv-composer-pill-web[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-subtle);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  font-weight: 600;
+}
+
+.kv-composer-pill[aria-pressed='true']:hover:not(:disabled),
+.kv-composer-pill-web[aria-pressed='true']:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+}
+
+.kv-composer-model-wrap {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+.kv-composer-model-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control-target);
+  max-width: 168px;
+  padding: 0 10px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition:
+    transform var(--duration-fast) var(--ease-press),
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.kv-composer-model-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.kv-composer-model-btn:active:not(:disabled) {
+  transform: scale3d(var(--press-scale), var(--press-scale), 1);
+  transition-duration: var(--duration-instant);
+}
+
+.kv-composer-model-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.kv-composer-model-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-composer-model-chevron {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.kv-composer-model-menu {
+  left: auto;
+  right: 0;
+  width: 248px;
+}
+
+.kv-composer-model-option {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.kv-composer-model-desc {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+}
+
+.kv-composer-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-target);
+  min-height: var(--control-target);
+  width: var(--control-target);
+  height: var(--control-target);
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  box-shadow: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform var(--duration-fast) var(--ease-press),
+    background-color var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard);
+}
+
+.kv-composer-send svg {
+  width: var(--composer-icon-size);
+  height: var(--composer-icon-size);
+}
+
+.kv-composer-send:hover:not(:disabled) {
+  background: var(--accent-hover);
+  color: var(--accent-contrast);
+}
+
+.kv-composer-send:active:not(:disabled) {
+  transform: scale3d(var(--press-scale), var(--press-scale), 1);
+  transition-duration: var(--duration-instant);
+}
+
+.kv-composer-send:disabled {
+  background: var(--active);
+  color: var(--text-faint);
+  box-shadow: none;
+  cursor: default;
+}
+
+.kv-composer-icon-btn:focus-visible,
+.kv-composer-pill:focus-visible,
+.kv-composer-model-btn:focus-visible,
+.kv-composer-send:focus-visible,
+.kv-composer-menu-item:focus-visible,
+.kv-composer-context-remove:focus-visible,
+.kv-composer-error-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.kv-composer-more {
+  position: relative;
+  display: inline-flex;
+}
+
+/* While the command menu is open, re-anchor it to the composer box (which is
+   position: relative) so it opens 8px above the whole composer instead of
+   over the input. The trigger stays in the DOM; only its containing block
+   changes, and the plugin picker never matches, so it keeps its own anchor. */
+.kv-composer-more:has(> .kv-composer-menu) {
+  position: static;
+}
+
+.kv-composer-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: 248px;
+  max-width: calc(100vw - 32px);
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--elevated);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-menu, 0 12px 32px -12px rgb(0 0 0 / 0.55));
+  z-index: var(--z-menu, 70);
+  opacity: 0;
+  transform: scale3d(var(--press-scale), var(--press-scale), 1);
+  /* Grows out of the + trigger below-left of it, so the open reads as the
+     button handing the menu to the user instead of a panel sliding in. */
+  transform-origin: bottom left;
+  will-change: opacity, transform;
+  animation: kv-composer-menu-in var(--duration-fast) var(--ease-press) forwards;
+}
+
+/* The menu is absolutely positioned inside `.kv-composer-more`, so this
+   animation touches opacity and transform only: opening it cannot reflow the
+   rail, the composer, or the thread behind it. */
+@keyframes kv-composer-menu-in {
+  from {
+    opacity: 0;
+    transform: scale3d(var(--press-scale), var(--press-scale), 1);
+  }
+  to {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+  }
+}
+
+.kv-composer-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--control-target);
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform var(--duration-fast) var(--ease-press),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.kv-composer-menu-item:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.kv-composer-menu-item:active:not(:disabled) {
+  transform: scale3d(var(--press-scale), var(--press-scale), 1);
+  transition-duration: var(--duration-instant);
+}
+
+.kv-composer-menu-item[aria-checked='true'] {
+  background: color-mix(in srgb, var(--brand) 16%, transparent);
+}
+
+.kv-composer-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.kv-composer-menu-check {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--brand);
+}
+
+/* The check column always occupies its slot so labels never jump when a
+   mode toggles; off-state checks simply stay invisible. */
+.kv-composer-menu-check-off {
+  visibility: hidden;
+}
+
+.kv-composer-secondary-tool {
+  display: inline-flex;
+}
+
+.kv-composer-overflow-tool {
+  display: none;
+}
+
+@container (max-width: 580px) {
+  .kv-composer-secondary-tool {
+    display: none;
+  }
+
+  .kv-composer-overflow-tool {
+    display: flex;
+  }
+
+  .kv-composer-active-modes {
+    display: flex;
+  }
+}
+
+@media (max-width: 767px) {
+  .kv-composer-input {
+    font-size: 16px;
+    line-height: 24px;
+  }
+
+  .kv-composer-secondary-tool {
+    display: none;
+  }
+
+  .kv-composer-overflow-tool {
+    display: flex;
+  }
+
+  .kv-composer-model-btn {
+    max-width: 132px;
+  }
+}
+
+@media (max-width: 380px) {
+  .kv-composer-box {
+    padding: 10px 8px 8px 10px;
+  }
+}
+
+@media (pointer: coarse) {
+  .kv-composer-context-remove,
+  .kv-composer-error-btn,
+  .kv-composer-dictation-stop {
+    min-width: var(--control-target);
+    min-height: var(--control-target);
+  }
+}
+
+@media (max-width: 479px) {
+  .kv-composer-menu {
+    left: 0;
+    width: min(248px, calc(100vw - 48px));
+  }
+
+  .kv-composer-model-menu {
+    left: auto;
+    right: 0;
+  }
+
+  .kv-composer-pill-label {
+    display: none;
+  }
+
+  .kv-composer-pill {
+    padding: 0;
+  }
+
+  .kv-composer-model-btn {
+    max-width: 108px;
+    padding: 0 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-composer-box,
+  .kv-composer-send,
+  .kv-composer-icon-btn,
+  .kv-composer-pill,
+  .kv-composer-model-btn,
+  .kv-composer-menu-item,
+  .kv-composer-progress-fill {
+    transition: none;
+  }
+
+  .kv-composer-menu {
+    animation: none;
+    opacity: 1;
+    transform: none;
+    will-change: auto;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Precision dictation: live bar, waveform, caption, stop control, ring.
+   Token-only; light/dark adapt automatically.
+--------------------------------------------------------------------------- */
+
+.kv-composer-dictation-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 auto 8px;
+  width: 100%;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--elevated);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+  animation: kv-composer-dictation-in var(--duration-fast) var(--ease-standard);
+}
+
+@keyframes kv-composer-dictation-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.kv-composer-dictation-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.kv-composer-dictation-wave-bar {
+  width: 3px;
+  border-radius: 2px;
+  background: var(--danger);
+  transition: height 90ms linear;
+}
+
+.kv-composer-dictation-caption {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kv-composer-dictation-caption-idle {
+  color: var(--text-faint);
+}
+
+.kv-composer-dictation-conf {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.kv-composer-dictation-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+
+.kv-composer-dictation-stop:hover {
+  background: var(--hover);
+}
+
+.kv-composer-dictation-stop:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.kv-composer-dictation-active {
+  position: relative;
+}
+
+.kv-composer-dictation-ring {
+  position: absolute;
+  inset: -2px;
+  border-radius: 999px;
+  border: 2px solid var(--danger);
+  animation: kv-composer-dictation-pulse 1.4s var(--ease-standard) infinite;
+  pointer-events: none;
+}
+
+@keyframes kv-composer-dictation-pulse {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.85);
+  }
+  70% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-composer-dictation-bar {
+    animation: none;
+  }
+
+  .kv-composer-dictation-ring {
+    animation: none;
+    opacity: 0.6;
+  }
+
+  .kv-composer-dictation-wave-bar {
+    transition: none;
+  }
+}
+
+.kv-composer-input-wrap {
+  position: relative;
+  min-width: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.kv-composer-input-wrap .kv-composer-input { padding-inline: 12px; }
+.kv-composer-input-wrap .kv-composer-input::placeholder { color: var(--text-muted); }
+
+/* Welcome aura: rainbow light travels around the perimeter, never under the text. */
+@property --kv-composer-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.kv-composer-root { position: relative; isolation: isolate; }
+
+/* Without cut-out mask support, keep the composer plain instead of filling it. */
+@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  .kv-composer-root[data-welcome-effects='true']::before,
+  .kv-composer-root[data-welcome-effects='true']::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    padding: 1.5px;
+    border-radius: var(--radius-composer);
+    pointer-events: none;
+    background: conic-gradient(from var(--kv-composer-angle), #4F46E5, #06B6D4, #8B5CF6, #EC4899, #F59E0B, #10B981, #4F46E5);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+    opacity: .65;
+    animation: kv-composer-border-orbit 9s linear infinite;
+  }
+
+  /* A centered halo follows the same flat, complete perimeter. */
+  .kv-composer-root[data-welcome-effects='true']::after {
+    inset: -2px;
+    padding: 3px;
+    border-radius: calc(var(--radius-composer) + 2px);
+    opacity: .3;
+    filter: blur(3px);
+    transform: none;
+  }
+}
+
+@keyframes kv-composer-border-orbit { to { --kv-composer-angle: 360deg; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-composer-root::before, .kv-composer-root::after { animation: none !important; transform: none; }
+}
+
+/* Prevent native placeholder wrapping from resizing an otherwise empty field. */
+.kv-composer-input:placeholder-shown { field-sizing: fixed; height: 48px; min-height: 48px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-composer-root,
+  .kv-composer-root *,
+  .kv-composer-root:is(:hover, :focus-within) {
+    animation: none !important;
+    transition: none !important;
+    transform: none;
+  }
+}
