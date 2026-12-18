@@ -12,16 +12,20 @@ const GREETING = 'What are you working on?';
  */
 export const WelcomeGreeting = memo(function WelcomeGreeting({ animate }: { animate: boolean }) {
   return (
-    <h2
+    <>
+      <h2
       className="kv-greeting kv-typewriter-greeting"
       aria-label={GREETING}
       data-animated={animate ? 'true' : 'false'}
       data-complete="true"
       data-testid="welcome-greeting"
-    >
-      <span className="kv-greeting-text" aria-hidden="true">
-        {GREETING}
-      </span>
-    </h2>
+      >
+        <span className="kv-greeting-text" aria-hidden="true">
+          {GREETING}
+        </span>
+      </h2>
+      <p className="kv-welcome-subtitle">
+        Start with a prompt, explore an idea, or ask Kavora anything.
+      </p>
   );
 });
