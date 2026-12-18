@@ -261,7 +261,7 @@ export function userTextFromContent(content: string): string {
 
 export function queryFromUserContent(content: string): string {
   const collapsed = userTextFromContent(content).replace(/\s+/g, ' ').trim();
-  const stripped = collapsed.replace(/^(?:please\\s+)?(?:search|google|look up)(?:\\s+the web)?(?:\\s+for)?\\s+/i, '');
+  const stripped = collapsed.replace(/^(?:please\s+)?(?:search|google|look up)(?:\s+the web)?(?:\s+for)?\s+/i, '');
   const base = stripped || collapsed;
   if (base.length <= WEB_SEARCH_MAX_QUERY_LENGTH) return base;
 
