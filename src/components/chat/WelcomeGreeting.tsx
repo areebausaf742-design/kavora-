@@ -14,11 +14,11 @@ export const WelcomeGreeting = memo(function WelcomeGreeting({ animate }: { anim
   return (
     <>
       <h2
-      className="kv-greeting kv-typewriter-greeting"
-      aria-label={GREETING}
-      data-animated={animate ? 'true' : 'false'}
-      data-complete="true"
-      data-testid="welcome-greeting"
+        className="kv-greeting kv-typewriter-greeting"
+        aria-label={GREETING}
+        data-animated={animate ? 'true' : 'false'}
+        data-complete="true"
+        data-testid="welcome-greeting"
       >
         <span className="kv-greeting-text" aria-hidden="true">
           {GREETING}
@@ -27,5 +27,6 @@ export const WelcomeGreeting = memo(function WelcomeGreeting({ animate }: { anim
       <p className="kv-welcome-subtitle">
         Start with a prompt, explore an idea, or ask Kavora anything.
       </p>
+    </>
   );
 });
