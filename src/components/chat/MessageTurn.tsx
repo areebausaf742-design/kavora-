@@ -39,6 +39,7 @@ import {
   type ElementsTextPart,
   type ElementsToolPart,
 } from '@/lib/ai/elements-adapter';
+import { runningToolLabel } from './ToolActivity';
 import { linkCitations, SearchErrorNotice, SearchStatusLine, SourceList } from './WebSearch';
 import { DeepResearchPanel, VerifiedClaims } from './DeepResearch';
 
@@ -339,23 +340,34 @@ export const MessageTurn = memo(function MessageTurn({
           </div>
         </details>
       )}
-      {toolParts.map((part) => (
-        <Tool
-          key={part.name}
-          defaultOpen={false}
-          data-streaming-indicator={
-            showToolActivity && runningTool?.name === part.name ? 'true' : undefined
-          }
-        >
-          <ToolHeader type={`tool-${part.name}`} state={part.state} />
-          <ToolContent>
-            {part.input !== undefined && <ToolInput input={part.input} />}
-            {(part.output !== undefined || part.errorText) && (
-              <ToolOutput output={part.output} errorText={part.errorText} />
-            )}
-          </ToolContent>
-        </Tool>
-      ))}
+      {toolParts.map((part) => {
+        const activity = (message.tools ?? []).findLast((item) => item.name === part.name);
+        // Keep Kavora's human copy on the header: the running line reads
+        // "Checking GitHub…", settled calls show the frame's own label —
+        // never the raw tool name.
+        const title =
+          activity && part.state === 'input-available'
+            ? runningToolLabel(activity)
+            : activity?.label;
+        return (
+          <Tool
+            key={part.name}
+            defaultOpen={false}
+            data-tool={part.name}
+            data-streaming-indicator={
+              showToolActivity && runningTool?.name === part.name ? 'true' : undefined
+            }
+          >
+            <ToolHeader type={`tool-${part.name}`} state={part.state} title={title} />
+            <ToolContent>
+              {part.input !== undefined && <ToolInput input={part.input} />}
+              {(part.output !== undefined || part.errorText) && (
+                <ToolOutput output={part.output} errorText={part.errorText} />
+              )}
+            </ToolContent>
+          </Tool>
+        );
+      })}
       {textPart && (
         // The prose classes live on this wrapper: Streamdown's root always
         // carries its own `space-y-4`, and the chat's typography contract
