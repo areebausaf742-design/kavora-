@@ -272,13 +272,13 @@ describe('pinned model failures are terminal', () => {
 
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(String(upstream.mock.calls[0]?.[0])).toBe(
-      'https://zro.moonmath.ai/v1/chat/completions',
+      'https://api.orcarouter.ai/v1/chat/completions',
     );
     expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({
       model: 'z-ai/glm-5.3',
     });
     expect(events).toEqual([
-      { type: 'error', code: 'provider_auth', message: 'ZRO Gateway rejected the API key.' },
+      { type: 'error', code: 'provider_auth', message: 'OrcaRouter rejected the API key.' },
       { type: 'done' },
     ]);
   });
@@ -305,7 +305,7 @@ describe('pinned model failures are terminal', () => {
       {
         type: 'error',
         code: 'provider_unavailable',
-        message: 'GLM 5.3 is unavailable through ZRO Gateway. Configure its provider key and try again; no fallback model was used.',
+        message: 'GLM 5.3 is unavailable through OrcaRouter. Configure its provider key and try again; no fallback model was used.',
       },
       { type: 'done' },
     ]);

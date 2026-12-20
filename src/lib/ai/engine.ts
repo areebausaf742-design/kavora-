@@ -351,7 +351,7 @@ const LEGACY_MODEL_INDEX: Record<
   Provider,
   Record<'kavora' | 'kavora-pro' | 'kavora-light', number>
 > = {
-  // Gateway: flagship reasoning for Kavora/Pro, the low-latency lane for Light.
+  // OrcaRouter: GLM 5.3 for Kavora/Pro, the low-latency lane for Light.
   tokenrouter: { kavora: 0, 'kavora-pro': 0, 'kavora-light': 2 },
   nvidia: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
   openai: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
