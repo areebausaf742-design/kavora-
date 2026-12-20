@@ -227,7 +227,7 @@ describe('catalog capability metadata', () => {
       expect(getModel(id).contextWindow).toBe(1_048_576);
     }
     expect(getModel('qwen-3.8-27b').contextWindow).toBe(131_072);
-    expect(getModel('flint-1.1').supportsThinking).toBe(false);
+    expect(getModel('qwen-3.8-max').supportsThinking).toBe(false);
   });
 
   it('keeps unknown upstream models fail-closed', () => {

@@ -580,7 +580,7 @@ export function resolveProviderChain(
   if (registryModel && !request.providerConfig?.apiKey?.trim() && allowServerProviders) {
     const candidates = [
       registryModel,
-      ...['gemini-3.8-flash', 'gpt-oss-120b', 'openrouter-auto-free']
+      ...['gemini-3.8-flash', 'gpt-oss-120b', 'orca-auto-free']
         .filter((id) => id !== registryModel.id)
         .map((id) => MODELS.find((model) => model.id === id)!),
     ];

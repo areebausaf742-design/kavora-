@@ -49,8 +49,22 @@ describe('OrcaRouter gateway registration', () => {
     ]);
     const byId = new Map(GATEWAY_MODELS.map((model) => [model.id, model.apiModelId]));
     expect(byId.get('glm-5.3')).toBe(GATEWAY_MODEL);
-    // No `:free` route suffix and no auto-router rewrite is ever sent.
-    for (const model of GATEWAY_MODELS) expect(model.apiModelId).not.toContain(':free');
+    // Every gateway picker entry must name a model OrcaRouter serves, so a
+    // selection can never 404 on an unknown id.
+    const servedByOrcaRouter = new Set([
+      'z-ai/glm-5.3',
+      'z-ai/glm-5.4',
+      'openai/gpt-5.1',
+      'openai/gpt-5-nano',
+      'qwen/qwen3.8-max',
+      'google/gemma-4-26b-a4b-it',
+      'orcarouter/free',
+    ]);
+    for (const model of GATEWAY_MODELS) {
+      expect(servedByOrcaRouter.has(model.apiModelId)).toBe(true);
+      // No OpenRouter `:free` route suffix is ever sent to the gateway.
+      expect(model.apiModelId).not.toContain(':free');
+    }
   });
 
   it('declares documented reasoning and vision only for the models that support them', () => {

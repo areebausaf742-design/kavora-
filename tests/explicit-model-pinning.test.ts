@@ -13,19 +13,19 @@ import { MODELS } from '@/lib/models';
 
 const MODEL_CASES = [
   ['glm-5.3', 'tokenrouter', 'z-ai/glm-5.3'],
-  ['nemotron-3-ultra', 'tokenrouter', 'nvidia/nemotron-3-ultra-550b-a55b'],
+  ['gpt-5.1', 'tokenrouter', 'openai/gpt-5.1'],
   ['gpt-oss-120b', 'groq', 'openai/gpt-oss-120b'],
   ['gemini-3.8-flash', 'gemini', 'gemini-3.8-flash'],
-  ['nemotron-3.5-super-vl', 'tokenrouter', 'nvidia/nemotron-3.5-super-vl'],
+  ['glm-5.4', 'tokenrouter', 'z-ai/glm-5.4'],
   ['gpt-oss-20b', 'groq', 'openai/gpt-oss-20b'],
   ['gemini-3.6-flash', 'gemini', 'gemini-3.6-flash'],
   ['gemini-3.5-flash-lite', 'gemini', 'gemini-3.5-flash-lite'],
-  ['nemotron-3.5-lightning', 'tokenrouter', 'nvidia/nemotron-3.5-lightning'],
+  ['gpt-5-nano', 'tokenrouter', 'openai/gpt-5-nano'],
   ['qwen-3.8-27b', 'groq', 'qwen/qwen3.8-27b'],
-  ['flint-1.1', 'tokenrouter', 'recursive/flint-v1.1'],
-  ['gemma-4-31b', 'tokenrouter', 'google/gemma-4-31b-it'],
+  ['qwen-3.8-max', 'tokenrouter', 'qwen/qwen3.8-max'],
+  ['gemma-4-26b', 'tokenrouter', 'google/gemma-4-26b-a4b-it'],
   ['llama-3.3-70b', 'groq', 'llama-3.3-70b-versatile'],
-  ['openrouter-auto-free', 'openrouter', 'openrouter/free'],
+  ['orca-auto-free', 'tokenrouter', 'orcarouter/free'],
 ] as const satisfies readonly (readonly [ModelId, Provider, string])[];
 
 type PinnedRequest = ValidatedChatRequest & { pinSelectedModel?: boolean };
