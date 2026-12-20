@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChatStream, resolveProviderConnection } from '@/lib/ai/engine';
 import { providers, streamProvider } from '@/lib/ai/provider-client';
 
-const connection = { provider: 'tokenrouter' as const, model: 'z-ai/glm-5.3', apiKey: 'test-only' };
+const connection = { provider: 'groq' as const, model: 'openai/gpt-oss-120b', apiKey: 'test-only' };
 const messages = [{ role: 'user' as const, content: 'Hii' }];
 const consume = async (options: Parameters<typeof streamProvider>[3]) => {
   let answer = '';
@@ -67,26 +67,33 @@ describe('selected-model first visible answer deadline', () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it('bounds sustained GLM capacity retries without ever calling another model', async () => {
-    vi.stubEnv('TOKENROUTER_API_KEY', 'test-tokenrouter-key');
+  it('bounds sustained capacity retries without ever calling another model', async () => {
+    vi.stubEnv('GROQ_API_KEY', 'test-groq-key');
     vi.stubEnv('GEMINI_API_KEY', 'test-gemini-key');
     vi.stubEnv('KAVORA_CAPACITY_RETRY_BUDGET_MS', '60000');
     const upstream = vi.fn<typeof fetch>(async () => new Response('busy', { status: 429, headers: { 'Retry-After': '5' } }));
-    const result = new Response(createChatStream({ messages, modelId: 'glm-5.3', extendedThinking: false, pinSelectedModel: true }, { fetchImpl: upstream })).text();
-    await vi.advanceTimersByTimeAsync(30_100);
+    const result = new Response(createChatStream({ messages, modelId: 'gpt-oss-120b', extendedThinking: false, pinSelectedModel: true }, { fetchImpl: upstream })).text();
+    // The selected model is waited out inside its capacity budget and then
+    // fails honestly — a pinned model never swaps to another model.
+    await vi.advanceTimersByTimeAsync(200_000);
     const events = await result;
     expect(events).toContain('"type":"error"');
     expect(events).toContain('"type":"done"');
     expect(events).not.toContain('"type":"delta"');
     const attempts = upstream.mock.calls.length;
     expect(attempts).toBeGreaterThan(0);
-    expect(upstream.mock.calls.every(([url, init]) => String(url) === 'https://api.orcarouter.ai/v1/chat/completions' && JSON.parse(String(init?.body)).model === connection.model)).toBe(true);
+    // Nothing else is ever called: Gemini stands configured but untouched.
+    const models = upstream.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).model);
+    expect(models.every((model) => model === 'openai/gpt-oss-120b')).toBe(true);
+    expect(
+      upstream.mock.calls.every(([url]) => String(url) === 'https://api.groq.com/openai/v1/chat/completions'),
+    ).toBe(true);
     await vi.advanceTimersByTimeAsync(90_000);
     expect(upstream).toHaveBeenCalledTimes(attempts);
   });
 
   it('resolves a numbered credential without changing the selected model', () => {
-    vi.stubEnv('TOKENROUTER_API_KEY_2', 'numbered-test-key');
-    expect(resolveProviderConnection('glm-5.3', undefined, true, true)).toEqual({ ...connection, apiKey: 'numbered-test-key' });
+    vi.stubEnv('GROQ_API_KEY_2', 'numbered-test-key');
+    expect(resolveProviderConnection('gpt-oss-120b', undefined, true, true)).toEqual({ ...connection, apiKey: 'numbered-test-key' });
   });
 });

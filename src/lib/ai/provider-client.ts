@@ -1,33 +1,6 @@
 import { MODELS, type ModelProvider } from '@/lib/models';
 
 export const providers = {
-  // Default server provider and model gateway: OrcaRouter's hosted,
-  // OpenAI-compatible endpoint at https://api.orcarouter.ai/v1 (documented:
-  // docs.orcarouter.ai — OpenAI-compatible clients keep `/v1`, the Anthropic and
-  // Gemini surfaces use the bare host). Listed first so the fallback order also
-  // prefers it when KAVORA_PRIMARY_PROVIDER is unset. Model IDs use the
-  // gateway's vendor/model names and are taken from its live catalogue
-  // (GET /v1/models), e.g. `z-ai/glm-5.3`; the catalogue changes often, so
-  // verify it when rotating keys. The provider key and its
-  // `TOKENROUTER_API_KEY` slot are kept stable so switching gateway hosts stays
-  // a one-line change and existing deployments keep their configured secret.
-  tokenrouter: {
-    name: 'OrcaRouter',
-    env: 'TOKENROUTER_API_KEY',
-    base: 'https://api.orcarouter.ai/v1',
-    // Every id here is a model the gateway actually serves: no invented or
-    // `:free` suffixed ids, so an automatic turn cannot 404. Ordered by product
-    // tier: GLM 5.3 is the flagship reasoner, GLM 5.4 the vision/reasoning
-    // alternative, DeepSeek V4.1 Flash the low-latency lane at index 2 (used by
-    // the fast tier), and `orcarouter/auto` the gateway-chosen live model kept
-    // as the last-resort lane.
-    models: [
-      'z-ai/glm-5.3',
-      'z-ai/glm-5.4',
-      'deepseek/deepseek-v4.1-flash-1017',
-      'orcarouter/auto',
-    ],
-  },
   // NVIDIA NIM's hosted, OpenAI-compatible API. Model IDs follow NVIDIA's
   // published catalogue (publisher/model); the catalogue changes often, so
   // verify them against GET /v1/models when rotating.
@@ -210,11 +183,7 @@ export type Connection = { provider: Provider; model: string; apiKey: string };
  * Order of preference:
  * 1. `KAVORA_PRIMARY_PROVIDER`, but only when that provider's key is present
  *    (a name without a credential cannot serve a turn).
- * 2. OrcaRouter, whenever `TOKENROUTER_API_KEY` is configured. It is the
- *    OpenAI-compatible gateway that serves the flagship catalogue, so every
- *    automatic turn (kavora / kavora-pro / kavora-light) is answered there
- *    first instead of being split across vendor keys.
- * 3. NVIDIA NIM, then Gemini, preserving the historical default order.
+ * 2. NVIDIA NIM, then Gemini, preserving the historical default order.
  */
 export function preferredServerProvider(
   env: Record<string, string | undefined> = process.env,
@@ -227,7 +196,6 @@ export function preferredServerProvider(
   ) {
     return configured as Provider;
   }
-  if (env.TOKENROUTER_API_KEY?.trim()) return 'tokenrouter';
   if (env.NVIDIA_API_KEY?.trim()) return 'nvidia';
   if (env.GEMINI_API_KEY?.trim()) return 'gemini';
   return undefined;
@@ -245,12 +213,6 @@ function pickerModel(provider: Provider, model: string): (typeof MODELS)[number]
  * Providers/models absent here fail closed whenever Deep Reasoning is requested.
  */
 const DOCUMENTED_REASONING_MODELS: Record<Provider, readonly string[]> = {
-  // Gateway reasoning is scoped to the one model whose effort levels OrcaRouter
-  // documents for it — `z-ai/glm-5.3` (reasoning_effort low/medium/high). No
-  // other gateway model inherits GLM's reasoning parameters: every id absent
-  // from this list fails Deep Reasoning closed instead of receiving GLM's
-  // request shape.
-  tokenrouter: ['z-ai/glm-5.3'],
   // No NIM model has a documented reasoning-effort contract here yet, so Deep
   // Reasoning fails closed on this provider.
   nvidia: [],
@@ -285,9 +247,6 @@ export function documentedReasoningModel(provider: Provider): string | undefined
  * Flash family; OpenRouter passes through the underlying model's vision support.
  */
 const DOCUMENTED_VISION_MODELS: Record<Provider, readonly string[]> = {
-  // GLM 5.3 is text-only; GLM 5.4 is the gateway's documented image-input
-  // model. Every other gateway id stays out of this list.
-  tokenrouter: ['z-ai/glm-5.4'],
   // NIM's hosted Llama/Nemotron chat catalogue is text-only for Kavora's models.
   nvidia: [],
   openai: ['gpt-4.1-mini', 'gpt-4.1'],
@@ -348,12 +307,6 @@ function reasoningRequestFields(
       // `include_reasoning: false` for suppressing the reasoning channel;
       // `reasoning_format` is rejected for these models and cannot be combined
       // with `include_reasoning` (they are mutually exclusive).
-      return { reasoning_effort: 'high', include_reasoning: false };
-    case 'tokenrouter':
-      // OrcaRouter documents `reasoning_effort` (low / medium / high) and
-      // `include_reasoning` for GLM 5.3, and this branch is only reachable for
-      // the ids in DOCUMENTED_REASONING_MODELS — another gateway model never
-      // receives GLM's reasoning fields.
       return { reasoning_effort: 'high', include_reasoning: false };
     case 'openrouter':
       // OpenRouter takes its own `reasoning` object and returns the reasoning
@@ -2340,7 +2293,7 @@ async function* streamProviderAttempt(
       );
     }
     if (!response.ok || !response.body) {
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => undefined);
       throw new ProviderHttpError(response.status);
     }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();

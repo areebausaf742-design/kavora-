@@ -351,8 +351,6 @@ const LEGACY_MODEL_INDEX: Record<
   Provider,
   Record<'kavora' | 'kavora-pro' | 'kavora-light', number>
 > = {
-  // OrcaRouter: GLM 5.3 for Kavora/Pro, the low-latency lane for Light.
-  tokenrouter: { kavora: 0, 'kavora-pro': 0, 'kavora-light': 2 },
   nvidia: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
   openai: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
   anthropic: { kavora: 0, 'kavora-pro': 1, 'kavora-light': 2 },
@@ -510,12 +508,11 @@ async function buildPdfTextFallbackRequest(
 
 /** Provider order: latency-first for Light, quality-first for Kavora and Pro. */
 const SPEED_LANE_ORDER: Record<'fast' | 'balanced' | 'deep', Provider[]> = {
-  // The gateway leads every tier: it serves the flagship catalogue, so a
-  // deployment with only TOKENROUTER_API_KEY answers every turn there. Native
-  // vendor keys stay behind it purely as failover lanes.
-  fast: ['tokenrouter', 'groq', 'gemini', 'nvidia', 'openai', 'openrouter', 'anthropic'],
-  balanced: ['tokenrouter', 'nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
-  deep: ['tokenrouter', 'nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
+  // Native vendor keys lead: Groq is the low-latency lane for fast turns; the
+  // quality-first tiers keep the historical vendor order.
+  fast: ['groq', 'gemini', 'nvidia', 'openai', 'openrouter', 'anthropic'],
+  balanced: ['nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
+  deep: ['nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
 };
 
 /**
@@ -580,29 +577,13 @@ export function resolveProviderChain(
   if (registryModel && !request.providerConfig?.apiKey?.trim() && allowServerProviders) {
     const candidates = [
       registryModel,
-      ...['gemini-3.8-flash', 'gpt-oss-120b', 'orca-auto-free']
+      ...['gemini-3.8-flash', 'gpt-oss-120b']
         .filter((id) => id !== registryModel.id)
         .map((id) => MODELS.find((model) => model.id === id)!),
     ];
     const chain: ProviderLane[] = [];
     // Direct engine callers that name a catalog model without the server-derived
-    // pin flag keep automatic failover. A gateway deployment still leads
-    // with the gateway so such a turn is not reported as "no vendor key".
-    if (preferredServerProvider() === 'tokenrouter' && registryModel.provider !== 'tokenrouter') {
-      const gatewayModel = needsVision
-        ? documentedVisionModel('tokenrouter')
-        : providers.tokenrouter.models[0];
-      if (
-        gatewayModel &&
-        (!needsVision || supportsDocumentedVision('tokenrouter', gatewayModel)) &&
-        (!request.extendedThinking ||
-          supportsDocumentedReasoning('tokenrouter', gatewayModel))
-      ) {
-        for (const apiKey of providerApiKeys(providers.tokenrouter.env)) {
-          chain.push({ provider: 'tokenrouter', apiKey, model: gatewayModel });
-        }
-      }
-    }
+    // pin flag keep automatic failover across the configured vendor keys.
     for (const model of candidates) {
       const provider: Provider = model.provider === 'google' ? 'gemini' : model.provider;
       if (needsVision && !supportsDocumentedVision(provider, model.apiModelId)) continue;
@@ -654,10 +635,9 @@ export function resolveProviderChain(
   // `llama-3.1-8b-instant`), which used to fail every grounded answer.
   const tier = request.webSearch ? 'deep' : plan.tier;
   let order = [...SPEED_LANE_ORDER[tier]];
-  // A configured primary (the gateway by default, or KAVORA_PRIMARY_PROVIDER)
-  // is moved to the front of the quality tiers. The fast tier keeps its
-  // latency-first order, where the gateway already leads and a slow vendor
-  // lane must not sit in front of the quick ones.
+  // A configured primary (KAVORA_PRIMARY_PROVIDER, when set) is moved to the
+  // front of the quality tiers. The fast tier keeps its latency-first order,
+  // where a slow vendor lane must not sit in front of the quick ones.
   if (tier !== 'fast') {
     const configuredPrimary = preferredServerProvider();
     if (configuredPrimary) {
@@ -1992,6 +1972,7 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
     return { type: 'error', code: 'empty', message: `${name} returned no text. Try again.` };
   }
   if (error instanceof ProviderHttpError) {
+    const label = MODELS.find((entry) => entry.apiModelId === connection?.model)?.label ?? name;
     if (error.status === 401 || error.status === 403) {
       return {
         type: 'error',
@@ -2012,11 +1993,18 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
       // Name the model the user chose, never the billing dashboard: the copy
       // is the only thing a visitor sees, and "provider quota reached" reads
       // like an operator error rather than a busy model.
-      const label = MODELS.find((entry) => entry.apiModelId === connection?.model)?.label ?? name;
       return {
         type: 'error',
         code: 'provider_quota',
         message: `${label} is at capacity right now. Try again in a moment, or switch models.`,
+      };
+    }
+    if (error.status === 402) {
+      // The account has no credits left for this request.
+      return {
+        type: 'error',
+        code: 'provider_quota',
+        message: `${label} can't answer right now: ${name} has no credits left for this request. Choose a free model, or add credits.`,
       };
     }
   }
@@ -2751,7 +2739,8 @@ export function createChatStream(
       // already handles protocol reasoning envelopes before they reach the UI.
       const emit = (incoming: ChatStreamEvent) => {
         if (cancelled || abortController.signal.aborted || terminalEmitted) return;
-        if (incoming.type === 'reasoning' && !request.extendedThinking) return;
+        if (incoming.type === 'reasoning' && !incoming.notice && !request.extendedThinking)
+          return;
         const event =
           incoming.type === 'reasoning'
             ? { ...incoming, step: conciseReasoningSentence(incoming.step) }
@@ -3240,7 +3229,7 @@ export function createChatStream(
                   firstChunkMs,
                   noRetry: plan.tier === 'fast',
                   // Every tier waits out a busy model (HTTP 429) on the selected
-                  // lane: `noRetry` only skips the generic gateway retry on the
+                  // lane: `noRetry` only skips the generic provider retry on the
                   // fast tier, it must never turn capacity into an error frame.
                   capacityRetryBudgetMs: capacityRetryBudgetMs(),
                 };
