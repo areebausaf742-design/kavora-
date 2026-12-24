@@ -90,7 +90,15 @@ afterEach(() => {
 function intersect(visible: boolean) {
   const host = screen.getByTestId('welcome-sculpture');
   act(() => callbacks.intersection?.(
-    [{ target: host, isIntersecting: visible } as IntersectionObserverEntry],
+    [{
+      target: host,
+      isIntersecting: visible,
+      intersectionRatio: visible ? 1 : 0,
+      boundingClientRect: host.getBoundingClientRect(),
+      intersectionRect: host.getBoundingClientRect(),
+      rootBounds: null,
+      time: 0,
+    }],
     {} as IntersectionObserver,
   ));
 }

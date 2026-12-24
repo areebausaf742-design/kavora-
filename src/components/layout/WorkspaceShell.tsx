@@ -1,5 +1,5 @@
 'use client';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { useRouter } from 'next/navigation';
 import { useThemePreference } from '@/features/settings/use-theme-preference';
 import { toast } from 'sonner';
@@ -23,7 +23,7 @@ const CommandPalette = lazy(() =>
 );
 
 // Request this optional GPU module only when the empty branch mounts.
-const WelcomeSculpture = lazy(() =>
+const WelcomeSculpture = lazy<ComponentType>(() =>
   import('@/components/chat/WelcomeSculpture')
     .then((module) => ({ default: module.WelcomeSculpture }))
     .catch(() => ({ default: () => null })),
