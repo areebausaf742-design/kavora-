@@ -22,6 +22,13 @@ const CommandPalette = lazy(() =>
   import('./CommandPalette').then((module) => ({ default: module.CommandPalette })),
 );
 
+// Request this optional GPU module only when the empty branch mounts.
+const WelcomeSculpture = lazy(() =>
+  import('@/components/chat/WelcomeSculpture')
+    .then((module) => ({ default: module.WelcomeSculpture }))
+    .catch(() => ({ default: () => null })),
+);
+
 const EMPTY_MESSAGES: Message[] = [];
 // WelcomeGreeting renders the accessible product copy: What are you working on?
 
@@ -455,7 +462,10 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
                 onSteerResearch={steerResearch}
               />
             ) : (
-              <div className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-center justify-center">
+              <div className="welcome-inner kv-welcome-inner kv-welcome-art flex w-full flex-1 flex-col items-center justify-center">
+                <Suspense fallback={null}>
+                  <WelcomeSculpture />
+                </Suspense>
                 <WelcomeGreeting animate={!hasEverSent} />
               </div>
             )}
