@@ -430,7 +430,7 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
           selectModel={selectModel}
           threadTitle={activeThreadTitle}
           messages={messages}
-          showModelPicker={false}
+          showModelPicker={messages.length > 0}
           privateMode={privateMode}
           onTogglePrivate={onTogglePrivate}
         />
