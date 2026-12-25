@@ -99,7 +99,23 @@ jobs:
         run: npm run test:chat-plugins:e2e
 
       - name: Run Playwright E2E (Kavora Pro + Think longer)
-        run: npm run test:pro-think:e2e
+        run: |
+          set -o pipefail
+          npm run test:pro-think:e2e 2>&1 | tee /tmp/prothink-e2e.log
+
+      - name: Publish pro-think E2E diagnostics
+        if: always()
+        run: |
+          {
+            echo "### Pro + Think longer E2E output (tail)"
+            echo '```'
+            tail -n 60 /tmp/prothink-e2e.log 2>/dev/null || echo "(no log)"
+            echo '```'
+            echo "### Next.js server log (tail)"
+            echo '```'
+            tail -n 80 /tmp/next-start.log 2>/dev/null || echo "(no log)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   database:
     name: PostgreSQL migrations & OAuth contention
