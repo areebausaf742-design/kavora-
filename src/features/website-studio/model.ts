@@ -297,7 +297,7 @@ export function ensureStudioIds(html: string): string {
   const transformed = protectedHtml.replace(/<([a-zA-Z][\w-]*)\b([^<>]*)>/g, (match, rawTag: string, attributes: string) => {
     const tag = rawTag.toLowerCase();
     if (NON_ELEMENT_TAGS.has(tag) || /\bdata-studio-id\s*=/.test(attributes)) return match;
-    if (VOID_TAGS.has(tag) && \/\s*>$/.test(match)) return match;
+    if (VOID_TAGS.has(tag) && /\/\s*>$/.test(match)) return match;
     const existingId = /\bid\s*=\s*["']([A-Za-z0-9_-]+)["']/i.exec(attributes)?.[1];
     const id = existingId ? `${tag}-${existingId}` : `${tag}-${counter++}`;
     return `<${rawTag}${attributes} data-studio-id="${id}">`;
