@@ -124,7 +124,10 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
   const [rightWidth, setRightWidth] = useState(300);
   const [selection, setSelection] = useState<StudioSelection | null>(null);
   const [activeFile, setActiveFile] = useState('index.html');
-  const [interactive, setInteractive] = useState(true);
+  // Off by default: the standard preview keeps the existing strict contract
+  // (no project scripts, empty sandbox). One click opts into the interactive
+  // runtime; visual editing and every other path stay unchanged.
+  const [interactive, setInteractive] = useState(false);
   const [assistantPrompt, setAssistantPrompt] = useState('');
   const [dialog, setDialog] = useState<DialogName>(null);
 

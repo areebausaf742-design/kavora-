@@ -16,7 +16,9 @@ describe('full project awareness in the studio AI context', () => {
 
     const messages = buildStudioAiMessages(project, 'Add a link to the about page in the footer');
 
-    expect(messages[2].content).toContain('Project file manifest (5):');
+    // The default project ships four files (index.html, styles.css, script.js,
+    // README.md); the two additions above make six.
+    expect(messages[2].content).toContain('Project file manifest (6):');
     expect(messages[2].content).toContain('--- about.html ---');
     expect(messages[2].content).toContain('--- gallery.js ---');
     expect(messages[2].content).toContain('--- index.html ---');
