@@ -179,7 +179,7 @@ describe('Plugins marketplace', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   });
 
-  it('shows connected accounts without implying they are selected', async () => {
+  it('shows connected plugins as a compact name, logo, and check-mark list', async () => {
     const connection = await vi.mocked(refreshPluginConnection)('github', 'connection-1');
     vi.mocked(loadPluginConnections).mockResolvedValue({
       ...readySnapshot,
@@ -187,10 +187,14 @@ describe('Plugins marketplace', () => {
     });
     render(<PluginTurnPicker />);
 
-    expect(await screen.findByText('github — octo-dev')).toBeInTheDocument();
-    expect(
-      screen.getByText('Plugin selection for this turn is not available yet.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('GitHub')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Connected plugins' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Connected' })).toBeInTheDocument();
+    const connectedRow = screen.getByRole('listitem');
+    expect(connectedRow.querySelectorAll('svg')).toHaveLength(2);
+    expect(screen.queryByText('octo-dev')).not.toBeInTheDocument();
+    expect(screen.queryByText('Plugin selection for this turn is not available yet.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Selecting a plugin never changes/)).not.toBeInTheDocument();
     expect(screen.queryByText('No plugins connected.')).not.toBeInTheDocument();
   });
 
@@ -217,7 +221,7 @@ describe('Plugins marketplace', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Plugins' }));
 
     expect(
-      await screen.findByRole('heading', { name: 'Plugins for this turn' }),
+      await screen.findByRole('heading', { name: 'Connected plugins' }),
     ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Manage Plugins' })).toHaveAttribute(
       'href',
