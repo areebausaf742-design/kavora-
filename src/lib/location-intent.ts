@@ -6,7 +6,7 @@ export type LocationIntent =
   | { kind: 'route'; origin: string; destination: string; mode: TravelMode }
   | { kind: 'clarification'; message: string; origin?: string; destination?: string; mode?: TravelMode };
 
-const missingOrigin = 'What is your starting place or full address? I won’t assume your current location.';
+const missingOrigin = 'I need the starting place or full address. Please ask again using “Directions from [full starting address] to [full destination address]”. I won’t assume your current location.';
 const clean = (value: string) => value.trim().replace(/[?.!]+$/, '').trim();
 const currentLocation = /^(?:me|here|home|my (?:current )?location|current location|my home|my office|where I live)$/i;
 function looksLikePlace(value: string): boolean {
@@ -29,14 +29,6 @@ export function detectLocationIntent(messages: readonly Pick<ChatMessage, 'role'
     if (intent?.kind === 'place') return { ...intent, query: `${intent.query}, ${clean(city[1]!)}` };
     return null;
   }
-  const priorUser = users.at(-2);
-  const prior = priorUser ? detectLocationIntent([priorUser]) : null;
-  const priorAssistant = messages.slice(0, -1).findLast(message => message.role === 'assistant')?.content ?? '';
-  const askedForAddress = /^(?:What is (?:your|the) starting (?:place|address)|What is the destination’s full name)/.test(priorAssistant);
-  if (askedForAddress && prior?.kind === 'clarification' && (prior.origin || prior.destination) && !/^(?:no|stop|thanks|thank you|never mind)\b/i.test(prompt)) {
-    const address = clean(prompt);
-    if (!currentLocation.test(address) && looksLikePlace(address)) return { kind: 'route', origin: prior.origin ?? address, destination: prior.destination ?? address, mode: prior.mode ?? 'DRIVE' };
-  }
   prompt = prompt.replace(/^(?:please\s+|can you\s+|could you\s+)/i, '');
   // Travel modes belong to the command, never to a place such as Walk of Fame.
   const command = prompt.split(/\b(?:between|from)\b/i)[0]!;
@@ -54,12 +46,15 @@ export function detectLocationIntent(messages: readonly Pick<ChatMessage, 'role'
     return { kind: 'route', origin, destination, mode };
   }
   const to = /^(?:(?:show me|get)\s+)?(?:driving\s+|walking\s+)?(?:directions|route|distance)\s+to\s+(.+)$/i.exec(prompt);
-  if (to) return { kind: 'clarification', message: missingOrigin, destination: clean(to[1]!), mode };
+  if (to) {
+    const destination = clean(to[1]!);
+    return looksLikePlace(destination) || currentLocation.test(destination) ? { kind: 'clarification', message: missingOrigin } : null;
+  }
   const place = /^(?:where is|where’s|where's|location of|find the location of|show (?:me )?(?:a )?map of)\s+(.+)$/i.exec(prompt);
   const explicitMap = /^(?:find|show|locate)\s+(.+?)\s+on Google Maps[?.!]?$/i.exec(prompt);
   const query = clean(explicitMap?.[1] ?? place?.[1] ?? '');
   // Ordinary chat questions must not become an unsolicited external lookup.
-  const nonGeographic = /\b(?:bug|function|error|file|module|method|class|config|setting|variable|button|menu|document|issue|ticket|project|password|passport|phone|wallet|keys|problem|memory|data|soul|mind)\b|^(?:my|your|our|his|her|their)\b/i.test(query);
+  const nonGeographic = /\b(?:bug|function|error|file|module|method|class|config|setting|variable|button|menu|document|issue|ticket|project|password|passport|phone|wallet|keys|problem|memory|data|soul|mind|patient|medical|discharge|notes|results?)\b|^(?:my|your|our|his|her|their)\b/i.test(query);
   const namedPlace = looksLikePlace(query);
   if (query && !nonGeographic && (explicitMap || (place && (namedPlace || /^show /i.test(prompt))))) return { kind: 'place', query };
   return null;

@@ -27,3 +27,5 @@ Location requests use a dedicated server-owned Places API (New) and Routes API p
 - [Maps Embed API](https://developers.google.com/maps/documentation/embed/embedding-map)
 - [Places policies and attribution](https://developers.google.com/maps/documentation/places/web-service/policies)
 - [API key security](https://developers.google.com/maps/api-security-best-practices)
+
+Incomplete or ambiguous requests ask the user to repeat a full `Directions from … to …` or `Where is …?` request. Arbitrary bare follow-up messages are not interpreted as addresses or sent to Google.

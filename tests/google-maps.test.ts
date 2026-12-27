@@ -78,8 +78,9 @@ describe('Maps intent boundaries', () => {
   it('does not take a travel mode from a place name', () => {
     expect(detectLocationIntent([message('Driving directions from Walk of Fame to Griffith Observatory')])).toMatchObject({ kind: 'route', mode: 'DRIVE' });
   });
-  it('accepts the starting address it just asked for', () => {
-    expect(detectLocationIntent([message('Directions to Lulu Mall Lucknow'), { role: 'assistant', content: 'What is the starting address?' }, message('Paarth Aadyant, Lucknow')])).toMatchObject({ kind: 'route', origin: 'Paarth Aadyant, Lucknow', destination: 'Lulu Mall Lucknow' });
+  it('requires an explicit full route rather than interpreting an arbitrary reply as an address', () => {
+    expect(detectLocationIntent([message('Directions to Lulu Mall Lucknow'), { role: 'assistant', content: 'Please give the full route.' }, message('Paarth Aadyant, Lucknow')])).toBeNull();
+    expect(detectLocationIntent([message('Directions from Paarth Aadyant, Lucknow to Lulu Mall Lucknow')])).toMatchObject({ kind: 'route', origin: 'Paarth Aadyant, Lucknow', destination: 'Lulu Mall Lucknow' });
   });
   it('does not label a provider traffic fallback as traffic-aware', async () => {
     const fetchImpl = vi.fn().mockResolvedValueOnce(json({ places: [place('a', 'A')] })).mockResolvedValueOnce(json({ places: [place('b', 'B')] })).mockResolvedValueOnce(json({ fallbackInfo: { routingMode: 'TRAFFIC_UNAWARE' }, routes: [{ distanceMeters: 4900, duration: '540s' }] }));
@@ -95,4 +96,9 @@ it('does not send mathematical endpoints or unrelated sensitive follow-ups to Ma
   expect(detectLocationIntent([message('Calculate the distance between 2 and 7')])).toBeNull();
   expect(detectLocationIntent([message('Directions to Lulu Mall'), { role: 'assistant', content: 'What is your starting place or full address?' }, message('Summarize my hospital discharge notes')])).toBeNull();
   expect(detectLocationIntent([message('Directions to Lulu Mall'), message('Paarth Aadyant, Lucknow')])).toBeNull();
+});
+
+it('does not reinterpret personal follow-up questions or non-place destinations as map addresses', () => {
+  expect(detectLocationIntent([message('Directions to my passport')])).toBeNull();
+  expect(detectLocationIntent([message('Directions to Lulu Mall'), { role: 'assistant', content: 'What is your starting place?' }, message('Where is my hospital test result?')])).toBeNull();
 });
