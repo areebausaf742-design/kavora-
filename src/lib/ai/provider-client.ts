@@ -949,10 +949,13 @@ function createStreamWatchdog(
     controller.abort(new DOMException(message, 'TimeoutError'));
     clearTimers();
   };
-  const armIdleTimer = (delayMs: number) => {
+  const armIdleTimer = (delayMs: number, timeoutName: string) => {
     if (controller.signal.aborted) return;
     if (idleTimer !== undefined) clearTimeout(idleTimer);
-    idleTimer = setWatchdogTimer(() => abortWith('Live stream went idle.'), delayMs);
+    idleTimer = setWatchdogTimer(() => {
+      logTimeoutFired(timeoutName, delayMs);
+      abortWith(timeoutName === 'provider.first-chunk' ? 'Live stream did not produce its first chunk.' : 'Live stream went idle.');
+    }, delayMs);
   };
   const onCallerAbort = () => {
     if (controller.signal.aborted) return;
@@ -967,10 +970,13 @@ function createStreamWatchdog(
     }
   }
   totalTimer = setWatchdogTimer(
-    () => abortWith('Live stream reached its total time ceiling.'),
+    () => {
+      logTimeoutFired('provider.stream-total', totalMs);
+      abortWith('Live stream reached its total time ceiling.');
+    },
     totalMs,
   );
-  armIdleTimer(firstChunkMs);
+  armIdleTimer(firstChunkMs, 'provider.first-chunk');
   return {
     signal: controller.signal,
     poke: () => armIdleTimer(idleMs),
