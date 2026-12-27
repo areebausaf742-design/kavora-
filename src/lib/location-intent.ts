@@ -51,7 +51,7 @@ export function detectLocationIntent(messages: readonly Pick<ChatMessage, 'role'
     return looksLikePlace(destination) || currentLocation.test(destination) ? { kind: 'clarification', message: missingOrigin } : null;
   }
   const place = /^(?:where is|where’s|where's|location of|find the location of|show (?:me )?(?:a )?map of)\s+(.+)$/i.exec(prompt);
-  const explicitMap = /^(?:find|show|locate)\s+(.+?)\s+on Google Maps[?.!]?$/i.exec(prompt);
+  const explicitMap = /^(?:find|show|locate)\s+(.+?)\s+on (?:OpenStreetMap|a map)[?.!]?$/i.exec(prompt);
   const query = clean(explicitMap?.[1] ?? place?.[1] ?? '');
   // Ordinary chat questions must not become an unsolicited external lookup.
   const nonGeographic = /\b(?:bug|function|error|file|module|method|class|config|setting|variable|button|menu|document|issue|ticket|project|password|passport|phone|wallet|keys|problem|memory|data|soul|mind|patient|medical|discharge|notes|results?)\b|^(?:my|your|our|his|her|their)\b/i.test(query);

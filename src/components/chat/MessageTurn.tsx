@@ -40,7 +40,6 @@ import {
   type ElementsToolPart,
 } from '@/lib/ai/elements-adapter';
 import { runningToolLabel } from './ToolActivity';
-import { LocationResult, LocationStatus } from './LocationResult';
 import { linkCitations, SearchErrorNotice, SearchStatusLine, SourceList } from './WebSearch';
 import { DeepResearchPanel, VerifiedClaims } from './DeepResearch';
 
@@ -218,7 +217,6 @@ export const MessageTurn = memo(function MessageTurn({
 
   const streaming = message.status === 'streaming' && isActiveStream;
   const pdfReading = streaming && message.pdfReading === true;
-  const locationInFlight = streaming && Boolean(message.location && ['connecting', 'resolving', 'routing'].includes(message.location.status));
   const hasContent = message.content.trim().length > 0;
   const activeSearch =
     search?.status === 'searching' || search?.status === 'synthesizing' ? search.status : null;
@@ -240,7 +238,7 @@ export const MessageTurn = memo(function MessageTurn({
   const runningTool = streaming
     ? (message.tools ?? []).findLast((activity) => activity.state === 'running')
     : undefined;
-  const showToolActivity = Boolean(runningTool) && !showSearchIndicator && !researchInFlight && !locationInFlight;
+  const showToolActivity = Boolean(runningTool) && !showSearchIndicator && !researchInFlight;
   const showProseStreaming = streaming && hasContent && !pdfReading;
   // Kavora's per-message state as an ordered AI Elements parts array:
   // reasoning → tools → text (see src/lib/ai/elements-adapter.ts). Derived
@@ -252,7 +250,6 @@ export const MessageTurn = memo(function MessageTurn({
     streaming,
     suppressOptimisticThinking:
       pdfReading ||
-      locationInFlight ||
       showSearchIndicator ||
       researchInFlight ||
       showToolActivity,
@@ -268,7 +265,6 @@ export const MessageTurn = memo(function MessageTurn({
     Boolean(reasoningPart) &&
     streaming &&
     !showSearchIndicator &&
-    !locationInFlight &&
     !researchInFlight &&
     !showToolActivity &&
     !showProseStreaming;
@@ -288,7 +284,6 @@ export const MessageTurn = memo(function MessageTurn({
       aria-label="Kavora response"
       data-status={message.status}
     >
-      {locationInFlight && message.location && <LocationStatus state={message.location} />}
       {showSearchIndicator && activeSearch && (
         <div data-streaming-indicator="true">
           <SearchStatusLine
@@ -389,7 +384,6 @@ export const MessageTurn = memo(function MessageTurn({
           </MessageResponse>
         </div>
       )}
-      {message.location && !locationInFlight && <LocationResult state={message.location} />}
       {search?.status === 'error' && search.error && (
         <SearchErrorNotice
           error={{
