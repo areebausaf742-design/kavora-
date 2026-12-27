@@ -30,7 +30,6 @@ jobs:
       REPO: ${{ github.repository }}
       DRY_RUN: ${{ inputs.dry_run }}
       MIN_BRANCH_AGE_DAYS: ${{ inputs.min_age_days }}
-      STALE_PRS: '179 176 173 172 168 165 118 115 114 47'
       BRANCH_PATTERN: '^(arena/|copilot/|agent-[0-9]+/|areebausaf742-design-kavora-|fix/complete-file-understanding$)'
       PROTECTED: '^(main|chore/repo-cleanup)$'
     steps:
@@ -40,16 +39,6 @@ jobs:
             echo "min_age_days must be a non-negative integer."
             exit 1
           fi
-
-      - name: Close stale pull requests
-        run: |
-          for pr in $STALE_PRS; do
-            state=$(gh pr view "$pr" -R "$REPO" --json state -q .state 2>/dev/null || echo MISSING)
-            if [ "$state" != "OPEN" ]; then echo "skip #$pr ($state)"; continue; fi
-            if [ "$DRY_RUN" = "true" ]; then echo "would close #$pr"; continue; fi
-            gh pr close "$pr" -R "$REPO" --comment "Closed during repo cleanup: superseded by later work merged into main."
-            echo "closed #$pr"
-          done
 
       - name: Delete old generated branches without open PRs
         run: |
