@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Search } from 'lucide-react';
 import { Button, Dialog, Input } from '@/components/ui';
 import { THEME_OPTIONS, type ThemePreference } from '@/features/settings/settings-schema';
@@ -15,7 +15,7 @@ type PaletteAction = {
   run: () => void;
 };
 
-export function CommandPalette({
+export const CommandPalette = memo(function CommandPalette({
   open,
   close,
   threads,
@@ -212,4 +212,4 @@ export function CommandPalette({
       </div>
     </Dialog>
   );
-}
+});

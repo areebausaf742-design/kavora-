@@ -1,5 +1,14 @@
 'use client';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+} from 'react';
 import { useRouter } from 'next/navigation';
 import { useThemePreference } from '@/features/settings/use-theme-preference';
 import { toast } from 'sonner';
@@ -7,7 +16,6 @@ import { Button, Dialog, Input } from '@/components/ui';
 import { useWorkspaceContext, WorkspaceProvider, WorkspaceProviderBoundary } from './WorkspaceProvider';
 import { isTabletViewport } from '@/lib/utils';
 import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
-import { copyShareLink, downloadThreadMarkdown } from '@/lib/share-actions';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
 import { WebsiteStudioLauncher } from '@/features/website-studio/components/WebsiteStudioLauncher';
@@ -17,6 +25,7 @@ import { WebsiteStudioLauncher } from '@/features/website-studio/components/Webs
 // no mask, no atmosphere). Importing it here keeps dev and production identical.
 import '@/styles/welcome-sculpture.css';
 import { MessageList } from '@/components/chat/MessageList';
+import { useWorkspaceThreadActions } from '@/hooks/use-workspace-thread-actions';
 import type { Message, Thread } from '@/types/workspace';
 import type { ProcessedAttachment } from '@/features/attachments/contracts';
 import { Sidebar } from './Sidebar';
@@ -96,6 +105,8 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
   } = engine;
   const { threads, activeId, modelId, settings } = state;
   const messages: Message[] = state.conversations[activeId ?? ''] ?? EMPTY_MESSAGES;
+  const { shareThread: handleShareThread, exportThread: handleExportThread } =
+    useWorkspaceThreadActions(state.conversations);
 
   const [collapsed, setCollapsed] = useState(false);
 
@@ -252,29 +263,6 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
     [threads, activeId, select],
   );
 
-  const handleShareThread = useCallback(
-    async (thread: Thread) => {
-      const result = await copyShareLink(thread, state.conversations[thread.id] ?? EMPTY_MESSAGES);
-      if (result.status === 'copied') toast.success('Share link copied');
-      else if (result.status === 'too-large') {
-        toast.error(
-          'This conversation is too large for a share link. Export it as Markdown instead.',
-        );
-      } else {
-        toast.error('Could not copy the share link');
-      }
-    },
-    [state.conversations],
-  );
-
-  const handleExportThread = useCallback(
-    (thread: Thread) => {
-      downloadThreadMarkdown(thread, state.conversations[thread.id] ?? EMPTY_MESSAGES);
-      toast.success('Markdown file downloaded');
-    },
-    [state.conversations],
-  );
-
   const openSearchPalette = useCallback(() => {
     setDrawer(false);
     setPalette(true);
@@ -379,12 +367,33 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
     />
   );
 
-  const activeThread = threads.find((t) => t.id === activeId);
+  // The thread list does not change for streamed token updates. Keep this lookup
+  // tied to the list identity instead of repeating it on every message frame.
+  const activeThread = useMemo(
+    () => threads.find((thread) => thread.id === activeId),
+    [threads, activeId],
+  );
   const activeThreadTitle =
     activeThread &&
     (messages.length > 0 || activeThread.title.trim().toLowerCase() !== 'new thread')
       ? activeThread.title
       : undefined;
+  const closePalette = useCallback(() => setPalette(false), []);
+  const exportActive = useMemo(
+    () => (!privateMode && activeThread ? () => handleExportThread(activeThread) : undefined),
+    [privateMode, activeThread, handleExportThread],
+  );
+  const shareActive = useMemo(
+    () =>
+      !privateMode && activeThread
+        ? () => {
+            void handleShareThread(activeThread);
+          }
+        : undefined,
+    [privateMode, activeThread, handleShareThread],
+  );
+  const nextThread = useCallback(() => navigateThread(1), [navigateThread]);
+  const previousThread = useCallback(() => navigateThread(-1), [navigateThread]);
 
   return (
     // Fixed app shell: one viewport-height (100dvh) flex column that never
@@ -488,17 +497,17 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
         <Suspense fallback={null}>
           <CommandPalette
             open
-            close={() => setPalette(false)}
+            close={closePalette}
             threads={threads}
             select={select}
             newThread={newThread}
             toggle={toggle}
             setTheme={setThemePreference}
             openSettings={openSettings}
-            exportActive={!privateMode && activeThread ? () => handleExportThread(activeThread) : undefined}
-            shareActive={!privateMode && activeThread ? () => void handleShareThread(activeThread) : undefined}
-            nextThread={() => navigateThread(1)}
-            previousThread={() => navigateThread(-1)}
+            exportActive={exportActive}
+            shareActive={shareActive}
+            nextThread={nextThread}
+            previousThread={previousThread}
           />
         </Suspense>
       )}
