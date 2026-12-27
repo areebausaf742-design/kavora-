@@ -4,6 +4,15 @@ import {
   type WorkspaceError,
 } from './workspace-sse';
 export type { WorkspaceError } from './workspace-sse';
+import {
+  initialState, stripDemoThreads, buildSystemInstructionsWithMemory, shouldUseSse, persistableSnapshot,
+} from './workspace-state';
+export { buildSystemInstructionsWithMemory, shouldUseSse } from './workspace-state';
+import {
+  ATTACHMENT_REPLAY_TURNS, ATTACHMENT_REPLAY_BYTES, ATTACHMENT_RETRY_WINDOW_MS,
+  stampAttachment, retryableAttachmentPayloads,
+} from './workspace-attachments';
+export { ATTACHMENT_RETRY_WINDOW_MS } from './workspace-attachments';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AI_TIMEOUTS, logTimeoutFired } from '@/lib/ai/timeouts';
 import { SETTINGS_CACHE_KEY, parseStoredSettings } from '@/features/settings/settings-schema';
@@ -297,144 +306,6 @@ const DEEP_RESEARCH_TIMEOUT_MESSAGE =
 /** Honest message when the stream closes before any terminal research event. */
 const DEEP_RESEARCH_INTERRUPTED_MESSAGE =
   'The deep research run ended before a brief was written. Please try again.';
-
-const seededState = (): WorkspaceSnapshot => ({
-  version: 1,
-  threads: initialThreads,
-  conversations: initialConversations,
-  activeId: '1',
-  modelId: 'kavora',
-  settings: { ...DEFAULT_SETTINGS },
-});
-
-const emptyState = (): WorkspaceSnapshot => ({
-  version: 1,
-  threads: [],
-  conversations: {},
-  activeId: null,
-  modelId: DEFAULT_AUTOMATIC_MODEL_ID,
-  settings: { ...DEFAULT_SETTINGS },
-});
-
-/** Browser sessions never seed demo threads; tests keep the seeded fixtures. */
-const initialState = (): WorkspaceSnapshot =>
-  isBrowserRuntime()
-    ? { ...stripDemoThreadsForBrowser(emptyState()), activeId: null }
-    : seededState();
-
-function stripDemoThreads(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
-  const threads = snapshot.threads.filter((thread) => !isDemoThread(thread));
-  const conversations = Object.fromEntries(
-    threads.map(({ id }) => [id, snapshot.conversations[id] ?? []]),
-  );
-  const activeId = threads.some(({ id }) => id === snapshot.activeId)
-    ? snapshot.activeId
-    : (threads[0]?.id ?? null);
-  return { ...snapshot, threads, conversations, activeId };
-}
-
-function readPinnedMemories(): MemoryItem[] {
-  try {
-    return loadMemories().filter((item) => item.pinned && item.content.trim().length > 0);
-  } catch {
-    return [];
-  }
-}
-
-export function buildSystemInstructionsWithMemory(baseInstructions: string): string {
-  const sections: string[] = [];
-  const trimmedBase = baseInstructions.trim();
-  if (trimmedBase) sections.push(trimmedBase);
-  const pinned = readPinnedMemories();
-  if (pinned.length > 0) {
-    const memoryEntries = pinned
-      .map((item) => `[Pinned Memory · ${item.category}] ${item.title}\n${item.content.trim()}`)
-      .join('\n\n');
-    sections.push(`Pinned Knowledge Vault:\n${memoryEntries}`);
-  }
-  const combined = sections.join('\n\n');
-  return combined.length > MAX_SYSTEM_INSTRUCTIONS_PAYLOAD
-    ? combined.slice(0, MAX_SYSTEM_INSTRUCTIONS_PAYLOAD)
-    : combined;
-}
-
-/** True when the runtime looks like a unit test (vitest/jest) environment. */
-function isUnitTestEnvironment(): boolean {
-  return !isBrowserRuntime();
-}
-
-/** Decide, synchronously, whether to attempt the live SSE transport. */
-function shouldUseSse(transport: StreamTransport): boolean {
-  if (transport === 'local') return false;
-  if (typeof fetch !== 'function') return false;
-  if (transport === 'sse') return true;
-  if (isBrowserRuntime()) return true;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
-  if (isUnitTestEnvironment()) return false;
-  return true;
-}
-
-/** How many file-bearing turns keep their processed payload available to Retry. */
-const ATTACHMENT_REPLAY_TURNS = 8;
-/** Rough ceiling on retained processed payloads (images dominate this). */
-const ATTACHMENT_REPLAY_BYTES = 64 * 1024 * 1024;
-
-/**
- * The snapshot that is safe to persist. Live turns carry in-memory thumbnails
- * (a vision-normalized JPEG can be several megabytes); writing those into
- * localStorage both threatens the ~5 MB quota and would freeze stale images
- * into every later reload. Display metadata is kept, the bytes are not.
- */
-/**
- * Photo attachments are uploaded to private Storage and referenced by opaque
- * ids. A retry is only allowed to reuse those ids inside the server's 24-hour
- * window; beyond it the upload is gone and the user must attach it again.
- *
- * The browser cannot verify expiry itself (the timestamp is server-owned), so
- * any photo older than the documented window is dropped from the replay and the
- * turn is not silently retried as if the photo were still attached.
- */
-export const ATTACHMENT_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
-const ATTACHMENT_SENT_AT = new WeakMap<ProcessedAttachment, number>();
-
-function stampAttachment(attachment: ProcessedAttachment): ProcessedAttachment {
-  if (isStorageBackedAttachment(attachment)) ATTACHMENT_SENT_AT.set(attachment, Date.now());
-  return attachment;
-}
-
-function retryableAttachmentPayloads(attachments: ProcessedAttachment[]): ProcessedAttachment[] {
-  const now = Date.now();
-  return attachments.filter((attachment) => {
-    // Payload-bearing files replay from memory forever; Storage references are
-    // only valid inside the server's 24-hour window (any kind, not just photos).
-    if (!isStorageBackedAttachment(attachment)) return true;
-    const sentAt = ATTACHMENT_SENT_AT.get(attachment);
-    return sentAt !== undefined && now - sentAt < ATTACHMENT_RETRY_WINDOW_MS;
-  });
-}
-
-function persistableSnapshot(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
-  let stripped = false;
-  const conversations: Record<string, Message[]> = {};
-  for (const [threadId, messages] of Object.entries(snapshot.conversations)) {
-    conversations[threadId] = messages.map((message) => {
-      if (!message.attachments?.some((attachment) => attachment.previewUrl)) return message;
-      stripped = true;
-      return {
-        ...message,
-        attachments: message.attachments.map((attachment) => ({
-          id: attachment.id,
-          name: attachment.name,
-          kind: attachment.kind,
-          size: attachment.size,
-          mimeType: attachment.mimeType,
-          ...(attachment.storageBacked ? { storageBacked: true as const } : {}),
-        })),
-      };
-    });
-  }
-  return stripped ? { ...snapshot, conversations } : snapshot;
-}
 
 function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
