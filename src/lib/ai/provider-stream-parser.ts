@@ -1,3 +1,6 @@
+import type { Provider } from '@/lib/ai/provider-client';
+import type { ProviderUsage } from '@/lib/ai/provider-tools';
+
 export function extractStreamText(payload: unknown): string | undefined {
   if (typeof payload === 'string') return payload || undefined;
   if (typeof payload !== 'object' || payload === null) return undefined;
@@ -157,3 +160,95 @@ export async function* iterateCompletionStream(
  * The model id comes from server-side catalogue discovery (cached, validated),
  * and the request authenticates with the server-only `POLLINATIONS_API_KEY`.
  */
+
+interface UpstreamFrame {
+  type?: string;
+  message?: { usage?: { input_tokens?: unknown } };
+  usage?: {
+    prompt_tokens?: unknown;
+    completion_tokens?: unknown;
+    total_tokens?: unknown;
+    output_tokens?: unknown;
+  };
+  usageMetadata?: {
+    promptTokenCount?: unknown;
+    candidatesTokenCount?: unknown;
+    totalTokenCount?: unknown;
+  };
+  delta?: { stop_reason?: unknown };
+  choices?: Array<{ finish_reason?: unknown }>;
+  candidates?: Array<{ finishReason?: unknown }>;
+}
+
+const finiteCount = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+/** Read usage from one parsed frame, using each provider's documented field names. */
+export function extractProviderUsage(
+  provider: Provider,
+  event: unknown,
+): ProviderUsage | undefined {
+  if (typeof event !== 'object' || event === null) return undefined;
+  const frame = event as UpstreamFrame;
+  if (provider === 'anthropic') {
+    if (frame.type === 'message_start') {
+      const promptTokens = finiteCount(frame.message?.usage?.input_tokens);
+      return promptTokens === undefined ? undefined : { promptTokens };
+    }
+    if (frame.type === 'message_delta') {
+      const completionTokens = finiteCount(frame.usage?.output_tokens);
+      return completionTokens === undefined ? undefined : { completionTokens };
+    }
+    return undefined;
+  }
+  if (provider === 'gemini') {
+    const meta = frame.usageMetadata;
+    if (!meta) return undefined;
+    const usage: ProviderUsage = {
+      promptTokens: finiteCount(meta.promptTokenCount),
+      completionTokens: finiteCount(meta.candidatesTokenCount),
+      totalTokens: finiteCount(meta.totalTokenCount),
+    };
+    return usage.promptTokens === undefined &&
+      usage.completionTokens === undefined &&
+      usage.totalTokens === undefined
+      ? undefined
+      : usage;
+  }
+  const usage = frame.usage;
+  if (!usage || typeof usage !== 'object') return undefined;
+  const result: ProviderUsage = {
+    promptTokens: finiteCount(usage.prompt_tokens),
+    completionTokens: finiteCount(usage.completion_tokens),
+    totalTokens: finiteCount(usage.total_tokens),
+  };
+  return result.promptTokens === undefined &&
+    result.completionTokens === undefined &&
+    result.totalTokens === undefined
+    ? undefined
+    : result;
+}
+
+/** Normalize each provider's stop reason to `length`, `stop`, or `other`. */
+export function extractFinishReason(
+  provider: Provider,
+  event: unknown,
+): 'length' | 'stop' | 'other' | undefined {
+  if (typeof event !== 'object' || event === null) return undefined;
+  const frame = event as UpstreamFrame;
+  let raw: unknown;
+  if (provider === 'anthropic') {
+    if (frame.type === 'message_delta') raw = frame.delta?.stop_reason;
+  } else if (provider === 'gemini') {
+    raw = frame.candidates?.[0]?.finishReason;
+  } else {
+    raw = frame.choices?.[0]?.finish_reason;
+  }
+  if (typeof raw !== 'string' || raw.length === 0) return undefined;
+  const lower = raw.toLowerCase();
+  if (lower === 'length' || lower === 'max_tokens') return 'length';
+  if (lower === 'stop' || lower === 'end_turn' || lower === 'stop_sequence') return 'stop';
+  return 'other';
+}
+
+/** Bound selected-model startup independently of upstream heartbeats and retry waits. */
