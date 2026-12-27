@@ -9,6 +9,11 @@ export type LocationIntent =
 const missingOrigin = 'What is your starting place or full address? I won’t assume your current location.';
 const clean = (value: string) => value.trim().replace(/[?.!]+$/, '').trim();
 const currentLocation = /^(?:me|here|my (?:current )?location|current location)$/i;
+function looksLikePlace(value: string): boolean {
+  if (/\b(?:mall|airport|station|street|road|avenue|park|hospital|hotel|restaurant|cafe|café|museum|temple|mosque|church|city|village|university|stadium|Lucknow|Delhi|Mumbai)\b/i.test(value)) return true;
+  const words = value.split(/[\s,]+/).filter(Boolean);
+  return words.length > 0 && words.length <= 12 && words.every(word => /^[\p{Lu}\d][\p{L}\p{M}\d.'’()-]*$/u.test(word) || /^(?:of|the|and|de|del|la|&)$/.test(word));
+}
 
 /** Conservative public intent only; no model output or inferred GPS is used. */
 export function detectLocationIntent(messages: readonly Pick<ChatMessage, 'role' | 'content'>[]): LocationIntent | null {
@@ -27,7 +32,7 @@ export function detectLocationIntent(messages: readonly Pick<ChatMessage, 'role'
   const prior = priorUser ? detectLocationIntent([priorUser]) : null;
   if (prior?.kind === 'clarification' && (prior.origin || prior.destination) && !/^(?:no|stop|thanks|thank you|never mind)\b/i.test(prompt)) {
     const address = clean(prompt);
-    if (!currentLocation.test(address)) return { kind: 'route', origin: prior.origin ?? address, destination: prior.destination ?? address, mode: prior.mode ?? 'DRIVE' };
+    if (!currentLocation.test(address) && looksLikePlace(address)) return { kind: 'route', origin: prior.origin ?? address, destination: prior.destination ?? address, mode: prior.mode ?? 'DRIVE' };
   }
   prompt = prompt.replace(/^(?:please\s+|can you\s+|could you\s+)/i, '');
   // Travel modes belong to the command, never to a place such as Walk of Fame.
@@ -51,7 +56,7 @@ export function detectLocationIntent(messages: readonly Pick<ChatMessage, 'role'
   const query = clean(explicitMap?.[1] ?? place?.[1] ?? '');
   // Ordinary chat questions must not become an unsolicited external lookup.
   const nonGeographic = /\b(?:bug|function|error|file|module|method|class|config|setting|variable|button|menu|document|issue|ticket|project|password|passport|phone|wallet|keys|problem|memory|data|soul|mind)\b|^(?:my|your|our|his|her|their)\b/i.test(query);
-  const namedPlace = /^[\p{Lu}][\p{L}\p{M} .,'’()&-]+$/u.test(query) || /\b(?:mall|airport|station|street|road|avenue|park|hospital|hotel|restaurant|cafe|café|museum|temple|mosque|church|city|village|university|stadium|Lucknow|Delhi|Mumbai)\b/i.test(query);
+  const namedPlace = looksLikePlace(query);
   if (query && !nonGeographic && (explicitMap || (place && (namedPlace || /^show /i.test(prompt))))) return { kind: 'place', query };
   return null;
 }

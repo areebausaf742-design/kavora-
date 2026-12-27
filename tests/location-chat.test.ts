@@ -36,3 +36,24 @@ describe('Maps chat stream', () => {
     expect(JSON.stringify(events)).not.toContain('synthetic-server-key');
   });
 });
+
+it('flushes connecting while Google is pending, and aborts on disconnect', async () => {
+  vi.stubEnv('GOOGLE_MAPS_API_KEY', 'synthetic-server-key');
+  vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+  vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
+  let providerSignal: AbortSignal | undefined;
+  vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => {
+    providerSignal = init.signal as AbortSignal;
+    return new Promise<Response>((_resolve, reject) => {
+      providerSignal!.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')), { once: true });
+    });
+  }));
+  const response = await createLocationResponse({ kind: 'place', query: 'A place' }, requestOptions());
+  const reader = response.body!.getReader();
+  const first = await reader.read();
+  expect(new TextDecoder().decode(first.value)).toContain('"status":"connecting"');
+  expect(providerSignal).toBeDefined();
+  expect(providerSignal!.aborted).toBe(false);
+  await reader.cancel();
+  expect(providerSignal!.aborted).toBe(true);
+});

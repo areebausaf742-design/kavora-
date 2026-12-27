@@ -86,3 +86,7 @@ describe('Maps intent boundaries', () => {
     expect(await lookupGoogleMaps({ kind: 'route', origin: 'A', destination: 'B', mode: 'DRIVE' }, { apiKey: 'synthetic-key', fetchImpl })).toMatchObject({ status: 'complete', route: { trafficAware: false } });
   });
 });
+
+it('does not turn an unrelated clarification reply into an address', () => {
+  expect(detectLocationIntent([message('Directions to Lulu Mall Lucknow'), message('Tell me a joke')])).toBeNull();
+});
