@@ -74,7 +74,7 @@ export async function lookupGoogleMaps(intent: LocationIntent, options: Options 
     const places = [...origins, ...destinations];
     options.onProgress?.('routing');
     const trafficAware = intent.mode === 'DRIVE';
-    const response = await post('https://routes.googleapis.com/directions/v2:computeRoutes', 'routes.distanceMeters,routes.duration', {
+    const response = await post('https://routes.googleapis.com/directions/v2:computeRoutes', 'routes.distanceMeters,routes.duration,fallbackInfo', {
       origin: { placeId: origins[0]!.id }, destination: { placeId: destinations[0]!.id }, travelMode: intent.mode,
       ...(trafficAware ? { routingPreference: 'TRAFFIC_AWARE' } : {}), computeAlternativeRoutes: false,
     });
@@ -83,7 +83,7 @@ export async function lookupGoogleMaps(intent: LocationIntent, options: Options 
     if (!Array.isArray(response.routes) || !record(response.routes[0])) throw new Error('maps_payload');
     const route = response.routes[0];
     const duration = typeof route.duration === 'string' && /^(?:\d+)(?:\.\d+)?s$/.test(route.duration) ? Number(route.duration.slice(0, -1)) : NaN;
-    const result = readLocationState({ status: 'complete', places, route: { distanceMeters: route.distanceMeters, durationSeconds: duration, mode: intent.mode, trafficAware }, checkedAt: new Date().toISOString() });
+    const result = readLocationState({ status: 'complete', places, route: { distanceMeters: route.distanceMeters, durationSeconds: duration, mode: intent.mode, trafficAware: trafficAware && !response.fallbackInfo }, checkedAt: new Date().toISOString() });
     if (!result) throw new Error('maps_payload');
     return result;
   } catch {

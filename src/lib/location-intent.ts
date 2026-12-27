@@ -4,7 +4,7 @@ export type TravelMode = 'DRIVE' | 'WALK' | 'BICYCLE' | 'TRANSIT';
 export type LocationIntent =
   | { kind: 'place'; query: string }
   | { kind: 'route'; origin: string; destination: string; mode: TravelMode }
-  | { kind: 'clarification'; message: string };
+  | { kind: 'clarification'; message: string; origin?: string; destination?: string; mode?: TravelMode };
 
 const missingOrigin = 'What is your starting place or full address? I won’t assume your current location.';
 const clean = (value: string) => value.trim().replace(/[?.!]+$/, '').trim();
@@ -23,20 +23,35 @@ export function detectLocationIntent(messages: readonly Pick<ChatMessage, 'role'
     if (intent?.kind === 'place') return { ...intent, query: `${intent.query}, ${clean(city[1]!)}` };
     return null;
   }
+  const priorUser = users.at(-2);
+  const prior = priorUser ? detectLocationIntent([priorUser]) : null;
+  if (prior?.kind === 'clarification' && (prior.origin || prior.destination) && !/^(?:no|stop|thanks|thank you|never mind)\b/i.test(prompt)) {
+    const address = clean(prompt);
+    if (!currentLocation.test(address)) return { kind: 'route', origin: prior.origin ?? address, destination: prior.destination ?? address, mode: prior.mode ?? 'DRIVE' };
+  }
   prompt = prompt.replace(/^(?:please\s+|can you\s+|could you\s+)/i, '');
-  const mode: TravelMode = /\b(?:walk|walking|on foot)\b/i.test(prompt) ? 'WALK' : /\b(?:bicycle|bicycling|cycling)\b/i.test(prompt) ? 'BICYCLE' : /\b(?:transit|public transport)\b/i.test(prompt) ? 'TRANSIT' : 'DRIVE';
+  // Travel modes belong to the command, never to a place such as Walk of Fame.
+  const command = prompt.split(/\b(?:between|from)\b/i)[0]!;
+  const mode: TravelMode = /\b(?:walk|walking|on foot)\b/i.test(command) ? 'WALK' : /\b(?:bicycle|bicycling|cycling)\b/i.test(command) ? 'BICYCLE' : /\b(?:transit|public transport)\b/i.test(command) ? 'TRANSIT' : 'DRIVE';
   const between = /^(?:(?:what(?:'s| is)|tell me|calculate|show me)\s+)?(?:the\s+)?(?:(?:driving|walking|cycling|road|travel)\s+)?(?:distance|route|directions|travel time)\s+between\s+(.+?)\s+and\s+(.+)$/i.exec(prompt);
   const from = /^(?:(?:what(?:'s| is)|tell me|show me|get)\s+)?(?:the\s+)?(?:(?:driving|walking|cycling|transit)\s+)?(?:distance|route|directions|travel time)\s+from\s+(.+?)\s+to\s+(.+)$/i.exec(prompt);
   const route = between ?? from;
   if (route) {
     const origin = clean(route[1]!);
     const destination = clean(route[2]!);
-    if (currentLocation.test(origin) || currentLocation.test(destination)) return { kind: 'clarification', message: missingOrigin };
+    if (currentLocation.test(origin)) return { kind: 'clarification', message: missingOrigin, destination, mode };
+    if (currentLocation.test(destination)) return { kind: 'clarification', message: 'What is the destination’s full name and address?', origin, mode };
     if (!origin || !destination) return { kind: 'clarification', message: 'What are the full starting and destination addresses?' };
     return { kind: 'route', origin, destination, mode };
   }
-  if (/^(?:(?:show me|get)\s+)?(?:driving\s+|walking\s+)?(?:directions|route|distance)\s+to\s+/i.test(prompt)) return { kind: 'clarification', message: missingOrigin };
+  const to = /^(?:(?:show me|get)\s+)?(?:driving\s+|walking\s+)?(?:directions|route|distance)\s+to\s+(.+)$/i.exec(prompt);
+  if (to) return { kind: 'clarification', message: missingOrigin, destination: clean(to[1]!), mode };
   const place = /^(?:where is|where’s|where's|location of|find the location of|show (?:me )?(?:a )?map of)\s+(.+)$/i.exec(prompt);
-  if (place) return { kind: 'place', query: clean(place[1]!) };
+  const explicitMap = /^(?:find|show|locate)\s+(.+?)\s+on Google Maps[?.!]?$/i.exec(prompt);
+  const query = clean(explicitMap?.[1] ?? place?.[1] ?? '');
+  // Ordinary chat questions must not become an unsolicited external lookup.
+  const nonGeographic = /\b(?:bug|function|error|file|module|method|class|config|setting|variable|button|menu|document|issue|ticket|project|password|passport|phone|wallet|keys|problem|memory|data|soul|mind)\b|^(?:my|your|our|his|her|their)\b/i.test(query);
+  const namedPlace = /^[\p{Lu}][\p{L}\p{M} .,'’()&-]+$/u.test(query) || /\b(?:mall|airport|station|street|road|avenue|park|hospital|hotel|restaurant|cafe|café|museum|temple|mosque|church|city|village|university|stadium|Lucknow|Delhi|Mumbai)\b/i.test(query);
+  if (query && !nonGeographic && (explicitMap || (place && (namedPlace || /^show /i.test(prompt))))) return { kind: 'place', query };
   return null;
 }

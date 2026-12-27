@@ -1,3 +1,4 @@
+import { persistableSnapshot } from './workspace-state';
 import type { Message, Thread, WorkspaceSnapshot } from '@/types/workspace';
 
 // The database assigns its own IDs and only supports appending turns. Keep the
@@ -296,6 +297,8 @@ export function createWorkspaceApiSync() {
     snapshot: WorkspaceSnapshot,
     { keepalive = true }: { keepalive?: boolean } = {},
   ): Promise<void> {
+    // Local and remote fingerprints must use the same sanitized transcript.
+    snapshot = persistableSnapshot(snapshot);
     // Rows from an interrupted replacement or a failed delete stay hidden and
     // are retried on the next sync, including after a page reload.
     for (const remoteId of [...links.cleanup]) await cleanupRemote(remoteId, keepalive);

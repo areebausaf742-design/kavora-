@@ -67,3 +67,22 @@ describe('Google Maps adapter', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
+
+describe('Maps intent boundaries', () => {
+  it('does not send ordinary where-is questions to Google', () => {
+    expect(detectLocationIntent([message('Where is the bug in this function?')])).toBeNull();
+    expect(detectLocationIntent([message('Where is my passport?')])).toBeNull();
+    expect(detectLocationIntent([message('Where is the settings button?')])).toBeNull();
+    expect(detectLocationIntent([message('Where is Lulu Mall Lucknow?')])).toEqual({ kind: 'place', query: 'Lulu Mall Lucknow' });
+  });
+  it('does not take a travel mode from a place name', () => {
+    expect(detectLocationIntent([message('Driving directions from Walk of Fame to Griffith Observatory')])).toMatchObject({ kind: 'route', mode: 'DRIVE' });
+  });
+  it('accepts the starting address it just asked for', () => {
+    expect(detectLocationIntent([message('Directions to Lulu Mall Lucknow'), { role: 'assistant', content: 'What is the starting address?' }, message('Paarth Aadyant, Lucknow')])).toMatchObject({ kind: 'route', origin: 'Paarth Aadyant, Lucknow', destination: 'Lulu Mall Lucknow' });
+  });
+  it('does not label a provider traffic fallback as traffic-aware', async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(json({ places: [place('a', 'A')] })).mockResolvedValueOnce(json({ places: [place('b', 'B')] })).mockResolvedValueOnce(json({ fallbackInfo: { routingMode: 'TRAFFIC_UNAWARE' }, routes: [{ distanceMeters: 4900, duration: '540s' }] }));
+    expect(await lookupGoogleMaps({ kind: 'route', origin: 'A', destination: 'B', mode: 'DRIVE' }, { apiKey: 'synthetic-key', fetchImpl })).toMatchObject({ status: 'complete', route: { trafficAware: false } });
+  });
+});
