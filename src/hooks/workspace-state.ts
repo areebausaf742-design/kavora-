@@ -5,6 +5,7 @@ import { DEFAULT_SETTINGS, isBrowserRuntime, isDemoThread, stripDemoThreadsForBr
 import type { Message, WorkspaceSnapshot } from '@/types/workspace';
 
 type StreamTransport = 'auto' | 'sse' | 'local';
+const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
 
 const seededState = (): WorkspaceSnapshot => ({
   version: 1,
@@ -15,7 +16,7 @@ const seededState = (): WorkspaceSnapshot => ({
   settings: { ...DEFAULT_SETTINGS },
 });
 
-const emptyState = (): WorkspaceSnapshot => ({
+export const emptyState = (): WorkspaceSnapshot => ({
   version: 1,
   threads: [],
   conversations: {},
@@ -25,7 +26,7 @@ const emptyState = (): WorkspaceSnapshot => ({
 });
 
 /** Browser sessions never seed demo threads; tests keep the seeded fixtures. */
-const initialState = (): WorkspaceSnapshot =>
+export const initialState = (): WorkspaceSnapshot =>
   isBrowserRuntime()
     ? { ...stripDemoThreadsForBrowser(emptyState()), activeId: null }
     : seededState();
@@ -67,7 +68,7 @@ export function buildSystemInstructionsWithMemory(baseInstructions: string): str
 }
 
 /** True when the runtime looks like a unit test (vitest/jest) environment. */
-function isUnitTestEnvironment(): boolean {
+export function isUnitTestEnvironment(): boolean {
   return !isBrowserRuntime();
 }
 

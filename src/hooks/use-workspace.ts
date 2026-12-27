@@ -5,7 +5,7 @@ import {
 } from './workspace-sse';
 export type { WorkspaceError } from './workspace-sse';
 import {
-  initialState, stripDemoThreads, buildSystemInstructionsWithMemory, shouldUseSse, persistableSnapshot,
+  initialState, emptyState, isUnitTestEnvironment, stripDemoThreads, buildSystemInstructionsWithMemory, shouldUseSse, persistableSnapshot,
 } from './workspace-state';
 export { buildSystemInstructionsWithMemory, shouldUseSse } from './workspace-state';
 import {
