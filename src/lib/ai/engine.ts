@@ -17,6 +17,7 @@ import { buildEvidenceBlock, type EvidenceBlock } from '@/lib/ai/evidence';
 import { detectAnswerDepth, latestUserContent } from '@/lib/ai/longform-intent';
 import {
   describeProviderFailure,
+  VISION_UNSUPPORTED_MESSAGE,
   ProviderHttpError,
   PROVIDER_FAILOVER_DEADLINE_MS,
   capacityRetryBudgetMs,
