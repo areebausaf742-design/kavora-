@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { LoaderCircle, Send, Sparkles, Square } from 'lucide-react';
+import { LoaderCircle, Send, Square } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -18,12 +18,11 @@ import {
   requestStudioAi,
   StudioAiError,
 } from '../ai';
-import type { StudioSelection, WebsiteProject } from '../types';
+import type { WebsiteProject } from '../types';
 import { StudioDiff } from './StudioDiff';
 
 interface StudioAssistantProps {
   project: WebsiteProject;
-  selection: StudioSelection | null;
   activeFile: string;
   prompt: string;
   onPromptChange: (prompt: string) => void;
@@ -38,14 +37,13 @@ interface AssistantMessage {
 }
 
 const quickPrompts = [
-  'Redesign the hero section with a calmer, more editorial layout.',
-  'Refine the typography and spacing without changing the content.',
-  'Improve the mobile layout and make the navigation easier to use.',
+  'Design a refined, editorial hero section with a restrained neutral palette.',
+  'Establish a professional type scale and an 8pt spacing rhythm across the page.',
+  'Tighten the navigation and footer into a quiet, well-structured layout.',
 ];
 
 export function StudioAssistant({
   project,
-  selection,
   activeFile,
   prompt,
   onPromptChange,
@@ -88,7 +86,6 @@ export function StudioAssistant({
       const response = await requestStudioAi({
         project: before,
         prompt: request,
-        selection,
         activeFile,
         signal: controller.signal,
         authorization: auth.header ?? undefined,
@@ -135,15 +132,15 @@ export function StudioAssistant({
   return (
     <div className="studio-assistant">
       <div className="studio-assistant-intro">
-        <span className="studio-assistant-spark"><Sparkles aria-hidden="true" /></span>
-        <div><h2>Build with AI</h2><p>Ask for a section, style, or code change. You review every update.</p></div>
+        <h2>Build with AI</h2>
+        <p>Describe the website or change you want. Every AI edit is prepared as a reviewable diff before it applies.</p>
       </div>
       <div className="studio-assistant-messages" aria-live="polite">
         {messages.length === 0 ? (
-          <p className="studio-assistant-hint">Select an element for targeted edits, or start with a quick action below.</p>
+          <p className="studio-assistant-hint">Start with a quick action below, or describe a change in your own words.</p>
         ) : messages.map((message) => (
           <div className={`studio-assistant-message studio-message-${message.role}`} key={message.id}>
-            <span>{message.role === 'user' ? 'You' : 'Kavora'}</span>
+            <span>{message.role === 'user' ? 'You' : 'Studio AI'}</span>
             <p>{message.content}</p>
           </div>
         ))}
@@ -171,13 +168,13 @@ export function StudioAssistant({
           id="studio-ai-prompt"
           value={prompt}
           onChange={(event) => onPromptChange(event.target.value)}
-          placeholder="e.g. Make the hero more spacious and elegant"
+          placeholder="e.g. Build a law-firm site with a restrained editorial layout"
           rows={3}
           maxLength={4000}
           disabled={busy}
         />
         <div className="studio-ai-composer-footer">
-          <span>{selection ? `Targeting ${selection.tag} · ${selection.id}` : 'Whole project context'}</span>
+          <span>Whole project context</span>
           {busy ? (
             <button type="button" className="studio-icon-button" aria-label="Stop AI edit" onClick={() => controllerRef.current?.abort()}><Square aria-hidden="true" /></button>
           ) : (
