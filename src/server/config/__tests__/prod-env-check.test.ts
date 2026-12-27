@@ -67,7 +67,7 @@ describe('evaluateProductionReadiness', () => {
         secretHygiene: true,
       },
       issues: [],
-      warnings: [],
+      warnings: ['RATE_LIMIT_FAIL_CLOSED_ACTIVE'],
     });
 
     const serialized = JSON.stringify(report);
@@ -224,7 +224,7 @@ describe('evaluateProductionReadiness', () => {
     expect(ragAlignedAndReady.ready).toBe(true);
     expect(ragAlignedAndReady.subsystems.ragServerSync).toBe(true);
     expect(ragAlignedAndReady.issues).toEqual([]);
-    expect(ragAlignedAndReady.warnings).toEqual([]);
+    expect(ragAlignedAndReady.warnings).toEqual(['RATE_LIMIT_FAIL_CLOSED_ACTIVE']);
   });
 
   it('fails production readiness when Upstash Redis is unconfigured by default', () => {
