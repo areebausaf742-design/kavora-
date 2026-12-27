@@ -15,6 +15,11 @@ describe('location intent', () => {
   it('carries a city follow-up into the previous route request', () => {
     expect(detectLocationIntent([message('Distance between Paarth and Lulu Mall'), { role: 'assistant', content: 'Which city?' }, message('In Lucknow')])).toMatchObject({ kind: 'route', origin: 'Paarth, Lucknow', destination: 'Lulu Mall, Lucknow' });
   });
+  it('recognizes car-distance requests with a trailing vehicle qualifier and common Imambara spelling', () => {
+    expect(detectLocationIntent([message('Tell me the distance between lulu mall and bada immambara with car')])).toEqual({
+      kind: 'route', origin: 'lulu mall', destination: 'bada immambara', mode: 'DRIVE',
+    });
+  });
   it('extracts walking directions and does not assume current location', () => {
     expect(detectLocationIntent([message('Walking directions from A to B')])).toMatchObject({ kind: 'route', mode: 'WALK' });
     expect(detectLocationIntent([message('Directions to Lulu Mall')])).toMatchObject({ kind: 'clarification' });
