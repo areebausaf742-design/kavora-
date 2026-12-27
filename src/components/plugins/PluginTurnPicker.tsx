@@ -1,8 +1,18 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Check } from 'lucide-react';
 import Link from 'next/link';
-import { loadPluginConnections, type PluginConnection } from '@/features/plugins/ui/api';
+import { loadPluginConnections, type PluginConnection, type PluginProviderId } from '@/features/plugins/ui/api';
+import { ProviderMark } from './ProviderMark';
+
+const PROVIDER_NAMES: Record<PluginProviderId, string> = {
+  github: 'GitHub',
+  supabase: 'Supabase',
+  vercel: 'Vercel',
+  linear: 'Linear',
+  figma: 'Figma',
+};
 
 type PickerState =
   | { status: 'loading' }
@@ -83,7 +93,7 @@ export function PluginTurnPicker() {
 
   return (
     <section className="kv-plugin-picker" aria-labelledby="plugin-picker-title">
-      <h2 id="plugin-picker-title">Plugins for this turn</h2>
+      <h2 id="plugin-picker-title">Connected plugins</h2>
       {state.status === 'loading' ? (
         // Not a `status` region: the terminal states below own that role, so a
         // retry in progress can never be mistaken for a settled result.
@@ -104,23 +114,22 @@ export function PluginTurnPicker() {
           No plugins connected.
         </p>
       ) : (
-        <div className="kv-plugin-picker-message">
-          <p>Connected plugins:</p>
-          <ul>
-            {state.connections.map((connection) => (
-              <li key={connection.id}>
-                {connection.provider}
-                {connection.account.label ? ` — ${connection.account.label}` : ''}
-              </li>
-            ))}
-          </ul>
-          <p>Plugin selection for this turn is not available yet.</p>
-        </div>
+        <ul className="kv-plugin-picker-list">
+          {state.connections.map((connection) => (
+            <li className="kv-plugin-picker-item" key={connection.id}>
+              <span className="kv-plugin-picker-connected" role="img" aria-label="Connected">
+                <Check aria-hidden="true" />
+              </span>
+              <span className="kv-plugin-picker-provider-mark">
+                <ProviderMark provider={connection.provider} />
+              </span>
+              <span className="kv-plugin-picker-provider-name">
+                {PROVIDER_NAMES[connection.provider]}
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
-      <p className="kv-plugin-picker-note">
-        Selecting a plugin never changes its provider permissions. You can review or revoke access
-        with the provider.
-      </p>
       <Link href="/plugins" className="kv-plugin-picker-manage">
         Manage Plugins
       </Link>

@@ -789,11 +789,56 @@ a.kv-plugin-action svg {
   line-height: 1.5;
 }
 
-.kv-plugin-picker .kv-plugin-picker-note {
-  margin-top: var(--space-3);
-  padding-top: var(--space-3);
-  border-top: var(--space-hairline) solid var(--hairline);
-  color: var(--text-faint);
+.kv-plugin-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kv-plugin-picker-item {
+  display: flex;
+  min-height: var(--control-target);
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.kv-plugin-picker-connected {
+  display: inline-flex;
+  width: var(--space-5);
+  height: var(--space-5);
+  flex: 0 0 var(--space-5);
+  align-items: center;
+  justify-content: center;
+  color: var(--success, #25845a);
+}
+
+.kv-plugin-picker-connected svg {
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+.kv-plugin-picker-provider-mark {
+  display: inline-flex;
+  width: var(--space-6);
+  height: var(--space-6);
+  flex: 0 0 var(--space-6);
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.kv-plugin-picker-provider-mark svg {
+  width: var(--space-5);
+  height: var(--space-5);
+}
+
+.kv-plugin-picker-provider-name {
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  font-weight: 550;
 }
 
 .kv-plugin-picker-manage {
