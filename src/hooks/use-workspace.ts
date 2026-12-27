@@ -1346,6 +1346,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         clearFirstByteWatchdog();
         firstByteTimer = setTimeout(
           () => {
+            logTimeoutFired('chat.client-first-byte', CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS);
             abortForTimeout(
               hasPdfAttachment
                 ? PDF_READ_TIMEOUT_ERROR.message
@@ -1360,6 +1361,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         clearIdleWatchdog();
         idleTimer = setTimeout(
           () => {
+            logTimeoutFired('chat.client-stream-idle', CLIENT_STREAM_IDLE_TIMEOUT_MS);
             abortForTimeout('Stream timed out waiting for data.');
           },
           activeToolNames.size > 0

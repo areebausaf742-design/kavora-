@@ -124,7 +124,10 @@ const MODEL_TIMEOUT_MESSAGE = 'The model took too long to think. Please try agai
  * open on its own.
  */
 function scheduleRouteBudget(callback: () => void, ms: number): ReturnType<typeof setTimeout> {
-  const timer = setTimeout(callback, ms);
+  const timer = setTimeout(() => {
+    logTimeoutFired('chat.route-budget', ms);
+    callback();
+  }, ms);
   (timer as { unref?: () => void }).unref?.();
   return timer;
 }

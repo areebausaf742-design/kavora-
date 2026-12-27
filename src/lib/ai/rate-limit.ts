@@ -1,3 +1,5 @@
+import { AI_TIMEOUTS, createTimeoutSignal } from '@/lib/ai/timeouts';
+
 export const DEFAULT_RATE_LIMIT = 30;
 export const DEFAULT_RATE_WINDOW_MS = 60_000;
 
@@ -66,7 +68,7 @@ export interface RateLimiter {
 
 const DEFAULT_MAX_CLIENTS = 10_000;
 /** Bound Redis REST latency so a stalled rate-limit backend cannot stall chat startup indefinitely. */
-export const UPSTASH_REQUEST_TIMEOUT_MS = 2_500;
+export const UPSTASH_REQUEST_TIMEOUT_MS = AI_TIMEOUTS.tools.upstashRequest;
 
 export interface UpstashConfig {
   url: string;
@@ -143,7 +145,7 @@ async function upstashCheck(
     },
     body: JSON.stringify(['EVAL', UPSTASH_EVAL_SCRIPT, 1, key, String(remainingMs)]),
     cache: 'no-store',
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: createTimeoutSignal('rate-limit.upstash', timeoutMs),
   });
   if (!response.ok) throw new Error(`Upstash rate-limit request failed (HTTP ${response.status}).`);
   const data: unknown = await response.json();

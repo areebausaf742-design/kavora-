@@ -17,13 +17,14 @@
  * The returned text is UNTRUSTED third-party content. Callers must escape it via
  * `src/lib/ai/untrusted-content.ts` before putting it in a prompt.
  */
+import { AI_TIMEOUTS, createTimeoutSignal } from '@/lib/ai/timeouts';
 import { isIP } from 'node:net';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { Readable } from 'node:stream';
 import { domainFromUrl, normalizeSourceUrl } from './url';
 
-export const PAGE_FETCH_TIMEOUT_MS = 6_000;
+export const PAGE_FETCH_TIMEOUT_MS = AI_TIMEOUTS.tools.pageFetch;
 /**
  * Ports a research page read may use.
  *
@@ -486,7 +487,7 @@ export async function fetchFullPage(
   const lookup = options.lookup ?? defaultLookup;
   const retrievedAt = new Date(now()).toISOString();
 
-  const timeout = AbortSignal.timeout(options.timeoutMs ?? PAGE_FETCH_TIMEOUT_MS);
+  const timeout = createTimeoutSignal('search.page-fetch', options.timeoutMs ?? PAGE_FETCH_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   /**
    * DNS-rebinding guard: a redirect hop re-validates its target, and a hostile

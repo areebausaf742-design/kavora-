@@ -1,4 +1,6 @@
-export const LIVE_INTELLIGENCE_TIMEOUT_MS = 3000;
+import { AI_TIMEOUTS, createTimeoutSignal } from '@/lib/ai/timeouts';
+
+export const LIVE_INTELLIGENCE_TIMEOUT_MS = AI_TIMEOUTS.tools.liveIntelligence;
 const LIVE_CACHE_MAX_ENTRIES = 64;
 const LIVE_CACHE_TTL_MS = 5 * 60_000;
 
@@ -737,7 +739,7 @@ export async function fetchLiveIntelligence(
     return buildFallbackIntelligence(query, normalizedTopic, elapsedMs(), retrievedAt);
   }
 
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const timeoutSignal = createTimeoutSignal('tools.live-intelligence', timeoutMs);
   const combinedSignal = options.signal
     ? AbortSignal.any([options.signal, timeoutSignal])
     : timeoutSignal;

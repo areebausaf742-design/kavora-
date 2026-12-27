@@ -16,6 +16,7 @@
  * Connections are keyed by owner. A session created for one owner is never
  * reachable from another owner's lookup path.
  */
+import { AI_TIMEOUTS, createTimeoutSignal } from '@/lib/ai/timeouts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type {
@@ -34,7 +35,7 @@ export const MCP_IDLE_EVICTION_MS = 5 * 60_000;
 /** Hard ceiling on pooled sessions process-wide. */
 export const MCP_MAX_SESSIONS = 128;
 /** Default per-request timeout for discovery/listing. */
-export const MCP_REQUEST_TIMEOUT_MS = 20_000;
+export const MCP_REQUEST_TIMEOUT_MS = AI_TIMEOUTS.tools.mcpRequest;
 /** Maximum pages followed when listing tools (each page is bounded). */
 export const MCP_MAX_TOOL_PAGES = 10;
 
@@ -384,7 +385,8 @@ export class McpSessionPool {
     }
 
     try {
-      const deadline = AbortSignal.timeout(this.deps.requestTimeoutMs ?? MCP_REQUEST_TIMEOUT_MS);
+      const requestTimeoutMs = this.deps.requestTimeoutMs ?? MCP_REQUEST_TIMEOUT_MS;
+      const deadline = createTimeoutSignal('plugins.mcp-session', requestTimeoutMs);
       await client.connect(transport, {
         signal: input.signal ? AbortSignal.any([input.signal, deadline]) : deadline,
       });
