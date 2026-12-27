@@ -1,0 +1,68 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { detectLocationIntent } from '@/lib/location-intent';
+import { lookupOpenStreetMap } from '@/server/maps/openstreetmap';
+
+const feature = (id: number, name: string, lon = 80.95, lat = 26.85) => ({
+  type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] },
+  properties: { osm_id: id, osm_type: 'N', name, street: 'Shaheed Path', city: 'Lucknow', state: 'Uttar Pradesh', country: 'India', label: name + ', Lucknow, Uttar Pradesh, India' },
+});
+const geojson = (...features: unknown[]) => new Response(JSON.stringify({ type: 'FeatureCollection', features }));
+const json = (body: unknown) => new Response(JSON.stringify(body));
+const message = (content: string) => ({ role: 'user' as const, content });
+afterEach(() => vi.unstubAllEnvs());
+
+describe('location intent', () => {
+  it('carries a city follow-up into the previous route request', () => {
+    expect(detectLocationIntent([message('Distance between Paarth and Lulu Mall'), { role: 'assistant', content: 'Which city?' }, message('In Lucknow')])).toMatchObject({ kind: 'route', origin: 'Paarth, Lucknow', destination: 'Lulu Mall, Lucknow' });
+  });
+  it('extracts walking directions and does not assume current location', () => {
+    expect(detectLocationIntent([message('Walking directions from A to B')])).toMatchObject({ kind: 'route', mode: 'WALK' });
+    expect(detectLocationIntent([message('Directions to Lulu Mall')])).toMatchObject({ kind: 'clarification' });
+    expect(detectLocationIntent([message('Distance from me to Lulu Mall')])).toMatchObject({ kind: 'clarification' });
+  });
+  it('does not intercept coding, maths, or ordinary questions', () => {
+    expect(detectLocationIntent([message('Write code for directions from A to B')])).toBeNull();
+    expect(detectLocationIntent([message('Calculate the distance between two vectors')])).toBeNull();
+    expect(detectLocationIntent([message('Where is the bug in this function?')])).toBeNull();
+    expect(detectLocationIntent([message('Find Lulu Mall Lucknow on OpenStreetMap')])).toMatchObject({ kind: 'place', query: 'Lulu Mall Lucknow' });
+  });
+});
+
+describe('OpenStreetMap adapter', () => {
+  it('geocodes without a Google key and uses canonical OSM IDs', async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(geojson(feature(123, 'Lulu Mall')));
+    const result = await lookupOpenStreetMap({ kind: 'place', query: 'Lulu Mall Lucknow' }, { fetchImpl });
+    expect(result).toMatchObject({ status: 'complete', places: [{ id: 'N_123', name: 'Lulu Mall', address: 'Shaheed Path, Lucknow, Uttar Pradesh, India' }] });
+    expect(String(fetchImpl.mock.calls[0]![0])).toContain('https://photon.komoot.io/api/?');
+    expect(fetchImpl.mock.calls[0]![1].headers).toMatchObject({ 'User-Agent': expect.stringContaining('Kavora') });
+  });
+  it('asks for clarification instead of taking the first ambiguous match', async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(geojson(feature(1, 'Lulu Mall'), feature(2, 'Lulu Hypermarket')));
+    expect(await lookupOpenStreetMap({ kind: 'place', query: 'Lulu Mall' }, { fetchImpl })).toMatchObject({ status: 'clarification', places: [{ id: 'N_1' }, { id: 'N_2' }] });
+  });
+  it('uses provider route metrics and car/bike/foot profiles', async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(geojson(feature(10, 'Paarth Aadyant')))
+      .mockResolvedValueOnce(geojson(feature(20, 'Lulu Mall', 80.99, 26.82)))
+      .mockResolvedValueOnce(json({ code: 'Ok', routes: [{ distance: 4900, duration: 540 }] }));
+    const result = await lookupOpenStreetMap({ kind: 'route', origin: 'Paarth Aadyant Lucknow', destination: 'Lulu Mall Lucknow', mode: 'DRIVE' }, { fetchImpl });
+    expect(result).toMatchObject({ status: 'complete', route: { distanceMeters: 4900, durationSeconds: 540, trafficAware: false } });
+    expect(String(fetchImpl.mock.calls[2]![0])).toContain('/routed-car/route/v1/driving/');
+    expect(String(fetchImpl.mock.calls[2]![0])).toContain('80.95,26.85;80.99,26.82');
+  });
+  it('does not invent transit routes or metrics after provider failures', async () => {
+    const transit = vi.fn();
+    expect(await lookupOpenStreetMap({ kind: 'route', origin: 'A', destination: 'B', mode: 'TRANSIT' }, { fetchImpl: transit })).toMatchObject({ status: 'error', code: 'unsupported_mode' });
+    expect(transit).not.toHaveBeenCalled();
+    const failed = await lookupOpenStreetMap({ kind: 'place', query: 'Lulu Mall' }, { fetchImpl: vi.fn().mockResolvedValue(new Response('upstream detail', { status: 503 })) });
+    expect(failed).toMatchObject({ status: 'error', code: 'provider_error' });
+    expect(JSON.stringify(failed)).not.toContain('upstream detail');
+  });
+  it('honors caller cancellation and rejects non-HTTPS endpoint overrides', async () => {
+    const controller = new AbortController(); controller.abort();
+    const fetchImpl = vi.fn();
+    await expect(lookupOpenStreetMap({ kind: 'place', query: 'Lucknow' }, { fetchImpl, signal: controller.signal })).rejects.toBeDefined();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(await lookupOpenStreetMap({ kind: 'place', query: 'Lucknow' }, { fetchImpl, geocoderUrl: 'http://photon.komoot.io/api/' })).toMatchObject({ status: 'error', code: 'provider_error' });
+  });
+});
