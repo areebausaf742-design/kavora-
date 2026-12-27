@@ -15,7 +15,7 @@
   --type-body: 1rem;
   --leading-display: 1.04;
   --leading-heading: 1.2;
-  --leading-body: 1.7;
+  --leading-body: 1.72;
   --tracking-display: -0.04em;
   --tracking-heading: -0.028em;
   --tracking-body: -0.008em;
@@ -167,7 +167,7 @@ body,
     --type-h2: 1.4rem;
     --type-h3: 1.15rem;
     --type-body: 0.96875rem;
-    --leading-body: 1.72;
+    --leading-body: 1.68;
   }
   .kv-shell .kv-typewriter-greeting {
     max-width: 13ch;
