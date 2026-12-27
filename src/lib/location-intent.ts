@@ -8,7 +8,7 @@ export type LocationIntent =
 
 const missingOrigin = 'What is your starting place or full address? I won’t assume your current location.';
 const clean = (value: string) => value.trim().replace(/[?.!]+$/, '').trim();
-const currentLocation = /^(?:me|here|my (?:current )?location|current location)$/i;
+const currentLocation = /^(?:me|here|home|my (?:current )?location|current location|my home|my office|where I live)$/i;
 function looksLikePlace(value: string): boolean {
   if (!/[\p{L}]/u.test(value) || /\b(?:summarize|explain|calculate|discharge|notes|password|passport|function|bug|vector|equation)\b|^(?:tell|write|what|why|how|my|your|our)\b/i.test(value)) return false;
   if (/\b(?:mall|airport|station|street|road|avenue|park|hospital|hotel|restaurant|cafe|café|museum|temple|mosque|church|city|village|university|stadium|Lucknow|Delhi|Mumbai)\b/i.test(value)) return true;
@@ -50,7 +50,7 @@ export function detectLocationIntent(messages: readonly Pick<ChatMessage, 'role'
     if (currentLocation.test(origin)) return { kind: 'clarification', message: missingOrigin, destination, mode };
     if (currentLocation.test(destination)) return { kind: 'clarification', message: 'What is the destination’s full name and address?', origin, mode };
     if (!origin || !destination) return { kind: 'clarification', message: 'What are the full starting and destination addresses?' };
-    if (!looksLikePlace(origin) || !looksLikePlace(destination)) return null;
+    if ((!looksLikePlace(origin) && !looksLikePlace(destination)) || !/[\p{L}]/u.test(origin) || !/[\p{L}]/u.test(destination) || /\b(?:summarize|discharge|notes|password|passport|function|bug|vector|equation)\b/i.test(`${origin} ${destination}`)) return null;
     return { kind: 'route', origin, destination, mode };
   }
   const to = /^(?:(?:show me|get)\s+)?(?:driving\s+|walking\s+)?(?:directions|route|distance)\s+to\s+(.+)$/i.exec(prompt);
