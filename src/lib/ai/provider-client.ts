@@ -979,7 +979,7 @@ function createStreamWatchdog(
   armIdleTimer(firstChunkMs, 'provider.first-chunk');
   return {
     signal: controller.signal,
-    poke: () => armIdleTimer(idleMs),
+    poke: () => armIdleTimer(idleMs, 'provider.stream-idle'),
     cancel: () => {
       clearTimers();
       signal?.removeEventListener('abort', onCallerAbort);
