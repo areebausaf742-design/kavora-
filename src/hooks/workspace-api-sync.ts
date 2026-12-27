@@ -1,4 +1,4 @@
-import { persistableSnapshot } from './workspace-state';
+import { persistableMessageContent, persistableSnapshot } from './workspace-state';
 import type { Message, Thread, WorkspaceSnapshot } from '@/types/workspace';
 
 // The database assigns its own IDs and only supports appending turns. Keep the
@@ -36,7 +36,7 @@ const metadata = (t: Thread) => JSON.stringify([t.title, t.group, t.modelId]);
 const fingerprint = (m: Message) =>
   JSON.stringify([
     m.role,
-    m.content,
+    persistableMessageContent(m),
     m.thoughts ?? [],
     syncableStatus(m.status),
     m.thought ?? '',
@@ -236,7 +236,7 @@ export function createWorkspaceApiSync() {
           ...(unchanged ? existing : {}),
           id: existing?.id ?? m.id,
           role: m.role,
-          content: m.content,
+          content: unchanged && existing.location ? existing.content : m.content,
           thoughts: m.thoughts,
           status: m.status,
           thought: m.thought,

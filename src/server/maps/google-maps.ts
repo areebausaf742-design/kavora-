@@ -59,12 +59,12 @@ export async function lookupGoogleMaps(intent: LocationIntent, options: Options 
     }
     return places;
   };
-  const clarify = (places: MapPlace[], role: string): LocationState => ({ status: 'clarification', places, message: places.length ? `I found more than one ${role}. Please ask again with the full starting and destination addresses so I can calculate the correct route.` : `Google Maps could not identify that ${role}. Please provide its full name and city or address.` });
+  const clarify = (places: MapPlace[], role: string): LocationState => ({ status: 'clarification', places, message: places.length ? `I found more than one ${role}. Please ask again using “Directions from [full starting address] to [full destination address]” so I can calculate the correct route.` : `Google Maps could not identify that ${role}. Please ask again using “Directions from [full starting address] to [full destination address]”.` });
   try {
     options.onProgress?.('resolving');
     if (intent.kind === 'place') {
       const places = await search(intent.query, 'candidate');
-      if (places.length !== 1) return { ...clarify(places, 'place'), message: places.length ? 'Which of these places do you mean? Please give the full name and address.' : 'Google Maps found no matching place. Please provide its full name and city or address.' };
+      if (places.length !== 1) return { ...clarify(places, 'place'), message: places.length ? 'Which of these places do you mean? Please ask again using “Where is [full place name, city/address]?”' : 'Google Maps found no matching place. Please ask again using “Where is [full place name, city/address]?”' };
       return { status: 'complete', places, checkedAt: new Date().toISOString() };
     }
     const origins = await search(intent.origin, 'origin');

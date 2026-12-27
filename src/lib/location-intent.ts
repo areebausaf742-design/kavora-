@@ -10,6 +10,7 @@ const missingOrigin = 'What is your starting place or full address? I won’t as
 const clean = (value: string) => value.trim().replace(/[?.!]+$/, '').trim();
 const currentLocation = /^(?:me|here|my (?:current )?location|current location)$/i;
 function looksLikePlace(value: string): boolean {
+  if (!/[\p{L}]/u.test(value) || /\b(?:summarize|explain|calculate|discharge|notes|password|passport|function|bug|vector|equation)\b|^(?:tell|write|what|why|how|my|your|our)\b/i.test(value)) return false;
   if (/\b(?:mall|airport|station|street|road|avenue|park|hospital|hotel|restaurant|cafe|café|museum|temple|mosque|church|city|village|university|stadium|Lucknow|Delhi|Mumbai)\b/i.test(value)) return true;
   const words = value.split(/[\s,]+/).filter(Boolean);
   return words.length > 0 && words.length <= 12 && words.every(word => /^[\p{Lu}\d][\p{L}\p{M}\d.'’()-]*$/u.test(word) || /^(?:of|the|and|de|del|la|&)$/.test(word));
@@ -30,7 +31,9 @@ export function detectLocationIntent(messages: readonly Pick<ChatMessage, 'role'
   }
   const priorUser = users.at(-2);
   const prior = priorUser ? detectLocationIntent([priorUser]) : null;
-  if (prior?.kind === 'clarification' && (prior.origin || prior.destination) && !/^(?:no|stop|thanks|thank you|never mind)\b/i.test(prompt)) {
+  const priorAssistant = messages.slice(0, -1).findLast(message => message.role === 'assistant')?.content ?? '';
+  const askedForAddress = /^(?:What is (?:your|the) starting (?:place|address)|What is the destination’s full name)/.test(priorAssistant);
+  if (askedForAddress && prior?.kind === 'clarification' && (prior.origin || prior.destination) && !/^(?:no|stop|thanks|thank you|never mind)\b/i.test(prompt)) {
     const address = clean(prompt);
     if (!currentLocation.test(address) && looksLikePlace(address)) return { kind: 'route', origin: prior.origin ?? address, destination: prior.destination ?? address, mode: prior.mode ?? 'DRIVE' };
   }
@@ -47,6 +50,7 @@ export function detectLocationIntent(messages: readonly Pick<ChatMessage, 'role'
     if (currentLocation.test(origin)) return { kind: 'clarification', message: missingOrigin, destination, mode };
     if (currentLocation.test(destination)) return { kind: 'clarification', message: 'What is the destination’s full name and address?', origin, mode };
     if (!origin || !destination) return { kind: 'clarification', message: 'What are the full starting and destination addresses?' };
+    if (!looksLikePlace(origin) || !looksLikePlace(destination)) return null;
     return { kind: 'route', origin, destination, mode };
   }
   const to = /^(?:(?:show me|get)\s+)?(?:driving\s+|walking\s+)?(?:directions|route|distance)\s+to\s+(.+)$/i.exec(prompt);

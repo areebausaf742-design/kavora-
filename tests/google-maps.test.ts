@@ -90,3 +90,9 @@ describe('Maps intent boundaries', () => {
 it('does not turn an unrelated clarification reply into an address', () => {
   expect(detectLocationIntent([message('Directions to Lulu Mall Lucknow'), message('Tell me a joke')])).toBeNull();
 });
+
+it('does not send mathematical endpoints or unrelated sensitive follow-ups to Maps', () => {
+  expect(detectLocationIntent([message('Calculate the distance between 2 and 7')])).toBeNull();
+  expect(detectLocationIntent([message('Directions to Lulu Mall'), { role: 'assistant', content: 'What is your starting place or full address?' }, message('Summarize my hospital discharge notes')])).toBeNull();
+  expect(detectLocationIntent([message('Directions to Lulu Mall'), message('Paarth Aadyant, Lucknow')])).toBeNull();
+});
