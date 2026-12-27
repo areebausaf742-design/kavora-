@@ -12,7 +12,6 @@ import {
   History,
   LoaderCircle,
   Monitor,
-  MousePointer2,
   Pencil,
   PlayCircle,
   Plus,
@@ -23,28 +22,21 @@ import {
   Tablet,
   TerminalSquare,
   Undo2,
-  Upload,
   X,
 } from 'lucide-react';
 import { downloadStudioHtml } from '../io';
 import { isStudioDevProject, studioProjectKind } from '../model';
 import { syncStudioFileToRuntime } from '../webcontainer-runtime';
 import { useWebsiteStudio, type StudioProjectTemplate } from '../use-website-studio';
-import type { StudioDevice, StudioMode, StudioSelection } from '../types';
+import type { StudioDevice, StudioMode } from '../types';
 import { StudioAssistant } from './StudioAssistant';
 import { StudioCodeEditor } from './StudioCodeEditor';
-import {
-  StudioHistoryDialog,
-  StudioProjectDialog,
-  StudioPublishDialog,
-  StudioShareDialog,
-} from './StudioDialogs';
+import { StudioHistoryDialog, StudioProjectDialog, StudioShareDialog } from './StudioDialogs';
 import { StudioExplorer } from './StudioExplorer';
-import { StudioInspector } from './StudioInspector';
 import { StudioPreview } from './StudioPreview';
 import { StudioTerminal } from './StudioTerminal';
 
-type DialogName = 'history' | 'share' | 'publish' | 'new' | 'rename' | null;
+type DialogName = 'history' | 'share' | 'new' | 'rename' | null;
 type MobilePanel = 'preview' | 'chat' | 'code';
 type LeftTab = 'assistant' | 'files';
 
@@ -53,29 +45,26 @@ function clamp(value: number, minimum: number, maximum: number): number {
 }
 
 function PanelResizer({
-  side,
   value,
   onChange,
 }: {
-  side: 'left' | 'right';
   value: number;
   onChange: (value: number) => void;
 }) {
   const drag = useRef<{ pointerId: number; startX: number; startValue: number } | null>(null);
-  const maximum = side === 'left' ? 480 : 420;
   const update = (clientX: number) => {
     if (!drag.current) return;
-    const delta = side === 'left' ? clientX - drag.current.startX : drag.current.startX - clientX;
-    onChange(clamp(drag.current.startValue + delta, 220, maximum));
+    const delta = clientX - drag.current.startX;
+    onChange(clamp(drag.current.startValue + delta, 240, 460));
   };
   return (
     <div
-      className={`studio-panel-resizer studio-resizer-${side}`}
+      className="studio-panel-resizer"
       role="separator"
-      aria-label={`Resize ${side} panel`}
+      aria-label="Resize assistant panel"
       aria-orientation="vertical"
-      aria-valuemin={220}
-      aria-valuemax={maximum}
+      aria-valuemin={240}
+      aria-valuemax={460}
       aria-valuenow={value}
       tabIndex={0}
       onPointerDown={(event) => {
@@ -96,7 +85,7 @@ function PanelResizer({
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
         event.preventDefault();
         const direction = event.key === 'ArrowLeft' ? -1 : 1;
-        onChange(clamp(value + direction * (side === 'left' ? 16 : -16), 220, maximum));
+        onChange(clamp(value + direction * 16, 240, 460));
       }}
     />
   );
@@ -139,16 +128,13 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>('preview');
   const [leftTab, setLeftTab] = useState<LeftTab>('assistant');
   const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
-  const [leftWidth, setLeftWidth] = useState(320);
-  const [rightWidth, setRightWidth] = useState(300);
-  const [selection, setSelection] = useState<StudioSelection | null>(null);
+  const [leftWidth, setLeftWidth] = useState(340);
   const [activeFile, setActiveFile] = useState('index.html');
   // Off by default: the standard preview keeps the existing strict contract
   // (no project scripts, empty sandbox). One click opts into the interactive
-  // runtime; visual editing and every other path stay unchanged. To-Do
-  // template projects default to interactive (the host storage bridge
-  // persists their tasks); an explicit per-project choice always wins.
+  // runtime; every other path stays unchanged. To-Do template projects
+  // default to interactive (the host storage bridge persists their tasks);
+  // an explicit per-project choice always wins.
   const [interactiveChoice, setInteractiveChoice] = useState<{
     projectId: string;
     value: boolean;
@@ -180,7 +166,6 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
         (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
       )
         return;
-      if (event.key === 'Escape') setSelection(null);
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return;
       event.preventDefault();
       if (event.shiftKey) redo();
@@ -229,7 +214,6 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
 
   const selectProject = (projectId: string) => {
     store.switchProject(projectId);
-    setSelection(null);
     setActiveFile('index.html');
     setMode('preview');
     setMobilePanel('preview');
@@ -238,19 +222,14 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
   const createProject = (name: string, template?: StudioProjectTemplate): boolean => {
     const id = store.createProject(name, template ?? 'blank');
     if (!id) return false;
-    setSelection(null);
     setActiveFile('index.html');
     setMode('preview');
     setMobilePanel('preview');
     if (template === 'todo') {
-      toast.success(
-        'Tasks app created. Its preview runs with scripts on; tasks persist across refreshes.',
-      );
+      toast.success('Tasks app created. Its preview runs with scripts on; tasks persist across refreshes.');
     } else if (template === 'dev') {
       setTerminalOpen(true);
-      toast.success(
-        'Dev project created. Boot the terminal, install dependencies, then start the dev server.',
-      );
+      toast.success('Dev project created. Boot the terminal, install dependencies, then start the dev server.');
     } else {
       toast.success('Website created in this browser.');
     }
@@ -269,7 +248,6 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
       toast.error('That version is no longer available.');
       return;
     }
-    setSelection(null);
     setDialog(null);
     toast.success('Version restored. Undo is available.');
   };
@@ -285,39 +263,8 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
     }
   };
 
-  const askAI = (selected: StudioSelection) => {
-    setAssistantPrompt(
-      `Improve the selected <${selected.tag}> element (${selected.id}). Preserve its content and make a focused visual improvement.`,
-    );
-    setLeftOpen(true);
-    setLeftTab('assistant');
-    setMobilePanel('chat');
-  };
-
-  const editSelectionCode = () => {
-    if (!selection) return;
-    setActiveFile(selection.filePath);
-    changeMode('code');
-  };
-
-  const updateFile = (path: string, content: string): boolean => {
-    const updated = store.updateFile(path, content);
-    if (updated && path === 'index.html') setSelection(null);
-    return updated;
-  };
-
-  const saveText = (id: string, text: string): boolean => {
-    const updated = store.updateText(id, text);
-    if (updated && selection?.id === id) setSelection({ ...selection, text });
-    return updated;
-  };
-
-  const saveStyles = (id: string, styles: Partial<StudioSelection['styles']>): boolean => {
-    const updated = store.updateStyles(id, styles);
-    if (updated && selection?.id === id)
-      setSelection({ ...selection, styles: { ...selection.styles, ...styles } });
-    return updated;
-  };
+  const updateFile = (path: string, content: string): boolean =>
+    store.updateFile(path, content);
 
   if (!store.ready) {
     return (
@@ -329,20 +276,6 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
   }
 
   const project = store.project;
-  const renderInspector = (idPrefix: string) => (
-    <StudioInspector
-      idPrefix={idPrefix}
-      selection={selection}
-      onTextSave={saveText}
-      onStylesSave={saveStyles}
-      onAskAI={askAI}
-      onEditCode={editSelectionCode}
-      onClose={() => {
-        setRightOpen(false);
-        setSelection(null);
-      }}
-    />
-  );
 
   return (
     <div className="studio-workspace" data-mode={mode} data-mobile-panel={mobilePanel}>
@@ -379,7 +312,6 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
           {(
             [
               { id: 'preview', label: 'Preview', icon: <Eye aria-hidden="true" /> },
-              { id: 'visual', label: 'Visual Edit', icon: <MousePointer2 aria-hidden="true" /> },
               { id: 'code', label: 'Code', icon: <Code2 aria-hidden="true" /> },
             ] as const
           ).map((item) => (
@@ -415,7 +347,7 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
           </IconButton>
           <button
             type="button"
-            className="studio-action-button studio-action-export"
+            className="studio-action-button"
             aria-label="Export HTML"
             onClick={exportHtml}
           >
@@ -431,15 +363,6 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
             <Share2 aria-hidden="true" />
             <span>Share</span>
           </button>
-          <button
-            type="button"
-            className="studio-action-button studio-action-publish"
-            aria-label="Publish options"
-            onClick={() => setDialog('publish')}
-          >
-            <Upload aria-hidden="true" />
-            <span>Publish</span>
-          </button>
           <IconButton
             label={terminalOpen ? 'Close terminal' : 'Open terminal (WebContainer dev environment)'}
             pressed={terminalOpen}
@@ -448,16 +371,10 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
             <TerminalSquare aria-hidden="true" />
           </IconButton>
           <IconButton
-            label={leftOpen ? 'Collapse left panel' : 'Open left panel'}
+            label={leftOpen ? 'Collapse assistant panel' : 'Open assistant panel'}
             onClick={() => setLeftOpen((value) => !value)}
           >
             <span className="studio-panel-toggle-icon">{leftOpen ? '‹' : '›'}</span>
-          </IconButton>
-          <IconButton
-            label={rightOpen ? 'Close inspector' : 'Open inspector'}
-            onClick={() => setRightOpen((value) => !value)}
-          >
-            <span className="studio-panel-toggle-icon">{rightOpen ? '›' : '‹'}</span>
           </IconButton>
         </div>
       </header>
@@ -471,10 +388,9 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
         >
           <header className="studio-panel-header">
             <div>
-              <Sparkles aria-hidden="true" />
-              <span>Build</span>
+              <span>Studio</span>
             </div>
-            <IconButton label="Collapse left panel" onClick={() => setLeftOpen(false)}>
+            <IconButton label="Collapse assistant panel" onClick={() => setLeftOpen(false)}>
               <X aria-hidden="true" />
             </IconButton>
           </header>
@@ -486,7 +402,7 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
               className={leftTab === 'assistant' ? 'is-active' : ''}
               onClick={() => setLeftTab('assistant')}
             >
-              <Sparkles aria-hidden="true" /> AI assistant
+              AI assistant
             </button>
             <button
               type="button"
@@ -503,14 +419,10 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
               <StudioAssistant
                 key={project.id}
                 project={project}
-                selection={selection}
                 activeFile={activeFile}
                 prompt={assistantPrompt}
                 onPromptChange={setAssistantPrompt}
-                onCommit={(next, label) => {
-                  store.commitProject(next, label);
-                  setSelection(null);
-                }}
+                onCommit={(next, label) => store.commitProject(next, label)}
               />
             ) : (
               <StudioExplorer
@@ -527,7 +439,7 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
             )}
           </div>
         </aside>
-        {leftOpen && <PanelResizer side="left" value={leftWidth} onChange={setLeftWidth} />}
+        {leftOpen && <PanelResizer value={leftWidth} onChange={setLeftWidth} />}
 
         <main className="studio-center">
           {mode === 'code' ? (
@@ -569,33 +481,20 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
                 </button>
                 <div className="studio-canvas-context">
                   <span className="studio-status-dot" aria-hidden="true" />
-                  {mode === 'visual'
-                    ? 'Click an element to inspect'
-                    : serverUrl
-                      ? 'Live dev server preview'
-                      : isStudioDevProject(project)
-                        ? 'Dev project — start the server in Terminal'
-                        : interactive
-                          ? 'Interactive preview · network blocked'
-                          : 'Isolated preview'}
+                  {serverUrl
+                    ? 'Live dev server preview'
+                    : isStudioDevProject(project)
+                      ? 'Dev project — start the server in Terminal'
+                      : interactive
+                        ? 'Interactive preview · network blocked'
+                        : 'Isolated preview'}
                 </div>
-                <button
-                  type="button"
-                  className={`studio-text-button studio-visual-toggle ${mode === 'visual' ? 'is-active' : ''}`}
-                  onClick={() => changeMode(mode === 'visual' ? 'preview' : 'visual')}
-                >
-                  <MousePointer2 aria-hidden="true" />
-                  {mode === 'visual' ? 'Done editing' : 'Visual edit'}
-                </button>
               </div>
               <div className="studio-preview-workspace">
                 <StudioPreview
                   project={project}
                   device={device}
-                  editing={mode === 'visual'}
                   interactive={interactive}
-                  selectedId={selection?.id}
-                  onSelect={setSelection}
                   nonce={nonce}
                   serverUrl={serverUrl}
                 />
@@ -621,18 +520,8 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
             />
           )}
         </main>
-
-        {rightOpen && <PanelResizer side="right" value={rightWidth} onChange={setRightWidth} />}
-        {rightOpen && (
-          <div className="studio-right-panel" style={{ width: rightWidth }}>
-            {renderInspector('studio-desktop')}
-          </div>
-        )}
       </div>
 
-      {mode === 'visual' && selection && (
-        <div className="studio-mobile-inspector">{renderInspector('studio-mobile')}</div>
-      )}
       <nav className="studio-mobile-nav" aria-label="Studio mobile navigation">
         <button
           type="button"
@@ -673,12 +562,6 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
         open={dialog === 'share'}
         onOpenChange={(open) => setDialog(open ? 'share' : null)}
         project={project}
-      />
-      <StudioPublishDialog
-        open={dialog === 'publish'}
-        onOpenChange={(open) => setDialog(open ? 'publish' : null)}
-        onExport={exportHtml}
-        onShare={() => setDialog('share')}
       />
       <StudioProjectDialog
         open={dialog === 'new' || dialog === 'rename'}
