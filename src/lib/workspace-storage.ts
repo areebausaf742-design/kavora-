@@ -393,6 +393,8 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
           status: m.status === 'streaming' ? 'stopped' : m.status,
         };
         if (restored.pdfReading) restored.pdfReading = false;
+        // Maps results are deliberately session-only; never restore cached provider data.
+        if ('location' in restored) delete restored.location;
         // Snapshots written before the Artifact feature was removed still carry
         // a per-message `artifact`. Drop it instead of failing validation, so a
         // legacy conversation keeps loading as ordinary chat.

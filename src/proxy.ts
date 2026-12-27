@@ -31,8 +31,8 @@ const BASE_DIRECTIVES = [
   // Kept identical to next.config.ts X-Frame-Options: DENY for Kavora pages.
   // Studio's opaque-origin srcdoc previews need about: srcdoc loading; their
   // documents retain a strict sandbox and their own restrictive CSP. No
-  // remote frame origin is added here.
-  "frame-src 'self' about:",
+  // Google Maps embeds are the only remote frames allowed outside Studio.
+  "frame-src 'self' about: https://www.google.com/maps/embed/",
   // First-party, self-hosted fonts only (@fontsource-variable/*).
   "font-src 'self' data:",
   // Blob URLs back the voice recorder and local previews; data: covers tiny

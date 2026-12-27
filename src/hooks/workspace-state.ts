@@ -90,6 +90,11 @@ export function persistableSnapshot(snapshot: WorkspaceSnapshot): WorkspaceSnaps
   const conversations: Record<string, Message[]> = {};
   for (const [threadId, messages] of Object.entries(snapshot.conversations)) {
     conversations[threadId] = messages.map((message) => {
+      if (message.location) {
+        stripped = true;
+        message = { ...message, ...(message.location.places?.length ? { content: 'Google Maps results are session-only. Regenerate this response for current places and routes.' } : {}) };
+        delete message.location;
+      }
       if (!message.attachments?.some((attachment) => attachment.previewUrl)) return message;
       stripped = true;
       return {

@@ -1,3 +1,4 @@
+import type { LocationState } from '@/types/location';
 import type { SearchState } from '@/types/web-search';
 import type { ResearchState, VerifiedClaim } from '@/types/deep-research';
 import type { AttachmentKind } from '@/features/attachments/contracts';
@@ -107,6 +108,8 @@ export type Message = {
   verifiedClaims?: VerifiedClaim[];
   /** Assistant turns: connected-plugin tools this turn ran, in order. */
   tools?: MessageToolActivity[];
+  /** Live Google Maps cards, never cached or persisted. */
+  location?: LocationState;
 };
 
 /** User-owned workspace preferences edited through the Settings dialog. */
