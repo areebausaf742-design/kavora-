@@ -2,8 +2,9 @@ import type { WebSearchErrorCode, WebSource } from '@/types/web-search';
 import type { DeepResearchEvent } from '@/types/deep-research';
 import type { PreparedAttachment } from '@/features/attachments/contracts';
 
-export const MODEL_IDS = ['kavora', 'kavora-pro', 'kavora-light'] as const;
+import { MODELS } from '@/lib/models';
 
+export const MODEL_IDS = [...MODELS.map((model) => model.id), 'kavora', 'kavora-pro', 'kavora-light'] as const;
 export type ModelId = (typeof MODEL_IDS)[number];
 export type EngineMode = 'live' | 'synthesizer';
 export type MessageRole = 'system' | 'user' | 'assistant';
@@ -21,6 +22,19 @@ export interface ChatRequest {
   webSearch?: boolean;
   /** Server-processed files for this turn (images normalized, documents extracted). */
   attachments?: PreparedAttachment[];
+  /**
+   * Opaque, owner-scoped ids of photos uploaded directly to private Storage.
+   * The route hydrates these into `attachments` before the engine runs; the
+   * browser never sends photo bytes to this endpoint.
+   */
+  imageAttachmentIds?: string[];
+  /**
+   * Generalized Storage references for every directly uploaded attachment
+   * kind (documents, images, audio, video). Preferred over
+   * `imageAttachmentIds`, which older clients still send for photos; the
+   * route hydrates the union server-side.
+   */
+  attachmentIds?: string[];
 }
 
 export interface ModelProfile {
@@ -28,7 +42,7 @@ export interface ModelProfile {
   name: string;
   description: string;
   maxTokens: number;
-  contextWindow: 128000;
+  contextWindow: number;
   temperature: number;
 }
 
@@ -40,12 +54,37 @@ export interface ValidationIssue {
 
 export type ChatStreamEvent =
   | DeepResearchEvent
-  | { type: 'reasoning'; step: string }
+  /**
+   * A step note. `notice: true` marks answer-provenance notes (e.g. a model
+   * swap note): they surface even when extended thinking is off, because they
+   * describe the answer itself, not chain-of-thought. Additive field; older
+   * consumers simply ignore it.
+   */
+  | { type: 'reasoning'; step: string; notice?: true }
   | { type: 'thought_start' }
+  /**
+   * Pre-first-token progress from the route, so a silent wait is named instead
+   * of implied by a bare sweep: `waiting` is sent with the first frame,
+   * `still-waiting` when the plan's first-token target passes, and `slow` when
+   * the lane has burned its whole first-token budget. `message` is fixed,
+   * server-authored copy (model label only — never prompt or provider text) and
+   * the client drops the line the moment real output arrives.
+   */
+  | {
+      type: 'status';
+      phase: 'waiting' | 'still-waiting' | 'slow';
+      message: string;
+      /** Milliseconds since the route accepted the turn. */
+      elapsedMs: number;
+    }
   | {
       type: 'search';
       status: 'searching' | 'synthesizing' | 'complete' | 'error';
       sources?: WebSource[];
+      /** Search results vs. a user-shared URL read directly by Kavora. */
+      sourceKind?: 'search' | 'page';
+      /** Full page bodies fetched live; remaining listed sources may be snippets only. */
+      pagesRead?: number;
       error?: { code: WebSearchErrorCode; message: string };
     }
   | { type: 'delta'; content: string }
@@ -77,6 +116,8 @@ export type ChatStreamEvent =
       name: string;
       provider: string;
       state: 'succeeded' | 'failed' | 'skipped';
+      /** Fixed, credential-free reason on a failed read. */
+      reason?: string;
       durationMs: number;
     }
   | {

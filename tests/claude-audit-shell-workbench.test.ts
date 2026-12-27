@@ -38,7 +38,6 @@ describe('Kavora UI Audit — Shell & conversation', () => {
           remove: noop,
           setTheme: noop,
           openSettings: noop,
-          openShortcuts: noop,
         }),
       );
 
@@ -229,7 +228,13 @@ describe('Kavora UI Audit — Shell & conversation', () => {
         }),
       );
       expect(countActiveIndicators(thinking.container)).toBe(1);
-      expect(thinking.container.querySelectorAll('.kv-msg-thought')).toHaveLength(1);
+      // The pending ThinkingBlock is gone; MessageTurn's optimistic reasoning
+      // card carries the thinking state for the empty streaming reply.
+      expect(
+        thinking.container.querySelectorAll(
+          '.message-turn > [data-slot="collapsible"]:not([data-tool])',
+        ),
+      ).toHaveLength(1);
       expect(thinking.container.querySelectorAll('.is-streaming')).toHaveLength(0);
       thinking.unmount();
 
@@ -246,7 +251,11 @@ describe('Kavora UI Audit — Shell & conversation', () => {
         }),
       );
       expect(countActiveIndicators(streamingText.container)).toBe(1);
-      expect(streamingText.container.querySelectorAll('.kv-msg-thought')).toHaveLength(0);
+      expect(
+        streamingText.container.querySelectorAll(
+          '.message-turn > [data-slot="collapsible"]:not([data-tool])',
+        ),
+      ).toHaveLength(0);
       expect(streamingText.container.querySelectorAll('.is-streaming')).toHaveLength(0);
       streamingText.unmount();
 
@@ -266,7 +275,11 @@ describe('Kavora UI Audit — Shell & conversation', () => {
         }),
       );
       expect(countActiveIndicators(searching.container)).toBe(1);
-      expect(searching.container.querySelectorAll('.kv-msg-thought')).toHaveLength(0);
+      expect(
+        searching.container.querySelectorAll(
+          '.message-turn > [data-slot="collapsible"]:not([data-tool])',
+        ),
+      ).toHaveLength(0);
       expect(searching.container.querySelectorAll('.is-streaming')).toHaveLength(0);
     });
   });
@@ -311,9 +324,11 @@ describe('Kavora UI Audit — Shell & conversation', () => {
         value: (query: string) => {
           const minWidth = /\(min-width:\s*(\d+)px\)/.exec(query)?.[1];
           const maxWidth = /\(max-width:\s*(\d+)px\)/.exec(query)?.[1];
+          const isCoarsePointer = query.includes('(pointer: coarse)');
           const matches =
             (!minWidth || window.innerWidth >= Number(minWidth)) &&
-            (!maxWidth || window.innerWidth <= Number(maxWidth));
+            (!maxWidth || window.innerWidth <= Number(maxWidth)) &&
+            (!isCoarsePointer || false);
           return {
             matches,
             media: query,
@@ -344,10 +359,10 @@ describe('Kavora UI Audit — Shell & conversation', () => {
       const welcome = container.querySelector('.welcome');
       expect(welcome).toBeTruthy();
       expect(
-        within(welcome as HTMLElement).getByRole('heading', { name: 'How are you today?' }),
+        within(welcome as HTMLElement).getByRole('heading', { name: 'What are you working on?' }),
       ).toBeTruthy();
       expect(
-        within(welcome as HTMLElement).getByRole('heading', { name: 'How are you today?' })
+        within(welcome as HTMLElement).getByRole('heading', { name: 'What are you working on?' })
           .className,
       ).toContain('kv-greeting');
       const emptyStateDock = welcome?.querySelector('.dock-anchor');
@@ -412,7 +427,6 @@ describe('Kavora UI Audit — Shell & conversation', () => {
           remove: noop,
           setTheme: noop,
           openSettings: noop,
-          openShortcuts: noop,
         }),
       );
 
@@ -447,7 +461,6 @@ describe('Kavora UI Audit — Shell & conversation', () => {
           remove: noop,
           setTheme: noop,
           openSettings: noop,
-          openShortcuts: noop,
         }),
       );
 
@@ -470,7 +483,7 @@ describe('Kavora UI Audit — Shell & conversation', () => {
     const bannedPalettePattern =
       /\b(?:indigo|violet|purple|blue|cyan|emerald|amber|zinc|slate)-[0-9]{2,3}\b/;
 
-    it('renders CommandPalette on the unified neutral elevated surface with search input, grouped commands, shortcuts, and empty state', () => {
+    it('renders CommandPalette on the unified neutral elevated surface with search input, grouped commands and empty state', () => {
       const paletteSource = readFileSync(
         resolve(process.cwd(), 'src/components/layout/CommandPalette.tsx'),
         'utf8',
@@ -497,7 +510,6 @@ describe('Kavora UI Audit — Shell & conversation', () => {
           toggle: noop,
           setTheme: noop,
           openSettings: noop,
-          openShortcuts: noop,
         }),
       );
 
@@ -519,7 +531,7 @@ describe('Kavora UI Audit — Shell & conversation', () => {
       expect(within(dialog).getByRole('group', { name: 'Threads' })).toBeTruthy();
 
       const shortcuts = dialog.querySelectorAll('[data-slot="command-shortcut"]');
-      expect(shortcuts.length).toBeGreaterThanOrEqual(2);
+      expect(shortcuts.length).toBe(0);
       expect(within(dialog).getByRole('option', { name: 'New thread' })).toBeTruthy();
 
       fireEvent.change(searchInput, { target: { value: 'zzzz-nonexistent-query' } });

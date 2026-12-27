@@ -11,6 +11,10 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Keep the preview representative of the product; build/runtime errors still surface.
   devIndicators: false,
+  // The sandbox serves this dev server through a proxied preview host
+  // (`<port>-<sandbox>.e2b.app`). Next blocks cross-origin dev resources such as
+  // HMR by default, which breaks the live preview, so allow that host pattern.
+  allowedDevOrigins: ['*.e2b.app'],
   // React Compiler auto-memoizes every component, so streaming re-renders and
   // settings/memory surfaces skip unchanged subtrees without hand-written
   // memo() everywhere. The Rust port runs natively inside Turbopack (the
@@ -67,6 +71,27 @@ const nextConfig: NextConfig = {
         // any route that forgets.
         source: '/api/:path*',
         headers: [{ key: 'Cache-Control', value: 'no-store' }],
+      },
+      {
+        // WebContainer cross-origin isolation, scoped to Website Studio only.
+        // COOP same-origin is already set site-wide above; COEP credentialless
+        // additionally lets the /studio document use SharedArrayBuffer while
+        // keeping cross-origin subresources loadable (without credentials or
+        // CORP), unlike require-corp which would break remote images/fonts.
+        // Chat, auth, and settings documents are deliberately NOT isolated.
+        // See docs/studio-dev-environment.md for the full audit.
+        source: '/studio',
+        headers: [
+          { key: 'Cross-Origin-Embedder-Policy', value: 'credentialless' },
+          { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+        ],
+      },
+      {
+        source: '/studio/:path*',
+        headers: [
+          { key: 'Cross-Origin-Embedder-Policy', value: 'credentialless' },
+          { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+        ],
       },
     ];
   },

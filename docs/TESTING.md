@@ -17,6 +17,7 @@ suite. Keep test fixtures synthetic; never copy credentials into snapshots or lo
 | `npm run test:security` | Focused URL/auth/secret-hygiene, origin/redirect, approval-property, audit and database-harness admission regressions.                                                                                                                 |
 | `npm run test:db`       | Actual ordered migrations, RLS/grants/constraints/RPCs and OAuth refresh races on a **dedicated disposable PostgreSQL 17 cluster** (below). Fails if not configured; never silently skips.                                             |
 | `npm run validate:env`  | Offline **production** configuration diagnostics, shared with `/api/health`. Loads `.env.local` if present; shell variables take precedence. Never prints values or contacts services. Optional-feature warnings need operator review. |
+| `npm run test:answer-quality` | Offline answer-quality dataset, deterministic evaluator, judge parsing, runner, aggregation, and measured-routing tests. Real provider calls require the separately documented `npm run answer-quality -- --live` workflow. |
 | `npm run build`         | Production Next.js compilation; requires the core production environment. Use synthetic values in CI, not deployment secrets.                                                                                                          |
 | `npm run check`         | Typecheck + lint + default tests + build. Does **not** imply DB/browser/hosted checks ran.                                                                                                                                             |
 | `npm run test:e2e`      | The three Playwright scripts (plugins marketplace, chat plugin picker, Pro + Think longer); requires Chromium and an already-running app.                                                                                              |
@@ -40,7 +41,7 @@ flowchart TD
   Mocked --> Runtime[Executor stress and abort/retry/audit fault injection]
   Runtime --> TLS[Official MCP SDK + production undici fetch/Agent + local TLS fixture]
   Runtime --> SQL[Production connection service/store + test wire bridge + actual PostgreSQL RPCs]
-  SQL --> Migrations[All tracked SQL + Supabase-shaped role/auth fixtures]
+  SQL --> Migrations[All tracked SQL + Supabase-shaped role/auth/vault fixtures]
   Browser[Playwright against running Next app] --> UI[Real UI, mocked plugin API snapshots]
   Browser --> Stream[Real Pro/Think SSE route; optional live model]
   Hosted[Separately authorized staging smoke] --> Platform[Actual Supabase Auth/PostgREST, pg_cron and real OAuth providers]
@@ -49,6 +50,9 @@ flowchart TD
 - **Mocked contracts:** the default suite intentionally isolates most provider
   fetches, route authentication, and store serialization. These tests do not prove
   deployed database grants, provider availability, or Supabase Auth behavior.
+- **Live answer quality:** the default suite uses scripted generators. Real
+  provider answer quality requires the explicit, charge-aware workflow in
+  [ANSWER-QUALITY.md](ANSWER-QUALITY.md); it is not implied by a green unit run.
 - **MCP transport:** `tests/plugins-runtime/mcp-network.test.ts` generates a short-lived
   certificate, trusts that certificate only in the fixture connection, and exercises
   real TLS sockets, HTTP streams and the official SDK. Its socket-boundary shim
@@ -58,8 +62,9 @@ flowchart TD
   deadlines, cancellation and failed-session eviction. TLS verification is never
   disabled. No public DNS/provider service is required.
 - **Real SQL:** `vitest.db.config.ts` includes only `tests/db/**/*.integration.ts` and
-  disables file parallelism. The harness creates minimal `auth.users`, `auth.uid()`
-  and platform roles; **every Kavora table/function comes from tracked migrations**.
+  disables file parallelism. The harness creates minimal `auth.users`, `auth.uid()`,
+  the `vault.secrets`/`vault.decrypted_secrets` platform primitive and platform
+  roles; **every Kavora table/function comes from tracked migrations**.
   SQL checks inspect and execute real RLS, ACLs, FKs, indexes, owner-scoped RPCs,
   transaction rollback, simultaneous state consumption/quota and token CAS.
 - **Service + SQL:** `oauth-refresh.integration.ts` uses the production connection

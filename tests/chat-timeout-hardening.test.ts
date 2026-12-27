@@ -9,8 +9,7 @@
  * - A lane that has produced no chunk within 2.5s is hedged by the next lane,
  *   and the first lane to emit a chunk wins while the slower lane is aborted
  *   with its own AbortController.
- * - Short greetings with filler words ("hii bro") are answered instantly with
- *   no provider call at all.
+ * - Pleasantries use the live provider when one is available.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createChatStream } from '@/lib/ai/engine';
@@ -20,7 +19,6 @@ import {
   streamBuiltInFreeProvider,
   streamProvider,
 } from '@/lib/ai/provider-client';
-import { instantKind, planSpeed } from '@/lib/ai/speed-router';
 
 const sseResponse = (frames: unknown[]) =>
   new Response(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('') + 'data: [DONE]\n\n', {
@@ -180,7 +178,7 @@ describe('lane hedging', () => {
       createChatStream(
         {
           messages: [{ role: 'user', content: 'Explain why the sky is blue.' }],
-          modelId: 'kavora',
+          modelId: 'kavora-light',
           extendedThinking: false,
         },
         { fetchImpl: upstream },
@@ -204,90 +202,86 @@ describe('lane hedging', () => {
   });
 });
 
-describe('instant greetings', () => {
-  it('answers "hii bro" instantly with no provider call', async () => {
-    const messages = [{ role: 'user' as const, content: 'hii bro' }];
-    expect(instantKind(messages)).toBe('greeting');
-    const plan = planSpeed({ messages, modelId: 'kavora', extendedThinking: false });
-    expect(plan.tier).toBe('instant');
-    expect(plan.firstTokenMs).toBe(0);
-
-    const upstream = vi.fn<typeof fetch>();
-    vi.stubGlobal('fetch', upstream);
+describe('greeting routing', () => {
+  it.each([
+    ['Hii', 'Hey!'],
+    ['Thanks!', 'Anytime.'],
+    ['Who are you?', 'I am Kavora.'],
+    ['What can you do?', 'I can help with your writing.'],
+  ])('lets the configured provider answer %j in context', async (content, answer) => {
+    const upstream = vi.fn<typeof fetch>(async () => sseResponse([textFrame(answer)]));
+    const messages = [
+      { role: 'user' as const, content: 'Help me draft a note.' },
+      { role: 'assistant' as const, content: 'Let’s draft one.' },
+      { role: 'user' as const, content },
+    ];
     const events = await drain(
       createChatStream(
-        { messages, modelId: 'kavora', extendedThinking: false },
+        {
+          messages,
+          modelId: 'kavora',
+          extendedThinking: false,
+          providerConfig: { provider: 'groq', apiKey: 'gsk-greeting-test-0001' },
+        },
         { fetchImpl: upstream },
       ),
     );
-
-    expect(textOf(events)).not.toBe('');
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(String(upstream.mock.calls[0]?.[1]?.body)).toContain('Help me draft a note.');
+    expect(textOf(events)).toBe(answer);
+    expect(events.some(({ type }) => String(type).startsWith('thought_'))).toBe(false);
     expect(events.at(-1)?.type).toBe('done');
   });
 
-  it.each([
-    ['Hii', "Hey! I'm Kavora."],
-    ['Thanks!', "You're welcome!"],
-  ])(
-    'answers the pleasantry %j locally even when a provider is configured',
-    async (content, expected) => {
-      vi.stubEnv('GROQ_API_KEY', 'gsk-instant-greeting-test-0001');
-      vi.stubEnv('GEMINI_API_KEY', '');
-      vi.stubEnv('NVIDIA_API_KEY', '');
-      vi.stubEnv('OPENAI_API_KEY', '');
-      vi.stubEnv('ANTHROPIC_API_KEY', '');
-      vi.stubEnv('OPENROUTER_API_KEY', '');
+  const PHOTO = {
+    id: 'photo-1',
+    name: 'photo.png',
+    mimeType: 'image/png',
+    size: 1,
+    kind: 'image' as const,
+    imageDataUrl: 'data:image/png;base64,AA==',
+    sha256: 'a'.repeat(64),
+    provenance: [{ label: 'photo.png', kind: 'image' as const }],
+  };
 
-      const upstream = vi.fn<typeof fetch>(async () => sseResponse([textFrame('Remote answer.')]));
-      const messages = [{ role: 'user' as const, content }];
-      const events = await drain(
-        createChatStream(
-          { messages, modelId: 'kavora', extendedThinking: false },
-          { fetchImpl: upstream },
-        ),
-      );
+  it('keeps an attached image on the model path instead of treating its caption as a greeting', async () => {
+    vi.stubEnv('GROQ_API_KEY', '');
+    vi.stubEnv('GEMINI_API_KEY', '');
+    vi.stubEnv('NVIDIA_API_KEY', '');
+    vi.stubEnv('OPENAI_API_KEY', 'sk-openai-photo-path-test-0001');
+    vi.stubEnv('ANTHROPIC_API_KEY', '');
+    vi.stubEnv('OPENROUTER_API_KEY', '');
 
-      expect(upstream).not.toHaveBeenCalled();
-      expect(textOf(events)).toContain(expected);
-      expect(events.at(-1)?.type).toBe('done');
-      const usage = events.find((event) => event.type === 'meta')?.usage as
-        Record<string, unknown> | undefined;
-      expect(usage).toMatchObject({ mode: 'synthesizer' });
-      expect(usage).not.toHaveProperty('provider');
-    },
-  );
-
-  it('does not query the built-in live lane for an instant greeting', async () => {
-    for (const key of [
-      'GROQ_API_KEY',
-      'GEMINI_API_KEY',
-      'NVIDIA_API_KEY',
-      'OPENAI_API_KEY',
-      'ANTHROPIC_API_KEY',
-      'OPENROUTER_API_KEY',
-    ]) {
-      vi.stubEnv(key, '');
-    }
-    const upstream = vi.fn<typeof fetch>();
+    const upstream = vi.fn<typeof fetch>(async () =>
+      sseResponse([textFrame('Remote image answer.')]),
+    );
     const events = await drain(
       createChatStream(
         {
           messages: [{ role: 'user', content: 'Hii' }],
           modelId: 'kavora',
           extendedThinking: false,
+          attachments: [PHOTO],
         },
-        {
-          headers: new Headers({ 'x-kavora-default-live': 'true' }),
-          fetchImpl: upstream,
-        },
+        { fetchImpl: upstream },
       ),
     );
+    const sent = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body)) as {
+      max_tokens?: number;
+      messages?: unknown;
+    };
 
-    expect(upstream).not.toHaveBeenCalled();
-    expect(textOf(events)).toContain("Hey! I'm Kavora.");
+    // A caption-only "Hii" must not turn a photo turn into a pleasantry, and the
+    // image must travel with the request instead of being answered from memory.
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(sent.max_tokens).toBeGreaterThan(0);
+    expect(JSON.stringify(sent.messages)).toContain('image_url');
+    expect(textOf(events)).toBe('Remote image answer.');
+    // No offline synthesizer answer may ever stand in for a photo.
+    expect(events.some((event) => event.mode === 'synthesizer')).toBe(false);
   });
 
-  it('keeps an attached image on the model path instead of treating its caption as a greeting', async () => {
+  it('fails closed instead of answering a photo on a text-only provider', async () => {
     vi.stubEnv('GROQ_API_KEY', '');
     vi.stubEnv('GEMINI_API_KEY', '');
     vi.stubEnv('NVIDIA_API_KEY', 'nvapi-instant-image-test-0001');
@@ -304,27 +298,20 @@ describe('instant greetings', () => {
           messages: [{ role: 'user', content: 'Hii' }],
           modelId: 'kavora',
           extendedThinking: false,
-          attachments: [
-            {
-              id: 'photo-1',
-              name: 'photo.png',
-              mimeType: 'image/png',
-              size: 1,
-              kind: 'image',
-              imageDataUrl: 'data:image/png;base64,AA==',
-              provenance: [{ label: 'photo.png', kind: 'image' }],
-            },
-          ],
+          attachments: [PHOTO],
         },
         { fetchImpl: upstream },
       ),
     );
-    const sent = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body)) as {
-      max_tokens?: number;
-    };
 
-    expect(upstream).toHaveBeenCalledOnce();
-    expect(sent.max_tokens).toBeGreaterThan(0);
-    expect(textOf(events)).toBe('Remote image answer.');
+    // NIM's Kavora catalogue is text-only, so there is no lane that can carry
+    // the photo: the turn must say so rather than answer blind.
+    expect(upstream).not.toHaveBeenCalled();
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'error', code: 'provider_model' }),
+    );
+    expect(textOf(events)).toBe('');
+    expect(events.some((event) => event.mode === 'synthesizer')).toBe(false);
+    expect(events.at(-1)?.type).toBe('done');
   });
 });

@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/chat/route';
 import {
-  ANSWER_CRAFT_DIRECTIVES,
-  buildEnhancedSystemPrompt,
   buildVisualImageMarkdown,
   clearVisualCache,
   compactHistoricalContent,
@@ -23,6 +21,14 @@ import {
   type ResolvedVisual,
 } from '@/lib/ai/answer-enhancer';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
+
+const pageFetcher = vi.hoisted(() => ({
+  fetchFullPage: vi.fn(),
+}));
+
+vi.mock('@/server/search/page-fetcher', () => ({
+  fetchFullPage: pageFetcher.fetchFullPage,
+}));
 
 const WIKI = 'https://en.wikipedia.org/api/rest_v1/page/summary/';
 const JUPITER_IMAGE =
@@ -111,6 +117,14 @@ const isWikipediaCall = (input: Parameters<typeof fetch>[0]) => String(input).st
 beforeEach(() => {
   clearVisualCache();
   resetRateLimitStore();
+  pageFetcher.fetchFullPage.mockReset();
+  pageFetcher.fetchFullPage.mockImplementation(async (url: string) => ({
+    ok: false,
+    url,
+    status: 0,
+    retrievedAt: '2026-12-13T12:00:00.000Z',
+    error: 'network_error',
+  }));
   vi.stubEnv('OPENAI_API_KEY', '');
   vi.stubEnv('ANTHROPIC_API_KEY', '');
   vi.stubEnv('GEMINI_API_KEY', '');
@@ -284,34 +298,7 @@ describe('verified Wikipedia visual resolution', () => {
 /* Elite system prompt augmentation                                            */
 /* ========================================================================== */
 
-describe('elite system prompt augmentation', () => {
-  it('adds answer-craft directives and an exact Markdown photo instruction', () => {
-    const visual = {
-      topic: 'Jupiter',
-      title: 'Jupiter',
-      description: 'Fifth planet from the Sun',
-      extract: 'Jupiter is the largest planet in the Solar System.',
-      pageUrl: 'https://en.wikipedia.org/wiki/Jupiter',
-      imageUrl: JUPITER_IMAGE,
-      provider: 'wikipedia-rest' as const,
-      retrievedAt: '2026-01-01T00:00:00.000Z',
-      cached: false,
-      latencyMs: 12,
-    };
-
-    const prompt = buildEnhancedSystemPrompt('You are Kavora.', { visual });
-    expect(prompt).toContain('You are Kavora.');
-    expect(prompt).toContain(ANSWER_CRAFT_DIRECTIVES);
-    expect(prompt).toContain('Answer directly and concisely');
-    expect(prompt).not.toContain('Markdown table');
-    expect(prompt).not.toContain(`![Jupiter — Verified Photo](${JUPITER_IMAGE})`);
-    expect(prompt).not.toContain('Verified summary');
-
-    const plain = buildEnhancedSystemPrompt('You are Kavora.');
-    expect(plain).toContain(ANSWER_CRAFT_DIRECTIVES);
-    expect(plain).not.toContain('Verified photo Markdown');
-  });
-
+describe('visual response formatting', () => {
   it('builds deterministic Markdown image and caption helpers', () => {
     const visual = {
       topic: 'Jupiter',
@@ -447,7 +434,8 @@ describe('guaranteed visual Markdown fallback', () => {
       .filter((message) => message.role === 'system')
       .map((message) => message.content)
       .join('\n');
-    expect(system).toContain('Answer directly and concisely');
+    expect(system).toContain('Respond naturally and directly');
+    expect(system).toContain('Keep everyday replies brief');
     expect(system).not.toContain(`![Jupiter — Verified Photo](${JUPITER_IMAGE})`);
     expect(system).not.toContain('Verified photo Markdown');
   });
@@ -475,13 +463,16 @@ describe('non-visual prompts skip visual fetching', () => {
     expect(events.at(-1)?.type).toBe('done');
   });
 
-  it('still adds answer-craft directives without a visual', async () => {
+  it('still guides natural, direct answers without a visual', async () => {
     const fetchMock = routeFetch({ provider: () => sseProviderAnswer('Use a const assertion.') });
     vi.stubGlobal('fetch', fetchMock);
 
     await POST(
       chatRequest(
-        { messages: [{ role: 'user', content: 'fix this TypeScript syntax error' }], modelId: 'kavora-pro' },
+        {
+          messages: [{ role: 'user', content: 'fix this TypeScript syntax error' }],
+          modelId: 'kavora-pro',
+        },
         'craft-client',
         { 'x-kavora-provider': 'openai', 'x-kavora-api-key': 'sk-test-craft-key' },
       ),
@@ -495,7 +486,8 @@ describe('non-visual prompts skip visual fetching', () => {
       .filter((message) => message.role === 'system')
       .map((message) => message.content)
       .join('\n');
-    expect(system).toContain('Answer directly and concisely');
+    expect(system).toContain('Respond naturally and directly');
+    expect(system).toContain('Keep everyday replies brief');
     expect(system).not.toContain('Verified photo Markdown');
   });
 

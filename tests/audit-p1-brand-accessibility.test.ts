@@ -7,7 +7,7 @@ import { viewport } from '@/app/layout';
  * P1 brand & accessibility defects from the professional UI/UX audit:
  *
  * 1. Light mode used near-black (`#201a13`) for accents — a dedicated `--brand`
- *    token (`#745535` light / `#D2B88F` dark) now drives focus rings, active
+ *    token (`#2563EB` light / `#7EA6FF` dark) now drives focus rings, active
  *    nav and links.
  * 2. Focus rings must be `0 0 0 2px var(--brand)` with `outline-offset: 2px`
  *    so they clear WCAG non-text contrast against both themes.
@@ -21,7 +21,7 @@ const tokens = read('src/styles/tokens.css');
 const shell = read('src/styles/shell.css');
 const composer = read('src/styles/composer.css');
 const auth = read('src/styles/auth.css');
-const chat = read('src/styles/chat.css');
+const markdown = read('src/styles/markdown.css');
 const plugins = read('src/styles/plugins.css');
 
 const darkBlock = tokens.slice(tokens.indexOf(':root {'), tokens.indexOf('.light {'));
@@ -40,9 +40,9 @@ const ruleBlock = (source: string, pattern: RegExp) => {
 };
 
 describe('P1.1 — dedicated --brand token per theme', () => {
-  it('defines the warm brand color for dark and light', () => {
-    expect(tokenValue(darkBlock, 'brand')?.toUpperCase()).toBe('#D2B88F');
-    expect(tokenValue(lightBlock, 'brand')?.toUpperCase()).toBe('#745535');
+  it('defines the neutral brand color for dark and light', () => {
+    expect(tokenValue(darkBlock, 'brand')?.toUpperCase()).toBe('#DEDEDE');
+    expect(tokenValue(lightBlock, 'brand')?.toUpperCase()).toBe('#303030');
   });
 
   it('uses --brand for focus rings, active nav, and links', () => {
@@ -53,7 +53,7 @@ describe('P1.1 — dedicated --brand token per theme', () => {
       /\.kv-sidebar \.sidebar-plugin-link\.active\s*\{[^}]*color:\s*var\(--brand\)/,
     );
     // Links inside assistant prose.
-    expect(chat).toMatch(/\.editorial-prose\.kv-msg-prose a\s*\{[^}]*color:\s*var\(--brand\)/);
+    expect(markdown).toMatch(/\.kv-markdown a\s*\{[^}]*color:\s*var\(--brand\)/);
   });
 });
 
@@ -83,13 +83,13 @@ describe('P1.2 — WCAG focus rings', () => {
 });
 
 describe('P1.3 — theme-color matches the real body background', () => {
-  it('declares the token-owned graphite and ivory backgrounds', () => {
+  it('declares the token-owned graphite and white backgrounds', () => {
     expect(viewport.themeColor).toEqual([
-      { media: '(prefers-color-scheme: dark)', color: '#141413' },
-      { media: '(prefers-color-scheme: light)', color: '#F7F5F0' },
+      { media: '(prefers-color-scheme: dark)', color: '#171717' },
+      { media: '(prefers-color-scheme: light)', color: '#FFFFFF' },
     ]);
-    expect(tokenValue(darkBlock, 'bg')?.toUpperCase()).toBe('#141413');
-    expect(tokenValue(lightBlock, 'bg')?.toUpperCase()).toBe('#F7F5F0');
+    expect(tokenValue(darkBlock, 'bg')?.toUpperCase()).toBe('#171717');
+    expect(tokenValue(lightBlock, 'bg')?.toUpperCase()).toBe('#FFFFFF');
     expect(read('src/styles/premium.css')).not.toMatch(/--bg\s*:/);
   });
 });

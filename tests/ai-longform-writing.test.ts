@@ -6,12 +6,18 @@
  * when the professional long-form writing contract is attached, when it is
  * deliberately withheld (so simple answers stay short), and that the contract
  * itself carries the researched quality rules (answer-first, anti-slop
- * blocklist, plain-text structure, honesty). They do not measure model
+ * blocklist, shared Markdown structure, honesty). They do not measure model
  * intelligence against a real provider; that needs a live keyed evaluation.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { KAVORA_LONGFORM_WRITING_RULES, KAVORA_SYSTEM_PROMPT } from '@/config/persona';
+import {
+  KAVORA_LONGFORM_WRITING_RULES,
+  KAVORA_RESPONSE_FORMATTING,
+  KAVORA_SYSTEM_PROMPT,
+  KAVORA_VOICE_SYSTEM_PROMPT,
+} from '@/config/persona';
 import { createChatStream, systemPromptFor } from '@/lib/ai/engine';
+import { MODELS } from '@/lib/models';
 import { detectAnswerDepth, latestUserContent } from '@/lib/ai/longform-intent';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 
@@ -153,10 +159,42 @@ describe('deep-answer writing contract content', () => {
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('concrete next steps');
   });
 
-  it('keeps clean formatting: bare section labels and Markdown bullets for lists', () => {
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('plain-text section labels');
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('use clean Markdown bullet points for lists');
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('clean-formatting contract');
+  it('shares adaptive Markdown instructions across written modes but not voice', () => {
+    expect(KAVORA_SYSTEM_PROMPT).toContain(KAVORA_RESPONSE_FORMATTING);
+    expect(KAVORA_VOICE_SYSTEM_PROMPT).not.toContain(KAVORA_RESPONSE_FORMATTING);
+    expect(KAVORA_LONGFORM_WRITING_RULES).not.toContain('plain-text section labels');
+    expect(KAVORA_RESPONSE_FORMATTING).toContain('Number sequential steps');
+    for (const model of ['kavora', 'kavora-pro', 'kavora-light'] as const) {
+      for (const extendedThinking of [false, true]) {
+        const prompt = systemPromptFor({
+          messages: [{ role: 'user', content: 'What is SQLite?' }],
+          modelId: model,
+          extendedThinking,
+        });
+        expect(prompt.split(KAVORA_RESPONSE_FORMATTING)).toHaveLength(2);
+      }
+    }
+  });
+
+  it('gives every selected catalog model its own explicit identity', () => {
+    for (const model of MODELS) {
+      const prompt = systemPromptFor({
+        messages: user('Which model are you?'),
+        modelId: model.id,
+        extendedThinking: false,
+      });
+
+      expect(prompt).toContain(`The user selected ${model.label} for this turn.`);
+      expect(prompt).toContain(`answer directly that you are ${model.label} running in Kavora`);
+      expect(prompt).toContain('Kavora is the chat application, not the underlying model.');
+    }
+
+    const kavoraPrompt = systemPromptFor({
+      messages: user('Which model are you?'),
+      modelId: 'kavora',
+      extendedThinking: false,
+    });
+    expect(kavoraPrompt).not.toContain('Selected model identity:');
   });
 
   it('carries the researched anti-slop blocklist', () => {
@@ -176,8 +214,7 @@ describe('deep-answer writing contract content', () => {
   it('demands precision and forbids invented filler content', () => {
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('specific numbers, names, dates');
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('Never invent figures');
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('End on one beat');
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('No summary paragraph after the takeaway');
+    expect(KAVORA_RESPONSE_FORMATTING).toContain('Do not append an automatic summary');
   });
 
   it('scopes the override so everyday answers keep the concise rules', () => {
@@ -223,7 +260,16 @@ describe('engine injection (mock upstream)', () => {
     await runByok(fake, user('What is the capital of France?'));
     const prompt = systemPromptOf(chatBody(fake));
     expect(prompt).not.toContain(CONTRACT_MARKER);
-    expect(prompt).toContain('Match depth to the question');
+    expect(prompt).toContain('Keep everyday replies brief');
+  });
+
+  it('keeps friendly, contextual emoji guidance in the actual deep provider prompt', async () => {
+    const fake = upstream();
+    await runByok(fake, user('Write a comprehensive guide to celebrating a friend’s birthday.'));
+    const prompt = systemPromptOf(chatBody(fake));
+    expect(prompt).toContain('Use emojis sparingly in casual written chat');
+    expect(prompt).toContain('social or emotional turns');
+    expect(prompt).toContain('unless the user explicitly asks for emojis');
   });
 
   it('withholds the contract for code requests', async () => {
@@ -241,5 +287,14 @@ describe('engine injection (mock upstream)', () => {
       ),
     );
     expect(systemPromptOf(chatBody(fake))).toContain(CONTRACT_MARKER);
+  });
+});
+
+describe('requested expressive preferences', () => {
+  it('permits explicit emoji requests without forcing emojis on formal answers', () => {
+    expect(KAVORA_RESPONSE_FORMATTING).toContain('When the user explicitly asks for emojis, include them');
+    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('unless the user explicitly asks for emojis');
+    expect(KAVORA_RESPONSE_FORMATTING).toContain('Use emojis sparingly in casual written chat');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Do not claim training changes or comparative superiority without evidence');
   });
 });

@@ -11,6 +11,7 @@ import { initialConversations, initialThreads } from '@/lib/mock-threads';
 import { sanitizeSearchState } from '@/lib/web-search-client';
 import { WEB_SEARCH_ERROR_MESSAGES, type SearchState } from '@/types/web-search';
 import { sanitizeResearchState, sanitizeVerifiedClaims } from '@/types/deep-research';
+import { DEFAULT_AUTOMATIC_MODEL_ID, normalizeModelSelectionId } from '@/lib/models';
 export const STORAGE_KEY = 'kavora.workspace.v1';
 
 /** Upper bound for custom system instructions kept in local storage. */
@@ -31,7 +32,7 @@ export function createDefaultSnapshot(): WorkspaceSnapshot {
     threads: [],
     conversations: {},
     activeId: null,
-    modelId: 'kavora',
+    modelId: DEFAULT_AUTOMATIC_MODEL_ID,
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -182,6 +183,8 @@ const ATTACHMENT_KINDS: readonly AttachmentKind[] = [
   'presentation',
   'archive',
   'text',
+  'audio',
+  'video',
 ];
 
 /**
@@ -246,6 +249,9 @@ function sanitizeToolActivity(value: unknown): MessageToolActivity | undefined {
     // A run cannot survive a reload: nothing is executing any more, so a
     // restored "running" entry would spin forever.
     state: state === 'running' ? 'skipped' : state,
+    ...(state === 'failed' && typeof item.reason === 'string' && item.reason.trim()
+      ? { reason: item.reason.trim().slice(0, 200) }
+      : {}),
     ...(durationMs === undefined ? {} : { durationMs }),
   };
 }
@@ -321,13 +327,32 @@ function restoreResearch(research: Message['research']): Message['research'] {
   }
   return sanitized;
 }
+/**
+ * Read a persisted selection without confusing history with a new request.
+ * Known aliases are canonicalized; a retired ID is retained so the UI can mark
+ * it unavailable and require reselection. Only bounded, printable IDs are
+ * accepted from storage—this is not a license to send arbitrary IDs upstream.
+ */
+const MAX_STORED_MODEL_ID_LENGTH = 128;
+function storedModelId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const id = value.trim();
+  if (
+    !id ||
+    id.length > MAX_STORED_MODEL_ID_LENGTH ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    return undefined;
+  }
+  return normalizeModelSelectionId(id) ?? id;
+}
+
 export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
   try {
     const value = JSON.parse(raw) as WorkspaceSnapshot;
     if (
       value.version !== 1 ||
       !Array.isArray(value.threads) ||
-      value.threads.length > 100 ||
       !value.conversations ||
       typeof value.conversations !== 'object'
     )
@@ -336,13 +361,15 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
       !value.threads.every(
         (t: Thread) =>
           t &&
-          [t.id, t.title, t.updatedAt, t.modelId].every(text) &&
+          [t.id, t.title, t.updatedAt].every(text) &&
+          storedModelId(t.modelId) !== undefined &&
           ['Pinned', 'Today', 'Previous 7 Days'].includes(t.group),
       )
     )
       return null;
+    const modelId = storedModelId(value.modelId);
     if (
-      !['kavora', 'pro', 'light'].includes(value.modelId) ||
+      modelId === undefined ||
       !(value.activeId === null || value.threads.some((t) => t.id === value.activeId))
     )
       return null;
@@ -350,11 +377,16 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
     const settings: WorkspaceSettings = value.settings
       ? { ...value.settings }
       : { ...DEFAULT_SETTINGS };
+    const threads = value.threads.map((thread) => ({
+      ...thread,
+      modelId: storedModelId(thread.modelId)!,
+    }));
     const conversations: Record<string, Message[]> = {};
-    for (const thread of value.threads) {
+    for (const thread of threads) {
       const messages = value.conversations[thread.id] ?? [];
-      if (!Array.isArray(messages) || messages.length > 500 || !messages.every(isMessage))
-        return null;
+      // Browser storage already bounds the snapshot by bytes. Do not reject
+      // a valid history because it crosses an arbitrary message count.
+      if (!Array.isArray(messages) || !messages.every(isMessage)) return null;
       conversations[thread.id] = messages.map((m) => {
         const restored: Message = {
           ...m,
@@ -389,7 +421,7 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
         return restored;
       });
     }
-    return { ...value, settings, conversations };
+    return { ...value, modelId, threads, settings, conversations };
   } catch {
     return null;
   }

@@ -1,12 +1,32 @@
 @import './../styles/tokens.css';
 @import 'tailwindcss';
 @import 'tw-animate-css';
+
+/* Streamdown (the AI Elements MessageResponse renderer) ships its utility
+   classes inside JS bundles in node_modules, which Tailwind v4 does not scan
+   automatically. One directory line per installed Streamdown package (a
+   `dist` directory keeps the glob free of a `/*` sequence, which the
+   globals.css balance audit's comment stripper would read as a comment
+   opener). */
+@source '../../node_modules/streamdown/dist';
+@source '../../node_modules/@streamdown/code/dist';
+@source '../../node_modules/@streamdown/cjk/dist';
+@source '../../node_modules/@streamdown/math/dist';
+@source '../../node_modules/@streamdown/mermaid/dist';
 @import '../styles/shell.css';
 @import '../styles/premium.css';
 @import '../styles/plugins.css';
-@import '../styles/refined.css';
-/* Imported last: the motion layer is the single authority for press timing. */
+@import '../styles/redesign.css';
+@import '../styles/markdown.css';
+/* Motion and soft-surface refinements are the final shared visual layers. */
 @import '../styles/motion.css';
+@import '../styles/soft-surfaces.css';
+@import '../styles/typography.css';
+@import '../styles/composer-mobile-polish.css';
+/* Welcome stage composition, model chip and composer beam (loaded last so it
+   wins over every earlier sheet regardless of bundle order). */
+@import '../styles/welcome-stage.css';
+@import '../styles/website-studio.css';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -205,13 +225,6 @@ html:has(.kv-shell) body {
   border-radius: var(--radius-media, var(--radius-md, 12px));
 }
 
-.kavora-table-wrap {
-  max-width: 100%;
-  width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
 .editorial-prose table,
 .message-turn table {
   max-width: 100%;
@@ -264,8 +277,7 @@ html[data-keyboard-open='true'] .composer-caption {
   .user-prompt,
   .editorial-prose,
   .editorial-prose pre,
-  .code-block,
-  .kavora-table-wrap {
+  .code-block {
     max-width: 100%;
     min-width: 0;
   }

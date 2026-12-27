@@ -7,12 +7,10 @@ const css = readFileSync('src/styles/composer.css', 'utf8');
 const source = readFileSync('src/components/chat/ComposerDock.tsx', 'utf8');
 
 describe('premium composer', () => {
-  it('uses warm graphite tokens for the composer surface, active modes, and send button', () => {
+  it('keeps the composer transparent with theme-aware modes and send controls', () => {
+    expect(css).toMatch(/\.kv-composer-box\s*\{[^}]*background: transparent;[^}]*border: 0;/);
     expect(css).toMatch(
-      /\.kv-composer-box\s*\{[^}]*background: var\(--elevated\);[^}]*border: 1px solid var\(--control-border\);/,
-    );
-    expect(css).toMatch(
-      /\.kv-composer-pill\[aria-pressed='true'\],\s*\.kv-composer-pill-web\[aria-pressed='true'\]\s*\{[^}]*color: var\(--accent\);[^}]*background: var\(--accent-subtle\);/,
+      /\.kv-composer-pill\[aria-pressed='true'\],\s*\.kv-composer-pill-web\[aria-pressed='true'\]\s*\{[^}]*color: var\(--text\);[^}]*background: color-mix\(in srgb, var\(--text\) 9%, transparent\);/,
     );
     expect(css).toMatch(
       /\.kv-composer-send\s*\{[^}]*min-width: var\(--control-target\);[^}]*min-height: var\(--control-target\);[^}]*background: var\(--accent\);[^}]*color: var\(--accent-contrast\);/,
@@ -20,11 +18,17 @@ describe('premium composer', () => {
     expect(css).toMatch(
       /\.kv-composer-send:disabled\s*\{[^}]*background: var\(--active\);[^}]*color: var\(--text-faint\);/,
     );
-    expect(css).not.toMatch(/gradient\(|ring-sweep|rgb\(204 105 127/);
+    expect(css).not.toMatch(/ring-sweep|rgb\(204 105 127/);
+    // The composer is a quiet neutral surface: no rotating gradient ring.
+    expect(css).not.toContain('conic-gradient');
+    expect(css).not.toContain('mask-composite');
+    expect(css).not.toContain("[data-welcome-effects='true']");
   });
 
   it('keeps visible focus, reduced motion, and the unified content column', () => {
-    expect(css).toMatch(/\.kv-composer-box:focus-within\s*\{[^}]*border-color: var\(--accent\);/);
+    expect(css).toMatch(
+      /\.kv-composer-box:focus-within\s*\{[^}]*border-color: transparent;[^}]*box-shadow: none;/,
+    );
     // Focus rings moved to the dedicated brand token (WCAG contrast).
     expect(css).toMatch(
       /\.kv-composer-send:focus-visible,[^{]*\{[^}]*outline: 2px solid var\(--brand\);[^}]*outline-offset: 2px;/,

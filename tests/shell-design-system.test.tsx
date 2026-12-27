@@ -8,6 +8,7 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { TopBar } from '@/components/layout/TopBar';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { models } from '@/lib/mock-threads';
+import { MODELS } from '@/lib/models';
 import type { Message, Thread } from '@/types/workspace';
 
 const root = process.cwd();
@@ -46,7 +47,6 @@ const sidebarProps = {
   remove: noop,
   setTheme: noop,
   openSettings: noop,
-  openShortcuts: noop,
 };
 
 describe('shell palette tokens', () => {
@@ -54,50 +54,52 @@ describe('shell palette tokens', () => {
   const lightBlock = tokens.slice(tokens.indexOf('.light {'));
 
   it.each([
-    ['bg', '#141413', '#f7f5f0'],
-    ['surface', '#1b1b19', '#f0ede6'],
-    ['elevated', '#22221f', '#fcfbf7'],
-    ['border', '#3b3933', '#d2cbc0'],
-    ['hairline', '#2b2a26', '#e3ded4'],
-    ['text', '#f2efe8', '#211f1b'],
-    ['text-muted', '#b4afa4', '#575248'],
-    ['text-faint', '#9d978c', '#686257'],
-    ['accent', '#d2b88f', '#745535'],
-    ['accent-contrast', '#251d14', '#fffdf8'],
-    ['kv-web', '#56b8a8', '#0b7a6c'],
-    ['kv-think', '#d9ae62', '#8f5f0a'],
+    ['bg', '#171717', '#ffffff'],
+    ['surface', '#1f1f1f', '#f9f9f9'],
+    ['elevated', '#242424', '#ffffff'],
+    ['border', '#363636', '#dedede'],
+    ['hairline', '#2b2b2b', '#ededed'],
+    ['text', '#ececec', '#171717'],
+    ['text-muted', '#a6a6a6', '#565656'],
+    ['text-faint', '#999999', '#686868'],
+    ['accent', '#f2f2f2', '#181818'],
+    ['accent-contrast', '#171717', '#ffffff'],
+    ['kv-web', '#5ec4b6', '#0b7a6c'],
+    ['kv-think', '#c9a7ff', '#6d3fd1'],
   ])('defines --%s for dark and light themes', (name, dark, light) => {
     expect(darkBlock).toMatch(new RegExp(`--${name}:\\s*${dark};`, 'i'));
     expect(lightBlock).toMatch(new RegExp(`--${name}:\\s*${light};`, 'i'));
   });
 
   it('defines exact hover and active overlays per theme', () => {
-    expect(darkBlock).toContain('--hover: rgb(242 240 235 / 0.05);');
-    expect(darkBlock).toContain('--active: rgb(242 240 235 / 0.09);');
-    expect(lightBlock).toContain('--hover: rgb(26 25 23 / 0.05);');
-    expect(lightBlock).toContain('--active: rgb(26 25 23 / 0.08);');
+    expect(darkBlock).toContain('--hover: rgb(255 255 255 / 0.05);');
+    expect(darkBlock).toContain('--active: rgb(255 255 255 / 0.09);');
+    expect(lightBlock).toContain('--hover: rgb(0 0 0 / 0.05);');
+    expect(lightBlock).toContain('--active: rgb(0 0 0 / 0.08);');
     expect(shell).not.toContain('--hover: rgb(');
     expect(shell).not.toContain('--active: rgb(');
   });
 
   it('defines the menu shadow per theme', () => {
-    expect(darkBlock).toContain('--shadow-menu: 0 8px 24px -4px rgb(0 0 0 / 0.5);');
+    expect(darkBlock).toContain(
+      '--shadow-menu: 0 0 0 1px rgb(255 255 255 / 0.04), 0 12px 32px -8px rgb(0 0 0 / 0.6);',
+    );
     expect(lightBlock).toContain('--shadow-menu: 0 8px 24px -6px rgb(17 17 16 / 0.14);');
   });
 
-  it('keeps the radius scale: 8 rows/inputs, 12 cards/menus/code, 16 dialogs, 18 composer, 999 pills', () => {
+  it('keeps the radius scale: 8 rows/inputs, 12 cards/menus/code, 16 dialogs, 26 composer, 999 pills', () => {
     expect(darkBlock).toContain('--radius-sm: 8px;');
     expect(darkBlock).toContain('--radius-md: 12px;');
     expect(darkBlock).toContain('--radius-lg: 16px;');
     expect(darkBlock).toContain('--radius-card: 12px;');
-    expect(darkBlock).toContain('--radius-composer: 18px;');
+    expect(darkBlock).toContain('--radius-composer: 26px;');
     expect(darkBlock).toContain('--pill-radius: 999px;');
   });
 
   it('updates the browser theme colors to the real body backgrounds', () => {
     expect(viewport.themeColor).toEqual([
-      { media: '(prefers-color-scheme: dark)', color: '#141413' },
-      { media: '(prefers-color-scheme: light)', color: '#F7F5F0' },
+      { media: '(prefers-color-scheme: dark)', color: '#171717' },
+      { media: '(prefers-color-scheme: light)', color: '#FFFFFF' },
     ]);
   });
 });
@@ -156,7 +158,7 @@ describe('shell stylesheet contract', () => {
     expect(tokens).toContain('--kv-touch-target: 44px;');
   });
 
-  it('defines the type scale and the editorial serif greeting', () => {
+  it('defines the type scale and the sans-serif greeting', () => {
     for (const [cls, size, leading, weight] of [
       ['kv-caption', '12px', '16px', '500'],
       ['kv-control', '13px', '20px', '500'],
@@ -172,6 +174,7 @@ describe('shell stylesheet contract', () => {
       expect(rule).toContain(`line-height: ${leading};`);
       expect(rule).toContain(`font-weight: ${weight};`);
     }
+    expect(tokens).toContain('--font-display: var(--font-ui);');
     expect(tokens).toContain('--font-greeting: var(--font-display);');
     expect(tokens).toContain('--kv-greeting-size: 44px;');
     expect(tokens).toContain('--kv-greeting-leading: 50px;');
@@ -190,7 +193,7 @@ describe('shell components', () => {
   it('renders the complete greeting and no legacy heading in the empty state', () => {
     render(createElement(WorkspaceShell));
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
-    const greeting = screen.getByRole('heading', { name: 'How are you today?' });
+    const greeting = screen.getByRole('heading', { name: 'What are you working on?' });
     expect(greeting.className).toContain('kv-greeting');
     expect(screen.queryByText('What can I help with?')).not.toBeInTheDocument();
     const source = read('src/components/layout/WorkspaceShell.tsx');
@@ -217,7 +220,7 @@ describe('shell components', () => {
     render(
       createElement(TopBar, {
         collapsed: true,
-        modelId: 'kavora',
+        modelId: 'qwen-3.8-27b',
         toggle: noop,
         selectModel: noop,
         messages,
@@ -226,21 +229,17 @@ describe('shell components', () => {
     const trigger = screen.getByRole('button', { name: 'Select model' });
     expect(trigger.className).toContain('kv-model-picker');
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
-    const item = await screen.findByRole('menuitem', { name: /Kavora Pro/ });
-    expect(item.textContent).toContain('Deeper reasoning');
+    const item = await screen.findByRole('menuitem', { name: /GPT-OSS 120B/ });
+    expect(item.textContent).toContain('Flagship');
     expect(item.querySelector('.kv-model-option')).toBeTruthy();
-    const selected = screen.getByRole('menuitem', { name: /Fast everyday answers/ });
+    const selected = screen.getByRole('menuitem', { name: /Qwen 3.8 27B/ });
     expect(selected.querySelector('[aria-label="Selected"]')).toBeTruthy();
   });
 
-  it('uses the spec model display names and descriptions without changing ids', () => {
-    expect(models.map((m) => m.id)).toEqual(['kavora', 'pro', 'light']);
-    expect(models.map((m) => m.name)).toEqual(['Kavora', 'Kavora Pro', 'Kavora Light']);
-    expect(models.map((m) => m.description)).toEqual([
-      'Fast everyday answers',
-      'Deeper reasoning',
-      'Lowest latency',
-    ]);
+  it('lists only exact registry models, never the retired automatic profiles', () => {
+    expect(models.map((m) => m.id)).toEqual(MODELS.map((model) => model.id));
+    expect(models.map((m) => m.name)).toEqual(MODELS.map((model) => model.label));
+    expect(models.some((m) => m.id === 'kavora' || m.id === 'kavora-pro')).toBe(false);
   });
 });
 
@@ -293,7 +292,6 @@ describe('feature removal', () => {
       'src/components/layout/TopBar.tsx',
       'src/components/layout/WorkspaceShell.tsx',
       'src/components/layout/CommandPalette.tsx',
-      'src/components/layout/ShortcutsDialog.tsx',
       'src/components/ui/index.tsx',
       'src/app/layout.tsx',
       'src/app/page.tsx',

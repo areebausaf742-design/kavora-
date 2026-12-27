@@ -79,10 +79,19 @@ describe('configured provider selection and surfaced failures', () => {
     [401, 'provider_auth', 'Gemini rejected the API key.'],
     [403, 'provider_auth', 'Gemini rejected the API key.'],
     [404, 'provider_model', 'The model gemini-3.8-flash is not available for this key.'],
-    [429, 'provider_quota', 'Gemini quota reached. Try again in a minute.'],
+    [
+      429,
+      'provider_quota',
+      'Gemini is at capacity right now. Try again in a moment, or switch models.',
+    ],
   ] as const)(
     'maps Gemini HTTP %s to a safe error without synthesizing',
     async (status, code, message) => {
+      // This pins the typed error copy once a failure is surfaced. The policy
+      // for waiting out capacity (HTTP 429) instead of surfacing it lives in
+      // tests/capacity-retry.test.ts; disable it here so this mapping stays
+      // deterministic and fast.
+      vi.stubEnv('KAVORA_CAPACITY_RETRY_BUDGET_MS', '0');
       const upstream = vi.fn<typeof fetch>(
         async () => new Response('private upstream body', { status }),
       );
@@ -141,7 +150,7 @@ describe('retries and duplicate generation', () => {
       createChatStream(
         {
           messages: [{ role: 'user', content: 'Explain why the sky appears blue.' }],
-          modelId: 'kavora',
+          modelId: 'kavora-light',
           extendedThinking: false,
         },
         { fetchImpl: upstream },
@@ -188,7 +197,7 @@ describe('retries and duplicate generation', () => {
       createChatStream(
         {
           messages: [{ role: 'user', content: 'Explain why leaves are green.' }],
-          modelId: 'kavora',
+          modelId: 'kavora-light',
           extendedThinking: false,
         },
         { fetchImpl: upstream },
@@ -482,13 +491,24 @@ describe('context budget at the orchestration level', () => {
     });
     vi.stubGlobal('fetch', upstream);
     const events = await drain(
-      createChatStream({
-        messages: [{ role: 'user', content: 'What is new in solar physics?' }],
-        modelId: 'kavora',
-        extendedThinking: false,
-        webSearch: true,
-        providerConfig: { provider: 'openai', apiKey: KEY },
-      }),
+      createChatStream(
+        {
+          messages: [{ role: 'user', content: 'What is new in solar physics?' }],
+          modelId: 'kavora',
+          extendedThinking: false,
+          webSearch: true,
+          providerConfig: { provider: 'openai', apiKey: KEY },
+        },
+        {
+          pageReader: async (url) => ({
+            ok: false,
+            url,
+            status: 0,
+            retrievedAt: '2026-12-13T12:00:00.000Z',
+            error: 'network_error',
+          }),
+        },
+      ),
     );
     expect(textOf(events)).toBe(
       'The [solar physics update](https://example.com/injection) has new data.',
@@ -509,7 +529,7 @@ describe('context budget at the orchestration level', () => {
     expect(system).not.toContain(injection);
     expect(system).toContain('descriptive inline Markdown link');
     expect(system).toContain('bracketed numeric citations');
-    expect(system).toContain('The provided web search results are a starting point.');
+    expect(system).toContain('The provided search results are a starting point.');
     expect(system).toContain(THOUGHT_PROTOCOL_PROMPT);
     expect(system).not.toContain('Cite each claim');
     expect(system).not.toMatch(/\[\d+\]/);
@@ -559,5 +579,51 @@ describe('Deep Reasoning failover eligibility', () => {
     ).toHaveLength(2);
     expect(upstream.mock.calls.some(([url]) => String(url).includes('api.openai.com'))).toBe(false);
     expect(events.some((event) => event.type === 'error')).toBe(false);
+  });
+});
+
+describe('short follow-ups keep their thread', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('answers a targetless follow-up with the model instead of a fixed question', async () => {
+    vi.stubEnv('KAVORA_KIR', 'on');
+    const upstream = vi.fn<typeof fetch>(async () =>
+      sseResponse([textFrame('Sure - what would you like me to look at first?')]),
+    );
+    vi.stubGlobal('fetch', upstream);
+
+    const events = await drain(
+      createChatStream(
+        request([
+          { role: 'user', content: 'Hi' },
+          { role: 'assistant', content: 'Hello! How can I help you today?' },
+          { role: 'user', content: 'Plz help me' },
+        ]),
+        { intelligenceRuntime: true },
+      ),
+    );
+
+    expect(upstream).toHaveBeenCalled();
+    expect(textOf(events)).toContain('what would you like me to look at first');
+    expect(textOf(events)).not.toMatch(/which option, use case or constraint/i);
+  });
+
+  it('still asks its own fixed question when a first turn names no target', async () => {
+    vi.stubEnv('KAVORA_KIR', 'on');
+    const upstream = vi.fn<typeof fetch>(async () => sseResponse([textFrame('ignored')]));
+    vi.stubGlobal('fetch', upstream);
+
+    const events = await drain(
+      createChatStream(request([{ role: 'user', content: 'help me' }]), {
+        intelligenceRuntime: true,
+      }),
+    );
+
+    expect(textOf(events)).toBe(
+      'What would you like help with? A short description or the text itself is enough.',
+    );
+    expect(upstream).not.toHaveBeenCalled();
   });
 });

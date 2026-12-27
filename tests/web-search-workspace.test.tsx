@@ -48,10 +48,10 @@ function sse(frames: Array<Record<string, unknown>>): Response {
 }
 
 const successFrames = () => [
-  { type: 'search', status: 'searching' },
-  { type: 'search', status: 'synthesizing', sources: SOURCES },
+  { type: 'search', status: 'searching', sourceKind: 'search' },
+  { type: 'search', status: 'synthesizing', sourceKind: 'search', pagesRead: 1, sources: SOURCES },
   { type: 'delta', content: SEARCH_ANSWER },
-  { type: 'search', status: 'complete', sources: SOURCES },
+  { type: 'search', status: 'complete', sourceKind: 'search', pagesRead: 1, sources: SOURCES },
   {
     type: 'meta',
     usage: { promptTokens: 10, completionTokens: 8, totalTokens: 18, latencyMs: 5, mode: 'live' },
@@ -165,7 +165,7 @@ describe('search execution and sources', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(trigger).toHaveAttribute(
       'title',
-      'Built from search result snippets. The pages themselves were not opened or verified.',
+      '1 of 2 result pages were fetched and read; other sources may be snippets only.',
     );
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
@@ -227,10 +227,13 @@ describe('search execution and sources', () => {
       SOURCES[0]!.url,
     );
     expect(answer).not.toHaveTextContent(summary);
-    // The thinking block is fully expanded by default; only a manual click hides it.
+    // The approach lives in the Reasoning card: it auto-collapses once the
+    // answer lands, and the live-timer trigger reopens it on demand.
+    const trigger = screen.getByRole('button', { name: /Thought for|Thinking/ });
+    if (trigger.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(trigger);
+    }
     expect(screen.getByText(summary)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Thought Process/ }));
-    expect(screen.queryByText(summary)).toBeNull();
   });
 
   it('stops an in-flight search without leaving a spinning status behind', async () => {
@@ -354,7 +357,7 @@ describe('persistence and revisiting', () => {
     ]);
     render(<WorkspaceShell />);
     // Fresh empty chat on initial load; saved thread is in the sidebar, not auto-opened
-    await screen.findByRole('heading', { name: 'How are you today?' });
+    await screen.findByRole('heading', { name: 'What are you working on?' });
     fireEvent.click(screen.getByRole('button', { name: 'Solar cycle' }));
 
     const sources = await screen.findByRole('region', { name: 'Sources' });
@@ -379,7 +382,7 @@ describe('persistence and revisiting', () => {
     ]);
     render(<WorkspaceShell />);
     // Fresh empty chat on initial load; open the saved thread
-    await screen.findByRole('heading', { name: 'How are you today?' });
+    await screen.findByRole('heading', { name: 'What are you working on?' });
     fireEvent.click(screen.getByRole('button', { name: 'Solar cycle' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The search was interrupted');
@@ -402,7 +405,7 @@ describe('persistence and revisiting', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<WorkspaceShell />);
     // Fresh empty chat on initial load; open the saved thread
-    await screen.findByRole('heading', { name: 'How are you today?' });
+    await screen.findByRole('heading', { name: 'What are you working on?' });
     fireEvent.click(screen.getByRole('button', { name: 'Solar cycle' }));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Edit and resubmit message' }));
@@ -427,7 +430,7 @@ describe('persistence and revisiting', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<WorkspaceShell />);
     // Fresh empty chat on initial load; open the saved thread
-    await screen.findByRole('heading', { name: 'How are you today?' });
+    await screen.findByRole('heading', { name: 'What are you working on?' });
     fireEvent.click(screen.getByRole('button', { name: 'Solar cycle' }));
 
     await screen.findByLabelText('Your message');

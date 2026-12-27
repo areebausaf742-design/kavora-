@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createElement } from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
@@ -26,7 +26,6 @@ const read = (relative: string) => readFileSync(join(root, relative), 'utf8');
 
 const composerCss = read('src/styles/composer.css');
 const chatCss = read('src/styles/chat.css');
-const premiumCss = read('src/styles/premium.css');
 
 beforeAll(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({
@@ -103,26 +102,12 @@ describe('P2.2 — the empty state mounts chips and the subtitle', () => {
     render(<WorkspaceShell />);
     // Fresh sessions start on a seeded thread; New chat reveals the welcome.
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
-    expect(screen.getByRole('heading', { name: 'How are you today?' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Starter prompts' })).toBeInTheDocument();
-    expect(screen.getByText(/Ask anything/i)).toBeInTheDocument();
-    // The subtitle is no longer display:none'd by the premium layer.
-    expect(premiumCss).not.toMatch(/\.kv-shell \.kv-welcome-subtitle\s*\{[^}]*display:\s*none/);
+    expect(screen.getByRole('heading', { name: 'What are you working on?' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Starter prompts' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Draft, plan, or research with sources.')).not.toBeInTheDocument();
   });
 
-  it('fills the composer with the chosen starter prompt', async () => {
-    render(<WorkspaceShell />);
-    fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
-    // The chip no longer injects: it opens a chooser, and only picking a
-    // choice fills the composer (P2.2's "chosen starter prompt").
-    fireEvent.click(screen.getByRole('button', { name: 'Research something' }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: /solid-state batteries/i }));
-    await waitFor(() => {
-      const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
-      expect(textarea.value).toContain('solid-state batteries');
-    });
-  });
+
 });
 
 describe('P2.3 — assistant identity and quiet action row', () => {
@@ -131,14 +116,21 @@ describe('P2.3 — assistant identity and quiet action row', () => {
     { id: 'a1', role: 'assistant' as const, content: 'Hi there.', status: 'complete' as const },
   ];
 
-  it('labels assistant turns with a subtle avatar and model name', () => {
+  it('renders unboxed assistant text with actions below it and no identity header', () => {
     const { container } = render(
       createElement(MessageList, { messages, busy: false, onRevise: noop, onBranch: noop }),
     );
-    const identity = container.querySelector('.assistant-turn .kv-msg-identity');
-    expect(identity).not.toBeNull();
-    expect(identity?.querySelector('.kv-msg-avatar')).not.toBeNull();
-    expect(identity?.textContent).toContain('Kavora');
+    const turn = screen.getByRole('article', { name: 'Kavora response' });
+    expect(turn).toHaveClass('bg-transparent', 'border-0', 'text-left');
+    expect(container.querySelector('.kv-msg-identity')).toBeNull();
+    expect(container.querySelector('.kv-msg-avatar')).toBeNull();
+    const prose = turn.querySelector('.kv-msg-prose');
+    const actions = turn.querySelector('.kv-msg-actions');
+    expect(prose).toHaveTextContent('Hi there.');
+    expect(prose?.nextElementSibling).toBe(actions);
+    expect(within(turn).getByRole('button', { name: 'Copy response' })).toBeInTheDocument();
+    expect(within(turn).getByRole('button', { name: 'Regenerate response' })).toBeInTheDocument();
+    expect(within(turn).getByRole('button', { name: 'Branch conversation' })).toBeInTheDocument();
   });
 
   it('keeps completed-answer actions visible without hover, but omits them on an empty error', () => {
@@ -176,9 +168,9 @@ describe('P2.4 — welcome greeting entrance', () => {
     const { container } = render(createElement(WelcomeGreeting, { animate: false }));
     const greeting = container.querySelector('.kv-typewriter-greeting');
     expect(greeting).not.toBeNull();
-    expect(greeting?.getAttribute('aria-label')).toBe('How are you today?');
+    expect(greeting?.getAttribute('aria-label')).toBe('What are you working on?');
     expect(greeting?.getAttribute('data-animated')).toBe('false');
-    expect(greeting).toHaveTextContent('How are you today?');
+    expect(greeting).toHaveTextContent('What are you working on?');
     expect(greeting?.querySelectorAll('.kv-greeting-letter')).toHaveLength(0);
     expect(greeting?.getAttribute('data-complete')).toBe('true');
     expect(container.querySelector('.kv-typewriter-cursor')).toBeNull();

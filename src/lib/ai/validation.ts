@@ -1,6 +1,16 @@
-import { validatePreparedAttachments, type PreparedAttachment } from '@/features/attachments/contracts';
+import {
+  validateImageAttachmentIds,
+  validatePreparedAttachments,
+  validateStorageAttachmentIds,
+  type PreparedAttachment,
+} from '@/features/attachments/contracts';
+import { githubStarterRepository, type GitHubRepository } from '@/features/plugins/github-starter';
 import { isApiKey, isModel, isProvider, type Provider } from '@/lib/ai/provider-client';
-import { DEFAULT_MODEL_ID, MODEL_ID_ALIASES, MODEL_PROFILES } from '@/config/persona';
+import {
+  DEFAULT_AUTOMATIC_MODEL_ID,
+  isExplicitCatalogModelId,
+  normalizeModelSelectionId,
+} from '@/lib/models';
 import { MODEL_IDS } from '@/lib/ai/types';
 import type { ChatMessage, ChatRequest, ModelId, ValidationIssue } from '@/lib/ai/types';
 
@@ -9,6 +19,18 @@ export const MAX_MESSAGE_LENGTH = 32_000;
 export type ResponseStylePreference = 'concise' | 'balanced' | 'detailed';
 
 export type ValidatedChatRequest = ChatRequest & {
+  /**
+   * Server-derived from the inbound payload, never accepted as a client flag.
+   * A visible picker model is exact: no provider, model, built-in, or local
+   * fallback may replace it. Omitted/legacy profile requests remain automatic.
+   */
+  pinSelectedModel?: boolean;
+  /**
+   * Photo references resolved by the route before the engine runs. Present only
+   * on an inbound request; never trusted as attachment content on its own.
+   */
+  imageAttachmentIds?: string[];
+  githubReview?: GitHubRepository;
   systemInstructions?: string;
   /** User response-style preference (lower priority than the server rules). */
   responseStyle?: ResponseStylePreference;
@@ -25,8 +47,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function normalizeModelId(value: string): ModelId | undefined {
-  if (MODEL_IDS.includes(value as ModelId)) return value as ModelId;
-  return Object.hasOwn(MODEL_ID_ALIASES, value) ? MODEL_ID_ALIASES[value] : undefined;
+  const normalized = normalizeModelSelectionId(value);
+  return normalized && MODEL_IDS.includes(normalized as ModelId)
+    ? (normalized as ModelId)
+    : undefined;
 }
 
 /** Validate and normalize an untrusted POST /api/chat JSON payload. */
@@ -123,7 +147,10 @@ export function validateChatRequest(
     });
   }
 
-  let modelId: ModelId = DEFAULT_MODEL_ID;
+  // No modelId means the automatic product profile, not an implicit exact
+  // selection of the catalog's display default.
+  let modelId: ModelId = DEFAULT_AUTOMATIC_MODEL_ID;
+  let pinSelectedModel = false;
   if (payload.modelId !== undefined) {
     if (typeof payload.modelId !== 'string') {
       errors.push({
@@ -132,18 +159,23 @@ export function validateChatRequest(
         message: 'Model ID must be a string.',
       });
     } else {
-      const normalizedModelId = normalizeModelId(payload.modelId);
-      if (!normalizedModelId || !MODEL_PROFILES[normalizedModelId]) {
+      const normalized = normalizeModelId(payload.modelId);
+      if (!normalized) {
         errors.push({
           path: 'modelId',
           code: 'invalid_model',
-          message: `Model ID must be one of: ${MODEL_IDS.join(', ')}.`,
+          message: 'Model ID is not available in the current catalog.',
         });
       } else {
-        modelId = normalizedModelId;
+        modelId = normalized;
+        pinSelectedModel = isExplicitCatalogModelId(normalized);
       }
     }
   }
+
+  // Derive this exclusively from the normalized inbound ID. In particular,
+  // never trust a client-supplied pin flag: aliases and omitted requests stay
+  // automatic, while explicitly naming even the default catalog entry is exact.
 
   let extendedThinking = false;
   if (payload.extendedThinking !== undefined) {
@@ -190,6 +222,68 @@ export function validateChatRequest(
     } else {
       attachments = prepared.attachments.length ? prepared.attachments : undefined;
     }
+  }
+
+  /**
+   * Directly uploaded photos travel as opaque ids, never as bytes. The route
+   * hydrates them from private Storage after this structural validation.
+   */
+  let imageAttachmentIds: string[] | undefined;
+  if (payload.imageAttachmentIds !== undefined) {
+    const referenced = validateImageAttachmentIds(payload.imageAttachmentIds);
+    if (!referenced.ok) {
+      errors.push({
+        path: 'imageAttachmentIds',
+        code: 'invalid_attachments',
+        message: referenced.message,
+      });
+    } else if (referenced.ids.length) {
+      imageAttachmentIds = referenced.ids;
+    }
+  }
+
+  /**
+   * Newer clients send every directly uploaded file (any kind) through
+   * `attachmentIds`. The union of both fields is what the route hydrates, so a
+   * mixed request can never double-reference one asset.
+   */
+  let storageAttachmentIds: string[] | undefined;
+  if (payload.attachmentIds !== undefined) {
+    const referenced = validateStorageAttachmentIds(payload.attachmentIds);
+    if (!referenced.ok) {
+      errors.push({
+        path: 'attachmentIds',
+        code: 'invalid_attachments',
+        message: referenced.message,
+      });
+    } else if (referenced.ids.length) {
+      storageAttachmentIds = referenced.ids;
+    }
+  }
+  let attachmentIds: string[] | undefined;
+  if (storageAttachmentIds || imageAttachmentIds) {
+    const seen = new Set<string>();
+    attachmentIds = [];
+    for (const id of [...(storageAttachmentIds ?? []), ...(imageAttachmentIds ?? [])]) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      attachmentIds.push(id);
+    }
+    if (attachmentIds.length === 0) attachmentIds = undefined;
+  }
+
+  const latest = messages.at(-1);
+  const hasAnyAttachment = Boolean(attachments || attachmentIds);
+  const githubReview =
+    latest?.role === 'user' && !webSearch && !hasAnyAttachment
+      ? githubStarterRepository(latest.content, payload.githubReview)
+      : undefined;
+  if (payload.githubReview !== undefined && !githubReview) {
+    errors.push({
+      path: 'githubReview',
+      code: 'invalid_github_review',
+      message: 'Select a valid owner/repo for the GitHub review.',
+    });
   }
 
   const instruction = payload.systemInstructions;
@@ -259,9 +353,13 @@ export function validateChatRequest(
     data: {
       messages,
       modelId,
+      pinSelectedModel,
       extendedThinking,
       webSearch,
       ...(attachments ? { attachments } : {}),
+      ...(imageAttachmentIds ? { imageAttachmentIds } : {}),
+      ...(attachmentIds ? { attachmentIds } : {}),
+      ...(githubReview ? { githubReview } : {}),
       systemInstructions: typeof instruction === 'string' ? instruction.trim() : undefined,
       responseStyle,
       providerConfig: isProvider(provider)

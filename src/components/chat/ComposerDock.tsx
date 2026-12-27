@@ -1,5 +1,6 @@
 'use client';
 import '@/styles/composer.css';
+import '@/lib/ai/model-picker.css';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
@@ -11,15 +12,22 @@ import {
   Paperclip,
   Plug,
   Plus,
+  Search,
   Square,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { DropdownMenu, MenuItem } from '@/components/ui';
 import { AttachmentTray } from './AttachmentTray';
+import { AnimatedComposerTextarea } from './AnimatedPromptPlaceholder';
 import type { ProcessedAttachment } from '@/features/attachments/contracts';
-import { Textarea } from '@/components/ui/textarea';
 import { models } from '@/config/models';
+import {
+  isAutomaticModelId,
+  MODELS,
+  MODEL_CATEGORIES,
+  normalizeModelSelectionId,
+} from '@/lib/models';
 import { VoiceButton } from './VoiceButton';
 import { DictationButton } from './DictationButton';
 import { DictationBar } from './DictationBar';
@@ -51,6 +59,35 @@ const DESKTOP_TEXTAREA_MAX_HEIGHT = 192;
 const MOBILE_TEXTAREA_MAX_HEIGHT = 120;
 const MOBILE_BREAKPOINT = 768;
 const VOICE_ENABLED = process.env.NEXT_PUBLIC_KAVORA_VOICE === 'on';
+const PROVIDER_LABELS: Record<string, string> = {
+  google: 'Google',
+  groq: 'Groq',
+  openrouter: 'OpenRouter',
+};
+
+/** Compact, factual context-window label (1M / 262K / 131K). */
+function formatContextWindow(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    const millions = tokens / 1_000_000;
+    return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}M context`;
+  }
+  return `${Math.round(tokens / 1_000)}K context`;
+}
+
+/**
+ * Narrow-screen form of a model name: the version and the variant, which is
+ * how the catalogue's longer labels are actually spoken ("3.5 Flash-Lite").
+ * Only used on the narrowest screens, only when the tail still identifies the
+ * model, and never as the accessible name — the full label stays everywhere
+ * else.
+ */
+export function compactModelName(label: string): string {
+  const words = label.trim().split(/\s+/);
+  if (words.length < 3) return label;
+  const tail = words.slice(-2).join(' ');
+  return /\d/.test(tail) ? tail : label;
+}
+
 const WEB_SEARCH_HINT_ID = 'composer-web-search-hint';
 const DEEP_RESEARCH_HINT_ID = 'composer-deep-research-hint';
 
@@ -203,6 +240,8 @@ export const ComposerDock = memo(function ComposerDock({
   onSelectModel,
   onVoiceTranscript,
   onDraftChange,
+  showPromptSuggestions = true,
+  privateMode = false,
 }: {
   streaming: boolean;
   onSend: (
@@ -240,14 +279,25 @@ export const ComposerDock = memo(function ComposerDock({
    * Purely observational: it never alters the draft or the send flow.
    */
   onDraftChange?: (draft: string) => void;
+  /** Show rotating example prompts only on the welcome screen. */
+  showPromptSuggestions?: boolean;
+  /** Private sessions are text-only: never mount upload/drop/paste handlers. */
+  privateMode?: boolean;
 }) {
   const [draft, setDraft] = useState(initialDraft);
+  const [isComposing, setIsComposing] = useState(false);
   const [attachments, setAttachments] = useState<ProcessedAttachment[]>([]);
   const [attachmentsBusy, setAttachmentsBusy] = useState(false);
+  /**
+   * True while a required attachment failed or is still incomplete. Sending is
+   * disabled rather than silently dropping the file from the turn.
+   */
+  const [attachmentsBlocked, setAttachmentsBlocked] = useState(false);
   const [attachmentReset, setAttachmentReset] = useState(0);
   const [attachSignal, setAttachSignal] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pluginPickerOpen, setPluginPickerOpen] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLSpanElement>(null);
@@ -257,6 +307,7 @@ export const ComposerDock = memo(function ComposerDock({
   const draftRef = useRef(draft);
   const attachmentsRef = useRef(attachments);
   const attachmentsBusyRef = useRef(attachmentsBusy);
+  const attachmentsBlockedRef = useRef(attachmentsBlocked);
   const extendedRef = useRef(extended);
   const webSearchRef = useRef(webSearch);
   const deepResearchRef = useRef(deepResearch);
@@ -273,6 +324,7 @@ export const ComposerDock = memo(function ComposerDock({
     draftRef.current = draft;
     attachmentsRef.current = attachments;
     attachmentsBusyRef.current = attachmentsBusy;
+    attachmentsBlockedRef.current = attachmentsBlocked;
     extendedRef.current = extended;
     webSearchRef.current = webSearch;
     deepResearchRef.current = deepResearch;
@@ -419,7 +471,18 @@ export const ComposerDock = memo(function ComposerDock({
     if (!code) lastDictationErrorRef.current = null;
   }, [dictation.errorCode]);
 
-  const canSend = !attachmentsBusy && (draft.trim().length > 0 || attachments.length > 0);
+  const normalizedModelId = normalizeModelSelectionId(modelId) ?? modelId;
+  const selectedModel = models.find((model) => model.id === normalizedModelId);
+  // Automatic routing stays the silent default: it is not a picker entry and
+  // therefore has no "unavailable" warning of its own.
+  const automaticDefault = isAutomaticModelId(normalizedModelId);
+  const modelUnavailable = !selectedModel && !automaticDefault;
+
+  const canSend =
+    !modelUnavailable &&
+    !attachmentsBusy &&
+    !attachmentsBlocked &&
+    (draft.trim().length > 0 || attachments.length > 0);
 
   // Mode priority: deep research > web > think > chat. The shell enforces
   // mutual exclusivity between web and deep research.
@@ -443,7 +506,7 @@ export const ComposerDock = memo(function ComposerDock({
   }, [draftInjection, updateDraft]);
 
   const send = useCallback(() => {
-    if (attachmentsBusyRef.current) return;
+    if (attachmentsBusyRef.current || attachmentsBlockedRef.current) return;
     const active = attachmentsRef.current;
     const text =
       draftRef.current.trim() || (active.length > 0 ? 'Analyze the attached files.' : '');
@@ -492,6 +555,12 @@ export const ComposerDock = memo(function ComposerDock({
   }, []);
 
   const handleSelectModel = useCallback((id: string) => {
+    try {
+      localStorage.setItem('kavora.selected-model.v1', id);
+    } catch {
+      /* workspace storage remains authoritative */
+    }
+    setModelSearch('');
     onSelectModelRef.current?.(id);
   }, []);
 
@@ -502,10 +571,39 @@ export const ComposerDock = memo(function ComposerDock({
     onVoiceTranscriptRef.current?.(text);
   }, []);
 
-  const activeModelName = models.find((m) => m.id === modelId)?.name ?? 'Kavora';
+  // The welcome ring stays while drafting and disappears when a turn is sent.
+  const welcomeEffects = showPromptSuggestions && !privateMode && !streaming;
+  // Suggestions are independent: never animate over focused or nonempty input.
+  const suggestionsAllowed =
+    welcomeEffects &&
+    !inputFocused &&
+    !menuOpen &&
+    !pluginPickerOpen &&
+    draft.length === 0 &&
+    !isComposing &&
+    attachments.length === 0 &&
+    dictation.status !== 'listening' &&
+    dictation.status !== 'transcribing';
+
+  const [modelSearch, setModelSearch] = useState('');
+  const activeModelName =
+    selectedModel?.name ?? (automaticDefault ? 'Kavora' : `${modelId} (unavailable)`);
+  const compactActiveModelName = compactModelName(activeModelName);
+  const modelQuery = modelSearch.trim().toLowerCase();
+  const filteredModels = MODELS.filter((model) =>
+    `${model.label} ${model.badge} ${model.provider} ${model.category}`
+      .toLowerCase()
+      .includes(modelQuery),
+  );
+  const activeCatalogModel = MODELS.find((model) => model.id === normalizedModelId);
+  const activeModelLogo = activeCatalogModel?.logo ?? 'kavora';
 
   return (
-    <div ref={wrapRef} className="kv-composer-root">
+    <div
+      ref={wrapRef}
+      className="kv-composer-root"
+      data-welcome-effects={welcomeEffects ? 'true' : 'false'}
+    >
       {(dictation.status === 'listening' || dictation.status === 'transcribing') && (
         <DictationBar
           interim={dictation.interim}
@@ -571,46 +669,62 @@ export const ComposerDock = memo(function ComposerDock({
             )}
           </div>
         )}
-        <Textarea
-          ref={textarea}
-          id="composer-message"
-          className="kv-composer-input border-0 bg-transparent p-0 min-h-12 resize-none rounded-none outline-none text-base leading-6 placeholder:text-[var(--text-faint)] focus-visible:border-transparent md:text-base"
-          placeholder="Message Kavora…"
-          maxLength={MAX_DRAFT_LENGTH}
-          value={draft}
-          onChange={(e) => updateDraft(e.target.value)}
-          onCompositionStart={() => {
-            isComposingRef.current = true;
-          }}
-          onCompositionEnd={() => {
-            isComposingRef.current = false;
-          }}
-          onKeyDown={(e) => {
-            if (
-              e.key === 'Enter' &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing &&
-              !isComposingRef.current &&
-              e.keyCode !== 229
-            ) {
-              if (isMobileInputContext()) {
-                return;
-              }
-              e.preventDefault();
-              if (!streamingRef.current) send();
+        <div className="kv-composer-input-wrap">
+          <AnimatedComposerTextarea
+            animatePlaceholder={
+              suggestionsAllowed &&
+              !isComposing &&
+              dictation.status !== 'listening' &&
+              dictation.status !== 'transcribing'
             }
-          }}
-        />
-        <div className="kv-composer-attachments">
-          <AttachmentTray
-            attachments={attachments}
-            onChange={setAttachments}
-            onBusyChange={setAttachmentsBusy}
-            resetSignal={attachmentReset}
-            openSignal={attachSignal}
-            disabled={streaming}
+            isPrivateMode={privateMode}
+            ref={textarea}
+            id="composer-message"
+            className="kv-composer-input border-0 bg-transparent p-0 min-h-12 resize-none rounded-none outline-none text-base leading-6 placeholder:text-[var(--text-faint)] focus-visible:border-transparent md:text-base"
+            placeholder="Message Kavora…"
+            maxLength={MAX_DRAFT_LENGTH}
+            value={draft}
+            onFocus={() => setInputFocused(true)}
+            onBlur={() => setInputFocused(false)}
+            onChange={(e) => updateDraft(e.target.value)}
+            onCompositionStart={() => {
+              isComposingRef.current = true;
+              setIsComposing(true);
+            }}
+            onCompositionEnd={() => {
+              isComposingRef.current = false;
+              setIsComposing(false);
+            }}
+            onKeyDown={(e) => {
+              if (
+                e.key === 'Enter' &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing &&
+                !isComposingRef.current &&
+                e.keyCode !== 229
+              ) {
+                if (isMobileInputContext()) {
+                  return;
+                }
+                e.preventDefault();
+                if (!streamingRef.current) send();
+              }
+            }}
           />
         </div>
+        {!privateMode && (
+          <div className="kv-composer-attachments">
+            <AttachmentTray
+              attachments={attachments}
+              onChange={setAttachments}
+              onBusyChange={setAttachmentsBusy}
+              onBlockedChange={setAttachmentsBlocked}
+              resetSignal={attachmentReset}
+              openSignal={attachSignal}
+              disabled={streaming}
+            />
+          </div>
+        )}
         <div className="kv-composer-rail" data-testid="composer-rail">
           <div className="kv-composer-rail-group">
             <span ref={menuRef} className="kv-composer-more">
@@ -622,7 +736,7 @@ export const ComposerDock = memo(function ComposerDock({
                 aria-expanded={menuOpen || pluginPickerOpen}
                 aria-haspopup="menu"
                 data-testid="command-menu-trigger"
-                disabled={streaming}
+                disabled={streaming || privateMode}
                 onClick={() => {
                   setPluginPickerOpen(false);
                   setMenuOpen((open) => !open);
@@ -664,12 +778,14 @@ export const ComposerDock = memo(function ComposerDock({
               aria-pressed={webSearch}
               aria-describedby={WEB_SEARCH_HINT_ID}
               data-testid="web-search-toggle"
-              disabled={streaming}
+              disabled={streaming || privateMode}
               onClick={handleToggleWebSearch}
               className="kv-composer-pill kv-composer-pill-web kv-composer-secondary-tool"
+              data-mode="search"
             >
               <Globe strokeWidth={1.75} aria-hidden="true" focusable="false" />
               <span className="kv-composer-pill-label">Search</span>
+              {webSearch && <Check className="kv-composer-selected-check" aria-hidden="true" />}
             </button>
             <span id={WEB_SEARCH_HINT_ID} className="sr-only">
               {webSearch
@@ -682,12 +798,14 @@ export const ComposerDock = memo(function ComposerDock({
               aria-pressed={deepResearch}
               aria-describedby={DEEP_RESEARCH_HINT_ID}
               data-testid="deep-research-toggle"
-              disabled={streaming}
+              disabled={streaming || privateMode}
               onClick={handleToggleDeepResearch}
               className="kv-composer-pill kv-composer-pill-deep kv-composer-secondary-tool"
+              data-mode="research"
             >
               <Microscope strokeWidth={1.75} aria-hidden="true" focusable="false" />
               <span className="kv-composer-pill-label">Deep Research</span>
+              {deepResearch && <Check className="kv-composer-selected-check" aria-hidden="true" />}
             </button>
             <span id={DEEP_RESEARCH_HINT_ID} className="sr-only">
               {deepResearch
@@ -702,24 +820,34 @@ export const ComposerDock = memo(function ComposerDock({
               disabled={streaming}
               onClick={handleToggleExtended}
               className="kv-composer-pill kv-composer-pill-think kv-composer-secondary-tool"
+              data-mode="think"
             >
               <Lightbulb strokeWidth={1.75} aria-hidden="true" focusable="false" />
               <span className="kv-composer-pill-label">Think</span>
+              {extended && <Check className="kv-composer-selected-check" aria-hidden="true" />}
             </button>
           </div>
           <div className="kv-composer-rail-group">
             <DictationButton
-              disabled={streaming || dictation.status === 'transcribing'}
+              disabled={privateMode || streaming || dictation.status === 'transcribing'}
               listening={dictation.status === 'listening' || dictation.status === 'transcribing'}
               supported={dictation.supported}
               errorCode={dictation.errorCode}
               onToggle={dictation.toggle}
             />
-            {VOICE_ENABLED && (
+            {VOICE_ENABLED && !privateMode && (
               <VoiceButton onFinalTranscript={handleVoiceTranscript} disabled={streaming} />
             )}
             <span className="kv-composer-model-wrap">
+              {/* The accessible description always carries the complete model
+                  name, even when the visible chip falls back to its compact
+                  form on a narrow screen. */}
+              <span id="kv-composer-active-model" className="sr-only">
+                {activeModelName}
+              </span>
               <DropdownMenu
+                align="end"
+                contentClassName="kv-model-menu"
                 trigger={
                   <button
                     type="button"
@@ -727,11 +855,20 @@ export const ComposerDock = memo(function ComposerDock({
                     aria-describedby="kv-composer-active-model"
                     title={`Model: ${activeModelName}`}
                     data-testid="composer-model-picker"
+                    data-model-unavailable={modelUnavailable ? 'true' : 'false'}
                     disabled={streaming}
                     className="kv-composer-model-btn"
                   >
-                    <span id="kv-composer-active-model" className="kv-composer-model-name">
-                      {activeModelName}
+                    <span
+                      className="kv-model-mark kv-composer-model-mark"
+                      data-logo={activeModelLogo}
+                      aria-hidden="true"
+                    />
+                    <span className="kv-composer-model-name" aria-hidden="true">
+                      <span className="kv-composer-model-name-full">{activeModelName}</span>
+                      <span className="kv-composer-model-name-compact">
+                        {compactActiveModelName}
+                      </span>
                     </span>
                     <ChevronDown
                       className="kv-composer-model-chevron"
@@ -742,18 +879,74 @@ export const ComposerDock = memo(function ComposerDock({
                   </button>
                 }
               >
-                {models.map((m) => (
-                  <MenuItem key={m.id} onSelect={() => handleSelectModel(m.id)}>
-                    <span className="kv-model-option">
-                      <span className="kv-model-name">{m.name}</span>
-                      <small>{m.description}</small>
-                    </span>
-                    {m.id === modelId && (
-                      <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
-                    )}
-                  </MenuItem>
-                ))}
+                <div className="kv-model-head">
+                  <Search className="kv-model-search-icon" aria-hidden="true" focusable="false" />
+                  <input
+                    type="search"
+                    aria-label="Search models"
+                    placeholder={`Search ${MODELS.length} models`}
+                    value={modelSearch}
+                    onChange={(event) => setModelSearch(event.target.value)}
+                    onKeyDown={(event) => event.stopPropagation()}
+                    className="kv-model-search"
+                  />
+                </div>
+                {MODEL_CATEGORIES.map((category) => {
+                  const categoryModels = filteredModels.filter(
+                    (model) => model.category === category,
+                  );
+                  if (!categoryModels.length) return null;
+                  return (
+                    <div key={category} className="kv-model-category">
+                      <div className="kv-model-category-title">{category}</div>
+                      {categoryModels.map((model) => {
+                        const selected = model.id === normalizedModelId;
+                        return (
+                          <MenuItem
+                            key={model.id}
+                            className="kv-model-menu-item"
+                            selected={selected}
+                            onSelect={() => handleSelectModel(model.id)}
+                          >
+                            <span className="kv-model-mark-tile" aria-hidden="true">
+                              <span className="kv-model-mark" data-logo={model.logo} />
+                            </span>
+                            <span className="kv-model-option">
+                              <span className="kv-model-name">{model.label}</span>
+                              <small className="kv-model-meta">
+                                {PROVIDER_LABELS[model.provider]} ·{' '}
+                                {formatContextWindow(model.contextWindow)}
+                              </small>
+                            </span>
+                            <span className="kv-model-tail">
+                              {selected ? (
+                                <Check
+                                  className="kv-model-check"
+                                  aria-label="Selected"
+                                  strokeWidth={2.25}
+                                />
+                              ) : (
+                                <small className="kv-model-badge">{model.badge}</small>
+                              )}
+                            </span>
+                          </MenuItem>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+                {!filteredModels.length && (
+                  <div className="kv-model-empty">No models match “{modelSearch.trim()}”.</div>
+                )}
+                {/* Softens a row that is half-scrolled out of the list. */}
+                <div className="kv-model-fade" aria-hidden="true" />
               </DropdownMenu>
+              {modelUnavailable && (
+                <span role="status" className="kv-model-unavailable">
+                  This saved model is unavailable. Select another model to send; history is
+                  preserved.
+                </span>
+              )}
             </span>
             {streaming ? (
               <button

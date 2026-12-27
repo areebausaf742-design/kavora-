@@ -1,43 +1,81 @@
 'use client';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { useRouter } from 'next/navigation';
 import { useThemePreference } from '@/features/settings/use-theme-preference';
 import { toast } from 'sonner';
 import { Button, Dialog, Input } from '@/components/ui';
-import { useWorkspaceContext, WorkspaceProviderBoundary } from './WorkspaceProvider';
+import { useWorkspaceContext, WorkspaceProvider, WorkspaceProviderBoundary } from './WorkspaceProvider';
 import { isTabletViewport } from '@/lib/utils';
 import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
-import { useShortcuts } from '@/hooks/use-shortcuts';
 import { copyShareLink, downloadThreadMarkdown } from '@/lib/share-actions';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
-import { StarterPrompts, type StarterPrompt } from '@/components/chat/StarterPrompts';
+import { WebsiteStudioLauncher } from '@/features/website-studio/components/WebsiteStudioLauncher';
+// The sculpture's frame must ship in the shell stylesheet, not inside the lazy
+// chunk: a stylesheet imported only by a `lazy()` module is never emitted into
+// the dev graph (the host renders unstyled: a 300x150 canvas in normal flow,
+// no mask, no atmosphere). Importing it here keeps dev and production identical.
+import '@/styles/welcome-sculpture.css';
 import { MessageList } from '@/components/chat/MessageList';
 import type { Message, Thread } from '@/types/workspace';
 import type { ProcessedAttachment } from '@/features/attachments/contracts';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { OfflineBanner } from './OfflineBanner';
+import { isModelSelectionAvailable } from '@/lib/models';
 
 const CommandPalette = lazy(() =>
   import('./CommandPalette').then((module) => ({ default: module.CommandPalette })),
 );
-const ShortcutsDialog = lazy(() =>
-  import('./ShortcutsDialog').then((module) => ({ default: module.ShortcutsDialog })),
+
+// Request this optional GPU module only when the empty branch mounts.
+const WelcomeSculpture = lazy<ComponentType>(() =>
+  import('@/components/chat/WelcomeSculpture')
+    .then((module) => ({ default: module.WelcomeSculpture }))
+    .catch(() => ({ default: () => null })),
 );
 
 const EMPTY_MESSAGES: Message[] = [];
-// WelcomeGreeting renders the accessible product copy: How are you today?
+// WelcomeGreeting renders the accessible product copy: What are you working on?
 
 export function WorkspaceShell() {
   return (
     <WorkspaceProviderBoundary>
-      <WorkspaceShellContent />
+      <WorkspaceMode />
     </WorkspaceProviderBoundary>
   );
 }
 
-function WorkspaceShellContent() {
+function WorkspaceMode() {
+  const [privateMode, setPrivateMode] = useState(false);
+  const normalDraft = useRef('');
+  const [savedNormalDraft, setSavedNormalDraft] = useState('');
+  const rememberDraft = useCallback((draft: string) => { normalDraft.current = draft; }, []);
+  const togglePrivate = useCallback(() => {
+    setSavedNormalDraft(normalDraft.current);
+    setPrivateMode((value) => !value);
+  }, []);
+  useEffect(() => {
+    const leavePrivate = () => setPrivateMode(false);
+    window.addEventListener('pagehide', leavePrivate);
+    return () => window.removeEventListener('pagehide', leavePrivate);
+  }, []);
+  return privateMode ? (
+    <WorkspaceProvider key="private" temporary sync={false}>
+      <WorkspaceShellContent privateMode onTogglePrivate={togglePrivate} />
+    </WorkspaceProvider>
+  ) : (
+    <WorkspaceShellContent key="normal" privateMode={false} onTogglePrivate={togglePrivate}
+      initialDraft={savedNormalDraft} onDraftChange={rememberDraft} />
+  );
+}
+
+function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = '', onDraftChange }: {
+  privateMode: boolean;
+  onTogglePrivate: () => void;
+  initialDraft?: string;
+  onDraftChange?: (draft: string) => void;
+}) {
   const { data: preferences, setThemePreference } = useThemePreference();
   const engine = useWorkspaceContext();
   const {
@@ -62,24 +100,19 @@ function WorkspaceShellContent() {
   const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
-    if (isTabletViewport()) {
+    const touchPrimary = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    if (isTabletViewport() || touchPrimary) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setCollapsed(true);
     }
   }, []);
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [editing, setEditing] = useState<Thread | null>(null);
   const [title, setTitle] = useState('');
   const [extended, setExtended] = useState(settings.defaultExtendedThinking);
   const [webSearch, setWebSearch] = useState(false);
   const [deepResearch, setDeepResearch] = useState(false);
-  // A starter chip fills the composer by handing the shell's draft to the
-  // dock (the textarea only reads its initial value once).
-  const [draftInjection, setDraftInjection] = useState<{ text: string; nonce: number } | null>(
-    null,
-  );
   const [trackedDefault, setTrackedDefault] = useState(settings.defaultExtendedThinking);
   const [hasEverSent, setHasEverSent] = useState(() => messages.length > 0);
 
@@ -91,6 +124,7 @@ function WorkspaceShellContent() {
   }, [messages.length]);
 
   const speculation = useSpeculativeInput({
+    enabled: !privateMode && !deepResearch && isModelSelectionAvailable(modelId),
     getContext: () => ({
       modelId,
       extendedThinking: extended,
@@ -104,6 +138,10 @@ function WorkspaceShellContent() {
   useEffect(() => {
     speculationRef.current = speculation;
   });
+  const handleDraftChange = useCallback((draft: string) => {
+    onDraftChange?.(draft);
+    speculationRef.current.updateDraft(draft);
+  }, [onDraftChange]);
   const sendWithSpeculation = useCallback(
     (
       content: string,
@@ -115,7 +153,7 @@ function WorkspaceShellContent() {
       // A turn with files is never speculated: the leading chunk would be
       // generated without the image or document the user is asking about.
       const hit =
-        sendDeepResearch || attachments.length ? null : speculationRef.current.consume(content);
+        privateMode || sendDeepResearch || attachments.length ? null : speculationRef.current.consume(content);
       const sent = send(
         content,
         sendExtended,
@@ -127,7 +165,7 @@ function WorkspaceShellContent() {
       if (sent) setHasEverSent(true);
       return sent;
     },
-    [send],
+    [send, privateMode],
   );
 
   const extendedRef = useRef(extended);
@@ -144,17 +182,19 @@ function WorkspaceShellContent() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setExtended(preferences.chat.defaultExtendedThinking);
-    setWebSearch(preferences.chat.webSearchDefault);
-    if (!preferences.chat.deepResearchDefault) setDeepResearch(false);
+    setWebSearch(!privateMode && preferences.chat.webSearchDefault);
+    if (privateMode || !preferences.chat.deepResearchDefault) setDeepResearch(false);
     else setDeepResearch(true);
   }, [
     preferences.chat.defaultExtendedThinking,
     preferences.chat.webSearchDefault,
     preferences.chat.deepResearchDefault,
+    privateMode,
   ]);
 
   const toggle = useCallback(() => {
-    if (window.innerWidth < 768) setDrawer((v) => !v);
+    const touchPrimary = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    if (window.innerWidth < 768 || touchPrimary) setDrawer((v) => !v);
     else setCollapsed((v) => !v);
   }, []);
 
@@ -166,17 +206,6 @@ function WorkspaceShellContent() {
     setDeepResearch(value);
     if (value) setWebSearch(false);
   }, []);
-
-  const handleStarterSelect = useCallback(
-    (starter: StarterPrompt) => {
-      // Deep Research and extended thinking are the mutually-exclusive
-      // modes the chips advertise; plain starters leave the modes alone.
-      if (starter.deepResearch) handleDeepResearchChange(true);
-      else if (starter.extended) setExtended(true);
-      setDraftInjection((prev) => ({ text: starter.prompt, nonce: (prev?.nonce ?? 0) + 1 }));
-    },
-    [handleDeepResearchChange],
-  );
 
   const newThread = useCallback(() => {
     createThread();
@@ -195,16 +224,6 @@ function WorkspaceShellContent() {
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     else window.location.assign('/settings');
   }, [router]);
-
-  useShortcuts({
-    'command-palette': () => setPalette((v) => !v),
-    'toggle-sidebar': toggle,
-    'shortcuts-dialog': () => setShortcutsOpen(true),
-    'toggle-extended': () => setExtended((v) => !v),
-    'stop-generation': stop,
-    'previous-thread': () => navigateThread(-1),
-    'next-thread': () => navigateThread(1),
-  });
 
   const select = useCallback(
     (id: string) => {
@@ -260,7 +279,6 @@ function WorkspaceShellContent() {
     setDrawer(false);
     setPalette(true);
   }, []);
-  const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
   const pinThread = useCallback(
     (id: string) =>
       setState((s) => ({
@@ -333,20 +351,21 @@ function WorkspaceShellContent() {
       pin={pinThread}
       rename={renameThread}
       remove={removeThread}
-      share={handleShareThread}
-      exportThread={handleExportThread}
+      share={privateMode ? undefined : handleShareThread}
+      exportThread={privateMode ? undefined : handleExportThread}
       reset={resetThreads}
       setTheme={setThemePreference}
       openSettings={openSettings}
-      openShortcuts={openShortcuts}
     />
   );
 
   const composer = (
     <ComposerDock
+      privateMode={privateMode}
       streaming={streaming}
       onSend={sendWithSpeculation}
-      onDraftChange={speculation.updateDraft}
+      initialDraft={initialDraft}
+      onDraftChange={handleDraftChange}
       onStop={stop}
       extended={extended}
       onExtendedChange={setExtended}
@@ -356,7 +375,7 @@ function WorkspaceShellContent() {
       onDeepResearchChange={handleDeepResearchChange}
       modelId={modelId}
       onSelectModel={selectModel}
-      draftInjection={draftInjection}
+      showPromptSuggestions={!privateMode && messages.length === 0}
     />
   );
 
@@ -413,8 +432,15 @@ function WorkspaceShellContent() {
           threadTitle={activeThreadTitle}
           messages={messages}
           showModelPicker={false}
-          openSearch={openSearchPalette}
+          privateMode={privateMode}
+          onTogglePrivate={onTogglePrivate}
         />
+        {privateMode && (
+          <p role="status" className="px-4 py-2 text-center text-sm text-[var(--text-muted)]">
+            Private chat · Not saved to history or synced. Cleared when you leave private mode or reload.
+            Text only; no saved memories or plugins. Messages are still processed by AI providers.
+          </p>
+        )}
         <main
           className={`chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden overscroll-none ${messages.length ? 'has-messages' : 'is-empty'}`}
         >
@@ -442,21 +468,19 @@ function WorkspaceShellContent() {
                 onSteerResearch={steerResearch}
               />
             ) : (
-              /* Empty state: the greeting takes the whole flexible area above
-                 the dock and is centered in it on both axes, so it stays
-                 optically centered whatever the keyboard or viewport does. */
-              <div className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-center justify-center">
+              <div className="welcome-inner kv-welcome-inner kv-welcome-art website-studio-welcome flex w-full flex-1 flex-col items-center justify-center">
+                <Suspense fallback={null}>
+                  <WelcomeSculpture />
+                </Suspense>
                 <WelcomeGreeting animate={!hasEverSent} />
-                <p className="kv-welcome-subtitle">Ask anything, or choose a starting point.</p>
-                <StarterPrompts onSelect={handleStarterSelect} />
+                {!privateMode && <WebsiteStudioLauncher />}
               </div>
             )}
-            {/* Docked composer: `mt-auto` + `shrink-0` pin it to the bottom of
-                the flex column and keep the thread length from ever pushing it
-                off-screen or squeezing it. */}
+            {/* Keep the dock mounted in the same position when a conversation starts. */}
             <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">
               {composer}
             </div>
+            
           </div>
         </main>
       </div>
@@ -471,17 +495,11 @@ function WorkspaceShellContent() {
             toggle={toggle}
             setTheme={setThemePreference}
             openSettings={openSettings}
-            openShortcuts={openShortcuts}
-            exportActive={activeThread ? () => handleExportThread(activeThread) : undefined}
-            shareActive={activeThread ? () => void handleShareThread(activeThread) : undefined}
+            exportActive={!privateMode && activeThread ? () => handleExportThread(activeThread) : undefined}
+            shareActive={!privateMode && activeThread ? () => void handleShareThread(activeThread) : undefined}
             nextThread={() => navigateThread(1)}
             previousThread={() => navigateThread(-1)}
           />
-        </Suspense>
-      )}
-      {shortcutsOpen && (
-        <Suspense fallback={null}>
-          <ShortcutsDialog open onOpenChange={setShortcutsOpen} />
         </Suspense>
       )}
       <Dialog

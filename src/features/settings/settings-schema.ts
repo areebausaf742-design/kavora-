@@ -11,6 +11,9 @@ import { MAX_SYSTEM_INSTRUCTIONS } from '@/lib/workspace-storage';
 
 /** localStorage key for the instant-read settings cache. */
 export const SETTINGS_CACHE_KEY = 'kavora.settings.v1';
+/** Account-scoped recovery of unsynced edits across sign-out. */
+export const pendingSettingsKey = (accountId: string) =>
+  `${SETTINGS_CACHE_KEY}.pending.${accountId}`;
 
 /** Maximum accepted request body size for PATCH /api/settings (8KB). */
 export const SETTINGS_MAX_BODY_BYTES = 8 * 1024;
@@ -75,6 +78,11 @@ export const settingsPatchSchema = z.strictObject({
 });
 
 export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
+
+/** Settings reads and exports must agree on the legacy column precedence. */
+export function storedSettingsData(row: { data?: unknown; settings?: unknown }): unknown {
+  return row.settings ?? row.data ?? {};
+}
 
 /** Deep-merge a partial patch over a full settings object. */
 export function mergeSettings(base: KavoraSettings, patch: SettingsPatch): KavoraSettings {

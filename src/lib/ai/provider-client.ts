@@ -1,8 +1,9 @@
+import { MODELS, type ModelProvider } from '@/lib/models';
+
 export const providers = {
-  // Default server provider: NVIDIA NIM's hosted, OpenAI-compatible API. Listed
-  // first so the fallback order also prefers it when KAVORA_PRIMARY_PROVIDER is
-  // unset. Model IDs follow NVIDIA's published catalogue (publisher/model); the
-  // catalogue changes often, so verify them against GET /v1/models when rotating.
+  // NVIDIA NIM's hosted, OpenAI-compatible API. Model IDs follow NVIDIA's
+  // published catalogue (publisher/model); the catalogue changes often, so
+  // verify them against GET /v1/models when rotating.
   nvidia: {
     name: 'NVIDIA NIM',
     env: 'NVIDIA_API_KEY',
@@ -106,11 +107,105 @@ export const STREAM_TOTAL_CEILING_MS = 240_000;
 export const PROVIDER_FAILOVER_DEADLINE_MS = 285_000;
 /** Upstream statuses that earn one automatic retry before the first token is emitted. */
 export const STREAM_RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
+
+/**
+ * HTTP status that means "busy right now", never "this request is wrong".
+ *
+ * Capacity is the one failure that must not end the turn: the same lane on the
+ * same model answers as soon as the window opens, so it is waited out with a
+ * bounded, Retry-After-aware backoff instead of being surfaced as a quota error.
+ */
+export const CAPACITY_STATUS = 429;
+/**
+ * Default total time one stream attempt may spend waiting out capacity (HTTP
+ * 429) before the busy response is surfaced to the caller. Deployments raise
+ * or lower it with `KAVORA_CAPACITY_RETRY_BUDGET_MS`; `0` restores the old
+ * fail-fast behaviour.
+ */
+export const DEFAULT_CAPACITY_RETRY_BUDGET_MS = 60_000;
+/** One upstream `Retry-After` is honored up to this long per wait. */
+const MAX_CAPACITY_WAIT_MS = 30_000;
+/** Exponential backoff when the upstream sends no `Retry-After`. */
+const CAPACITY_BACKOFF_BASE_MS = 500;
+const CAPACITY_BACKOFF_MAX_MS = 10_000;
+
+/**
+ * Resolved capacity-wait budget for one stream attempt. Read per call so tests
+ * and operators can tune (or disable) it without a rebuild.
+ */
+export function capacityRetryBudgetMs(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = env.KAVORA_CAPACITY_RETRY_BUDGET_MS?.trim();
+  if (raw === undefined || raw === '') return DEFAULT_CAPACITY_RETRY_BUDGET_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0
+    ? Math.floor(parsed)
+    : DEFAULT_CAPACITY_RETRY_BUDGET_MS;
+}
 export const BUILT_IN_LIVE_MAX_CHARACTERS = 200_000;
 export const DEFAULT_LIVE_HEADER = 'x-kavora-default-live';
 
+/**
+ * Ordered, deduplicated API keys for one provider.
+ *
+ * A deployment can supply a pool instead of a single secret:
+ * - comma- or whitespace-separated values inside the primary variable, e.g.
+ *   `OPENROUTER_API_KEY=key-a,key-b`
+ * - numbered variables, e.g. `OPENROUTER_API_KEY_2` through `_5`
+ *
+ * Every key becomes its own failover lane, so one free tier hitting its quota
+ * no longer ends the turn while another configured key can still answer.
+ * Secrets are read from the server environment only; nothing is logged.
+ */
+export function providerApiKeys(
+  envName: string,
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  const raw: string[] = [];
+  const collect = (value: string | undefined) => {
+    if (!value) return;
+    for (const part of value.split(/[,\s]+/)) {
+      if (part.trim()) raw.push(part.trim());
+    }
+  };
+  collect(env[envName]);
+  for (let index = 2; index <= 5; index += 1) collect(env[`${envName}_${index}`]);
+  return [...new Set(raw)];
+}
+
 export type Provider = keyof typeof providers;
 export type Connection = { provider: Provider; model: string; apiKey: string };
+
+/**
+ * Which server provider leads this deployment.
+ *
+ * Order of preference:
+ * 1. `KAVORA_PRIMARY_PROVIDER`, but only when that provider's key is present
+ *    (a name without a credential cannot serve a turn).
+ * 2. NVIDIA NIM, then Gemini, preserving the historical default order.
+ */
+export function preferredServerProvider(
+  env: Record<string, string | undefined> = process.env,
+): Provider | undefined {
+  const configured = env.KAVORA_PRIMARY_PROVIDER?.trim();
+  if (
+    configured &&
+    Object.hasOwn(providers, configured) &&
+    env[providers[configured as Provider].env]?.trim()
+  ) {
+    return configured as Provider;
+  }
+  if (env.NVIDIA_API_KEY?.trim()) return 'nvidia';
+  if (env.GEMINI_API_KEY?.trim()) return 'gemini';
+  return undefined;
+}
+
+
+function pickerModel(provider: Provider, model: string): (typeof MODELS)[number] | undefined {
+  const modelProvider: ModelProvider | Provider = provider === 'gemini' ? 'google' : provider;
+  return MODELS.find((entry) => entry.provider === modelProvider && entry.apiModelId === model);
+}
 
 /**
  * Explicitly verified reasoning configurations. These are model IDs and API
@@ -129,12 +224,65 @@ const DOCUMENTED_REASONING_MODELS: Record<Provider, readonly string[]> = {
 };
 
 export function supportsDocumentedReasoning(provider: Provider, model: string): boolean {
-  return DOCUMENTED_REASONING_MODELS[provider].includes(model);
+  const picker = pickerModel(provider, model);
+  return picker ? picker.supportsThinking : DOCUMENTED_REASONING_MODELS[provider].includes(model);
 }
 
 /** The model selected for a provider's verified reasoning lane, if configured. */
 export function documentedReasoningModel(provider: Provider): string | undefined {
   return providers[provider].models.find((model) => supportsDocumentedReasoning(provider, model));
+}
+
+/**
+ * Verified image-input capability per provider/model.
+ *
+ * Only ids with official documentation that the model accepts image input are
+ * listed. Everything else — every Groq text model, unknown BYOK ids, and models
+ * whose vision support is not documented — fails closed rather than being sent a
+ * text-only request that the user would read as "the photo was analyzed".
+ *
+ * Sources: OpenAI chat-completions image inputs (`image_url` content parts) for
+ * the GPT-4.1 family; Anthropic Messages `image` content blocks for Claude
+ * Sonnet/Opus/Haiku 4.x; Gemini `generateContent` `inlineData` parts for the
+ * Flash family; OpenRouter passes through the underlying model's vision support.
+ */
+const DOCUMENTED_VISION_MODELS: Record<Provider, readonly string[]> = {
+  // NIM's hosted Llama/Nemotron chat catalogue is text-only for Kavora's models.
+  nvidia: [],
+  openai: ['gpt-4.1-mini', 'gpt-4.1'],
+  anthropic: ['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-haiku-4-5'],
+  gemini: ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-3.5-flash-lite'],
+  // The automatic Groq catalog is text-only. Exact picker/BYOK models are
+  // checked independently through supportsDocumentedVision below.
+  groq: [],
+  openrouter: [
+    'openai/gpt-4.1-mini',
+    'anthropic/claude-sonnet-4.6',
+    'google/gemini-3.5-flash-lite',
+  ],
+};
+
+/** True only when official docs confirm this exact provider/model pair reads images. */
+export function supportsDocumentedVision(provider: Provider, model: string): boolean {
+  const picker = pickerModel(provider, model);
+  return picker ? picker.supportsVision : DOCUMENTED_VISION_MODELS[provider].includes(model);
+}
+
+/** Every model for this provider that is verified to accept image input. */
+export function documentedVisionModel(provider: Provider): string | undefined {
+  return DOCUMENTED_VISION_MODELS[provider][0];
+}
+
+/** Safe, actionable failure for a provider/model that cannot read photos. */
+export const VISION_UNSUPPORTED_MESSAGE =
+  'The selected model cannot read photos. Choose a photo-capable model, or remove the photos to continue.';
+
+export class VisionUnsupportedError extends Error {
+  readonly code = 'vision_unsupported';
+  constructor() {
+    super(VISION_UNSUPPORTED_MESSAGE);
+    this.name = 'VisionUnsupportedError';
+  }
 }
 
 /** Native request fields for a verified provider/model pair; undefined means fail closed. */
@@ -149,12 +297,20 @@ function reasoningRequestFields(
     case 'gemini':
       return { thinkingConfig: { thinkingLevel: 'high' } };
     case 'groq':
+      if (model === 'qwen/qwen3.8-27b') {
+        // Groq documents thinking/instruct switching and hidden or parsed
+        // reasoning for Qwen; it does not document GPT-OSS's include_reasoning
+        // field for this model.
+        return { reasoning_effort: 'high', reasoning_format: 'hidden' };
+      }
       // Groq's GPT-OSS reasoning models accept `reasoning_effort` and document
       // `include_reasoning: false` for suppressing the reasoning channel;
       // `reasoning_format` is rejected for these models and cannot be combined
       // with `include_reasoning` (they are mutually exclusive).
       return { reasoning_effort: 'high', include_reasoning: false };
     case 'openrouter':
+      // OpenRouter takes its own `reasoning` object and returns the reasoning
+      // channel separately, which Kavora does not replay.
       return { reasoning: { effort: 'high', exclude: true } };
     case 'openai':
     case 'nvidia':
@@ -274,8 +430,20 @@ export function resolveBuiltInLiveModel(headers = new Headers()): string | null 
   return isBuiltInLiveEnabled(headers) ? peekBuiltInLiveModelId() : null;
 }
 
+/**
+ * Deployment kill switch for the built-in keyless lane: when
+ * `KAVORA_DISABLE_DEFAULT_LIVE=1`, the server never calls the anonymous
+ * upstream (`gen.pollinations.ai`) on its own — vendor keys, BYOK, or nothing.
+ * Self-hosters who must not emit third-party AI requests set this; CI sets it
+ * so browser E2E is hermetic instead of depending on anonymous-tier availability.
+ */
+function isDefaultLiveDisabled(): boolean {
+  return runtimeEnv('KAVORA_DISABLE_DEFAULT_LIVE')?.trim() === '1';
+}
+
 /** Whether the built-in keyless lane is enabled for the current request. */
 export function isBuiltInLiveEnabled(headers = new Headers()): boolean {
+  if (isDefaultLiveDisabled()) return false;
   const override = readOptionalHeader(headers, DEFAULT_LIVE_HEADER);
   return override === 'true' || (override !== 'false' && !isTestRuntime());
 }
@@ -418,7 +586,10 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
   const inputs = stringList(record.input_modalities);
   const supportsVision =
     inputs?.includes('image') === true ||
-    capabilities?.some((capability) => capability === 'vision' || capability === 'image' || capability === 'multimodal') === true;
+    capabilities?.some(
+      (capability) =>
+        capability === 'vision' || capability === 'image' || capability === 'multimodal',
+    ) === true;
 
   const health = record.health;
   const rawHealth =
@@ -448,6 +619,14 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
   };
 }
 
+type BuiltInModelRequirements = {
+  requireReasoning?: boolean;
+  preferReasoning?: boolean;
+  requireVision?: boolean;
+  /** Only select a model which advertises function calling. */
+  requireTools?: boolean;
+};
+
 /**
  * Pick the built-in chat model from a raw `GET /v1/models` payload. Free,
  * healthy, official models win and catalogue order breaks ties. When
@@ -461,7 +640,7 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
  */
 export function selectBuiltInLiveModel(
   payload: unknown,
-  options: { requireReasoning?: boolean; preferReasoning?: boolean; requireVision?: boolean } = {},
+  options: BuiltInModelRequirements = {},
 ): BuiltInLiveModel | null {
   if (typeof payload !== 'object' || payload === null) return null;
   const data = (payload as { data?: unknown }).data;
@@ -481,7 +660,8 @@ export function selectBuiltInLiveModel(
           // never healthy.
           model.healthVerified),
     )
-    .filter((model) => !options.requireVision || model.supportsVision);
+    .filter((model) => !options.requireVision || model.supportsVision)
+    .filter((model) => !options.requireTools || model.supportsTools);
   if (usable.length === 0) return null;
   return [...usable].sort((a, b) => {
     if (options.requireVision && a.supportsVision !== b.supportsVision) {
@@ -509,7 +689,8 @@ type DiscoveryCache = {
 
 // Capability requirements are part of the cache key: normal discovery, strict
 // reasoning discovery, failures, and concurrent work never share results.
-let discoveryCache = new Map<'normal' | 'preferred' | 'reasoning' | 'vision' | 'reasoning-vision', DiscoveryCache>();
+type DiscoveryMode = 'normal' | 'preferred' | 'reasoning' | 'vision' | 'reasoning-vision';
+let discoveryCache = new Map<DiscoveryMode | `tools-${DiscoveryMode}`, DiscoveryCache>();
 
 /** Drop the cached catalogue selection (test hook and redeploy hygiene). */
 export function resetBuiltInLiveModelCache(): void {
@@ -524,7 +705,7 @@ export function peekBuiltInLiveModelId(): string | null {
 
 async function fetchBuiltInLiveModelCatalogue(
   fetchImpl: typeof fetch,
-  options: { requireReasoning?: boolean; preferReasoning?: boolean; requireVision?: boolean } = {},
+  options: BuiltInModelRequirements = {},
 ): Promise<BuiltInLiveModel> {
   if (typeof fetchImpl !== 'function') throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
   let response: Response;
@@ -545,11 +726,7 @@ async function fetchBuiltInLiveModelCatalogue(
       throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
     }
     const payload: unknown = await response.json();
-    const model = selectBuiltInLiveModel(payload, {
-      requireReasoning: options.requireReasoning,
-      preferReasoning: options.preferReasoning,
-      requireVision: options.requireVision,
-    });
+    const model = selectBuiltInLiveModel(payload, options);
     if (!model && options.requireReasoning) throw new ReasoningUnavailableError();
     if (!model) throw new Error(BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE);
     return model;
@@ -576,20 +753,12 @@ async function fetchBuiltInLiveModelCatalogue(
  * retried afterwards. Errors are safe and secret-free.
  */
 export async function resolveBuiltInLiveModelEntry(
-  options: {
-    fetchImpl?: typeof fetch;
-    now?: () => number;
-    requireReasoning?: boolean;
-    /** Require a model whose catalogue metadata advertises image input. */
-    requireVision?: boolean;
-    /** @deprecated Prefer requireReasoning; retained for ordinary model ordering. */
-    preferReasoning?: boolean;
-  } = {},
+  options: BuiltInModelRequirements & { fetchImpl?: typeof fetch; now?: () => number } = {},
 ): Promise<BuiltInLiveModel> {
   const now = options.now ?? Date.now;
   const requireReasoning = options.requireReasoning === true;
   const requireVision = options.requireVision === true;
-  const key = requireVision
+  const mode = requireVision
     ? requireReasoning
       ? 'reasoning-vision'
       : 'vision'
@@ -598,6 +767,7 @@ export async function resolveBuiltInLiveModelEntry(
       : options.preferReasoning
         ? 'preferred'
         : 'normal';
+  const key = options.requireTools ? (`tools-${mode}` as const) : mode;
   const cache = discoveryCache.get(key) ?? {};
   discoveryCache.set(key, cache);
   if (cache.model && cache.model.expiresAt > now()) return cache.model.value;
@@ -609,6 +779,7 @@ export async function resolveBuiltInLiveModelEntry(
       requireReasoning,
       preferReasoning: options.preferReasoning,
       requireVision,
+      requireTools: options.requireTools,
     })
       .then((model) => {
         cache.model = {
@@ -860,7 +1031,10 @@ function sanitizeGeminiErrorBody(
   safeBody = safeBody
     .replace(/\bAIza[0-9A-Za-z_-]{16,}\b/g, '[REDACTED_API_KEY]')
     .replace(/\b(?:sk-ant|sk|nvapi|gsk|sk-or)-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
-    .replace(/((?:api[_-]?key|authorization|access[_-]?token|token|secret)[\"']?\s*[:=]\s*[\"']?)[^\"',\s}]+/gi, '$1[REDACTED]')
+    .replace(
+      /((?:api[_-]?key|authorization|access[_-]?token|token|secret)[\"']?\s*[:=]\s*[\"']?)[^\"',\s}]+/gi,
+      '$1[REDACTED]',
+    )
     .replace(/data:[^,;\s]+;base64,[A-Za-z0-9+/=]+/gi, '[REDACTED_DATA_URL]')
     .replace(/[A-Za-z0-9+/]{100,}={0,2}/g, '[REDACTED_BASE64]');
   return safeBody;
@@ -880,8 +1054,59 @@ function observeGeminiErrorResponse(
   };
 }
 
+/** Per-attempt capacity configuration: a wait budget and a watchdog poke. */
+type CapacityRetry = { budgetMs: number; onWait?: () => void };
+
 /**
- * Open an upstream response with one automatic retry on HTTP 429/502/503.
+ * Effective capacity budget for one stream call. An explicit option always
+ * wins; otherwise `noRetry` callers (correction passes, TTFT failover,
+ * auxiliary judges) fail fast, while ordinary answer lanes get the
+ * environment-resolved budget — so even the fast tier waits out a busy model.
+ */
+function effectiveCapacityBudgetMs(options: {
+  noRetry?: boolean;
+  capacityRetryBudgetMs?: number;
+}): number {
+  if (options.capacityRetryBudgetMs !== undefined) {
+    return Math.max(0, Math.floor(options.capacityRetryBudgetMs));
+  }
+  return options.noRetry ? 0 : capacityRetryBudgetMs();
+}
+
+/**
+ * How long to wait before the next capacity attempt: the upstream's own
+ * `Retry-After` when it fits the remaining budget, otherwise jittered
+ * exponential backoff (the jitter spreads a synchronized burst of clients that
+ * all observed the same 429). Returns null once the budget is spent.
+ */
+function capacityWaitMs(
+  attempt: number,
+  response: Response,
+  remainingBudgetMs: number,
+): number | null {
+  if (remainingBudgetMs < 100) return null;
+  const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after') ?? null);
+  const backoffMs = Math.min(
+    CAPACITY_BACKOFF_MAX_MS,
+    CAPACITY_BACKOFF_BASE_MS * 2 ** (attempt - 1),
+  );
+  const jitteredMs = Math.round(backoffMs * (0.8 + Math.random() * 0.4));
+  const targetMs =
+    retryAfterMs !== null && retryAfterMs > 0
+      ? Math.min(retryAfterMs, MAX_CAPACITY_WAIT_MS)
+      : jitteredMs;
+  return Math.min(targetMs, remainingBudgetMs);
+}
+
+/**
+ * Open an upstream response with automatic retries before the first token.
+ *
+ * - HTTP 502/503/504 earn one retry when `retry` is set.
+ * - HTTP 429 (capacity) is waited out on the same lane and model for the
+ *   configured budget with Retry-After-aware backoff; only a spent budget
+ *   surfaces the busy response. This is what keeps a selected flagship model
+ *   answering under load instead of erroring with "at capacity".
+ *
  * The retry can only happen before the first token is emitted — once the
  * response body starts streaming, mid-stream failures propagate to the caller.
  */
@@ -891,15 +1116,46 @@ async function fetchUpstreamWithRetry(
   init: RequestInit,
   retry = true,
   onResponse?: (response: Response) => Promise<void>,
+  capacity?: CapacityRetry,
 ): Promise<Response> {
   const signal = init.signal ?? undefined;
-  for (let attempt = 1; ; attempt++) {
+  let transientAttempts = 0;
+  let capacityAttempt = 0;
+  let capacitySpentMs = 0;
+  for (;;) {
     if (signal?.aborted) {
       throw signal.reason ?? new DOMException('Aborted', 'AbortError');
     }
     const response = await fetchImpl(input, init);
     if (onResponse) await onResponse(response).catch(() => undefined);
-    if (!retry || response.ok || attempt >= 2 || !STREAM_RETRYABLE_STATUSES.has(response.status)) {
+    if (response.ok) return response;
+
+    if (response.status === CAPACITY_STATUS && (capacity?.budgetMs ?? 0) > 0) {
+      capacityAttempt += 1;
+      const waitMs = capacityWaitMs(
+        capacityAttempt,
+        response,
+        capacity!.budgetMs - capacitySpentMs,
+      );
+      if (waitMs !== null) {
+        capacitySpentMs += waitMs;
+        await response.body?.cancel().catch(() => undefined);
+        // A deliberate capacity wait must not read as a silent lane: reset the
+        // stream watchdog so the wait counts against the capacity budget, not
+        // the first-chunk window.
+        capacity?.onWait?.();
+        await abortableSleep(waitMs, signal);
+        continue;
+      }
+      // Budget spent: fall through to the ordinary transient path below.
+    }
+
+    transientAttempts += 1;
+    if (
+      !retry ||
+      transientAttempts >= 2 ||
+      !STREAM_RETRYABLE_STATUSES.has(response.status)
+    ) {
       return response;
     }
     const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after') ?? null);
@@ -991,7 +1247,10 @@ export async function* iterateCompletionStream(
         } catch {
           continue;
         }
-        const finish = extractFinishReason('openai', parsed as Parameters<typeof extractFinishReason>[1]);
+        const finish = extractFinishReason(
+          'openai',
+          parsed as Parameters<typeof extractFinishReason>[1],
+        );
         if (finish) onFinish?.(finish);
         onFrame?.(parsed);
         const text = extractStreamText(parsed);
@@ -1080,14 +1339,24 @@ export async function* streamBuiltInFreeProvider(
     headers?: HeadersInit;
     firstChunkMs?: number;
     noRetry?: boolean;
+    /**
+     * Total time this attempt may spend waiting out capacity (HTTP 429) before
+     * the busy response is surfaced. Defaults to `capacityRetryBudgetMs()`
+     * (env `KAVORA_CAPACITY_RETRY_BUDGET_MS`); `noRetry` callers default to 0
+     * unless this is set explicitly. 0 disables capacity waiting.
+     */
+    capacityRetryBudgetMs?: number;
     reasoningEffort?: 'low' | 'medium' | 'high';
     requireReasoning?: boolean;
+    /** Prefer a reasoning-capable general model without requiring Think mode. */
+    preferReasoning?: boolean;
     structuredOutput?: boolean;
     /** Select a catalogue model that advertises image input. */
     requireVision?: boolean;
     onFinish?: (reason: 'length' | 'stop' | 'other') => void;
     /** Read-only functions the model may call. Sent only to a tool-capable model. */
     tools?: readonly ProviderToolDefinition[];
+    requireTools?: boolean;
     /** Receives the tool calls a completed response asked for (never partial ones). */
     onToolCall?: (calls: ProviderToolCall[]) => void;
   } = {},
@@ -1100,8 +1369,9 @@ export async function* streamBuiltInFreeProvider(
   const discovered = await resolveBuiltInLiveModelEntry({
     fetchImpl,
     requireReasoning,
-    preferReasoning: options.reasoningEffort === 'high',
+    preferReasoning: options.preferReasoning ?? options.reasoningEffort === 'high',
     requireVision: options.requireVision === true,
+    requireTools: options.requireTools,
   });
   const model = discovered.id;
   const reasoningEffort = requireReasoning
@@ -1122,7 +1392,10 @@ export async function* streamBuiltInFreeProvider(
   // Every turn gets exactly the requested first-chunk window (floored at 1s):
   // there is no 60-second step-timeout floor, so a hung lane surfaces quickly
   // and the engine can fail over instead of stalling the whole message.
-  const builtInFirstChunkMs = Math.max(1_000, options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS);
+  const builtInFirstChunkMs = Math.max(
+    1_000,
+    options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS,
+  );
   const watchdog = createStreamWatchdog(
     signal,
     Math.max(options.timeoutMs ?? STREAM_IDLE_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS),
@@ -1131,9 +1404,12 @@ export async function* streamBuiltInFreeProvider(
   );
   // Tools are only proposed to a model whose live catalogue entry advertises
   // function calling; anything else keeps the previous tool-free request.
-  const tools =
-    options.tools?.length && discovered.supportsTools ? options.tools : undefined;
+  const tools = options.tools?.length && discovered.supportsTools ? options.tools : undefined;
   const wantStructuredJson = Boolean(options.structuredOutput && !tools);
+  const capacityRetry: CapacityRetry = {
+    budgetMs: effectiveCapacityBudgetMs(options),
+    onWait: watchdog.poke,
+  };
   const send = (withTools: boolean, withJsonFormat: boolean): Promise<Response> =>
     fetchUpstreamWithRetry(
       fetchImpl,
@@ -1160,10 +1436,17 @@ export async function* streamBuiltInFreeProvider(
         credentials: 'omit',
       },
       !options.noRetry,
+      undefined,
+      capacityRetry,
     );
   try {
     let response = await send(true, wantStructuredJson);
-    if (tools && !response.ok && isToolUnsupportedStatus(response.status)) {
+    if (
+      tools &&
+      !options.requireTools &&
+      !response.ok &&
+      isToolUnsupportedStatus(response.status)
+    ) {
       // The upstream rejected the tools field: degrade to the tool-free request.
       await response.body?.cancel().catch(() => undefined);
       response = await send(false, wantStructuredJson);
@@ -1369,10 +1652,7 @@ export class ProviderToolCallBuffer {
     if (seed.id && !call.id) call.id = seed.id;
     if (seed.name && !call.name) call.name = seed.name;
     if (seed.arguments) {
-      call.arguments = (call.arguments + seed.arguments).slice(
-        0,
-        MAX_PROVIDER_TOOL_ARGUMENT_CHARS,
-      );
+      call.arguments = (call.arguments + seed.arguments).slice(0, MAX_PROVIDER_TOOL_ARGUMENT_CHARS);
     }
   }
 
@@ -1424,8 +1704,7 @@ export class ProviderToolCallBuffer {
       for (const part of parts) {
         const call = part?.functionCall;
         if (!call || typeof call.name !== 'string' || !call.name) continue;
-        const args =
-          call.args && typeof call.args === 'object' ? JSON.stringify(call.args) : '{}';
+        const args = call.args && typeof call.args === 'object' ? JSON.stringify(call.args) : '{}';
         this.slot(`part:${this.calls.size}`, { name: call.name, arguments: args });
       }
       return;
@@ -1487,9 +1766,7 @@ export function anthropicTools(
     name: tool.name,
     description: tool.description,
     input_schema: tool.parameters,
-    ...(cacheLast && index === tools.length - 1
-      ? { cache_control: { type: 'ephemeral' } }
-      : {}),
+    ...(cacheLast && index === tools.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}),
   }));
 }
 
@@ -1530,14 +1807,15 @@ function geminiSchema(value: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (!GEMINI_SCHEMA_KEYS.has(key)) continue;
-    out[key] = key === 'properties' && entry && typeof entry === 'object'
-      ? Object.fromEntries(
-          Object.entries(entry as Record<string, unknown>).map(([name, schema]) => [
-            name,
-            geminiSchema(schema),
-          ]),
-        )
-      : geminiSchema(entry);
+    out[key] =
+      key === 'properties' && entry && typeof entry === 'object'
+        ? Object.fromEntries(
+            Object.entries(entry as Record<string, unknown>).map(([name, schema]) => [
+              name,
+              geminiSchema(schema),
+            ]),
+          )
+        : geminiSchema(entry);
   }
   return out;
 }
@@ -1593,15 +1871,26 @@ export interface ProviderStreamOptions {
   /** Receives `length` when the provider stopped because of the output cap. */
   onFinish?: (reason: 'length' | 'stop' | 'other') => void;
   fetchImpl?: typeof fetch;
-  modelId?: 'kavora' | 'kavora-pro' | 'kavora-light';
+  modelId?: import('@/lib/ai/types').ModelId;
   extendedThinking?: boolean;
   /** Enforce strict JSON `{"thought","answer"}` structured output on final synthesis. */
   structuredOutput?: boolean;
   thinkingLevel?: 'minimal' | 'low' | 'high';
   firstChunkMs?: number;
+  /** Absolute first-answer deadline shared across retries; raw SSE pings cannot extend it. */
+  firstVisibleDeadline?: number;
   noRetry?: boolean;
+  /**
+   * Total time this attempt may spend waiting out capacity (HTTP 429) before
+   * the busy response is surfaced. Defaults to `capacityRetryBudgetMs()` (env
+   * `KAVORA_CAPACITY_RETRY_BUDGET_MS`, 60 s); `noRetry` callers default to 0
+   * (fail fast) unless this is set explicitly. 0 disables capacity waiting.
+   */
+  capacityRetryBudgetMs?: number;
   /** Read-only functions the model may call this turn. Omitted when empty. */
   tools?: readonly ProviderToolDefinition[];
+  /** Do not silently retry a tool-dependent turn without its functions. */
+  requireTools?: boolean;
   /** Receives the tool calls a completed response asked for (never partial ones). */
   onToolCall?: (calls: ProviderToolCall[]) => void;
 }
@@ -1623,7 +1912,14 @@ export class ProviderHttpError extends Error {
 /** Credential-free classification of one upstream failure, for structured logs. */
 export interface ProviderFailureDescription {
   /** `http` = non-2xx response, `timeout` = watchdog fired, `network` = fetch threw. */
-  kind: 'http' | 'timeout' | 'aborted' | 'reasoning_unavailable' | 'network' | 'error';
+  kind:
+    | 'http'
+    | 'timeout'
+    | 'aborted'
+    | 'reasoning_unavailable'
+    | 'vision_unsupported'
+    | 'network'
+    | 'error';
   /** Upstream status when the provider answered at all. */
   status?: number;
   /** Error class name only; upstream messages may echo request content. */
@@ -1645,6 +1941,9 @@ export function describeProviderFailure(error: unknown): ProviderFailureDescript
   }
   if (error instanceof ReasoningUnavailableError) {
     return { kind: 'reasoning_unavailable', name: error.name };
+  }
+  if (error instanceof VisionUnsupportedError) {
+    return { kind: 'vision_unsupported', name: error.name };
   }
   if (error.name === 'TimeoutError') return { kind: 'timeout', name: error.name };
   if (error.name === 'AbortError') return { kind: 'aborted', name: error.name };
@@ -1744,7 +2043,43 @@ export function extractFinishReason(
   return 'other';
 }
 
+/** Bound selected-model startup independently of upstream heartbeats and retry waits. */
 export async function* streamProvider(
+  connection: Connection,
+  messages: Message[],
+  signal?: AbortSignal,
+  options: ProviderStreamOptions = {},
+): AsyncGenerator<string> {
+  if (options.firstVisibleDeadline === undefined) {
+    yield* streamProviderAttempt(connection, messages, signal, options);
+    return;
+  }
+  const remaining = options.firstVisibleDeadline - Date.now();
+  if (remaining <= 0) {
+    throw new DOMException('The selected model did not start answering in time.', 'TimeoutError');
+  }
+  const deadline = new AbortController();
+  const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+  const timer = setTimeout(() => {
+    deadline.abort(new DOMException('The selected model did not start answering in time.', 'TimeoutError'));
+  }, remaining);
+  try {
+    for await (const chunk of streamProviderAttempt(connection, messages, combined, {
+      ...options,
+      onToolCall: (calls) => {
+        if (calls.length > 0) clearTimeout(timer);
+        options.onToolCall?.(calls);
+      },
+    })) {
+      if (chunk.trim()) clearTimeout(timer);
+      yield chunk;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function* streamProviderAttempt(
   connection: Connection,
   messages: Message[],
   signal?: AbortSignal,
@@ -1752,6 +2087,14 @@ export async function* streamProvider(
 ): AsyncGenerator<string> {
   const { provider, model } = connection;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  // Photo turns only ever reach a provider/model pair whose image input is
+  // documented. A text-only fallback would answer about photos it never saw.
+  if (
+    messages.some((message) => message.images?.length) &&
+    !supportsDocumentedVision(provider, model)
+  ) {
+    throw new VisionUnsupportedError();
+  }
   const system = messages
     .filter((m) => m.role === 'system')
     .map((m) => m.content)
@@ -1819,9 +2162,12 @@ export async function* streamProvider(
     };
   } else if (provider === 'gemini') {
     path = `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-    const thinkingLevel =
+    const requestedThinkingLevel =
       options.thinkingLevel ??
       (options.modelId === 'kavora-pro' || options.extendedThinking ? 'high' : 'low');
+    // Gemini 3.8 documents that `minimal` is rejected. The router's minimal
+    // speed hint therefore uses the lowest supported explicit level instead.
+    const thinkingLevel = requestedThinkingLevel === 'minimal' ? 'low' : requestedThinkingLevel;
     body = {
       contents: turns.map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
@@ -1855,17 +2201,35 @@ export async function* streamProvider(
   // floored at 1s. The old 60s step-timeout floor kept a hung lane alive long
   // enough to show the user a timeout error; gaps after the first chunk still
   // use the 60s idle window below.
-  const effectiveFirstChunkMs = Math.max(1_000, options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS);
+  const effectiveFirstChunkMs = Math.max(
+    1_000,
+    options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS,
+  );
   const watchdog = createStreamWatchdog(
     signal,
     STREAM_IDLE_TIMEOUT_MS,
     STREAM_TOTAL_CEILING_MS,
     effectiveFirstChunkMs,
   );
+  const capacityRetry: CapacityRetry = {
+    budgetMs: effectiveCapacityBudgetMs(options),
+    onWait: watchdog.poke,
+  };
   try {
-    const extraHeaders: Record<string, string> = anthropicPromptCaching
-      ? { 'anthropic-beta': 'prompt-caching-2024-07-31' }
-      : {};
+    const extraHeaders: Record<string, string> = {
+      ...(anthropicPromptCaching ? { 'anthropic-beta': 'prompt-caching-2024-07-31' } : {}),
+      ...(provider === 'openrouter'
+        ? {
+            'HTTP-Referer':
+              process.env.KAVORA_APP_BASE_URL?.trim() ||
+              process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+              (process.env.VERCEL_URL
+                ? `https://${process.env.VERCEL_URL}`
+                : 'http://localhost:3000'),
+            'X-Title': 'Kavora',
+          }
+        : {}),
+    };
     const makeRequest = (requestBody: object) => ({
       method: 'POST',
       headers: { ...auth(connection), ...extraHeaders, 'Content-Type': 'application/json' },
@@ -1881,8 +2245,14 @@ export async function* streamProvider(
       makeRequest(body),
       !options.noRetry,
       observeResponse,
+      capacityRetry,
     );
-    if (tools && !response.ok && isToolUnsupportedStatus(response.status)) {
+    if (
+      tools &&
+      !options.requireTools &&
+      !response.ok &&
+      isToolUnsupportedStatus(response.status)
+    ) {
       // The provider (or a proxy in front of it) rejected the tools field:
       // degrade to the previous tool-free request instead of failing the turn.
       await response.body?.cancel().catch(() => undefined);
@@ -1892,6 +2262,7 @@ export async function* streamProvider(
         makeRequest(withoutTools(body)),
         !options.noRetry,
         observeResponse,
+        capacityRetry,
       );
     }
     if (
@@ -1904,9 +2275,12 @@ export async function* streamProvider(
       response = await fetchUpstreamWithRetry(
         fetchImpl,
         `${providers[provider].base}${path}`,
-        makeRequest(withoutStructuredOutput(tools ? withoutTools(body) : body)),
+        makeRequest(
+          withoutStructuredOutput(tools && !options.requireTools ? withoutTools(body) : body),
+        ),
         !options.noRetry,
         observeResponse,
+        capacityRetry,
       );
     }
     if (
@@ -1927,10 +2301,11 @@ export async function* streamProvider(
         makeRequest({ ...body, generationConfig }),
         !options.noRetry,
         observeResponse,
+        capacityRetry,
       );
     }
     if (!response.ok || !response.body) {
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => undefined);
       throw new ProviderHttpError(response.status);
     }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();

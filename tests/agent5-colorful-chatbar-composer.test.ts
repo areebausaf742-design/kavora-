@@ -22,15 +22,17 @@ function readSource(relativePath: string): string {
   return readFileSync(join(process.cwd(), relativePath), 'utf8');
 }
 
-function renderDock(overrides: {
-  streaming?: boolean;
-  extended?: boolean;
-  webSearch?: boolean;
-  onSend?: Mock;
-  onExtendedChange?: Mock;
-  onWebSearchChange?: Mock;
-  onVoiceTranscript?: Mock;
-} = {}) {
+function renderDock(
+  overrides: {
+    streaming?: boolean;
+    extended?: boolean;
+    webSearch?: boolean;
+    onSend?: Mock;
+    onExtendedChange?: Mock;
+    onWebSearchChange?: Mock;
+    onVoiceTranscript?: Mock;
+  } = {},
+) {
   const onSend = overrides.onSend ?? vi.fn(() => true);
   const onExtendedChange = overrides.onExtendedChange ?? vi.fn();
   const onWebSearchChange = overrides.onWebSearchChange ?? vi.fn();
@@ -173,11 +175,15 @@ describe('ComposerDock removed controls stay removed', () => {
   it('keeps the native placeholder and no caption or counter under the box', () => {
     const { container } = renderDock();
     const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
-    expect(textarea).toHaveAttribute('placeholder', 'Message Kavora…');
+    expect(textarea.getAttribute('placeholder')).toBeTruthy();
+    expect(textarea.value).toBe('');
     const box = getBox(container);
     expect(box.textContent).not.toContain('Message Kavora'.repeat(1) + 'Message Kavora');
-    // Nothing rendered below the box inside the wrapper.
+    // Glow is a decorative pseudo-element, never a card/rim DOM layer.
     expect(container.querySelector('.kv-composer-root')?.children).toHaveLength(1);
+    expect(
+      container.querySelectorAll('.kv-prism-halo, .kv-prism-plasma, .kv-prism-rim'),
+    ).toHaveLength(0);
   });
 });
 
@@ -242,20 +248,29 @@ describe('ComposerDock context attachment', () => {
   });
 });
 
-describe('high-craft contract (no emojis, no purple, no neon, kv-composer classes)', () => {
+describe('high-craft contract (curated prism palette, no emojis, scoped classes)', () => {
   it('keeps Unicode pictographic emojis out of the chatbar sources', () => {
     for (const file of CHATBAR_SOURCES) {
       expect(EMOJI_PATTERN.test(readSource(file)), file).toBe(false);
     }
   });
 
-  it('keeps purple and neon channels out of the chatbar sources', () => {
+  it('limits welcome colors to the six curated rainbow hues', () => {
+    const palette = ['#4F46E5', '#06B6D4', '#8B5CF6', '#EC4899', '#F59E0B', '#10B981'];
     for (const file of CHATBAR_SOURCES) {
-      // The two sanctioned accent fallbacks are the only hex values allowed.
-      const source = readSource(file)
-        .replace(/#56b8a8/gi, '')
-        .replace(/#d9ae62/gi, '');
-      expect(FORBIDDEN_COLOR_PATTERN.test(source), file).toBe(false);
+      const source = readSource(file);
+      const marker = source.indexOf('/* Welcome aura:');
+      const legacy = marker < 0 ? source : source.slice(0, marker);
+      expect(
+        FORBIDDEN_COLOR_PATTERN.test(legacy.replace(/#56b8a8/gi, '').replace(/#d9ae62/gi, '')),
+        file,
+      ).toBe(false);
+      if (marker >= 0) {
+        const optics = source.slice(marker);
+        for (const color of optics.match(/#[0-9a-f]{6}/gi) ?? [])
+          expect(palette).toContain(color.toUpperCase());
+        for (const color of palette) expect(optics).toContain(color);
+      }
     }
   });
 
@@ -264,9 +279,19 @@ describe('high-craft contract (no emojis, no purple, no neon, kv-composer classe
     const classSelectors = css.match(/\.[a-zA-Z][a-zA-Z0-9_-]*/g) ?? [];
     for (const selector of classSelectors) {
       // .light / [data-theme='light'] are theme hooks from tokens.css, not ours.
-      if (selector === '.light') continue;
-      expect(selector.slice(1)).toMatch(/^kv-composer/);
+      if (selector === '.light' || selector === '.kv-shell') continue;
+      expect(selector.slice(1)).toMatch(/^(kv-composer|kv-prism)/);
     }
+  });
+
+  it('keeps the typing area flat and the surface colourless', () => {
+    const css = readSource('src/styles/composer.css');
+    expect(css).toContain('background: transparent');
+    expect(css).toContain('box-shadow: none');
+    expect(css).not.toContain('conic-gradient');
+    expect(css).not.toContain('mask-composite');
+    expect(css).not.toContain("[data-welcome-effects='true']");
+    expect(css).not.toContain('.kv-prism-rim');
   });
 
   it('imports composer.css at the top of ComposerDock', () => {

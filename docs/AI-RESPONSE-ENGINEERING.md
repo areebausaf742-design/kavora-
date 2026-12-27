@@ -25,9 +25,13 @@ This document describes how Kavora assembles, budgets, streams, and grounds live
 
 The search prompt requests headings and lists rather than an evidence matrix or unsolicited source table. The legacy `<thought>` protocol is included for every Web Search turn, including fast turns: it requests a brief public approach summary (not private deliberation). When the model emits the tags, `/api/chat` streams the summary separately from the final answer. Heading and list markers are preserved in the search stream. Provider failures and empty result sets still end the turn with a typed `search` error rather than a silent, ungrounded fallback. Deep Research is a separate mode with its own verified-claim and citation contract.
 
+## Persona and knowledge posture
+
+`src/config/persona.ts` is server-owned system-prompt configuration, not model fine-tuning: it guides how a provider applies its existing knowledge, retrieval and tools, but it does not change model weights or add facts to them. The shared persona asks Kavora to answer all parts of a request, use relevant knowledge without treating brevity or the curated index as a ceiling, use available tools when they materially improve reliability, and state uncertainty rather than bluffing. It also sets a warm, respectful conversational tone and permits a restrained, context-matched emoji in informal written chat; formal, serious and technical answers stay emoji-free by default. Voice replies use the same warmth but remain spoken-only.
+
 ## Answer depth tiers (everyday vs deep)
 
-Most turns answer in the concise everyday style. When a turn genuinely needs a professional long-form answer, the engine appends `KAVORA_LONGFORM_WRITING_RULES` (a scoped "deep-answer writing contract") to the system prompt. Detection lives in `src/lib/ai/longform-intent.ts` (`detectAnswerDepth`) and is deliberately conservative — false positives would bloat simple answers, which is the failure mode the tier exists to prevent.
+Most turns answer in the concise everyday style without omitting requested details. When a turn genuinely needs a professional long-form answer, the engine appends `KAVORA_LONGFORM_WRITING_RULES` (a scoped "deep-answer writing contract") to the system prompt. Detection lives in `src/lib/ai/longform-intent.ts` (`detectAnswerDepth`) and is deliberately conservative — false positives would bloat simple answers, which is the failure mode the tier exists to prevent.
 
 The contract fires on, in priority order:
 
@@ -36,16 +40,17 @@ The contract fires on, in priority order:
 3. **The Detailed response style** in settings.
 4. **Multi-part questions** — 2+ question marks in a message of 120+ characters.
 
-The contract itself is distilled from published style guidance at the major labs (OpenAI's prompting guidance and slop-word blocklist, Anthropic's consistency/examples guidance, Google/enterprise writing standards):
+The deep-answer contract keeps the shared response rules and adds proportional development for the turn:
 
-- **Answer-first (BLUF):** the opening paragraph states the conclusion in 2–4 sentences; no preamble, no restating the question.
-- **Development order:** context → analysis → trade-offs with a clear recommendation → concrete next steps; skip any stage that adds nothing.
-- **Plain-text structure:** past ~350 words, short bare-line section labels (no markdown symbols — the plain-text contract still holds); one idea per paragraph; every paragraph must teach, clarify, decide, warn, or advance the argument.
-- **Precision:** specific numbers/names/dates over vague qualifiers; consistent terminology; active voice; concrete verbs.
-- **Anti-slop blocklist:** never "delve", "leverage" as a verb, "tapestry", "it's worth noting", "in today's rapidly evolving landscape", "not just X but Y", "in conclusion", emoji, rhetorical three-item rhythms, previews/recaps, or a summary paragraph after the takeaway.
-- **Honesty at length:** facts vs assumptions vs open questions separated; uncertainty stated once, specifically; nothing invented to fill length.
+- **Answer-first:** lead with the conclusion when appropriate; skip preambles and restating the question.
+- **Development:** cover relevant context, mechanisms, edge cases, trade-offs, examples, and next steps in the order the question needs; omit stages that add nothing.
+- **Adaptive Markdown:** the shared formatter still governs meaningful headings, readable paragraphs, numbered steps, concise tables, and code fences. Use structure to clarify, not as a fixed template.
+- **Precision:** prefer specific numbers, names, and dates when supported; keep terminology consistent; use active voice and concrete verbs.
+- **Anti-slop:** avoid canned phrases such as "delve", "leverage" as a verb, "tapestry", "it's worth noting", "in today's rapidly evolving landscape", "not just X but Y", and "in conclusion"; also avoid forced rhetorical rhythms, previews, recaps, and repeated conclusions.
+- **Emoji restraint:** formal or analytical long-form writing is emoji-free by default. Social or emotional turns follow the shared written-tone guidance; emojis are never decorative or forced.
+- **Honesty at length:** distinguish facts from assumptions and open questions; state material uncertainty specifically; do not invent details to fill space.
 
-The contract explicitly supersedes only the everyday brevity and no-section-label rules for the turn it is attached to; every other persona rule (including plain-text-only) still applies. The speculative pre-execution lane (`speculative-engine.ts`) applies the same detection so pre-computed first chunks and committed answers stay stylistically consistent. Pinned by `tests/ai-longform-writing.test.ts` (detector cases, contract content, and engine injection through a mocked upstream).
+The contract explicitly supersedes everyday brevity only; the shared Markdown formatting, persona, safety, and evidence rules remain active. The speculative pre-execution lane (`speculative-engine.ts`) applies the same depth detection so pre-computed first chunks and committed answers stay consistent. Prompt-composition tests in `tests/ai-longform-writing.test.ts` verify the contract through the mocked provider request.
 
 ## Context policy
 
@@ -72,7 +77,7 @@ Token counts are approximate (characters ÷ 4, from `token-estimator.ts`). No pr
 
 - Output caps and temperature come from the model profile. Anthropic previously used a hard-coded 4096 cap. It now uses the profile value, with 4096 as the fallback when none is given.
 - Upstream errors carry only the HTTP status (`ProviderHttpError`). The upstream body is never forwarded. The reasoning trace names the status class (rate limit, rejected request, credentials, unavailable).
-- Retry: one retry, and only for HTTP 429, 502, or 503, before the first token. Other statuses are not retried. Mid-stream failures are never retried.
+- Retry: HTTP 502/503/504 earn one retry before the first token, and only when the lane is not in fail-fast mode. Other statuses are not retried, and mid-stream failures are never retried. HTTP 429 (capacity) is different by design: the same lane and model wait the busy window out with `Retry-After`-aware jittered backoff for up to `KAVORA_CAPACITY_RETRY_BUDGET_MS` (default 60 s) before the response is surfaced — a selected flagship model keeps answering under load instead of erroring with "at capacity". `noRetry` callers (correction passes, TTFT failover, auxiliary judges) default to no capacity wait; the answer lanes pass the budget explicitly so even the fast tier waits.
 - A response that stopped at the output cap (`finish_reason: length`, `stop_reason: max_tokens`, `MAX_TOKENS`) is marked as possibly incomplete.
 - Cancellation: a client disconnect aborts the upstream request. A test verifies this.
 - `stream_options` is not sent. Some OpenAI-compatible providers reject unknown options, and that would fail the whole turn. Usage is captured only when the provider includes it anyway.
@@ -81,7 +86,7 @@ Token counts are approximate (characters ÷ 4, from `token-estimator.ts`). No pr
 
 Deep Reasoning is opt-in per turn and fails closed: when no lane can be verified, the stream ends with a typed `reasoning_unavailable` error instead of a silently weaker answer.
 
-- **BYOK / server-key providers.** Only model IDs listed in `DOCUMENTED_REASONING_MODELS` (`provider-client.ts`) may be used. Each maps to a provider-documented request shape: Anthropic `thinking: { type: "adaptive" }` + `output_config.effort: "high"`; Gemini `thinkingConfig.thinkingLevel: "high"`; Groq `reasoning_effort: "high"` + `include_reasoning: false`; OpenRouter `reasoning: { effort: "high", exclude: true }` plus a live `supported_efforts` check. OpenAI has no verified reasoning model here and always fails closed.
+- **BYOK / server-key providers.** Only model IDs listed in `DOCUMENTED_REASONING_MODELS` (`provider-client.ts`) may be used. Each maps to a provider-documented request shape: Anthropic `thinking: { type: "adaptive" }` + `output_config.effort: "high"`; Gemini `thinkingConfig.thinkingLevel: "high"`; Groq `reasoning_effort: "high"` + `include_reasoning: false`; OrcaRouter `reasoning_effort: "high"` + `include_reasoning: false`; OpenRouter `reasoning: { effort: "high", exclude: true }`. Gateway reasoning is scoped to **GLM 5.3 alone** — OrcaRouter documents `reasoning_effort` (low/medium/high) for `z-ai/glm-5.3` only, so no other gateway model inherits its reasoning fields; every other gateway id fails Deep Reasoning closed. OpenAI has no verified reasoning model here and always fails closed.
 - **Groq GPT-OSS.** `reasoning_format` is unsupported for GPT-OSS on Groq and is mutually exclusive with `include_reasoning`. Only `reasoning_effort` and `include_reasoning` are ever sent; a regression test pins the exact outbound body.
 - **Built-in Pollinations lane.** Three independent signals must all pass:
   1. **Streaming** comes from the dedicated catalogue field `supports_streaming`, never from `supported_parameters`. `false` rejects the model at parse time (the answer would be buffered); `true` and an omitted field both mean it streams.
@@ -106,12 +111,25 @@ This is the contract the orchestration consumes. It is implemented today by `fet
 
 Conflicting sources should be returned as separate entries, not merged. Consumers should not alter summaries. The orchestration never executes text from these fields.
 
+## Provider quality tiers
+
+The selected profile now determines the ordinary model lane, not only the response-length preference:
+
+- **Kavora** uses a balanced, profile-grade provider lane for ordinary questions, with a 3,072-token output budget for simple turns and 4,096 for moderate turns. It uses provider-specific model mapping rather than assuming every provider catalogue has the same ordering.
+- **Kavora Light** retains the fast lane and its smaller model/output budget for latency-sensitive turns.
+- **Kavora Pro**, explicit Think, and genuinely complex turns use the deep lane. Explicit Think keeps the existing documented-reasoning checks and fail-closed behavior.
+- The built-in Pollinations lane can prefer a catalogue-verified reasoning-capable general model for Kavora without requiring Think mode. Light can opt out of that preference. Model IDs are still discovered from the live catalogue; none are hardcoded for Pollinations.
+
+The browser request builder sends the retained thread in chronological order and appends the new user turn once. The server's transcript budgeter keeps the latest user turn verbatim and labels any omitted older context. Regression tests cover server-side transcript ordering and latest-turn preservation; the browser construction was verified by source inspection. The system prompt also tells the model to distinguish follow-ups from new topics, apply explicit corrections, and ask briefly when an unfamiliar fragment is genuinely ambiguous.
+
+These changes improve the model and context presented to providers; they do not fine-tune provider weights. Actual answer quality still depends on the selected upstream model and live provider availability.
+
 ## Evaluation
 
 Two kinds of evidence are kept separate.
 
 - **Mock evaluation** (`tests/ai-*.test.ts`, deterministic, offline): every upstream model is scripted. These tests measure what Kavora sends to a provider and how it reacts to replies. They do not measure model intelligence or answer quality. `tests/ai-response-eval.test.ts` covers eight scenarios, and the other `ai-*` files cover budgeting, evidence, provider parsing, and orchestration.
-- **Live evaluation:** not included. It needs real provider keys and network access to provider hosts, and the sandbox that produced this change could not reach them. Live answer quality is therefore unmeasured.
+- **Live answer-quality evaluation:** `docs/ANSWER-QUALITY.md` describes the opt-in 100-case benchmark, its deterministic and independent-judge evaluators, and the measured-score routing export. It requires real provider keys and network access to provider hosts. No live measurements are checked into the repository; the score configuration starts empty until a real full run is reviewed.
 
 Before and after results for `tests/ai-response-eval.test.ts` (same file, same mock, run on the baseline commit and on this change):
 
@@ -142,7 +160,7 @@ Unit tests added: budget and boundary cases, evidence formatting and bounds, unt
 
 ## Known limits and follow-ups
 
-- Answer quality against real models is unmeasured in this change.
+- Real-model answer quality is measured only when an operator explicitly runs `docs/ANSWER-QUALITY.md`; no live provider results are claimed in this change.
 - The keyless built-in lane now receives a trimmed transcript (about 12.5k tokens). Long threads on that lane lose older turns, with a digest.
 - The client (`use-workspace.ts`, owned by the workspace UI work) still sends `systemInstructions` both as a `system` message and as the field. The server removes the duplicate, so this is harmless. Removing it client-side would save a few tokens and is left to that workstream.
 - When `/api/chat` is unreachable, the client falls back to the local demo synthesizer. That is a transport decision made in the workspace hook and is not changed here.

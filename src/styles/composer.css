@@ -15,22 +15,21 @@
   display: flex;
   flex-direction: column;
   padding: 10px 10px 8px 14px;
-  background: var(--elevated);
-  border: 1px solid var(--control-border);
+  background: transparent;
+  border: 0;
   border-radius: var(--radius-composer);
-  box-shadow: var(--shadow-sm);
-  transition:
-    border-color var(--duration-fast) var(--ease-standard),
-    box-shadow var(--duration-fast) var(--ease-standard);
+  box-shadow: none;
+  transition: box-shadow var(--duration-fast) var(--ease-standard);
 }
 
+/* Keep the surface borderless while giving pointer users a subtle hover cue. */
 .kv-composer-box:hover {
-  border-color: color-mix(in srgb, var(--accent) 36%, var(--control-border));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 36%, var(--control-border));
 }
 
 .kv-composer-box:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--brand);
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .kv-composer-input {
@@ -46,6 +45,8 @@
   background: transparent;
   font-size: 16px;
   line-height: 24px;
+  font-weight: 400;
+  letter-spacing: 0;
   color: var(--text);
   overflow-y: auto;
   field-sizing: content;
@@ -61,6 +62,8 @@
   box-shadow: none;
   border: 0;
 }
+
+/* The animated perimeter is the only outer composer frame. */
 
 .kv-composer-attachments {
   display: flex;
@@ -202,16 +205,17 @@
   margin-top: 8px;
   min-height: var(--control-target);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 8px 10px;
 }
 
 .kv-composer-rail-group {
   display: flex;
   overflow: visible;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -303,17 +307,17 @@
 
 .kv-composer-pill[aria-pressed='true'],
 .kv-composer-pill-web[aria-pressed='true'] {
-  color: var(--accent);
-  background: var(--accent-subtle);
-  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  border-color: transparent;
   font-weight: 600;
 }
 
 .kv-composer-pill[aria-pressed='true']:hover:not(:disabled),
 .kv-composer-pill-web[aria-pressed='true']:hover:not(:disabled) {
-  color: var(--accent);
-  background: var(--accent-subtle);
-  border-color: var(--accent);
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 13%, transparent);
+  border-color: transparent;
 }
 
 .kv-composer-model-wrap {
@@ -327,7 +331,9 @@
   align-items: center;
   gap: 6px;
   min-height: var(--control-target);
-  max-width: 168px;
+  /* Room for the longest registry label ("Nemotron 3 Ultra 550B") so the
+     active model reads in full; ellipsis is only the last-resort safety. */
+  max-width: 232px;
   padding: 0 10px;
   border-radius: 12px;
   border: 1px solid transparent;
@@ -358,6 +364,13 @@
 .kv-composer-model-btn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.kv-composer-model-mark {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: currentColor;
 }
 
 .kv-composer-model-name {
@@ -584,7 +597,7 @@
   }
 
   .kv-composer-model-btn {
-    max-width: 132px;
+    max-width: 196px;
   }
 }
 
@@ -623,8 +636,12 @@
   }
 
   .kv-composer-model-btn {
-    max-width: 108px;
-    padding: 0 8px;
+    /* Compact paddings keep the full default model name on one line on
+       phones; longer names fall back to ellipsis. */
+    max-width: 150px;
+    gap: 4px;
+    padding: 0 6px;
+    font-size: 12px;
   }
 }
 
@@ -787,5 +804,31 @@
 
   .kv-composer-dictation-wave-bar {
     transition: none;
+  }
+}
+
+.kv-composer-input-wrap {
+  position: relative;
+  min-width: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.kv-composer-input-wrap .kv-composer-input { padding-inline: 12px; }
+.kv-composer-input-wrap .kv-composer-input::placeholder { color: var(--text-muted); }
+
+/* The composer is a plain, quiet card: one hairline ring and a surface tone.
+   The decorative rainbow perimeter was removed on purpose. */
+
+/* Prevent native placeholder wrapping from resizing an otherwise empty field. */
+.kv-composer-input:placeholder-shown { field-sizing: fixed; height: 48px; min-height: 48px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-composer-root,
+  .kv-composer-root *,
+  .kv-composer-root:is(:hover, :focus-within) {
+    animation: none !important;
+    transition: none !important;
+    transform: none;
   }
 }

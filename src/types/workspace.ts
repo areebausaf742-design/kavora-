@@ -13,8 +13,17 @@ export type MessageAttachment = {
   kind: AttachmentKind;
   size: number;
   mimeType: string;
-  /** In-memory thumbnail for images (vision-normalized JPEG). Never persisted. */
+  /**
+   * In-memory thumbnail for images. Either a vision-normalized JPEG from a
+   * server-processed upload, or the tray's transient `URL.createObjectURL`
+   * preview. Never persisted and never sent to the server.
+   */
   previewUrl?: string;
+  /**
+   * True when a photo was uploaded directly to private Storage and only its
+   * opaque reference id travels with the request. Display metadata only.
+   */
+  storageBacked?: boolean;
 };
 
 export type Thread = {
@@ -32,6 +41,17 @@ export type MessageError = {
 };
 
 /**
+ * The named pre-first-token wait: which phase of it the turn is in, the fixed
+ * copy the route authored for it, and how long the route had been waiting when
+ * that copy was written.
+ */
+export type MessageStatusLine = {
+  phase: 'waiting' | 'still-waiting' | 'slow';
+  message: string;
+  elapsedMs: number;
+};
+
+/**
  * One connected-plugin tool the turn actually ran. Streamed live as
  * `tool_start` / `tool_result` frames; the label and state are server-supplied,
  * so nothing here is derived from model output or provider payloads.
@@ -44,6 +64,8 @@ export type MessageToolActivity = {
   /** Fixed human label, e.g. `GitHub · list issues`. */
   label: string;
   state: 'running' | 'succeeded' | 'failed' | 'skipped';
+  /** Safe, fixed explanation of a failed tool call. */
+  reason?: string;
   /** Measured server-side; absent while the tool is still running. */
   durationMs?: number;
 };
@@ -53,19 +75,24 @@ export type Message = {
   role: 'user' | 'assistant';
   content: string;
   thoughts?: string[];
-  /**
-   * Assistant turns: the reasoning transcript streamed between the model's
-   * `<thought>` tags (`thought_delta` frames). Persisted on the message so the
-   * always-expanded ThinkingBlock survives reloads; never part of the answer.
-   */
+  /** Public progress summary from a turn with Think Longer or Web Search enabled. */
   thought?: string;
-  /** Milliseconds the <thought> phase ran before the final answer began. */
+  /** Only show summaries received in explicit modes; legacy transcripts stay hidden. */
+  showThoughtSummary?: boolean;
+  /** Milliseconds the progress-summary phase ran before the final answer began. */
   thoughtMs?: number;
   status?: 'complete' | 'streaming' | 'stopped' | 'error';
   /** Structured error attached when a turn fails. */
   error?: MessageError;
   /** Transient assistant activity shown while Gemini ingests a native PDF. */
   pdfReading?: boolean;
+  /**
+   * Pre-first-token progress streamed by the route (`status` frame): the named
+   * wait, escalated once the plan's first-token target and budget pass. Only
+   * rendered while the turn is still streaming with no answer text, and cleared
+   * as soon as real output arrives, so it never describes a finished turn.
+   */
+  statusLine?: MessageStatusLine;
   /** User turns: the Web Search mode the turn was sent with (restored on edit/retry). */
   webSearch?: boolean;
   /** User turns: the Deep Research mode the turn was sent with (restored on edit/retry). */

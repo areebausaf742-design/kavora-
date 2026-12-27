@@ -210,7 +210,11 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     // Markdown images and tables never overflow mobile viewports
     expect(mobileSection).toMatch(/\.editorial-prose img[\s\S]*?max-width:\s*100%;/);
     expect(mobileSection).toMatch(/\.editorial-prose table[\s\S]*?max-width:\s*100%;/);
-    expect(mobileSection).toContain('.kavora-table-wrap');
+    const markdownCss = readFileSync(join(projectRoot, 'src/styles/markdown.css'), 'utf8');
+    expect(globalsCss).toContain("@import '../styles/markdown.css'");
+    expect(markdownCss).toMatch(
+      /\.kv-markdown \.kv-msg-table-wrap\s*\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/,
+    );
   });
 
   it('defines theme-scoped --text-faint and --hairline in dark and light themes plus 4px spacing & rail geometry tokens', () => {
@@ -225,8 +229,8 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     const rootMatch = tokensCss.match(/:root\s*\{([\s\S]*?)\}/);
     expect(rootMatch).not.toBeNull();
     const rootBlock = rootMatch?.[1] ?? '';
-    expect(rootBlock).toMatch(/--text-faint:\s*#9d978c;/i);
-    expect(rootBlock).toMatch(/--hairline:\s*#2b2a26;/i);
+    expect(rootBlock).toMatch(/--text-faint:\s*#999999;/i);
+    expect(rootBlock).toMatch(/--hairline:\s*#2b2b2b;/i);
 
     // Light theme block checks ([data-theme="light"], .light)
     expect(tokensCss).toMatch(/\[data-theme=['"]light['"]\]/);
@@ -234,12 +238,12 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     const lightMatch = tokensCss.match(/\.light\s*\{([\s\S]*?)\}/);
     expect(lightMatch).not.toBeNull();
     const lightBlock = lightMatch?.[1] ?? '';
-    expect(lightBlock).toMatch(/--text-faint:\s*#686257;/i);
-    expect(lightBlock).toMatch(/--hairline:\s*#e3ded4;/i);
+    expect(lightBlock).toMatch(/--text-faint:\s*#686868;/i);
+    expect(lightBlock).toMatch(/--hairline:\s*#ededed;/i);
 
     // Contrast sanity checks against theme backgrounds
-    expect(contrastRatio('#9d978c', '#141413')).toBeGreaterThan(4.5);
-    expect(contrastRatio('#686257', '#f7f5f0')).toBeGreaterThan(4.5);
+    expect(contrastRatio('#999999', '#171717')).toBeGreaterThan(4.5);
+    expect(contrastRatio('#686868', '#ffffff')).toBeGreaterThan(4.5);
 
     // 4px geometry spacing contract in :root
     const expectedSpacing: Record<string, string> = {

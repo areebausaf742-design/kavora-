@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTheme } from 'next-themes';
-import { toast } from 'sonner';
 import {
   DEFAULT_SETTINGS,
   SETTINGS_CACHE_KEY,
   THEME_VALUES,
   mergeSettings,
   parseStoredSettings,
+  pendingSettingsKey,
   type KavoraSettings,
   type SettingsPatch,
   type ThemePreference,
@@ -22,6 +22,7 @@ import {
   toSupabaseUser,
   type SupabaseUser,
 } from '@/features/auth/supabase-session';
+import { resumeSettingsSync, scheduleSettingsSync } from './settings-sync';
 
 export type SettingsUser = SupabaseUser;
 
@@ -33,21 +34,19 @@ interface SupabaseSession {
 interface CacheEntry {
   data: KavoraSettings;
   updatedAt: number;
+  syncPending?: boolean;
+  accountId?: string;
 }
 
 const SESSION_KEY_PATTERN = /^sb-.+-auth-token$/;
 const NEXT_THEMES_STORAGE_KEY = 'theme';
-const PATCH_DEBOUNCE_MS = 400;
-/**
- * How long after a local write the cached copy stays authoritative over a
- * server replica that may not have caught up (the PATCH is debounced and
- * the server read can race it). Cheap and survives remounts/reloads because
- * the cache entry stores its own client-side updatedAt.
- */
-const LOCAL_WRITE_GRACE_MS = 10_000;
-// Module-level epoch of the last local write in this session. Paired with the
-// cache entry's updatedAt so a fresh local write wins even across remounts.
-let lastLocalWriteAt = 0;
+// Invalidate all outstanding reads when any settings consumer changes the store.
+let settingsRevision = 0;
+const SETTINGS_CHANGED_EVENT = 'kavora:settings-changed';
+
+function publishSettings(data: KavoraSettings): void {
+  window.dispatchEvent(new CustomEvent(SETTINGS_CHANGED_EVENT, { detail: data }));
+}
 
 const TEXT_SIZE_FONT_PX: Record<string, string> = {
   small: '15px',
@@ -62,7 +61,12 @@ function readCacheEntry(): CacheEntry | null {
     const parsed = JSON.parse(raw) as Partial<CacheEntry>;
     if (!parsed || typeof parsed !== 'object' || !('data' in parsed)) return null;
     const updatedAt = typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0;
-    return { data: parseStoredSettings(parsed.data), updatedAt };
+    return {
+      data: parseStoredSettings(parsed.data),
+      updatedAt,
+      syncPending: parsed.syncPending === true,
+      accountId: typeof parsed.accountId === 'string' ? parsed.accountId : undefined,
+    };
   } catch {
     return null;
   }
@@ -90,12 +94,43 @@ function preferNextThemesPreference(settings: KavoraSettings): KavoraSettings {
   return { ...settings, appearance: { ...settings.appearance, theme } };
 }
 
-function writeCache(data: KavoraSettings): void {
+function writeCache(
+  data: KavoraSettings,
+  options: { syncPending?: boolean; accountId?: string } = {},
+): void {
   try {
-    const entry: CacheEntry = { data, updatedAt: Date.now() };
+    const existing = readCacheEntry();
+    const entry: CacheEntry = {
+      data,
+      updatedAt: Date.now(),
+      syncPending: options.syncPending ?? existing?.syncPending ?? false,
+      accountId: options.accountId ?? existing?.accountId,
+    };
     localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(entry));
   } catch {
     // Private-mode or quota failures must not break the settings UI.
+  }
+}
+
+/** Recover an unsent snapshot only for the account that created it. */
+function restorePendingAccountSettings(accountId: string): KavoraSettings | null {
+  try {
+    const raw = localStorage.getItem(pendingSettingsKey(accountId));
+    const pending = raw ? (JSON.parse(raw) as CacheEntry) : null;
+    const existing = readCacheEntry();
+    if (
+      !pending?.syncPending ||
+      pending.accountId !== accountId ||
+      (existing?.syncPending &&
+        existing.accountId === accountId &&
+        existing.updatedAt >= pending.updatedAt)
+    )
+      return null;
+    const data = parseStoredSettings(pending.data);
+    localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify({ ...pending, data }));
+    return data;
+  } catch {
+    return null;
   }
 }
 
@@ -120,6 +155,35 @@ async function validSession(): Promise<SupabaseSession | null> {
   return { accessToken: token, user: stored.user };
 }
 
+type SettingsResponse = { data?: unknown; version?: number; updatedAt?: string | null } | null;
+let inFlightRead: {
+  userId: string;
+  revision: number;
+  pending: boolean;
+  promise: Promise<SettingsResponse>;
+} | null = null;
+
+function fetchAccountSettings(userId: string, pending: boolean): Promise<SettingsResponse> {
+  if (
+    inFlightRead?.userId === userId &&
+    inFlightRead.revision === settingsRevision &&
+    inFlightRead.pending === pending
+  )
+    return inFlightRead.promise;
+  const promise = validSession()
+    .then((session) => {
+      if (!session || session.user.id !== userId) return null;
+      return fetch('/api/settings', {
+        headers: { Authorization: `Bearer ${session.accessToken}` },
+      }).then((response) => (response.ok ? (response.json() as Promise<SettingsResponse>) : null));
+    })
+    .finally(() => {
+      if (inFlightRead?.promise === promise) inFlightRead = null;
+    });
+  inFlightRead = { userId, revision: settingsRevision, pending, promise };
+  return promise;
+}
+
 /** Sign in with email + password against Supabase Auth (REST, no SDK). */
 export async function signInWithPassword(email: string, password: string): Promise<SettingsUser> {
   return sharedSignInWithPassword(email, password);
@@ -129,7 +193,16 @@ export async function signInWithPassword(email: string, password: string): Promi
 export async function signOut(): Promise<void> {
   // Account boundary: guest-grade local writes must not shield a freshly
   // signed-in (or signed-out) account from its server copy.
-  lastLocalWriteAt = 0;
+  settingsRevision += 1;
+  const session = readSupabaseSession();
+  const cached = readCacheEntry();
+  if (session && cached?.syncPending && cached.accountId === session.user.id) {
+    try {
+      localStorage.setItem(pendingSettingsKey(session.user.id), JSON.stringify(cached));
+    } catch {
+      // The existing cache remains best effort if storage is unavailable.
+    }
+  }
   await sharedSignOut();
   try {
     localStorage.removeItem(SETTINGS_CACHE_KEY);
@@ -194,29 +267,59 @@ export interface UseSettingsResult {
  */
 export function useSettings(): UseSettingsResult {
   const { setTheme } = useTheme();
+  const setThemeRef = useRef<(theme: string) => void>(setTheme);
+  useEffect(() => {
+    // Skip no-op re-applies (focus/60s server refresh) so an unchanged theme
+    // is never re-applied and cannot flash.
+    setThemeRef.current = (theme: string) => {
+      if (readNextThemesPreference() === theme) return;
+      setTheme(theme);
+    };
+  }, [setTheme]);
   const [data, setData] = useState<KavoraSettings>(DEFAULT_SETTINGS);
   const [user, setUser] = useState<SettingsUser | null>(null);
   const [ready, setReady] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
   const dataRef = useRef(data);
-  const lastSyncedRef = useRef<KavoraSettings | null>(data);
-  const modifiedRef = useRef(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mutationVersionRef = useRef(0);
-  const serverVersionRef = useRef<number | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const apply = (next: KavoraSettings) => {
+      dataRef.current = next;
+      setData(next);
+    };
+    const onChange = (event: Event) => apply((event as CustomEvent<KavoraSettings>).detail);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== SETTINGS_CACHE_KEY || !event.newValue) return;
+      const entry = readCacheEntry();
+      if (!entry) return;
+      settingsRevision += 1;
+      apply(entry.data);
+    };
+    const onSessionChange = () => {
+      setUser(readSupabaseSession()?.user ?? null);
+    };
+    window.addEventListener('kavora:supabase-session-change', onSessionChange);
+    window.addEventListener(SETTINGS_CHANGED_EVENT, onChange);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('kavora:supabase-session-change', onSessionChange);
+      window.removeEventListener(SETTINGS_CHANGED_EVENT, onChange);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   // Hydrate browser-only state after the deterministic server render. This
   // mount-only effect intentionally seeds state from localStorage so the first
   // painted frame matches the persisted cache.
   useEffect(() => {
+    const session = readSupabaseSession();
+    const restored = session ? restorePendingAccountSettings(session.user.id) : null;
+    if (restored) setThemeRef.current(restored.appearance.theme);
     const cached = preferNextThemesPreference(readCache() ?? DEFAULT_SETTINGS);
-    if (readNextThemesPreference()) writeCache(cached);
+    if (!readCacheEntry() && readNextThemesPreference()) writeCache(cached);
     dataRef.current = cached;
-    lastSyncedRef.current = cached;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setData(cached);
-    const session = readSupabaseSession();
     setUser(session?.user ?? null);
     setIsHydrated(true);
   }, []);
@@ -230,166 +333,138 @@ export function useSettings(): UseSettingsResult {
       setReady(true);
       return;
     }
+    const restored = restorePendingAccountSettings(session.user.id);
+    if (restored) {
+      setThemeRef.current(restored.appearance.theme);
+      publishSettings(restored);
+    }
+    const cached = readCacheEntry();
+    if (cached?.syncPending && (!cached.accountId || cached.accountId === session.user.id)) {
+      resumeSettingsSync(session.user.id, cached.data, cached.updatedAt);
+    }
     let cancelled = false;
-    validSession()
-      .then((current) =>
-        current
-          ? fetch('/api/settings', {
-              headers: { Authorization: `Bearer ${current.accessToken}` },
-            })
-          : null,
-      )
-      .then((response) => (response?.ok ? response.json() : null))
-      .then(
-        async (body: { data?: unknown; version?: number; updatedAt?: string | null } | null) => {
-          if (cancelled || !body?.data || modifiedRef.current) return;
-          serverVersionRef.current = typeof body.version === 'number' ? body.version : 1;
-          if (!body.updatedAt) {
-            const guest = readCache() ?? dataRef.current;
-            const response = await fetch('/api/settings', {
-              method: 'PATCH',
-              headers: {
-                Authorization: `Bearer ${(await validSession())?.accessToken ?? session.accessToken}`,
-                'Content-Type': 'application/json',
-                'If-Match': `"${serverVersionRef.current ?? 1}"`,
-                'X-Client-Mutation-Id': `migration-${Date.now()}`,
-              },
-              body: JSON.stringify(guest),
-            });
-            if (!response.ok) return;
-            try {
-              localStorage.removeItem('guest_settings_migrated');
-            } catch {
-              /* storage unavailable */
-            }
-            const saved = await response.json();
-            serverVersionRef.current = typeof saved.version === 'number' ? saved.version : 2;
-            body = {
-              data: saved.data ?? guest,
-              version: saved.version,
-              updatedAt: saved.updatedAt ?? new Date().toISOString(),
-            };
-          }
-          const merged = preferNextThemesPreference(parseStoredSettings(body.data));
+    const refresh = () => {
+      const revisionAtStart = settingsRevision;
+      const currentCache = readCacheEntry();
+      const pendingAtStart = Boolean(
+        currentCache?.syncPending &&
+        (!currentCache.accountId || currentCache.accountId === session.user.id),
+      );
+      void fetchAccountSettings(session.user.id, pendingAtStart)
+        .then((body: SettingsResponse) => {
+          if (
+            cancelled ||
+            !body?.data ||
+            revisionAtStart !== settingsRevision ||
+            readSupabaseSession()?.user.id !== session.user.id
+          )
+            return;
           const cacheEntry = readCacheEntry();
-          const lastWrite = Math.max(lastLocalWriteAt, cacheEntry?.updatedAt ?? 0);
-          if (lastWrite && Date.now() - lastWrite < LOCAL_WRITE_GRACE_MS) {
-            // A local write happened moments ago in this session (possibly in
-            // another component instance or before a reload); the server copy
-            // may predate it. Keep local authoritative — the debounced or
-            // unmount-time PATCH converges the server to it.
-            const local = preferNextThemesPreference(cacheEntry?.data ?? dataRef.current);
-            lastSyncedRef.current = local;
+          const local = preferNextThemesPreference(cacheEntry?.data ?? dataRef.current);
+          const cacheBelongsToUser =
+            !cacheEntry?.accountId || cacheEntry.accountId === session.user.id;
+          const localIsPending = Boolean(cacheEntry?.syncPending && cacheBelongsToUser);
+
+          // First sign-in: preserve and migrate the guest cache through the same
+          // coalesced/retrying writer as every other update.
+          if (!body.updatedAt) {
+            settingsRevision += 1;
             dataRef.current = local;
             setData(local);
-            writeCache(local);
+            writeCache(local, { syncPending: true, accountId: session.user.id });
+            publishSettings(local);
+            resumeSettingsSync(session.user.id, local, cacheEntry?.updatedAt);
             return;
           }
-          lastSyncedRef.current = merged;
+
+          // A read begun while a write was pending may have observed the old
+          // server value even if that write has since completed.
+          if (localIsPending) {
+            dataRef.current = local;
+            setData(local);
+            return;
+          }
+          if (pendingAtStart) return;
+
+          const merged = parseStoredSettings(body.data);
+          settingsRevision += 1;
           dataRef.current = merged;
           setData(merged);
-          writeCache(merged);
-        },
-      )
-      .catch(() => {
-        // Offline or unconfigured backend: the local cache stays authoritative.
-      })
-      .finally(() => {
-        if (!cancelled) setReady(true);
-      });
+          writeCache(merged, { syncPending: false, accountId: session.user.id });
+          setThemeRef.current(merged.appearance.theme);
+          publishSettings(merged);
+        })
+        .catch(() => {
+          // Offline or unconfigured backend: the local cache stays authoritative.
+        })
+        .finally(() => {
+          if (!cancelled) setReady(true);
+        });
+    };
+    refresh();
+    const onFocus = () => refresh();
+    window.addEventListener('focus', onFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refresh();
+    }, 60_000);
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(interval);
     };
   }, [user?.id, isHydrated]);
 
-  // Apply appearance preferences to the live app. Skips the pre-hydration
-  // render so the server default never paints over the cached/stored theme
-  // (next-themes' pre-paint script already applied the right one).
+  // If a remote device has a newer LWW mutation, its acknowledged server
+  // snapshot becomes the local copy too (unless this hook belongs to another
+  // signed-in account).
+  useEffect(() => {
+    if (!user) return;
+    const onServerWins = (event: Event) => {
+      const detail = (event as CustomEvent<{ userId?: string; data?: unknown }>).detail;
+      if (detail?.userId !== user.id || !detail.data) return;
+      const latest = parseStoredSettings(detail.data);
+      settingsRevision += 1;
+      dataRef.current = latest;
+      setData(latest);
+      writeCache(latest, { syncPending: false, accountId: user.id });
+      setThemeRef.current(latest.appearance.theme);
+      publishSettings(latest);
+    };
+    window.addEventListener('kavora:settings-server-wins', onServerWins);
+    return () => window.removeEventListener('kavora:settings-server-wins', onServerWins);
+  }, [user]);
+
+  // Theme changes are applied only at their source, never from an independently
+  // rendered hook snapshot. Text size is safe to apply after hydration.
   useEffect(() => {
     if (!isHydrated) return;
-    setTheme(data.appearance.theme);
     const fontSize = TEXT_SIZE_FONT_PX[data.appearance.textSize];
     if (fontSize) document.documentElement.style.fontSize = fontSize;
-  }, [isHydrated, data.appearance.theme, data.appearance.textSize, setTheme]);
+  }, [isHydrated, data.appearance.textSize]);
 
-  const flush = useCallback(async () => {
-    const version = mutationVersionRef.current;
-    const session = await validSession();
-    if (!session) {
-      if (readSupabaseSession())
-        toast.error('Your session expired. Sign in again to sync settings.');
-      return;
-    }
-    const snapshot = dataRef.current;
-    try {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      const response = await fetch('/api/settings', {
-        method: 'PATCH',
-        signal: controller.signal,
-        headers: {
-          Authorization: `Bearer ${session.accessToken}`,
-          'Content-Type': 'application/json',
-          ...(serverVersionRef.current === null
-            ? {}
-            : { 'If-Match': `"${serverVersionRef.current}"` }),
-          'X-Client-Mutation-Id': String(version),
-        },
-        body: JSON.stringify(snapshot),
-      });
-      if (!response.ok) throw new Error(`Settings save failed (${response.status}).`);
-      const body = (await response.json()) as { data?: unknown; version?: number };
-      if (typeof body.version === 'number') serverVersionRef.current = body.version;
-      if (version === mutationVersionRef.current)
-        lastSyncedRef.current = body?.data ? parseStoredSettings(body.data) : snapshot;
-    } catch {
-      if (version !== mutationVersionRef.current) return;
-      // Local state and both browser storage keys remain authoritative even if
-      // account sync is offline or rejected. Do not set the theme back to the
-      // last server value from this error path.
-      toast.error('Could not sync settings. Your change is saved on this device.');
-    }
+  const update = useCallback((patch: SettingsPatch) => {
+    settingsRevision += 1;
+    const next = mergeSettings(readCache() ?? dataRef.current, patch);
+    dataRef.current = next;
+    setData(next);
+    const session = readSupabaseSession();
+    writeCache(next, {
+      syncPending: Boolean(session),
+      ...(session ? { accountId: session.user.id } : {}),
+    });
+    publishSettings(next);
+    if (session) scheduleSettingsSync(session.user.id, patch);
   }, []);
 
-  const update = useCallback(
-    (patch: SettingsPatch) => {
-      modifiedRef.current = true;
-      lastLocalWriteAt = Date.now();
-      mutationVersionRef.current += 1;
-      abortRef.current?.abort();
-      const next = mergeSettings(dataRef.current, patch);
-      dataRef.current = next;
-      setData(next);
-      writeCache(next);
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null;
-        void flush();
-      }, PATCH_DEBOUNCE_MS);
-    },
-    [flush],
-  );
-
-  useEffect(
-    () => () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        void flush();
-      }
-    },
-    [flush],
-  );
-
   const refreshUser = useCallback(() => {
-    modifiedRef.current = false;
-    // Account boundary: let the next server fetch apply unimpeded.
-    lastLocalWriteAt = 0;
+    // Invalidate requests from the previous account.
+    settingsRevision += 1;
     const session = readSupabaseSession();
     if (!session) {
-      dataRef.current = DEFAULT_SETTINGS;
-      lastSyncedRef.current = DEFAULT_SETTINGS;
-      setData(DEFAULT_SETTINGS);
+      const guest = preferNextThemesPreference(readCache() ?? DEFAULT_SETTINGS);
+      dataRef.current = guest;
+      setData(guest);
+      publishSettings(guest);
     }
     setUser(session?.user ?? null);
   }, []);

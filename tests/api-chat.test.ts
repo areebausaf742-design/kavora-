@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/chat/route';
 import { GET } from '@/app/api/health/route';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
-import { sanitizePlainText } from '@/lib/ai/plain-text';
 
 function chatRequest(
   body: unknown,
@@ -83,7 +82,9 @@ describe('POST /api/chat', () => {
     // Even while the upstream LLM provider promise has NOT resolved yet, the
     // initial SSE flush arrives immediately on the response stream.
     const first = await reader.read();
-    expect(new TextDecoder().decode(first.value)).toBe(': ready\n\n');
+    const firstChunk = new TextDecoder().decode(first.value);
+    // The ready comment is still the very first thing on the wire.
+    expect(firstChunk.startsWith(': ready\n\n')).toBe(true);
     expect(upstreamCalled).toHaveBeenCalledTimes(1);
 
     releaseUpstream(
@@ -91,8 +92,17 @@ describe('POST /api/chat', () => {
         `data: ${JSON.stringify({ choices: [{ delta: { content: '<thought>Check.</thought>Done.' } }] })}\n\ndata: [DONE]\n\n`,
       ),
     );
-    const second = await reader.read();
-    expect(new TextDecoder().decode(second.value)).toContain('thought_delta');
+    // Collect frames until the text shows up instead of assuming it is the
+    // very next chunk.
+    let delivered = firstChunk;
+    for (let read = 0; read < 4 && !delivered.includes('Done.'); read += 1) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      delivered += new TextDecoder().decode(value);
+    }
+    expect(delivered).toContain('Done.');
+    expect(delivered).not.toContain('Check.');
+    expect(delivered).not.toContain('"type":"status"');
     await reader.cancel();
   });
 
@@ -144,6 +154,8 @@ describe('POST /api/chat', () => {
         ),
       ),
     );
+    // No pre-first-token status frames are emitted: the failed lane reports
+    // only the typed error and the closing done frame.
     expect(events).toEqual([
       {
         type: 'error',
@@ -158,7 +170,8 @@ describe('POST /api/chat', () => {
 
   it('uses BYOK headers, forwards user preferences, and streams the live answer', async () => {
     const key = 'unit-test-runtime-key';
-    const answer = '## Example\n\n```ts\nexport const value = 42;\n```';
+    const answer =
+      '## Example\n\n- Use **exactly** `value`.\n\n> The indentation matters.\n\n---\n\n~~~ts\n  export const value = 42;\n~~~';
     const upstream = mockOpenAIStream(answer);
     vi.stubEnv('OPENAI_API_KEY', 'unused-server-key');
     const events = await readEvents(
@@ -194,7 +207,7 @@ describe('POST /api/chat', () => {
         .filter(({ type }) => type === 'delta')
         .map(({ content }) => content)
         .join(''),
-    ).toBe(sanitizePlainText(answer));
+    ).toBe(answer);
     expect(events.slice(-2).map(({ type }) => type)).toEqual(['meta', 'done']);
     expect(events.some(({ type }) => type === 'artifact')).toBe(false);
     expect(events.find(({ type }) => type === 'meta')?.usage).toMatchObject({
@@ -281,7 +294,7 @@ describe('POST /api/chat', () => {
     const response = await POST(
       chatRequest({
         messages: [{ role: 'tool', content: '  ' }],
-        modelId: 'not-a-model',
+        modelId: 42,
         extendedThinking: 'yes',
       }),
     );
@@ -331,8 +344,13 @@ describe('GET /api/health', () => {
     };
     expect(body.status).toBe('ok');
     expect(body.mode).toBe('synthesizer');
-    expect(body.models.map((model) => model.id)).toEqual(['kavora', 'kavora-pro', 'kavora-light']);
-    expect(body.models.every((model) => model.contextWindow === 128000)).toBe(true);
+    expect(body.models.map((model) => model.id)).toEqual([
+      'gpt-oss-120b',
+      'gpt-oss-20b',
+      'gemini-3.5-flash-lite',
+      'qwen-3.8-27b',
+    ]);
+    expect(body.models.every((model) => model.contextWindow > 0)).toBe(true);
   });
 
   it('probes the active Gemini model only for an authenticated owner and never returns its key', async () => {

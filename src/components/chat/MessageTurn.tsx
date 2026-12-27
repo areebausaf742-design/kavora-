@@ -24,11 +24,24 @@ import {
 import type { WebSearchErrorCode } from '@/types/web-search';
 import type { Message } from '@/types/workspace';
 import type { SteeringAction } from '@/types/deep-research';
-import { MemoizedMarkdown } from './MemoizedMarkdown';
-import { ThinkingBlock } from './ThinkingBlock';
+import { MessageResponse } from '@/components/ai-elements/message';
+import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning';
+import {
+  Tool,
+  ToolContent,
+  ToolHeader,
+  ToolInput,
+  ToolOutput,
+} from '@/components/ai-elements/tool';
+import {
+  buildElementsParts,
+  type ElementsReasoningPart,
+  type ElementsTextPart,
+  type ElementsToolPart,
+} from '@/lib/ai/elements-adapter';
+import { runningToolLabel } from './ToolActivity';
 import { linkCitations, SearchErrorNotice, SearchStatusLine, SourceList } from './WebSearch';
 import { DeepResearchPanel, VerifiedClaims } from './DeepResearch';
-import { ToolActivityLine, ToolActivitySteps } from './ToolActivity';
 
 const COPY_FEEDBACK_MS = 1600;
 
@@ -226,36 +239,36 @@ export const MessageTurn = memo(function MessageTurn({
     ? (message.tools ?? []).findLast((activity) => activity.state === 'running')
     : undefined;
   const showToolActivity = Boolean(runningTool) && !showSearchIndicator && !researchInFlight;
-  // Raw chain-of-thought: an optimistic expanded block with a pulsing
-  // "Thinking..." placeholder appears immediately on Send before the first
-  // `thought_delta` arrives, updates live as reasoning streams, and stays fully
-  // expanded above the answer afterward — only a manual click ever collapses it.
-  const thoughtText = message.thought ?? '';
-  const hasThought = thoughtText.length > 0;
-  const showOptimisticThought =
-    streaming &&
-    !hasContent &&
-    !hasThought &&
-    !pdfReading &&
-    !showSearchIndicator &&
-    !researchInFlight &&
-    !showToolActivity;
-  const showThinkingBlock = hasThought || showOptimisticThought;
-  const thoughtActive =
-    showOptimisticThought || (streaming && hasThought && message.thoughtMs === undefined);
   const showProseStreaming = streaming && hasContent && !pdfReading;
+  // Kavora's per-message state as an ordered AI Elements parts array:
+  // reasoning → tools → text (see src/lib/ai/elements-adapter.ts). Derived
+  // each render like the flags around it: the array is tiny and allocation
+  // is cheaper than the memo bookkeeping. The status-area conflicts go along
+  // so the optimistic thinking placeholder only appears when nothing else
+  // (PDF, search, research, plugin) owns the slot.
+  const parts = buildElementsParts(message, {
+    streaming,
+    suppressOptimisticThinking:
+      pdfReading ||
+      showSearchIndicator ||
+      researchInFlight ||
+      showToolActivity,
+  });
+  const reasoningPart = parts.find(
+    (part): part is ElementsReasoningPart => part.type === 'reasoning',
+  );
+  const toolParts = parts.filter((part): part is ElementsToolPart => part.type === 'tool');
+  const textPart = parts.find((part): part is ElementsTextPart => part.type === 'text');
   // Exactly one active indicator per turn: while the answer has not started,
-  // the ThinkingBlock owns the slot instead of the sweep or the prose marker.
-  const thoughtOwnsIndicator =
-    showThinkingBlock &&
+  // the reasoning part owns the slot instead of the tool line or the prose.
+  const reasoningOwnsIndicator =
+    Boolean(reasoningPart) &&
     streaming &&
     !showSearchIndicator &&
     !researchInFlight &&
     !showToolActivity &&
     !showProseStreaming;
-  const finishedTools = (message.tools ?? []).filter((activity) => activity.state !== 'running');
-  const hasProgressDetails =
-    (message.thoughts?.length ?? 0) > 0 || (finishedTools.length > 0 && !streaming);
+  const hasThoughtSteps = (message.thoughts?.length ?? 0) > 0;
   const messageError = readMessageError(message);
   const showMessageError = Boolean(messageError && !search?.error && !research?.error);
   const showResponseActions = hasContent || (!messageError && !search?.error && !research?.error);
@@ -271,17 +284,14 @@ export const MessageTurn = memo(function MessageTurn({
       aria-label="Kavora response"
       data-status={message.status}
     >
-      {/* Quiet identity: an avatar initial + name so an authored turn reads
-          as an answer from Kavora without competing with the prose (P2.3). */}
-      <div className="kv-msg-identity">
-        <span className="kv-msg-avatar" aria-hidden="true">
-          K
-        </span>
-        <span className="kv-msg-identity-name">Kavora</span>
-      </div>
       {showSearchIndicator && activeSearch && (
         <div data-streaming-indicator="true">
-          <SearchStatusLine status={activeSearch} sourceCount={sources.length} />
+          <SearchStatusLine
+            status={activeSearch}
+            sourceCount={sources.length}
+            sourceKind={search?.sourceKind}
+            pagesRead={search?.pagesRead}
+          />
         </div>
       )}
       {showResearchPanel && research && (
@@ -297,7 +307,6 @@ export const MessageTurn = memo(function MessageTurn({
           />
         </div>
       )}
-      {showToolActivity && runningTool && <ToolActivityLine activity={runningTool} />}
       {pdfReading && (
         <div className="kv-pdf-reading" data-streaming-indicator="true">
           <Loader2
@@ -308,38 +317,73 @@ export const MessageTurn = memo(function MessageTurn({
           <span>Gemini is reading the PDF... this may take a minute.</span>
         </div>
       )}
-      {showThinkingBlock && (
-        <ThinkingBlock text={thoughtText} active={thoughtActive} streaming={thoughtOwnsIndicator} />
+      {/* AI Elements presentation layer: reasoning → tools → text, in the
+          order the adapter produced them. Kavora keeps its own message
+          header, layout and one-indicator contract around these parts. */}
+      {reasoningPart && (
+        <Reasoning
+          isStreaming={reasoningPart.isStreaming}
+          data-streaming-indicator={reasoningOwnsIndicator ? 'true' : undefined}
+        >
+          <ReasoningTrigger />
+          <ReasoningContent>{reasoningPart.text}</ReasoningContent>
+        </Reasoning>
       )}
-      {hasProgressDetails && (
+      {hasThoughtSteps && (
         <details className="thought-process kv-msg-reasoning">
           <summary className="kv-msg-reasoning-toggle">
             Show progress <ChevronDown aria-hidden="true" />
           </summary>
           <div className="reasoning-trace kv-msg-reasoning-body">
-            {message.thoughts && message.thoughts.length > 0 && (
-              <ol>
-                {message.thoughts.map((step, index) => (
-                  <li key={`${index}-${step}`}>{step}</li>
-                ))}
-              </ol>
-            )}
-            {finishedTools.length > 0 && <ToolActivitySteps activities={finishedTools} />}
+            <ol>
+              {message.thoughts?.map((step, index) => (
+                <li key={`${index}-${step}`}>{step}</li>
+              ))}
+            </ol>
           </div>
         </details>
       )}
-      {/* space-y-4 owns the rhythm between top-level blocks; each block drops
-          its own bottom margin (see chat.css) so the two never double up. */}
-      <div
-        className="editorial-prose kv-msg-prose space-y-4 text-left leading-7"
-        data-streaming-indicator={showProseStreaming ? 'true' : undefined}
-      >
-        <MemoizedMarkdown
-          content={markdown}
-          streaming={showProseStreaming}
-          sources={sources.length > 0 ? sources : undefined}
-        />
-      </div>
+      {toolParts.map((part) => {
+        const activity = (message.tools ?? []).findLast((item) => item.name === part.name);
+        // Keep Kavora's human copy on the header: the running line reads
+        // "Checking GitHub…", settled calls show the frame's own label —
+        // never the raw tool name.
+        const title =
+          activity && part.state === 'input-available'
+            ? runningToolLabel(activity)
+            : activity?.label;
+        return (
+          <Tool
+            key={part.name}
+            defaultOpen={false}
+            data-tool={part.name}
+            data-streaming-indicator={
+              showToolActivity && runningTool?.name === part.name ? 'true' : undefined
+            }
+          >
+            <ToolHeader type={`tool-${part.name}`} state={part.state} title={title} />
+            <ToolContent>
+              {part.input !== undefined && <ToolInput input={part.input} />}
+              {(part.output !== undefined || part.errorText) && (
+                <ToolOutput output={part.output} errorText={part.errorText} />
+              )}
+            </ToolContent>
+          </Tool>
+        );
+      })}
+      {textPart && (
+        // The prose classes live on this wrapper: Streamdown's root always
+        // carries its own `space-y-4`, and the chat's typography contract
+        // keeps spacing utilities off the `.kv-markdown` element itself.
+        <div className="editorial-prose kv-msg-prose kv-markdown text-left">
+          <MessageResponse
+            isAnimating={showProseStreaming}
+            data-streaming-indicator={showProseStreaming ? 'true' : undefined}
+          >
+            {markdown}
+          </MessageResponse>
+        </div>
+      )}
       {search?.status === 'error' && search.error && (
         <SearchErrorNotice
           error={{
@@ -358,7 +402,7 @@ export const MessageTurn = memo(function MessageTurn({
             code: messageError.code ?? 'provider_error',
             message: messageError.message ?? 'Something went wrong.',
           }}
-          showCode
+          showHeading
           busy={busy}
           onRetry={isRetryableCode(messageError.code) ? () => onRevise(message.id) : undefined}
         />
@@ -374,7 +418,13 @@ export const MessageTurn = memo(function MessageTurn({
           {isSearchTurn && (
             <p className="kv-msg-searched">
               <Globe aria-hidden="true" />
-              <span>Searched the web</span>
+              <span>
+                {search?.sourceKind === 'page'
+                  ? `Read ${search.pagesRead ?? sources.length} web ${search.pagesRead === 1 ? 'page' : 'pages'}`
+                  : search?.pagesRead && search.pagesRead > 0
+                    ? `Searched the web · read ${search.pagesRead} ${search.pagesRead === 1 ? 'page' : 'pages'}`
+                    : 'Searched the web'}
+              </span>
             </p>
           )}
           {isDeepResearchTurn && (
@@ -383,7 +433,14 @@ export const MessageTurn = memo(function MessageTurn({
               <span>Researched with Multi-Hop Deep Research</span>
             </p>
           )}
-          {sources.length > 0 && <SourceList messageId={message.id} sources={sources} />}
+          {sources.length > 0 && (
+            <SourceList
+              messageId={message.id}
+              sources={sources}
+              sourceKind={research ? 'page' : search?.sourceKind}
+              pagesRead={research ? sources.length : search?.pagesRead}
+            />
+          )}
         </div>
       )}
       {showResponseActions && (

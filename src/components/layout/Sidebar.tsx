@@ -80,18 +80,25 @@ export const Sidebar = memo(function Sidebar({
   setTheme: (theme: ThemePreference) => void;
   openSettings: () => void;
   pluginsActive?: boolean;
-  /** Shortcuts stay reachable via the palette and the global shortcut. */
-  openShortcuts: () => void;
 }) {
   // Real browsers never list seeded demo threads, and the single empty
   // placeholder a fresh session starts with stays hidden until the user has
   // more than one thread. The list is therefore 100% empty before any message.
-  const isRealBrowser = isBrowserRuntime();
-  const userThreads = isRealBrowser ? threads.filter((thread) => !isDemoThread(thread)) : threads;
-  const visibleThreads =
-    isRealBrowser && userThreads.length <= 1
-      ? userThreads.filter((thread) => thread.title.trim().toLowerCase() !== 'new thread')
-      : userThreads;
+  let visibleThreads: Thread[] = [];
+  const threadsByGroup = new Map<Thread['group'], Thread[]>();
+  if (!collapsed) {
+    const isRealBrowser = isBrowserRuntime();
+    const userThreads = isRealBrowser ? threads.filter((thread) => !isDemoThread(thread)) : threads;
+    visibleThreads =
+      isRealBrowser && userThreads.length <= 1
+        ? userThreads.filter((thread) => thread.title.trim().toLowerCase() !== 'new thread')
+        : userThreads;
+    for (const thread of visibleThreads) {
+      const group = threadsByGroup.get(thread.group);
+      if (group) group.push(thread);
+      else threadsByGroup.set(thread.group, [thread]);
+    }
+  }
 
   return (
     <nav
@@ -114,7 +121,7 @@ export const Sidebar = memo(function Sidebar({
         >
           Kavora
         </span>
-        <Tooltip label="Toggle sidebar · ⌘B">
+        <Tooltip label="Toggle sidebar">
           <Button
             className="icon kv-icon-button flex items-center justify-center"
             aria-label={collapsed ? 'Expand sidebar' : 'Close sidebar'}
@@ -164,8 +171,8 @@ export const Sidebar = memo(function Sidebar({
         )}
         {!collapsed &&
           (['Pinned', 'Today', 'Previous 7 Days'] as const).map((group) => {
-            const items = visibleThreads.filter((t) => t.group === group);
-            return items.length ? (
+            const items = threadsByGroup.get(group);
+            return items ? (
               <section key={group}>
                 <h2 className="group-label kv-caption">{group}</h2>
                 {items.map((t) => (

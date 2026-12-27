@@ -11,6 +11,11 @@ const ERROR_HINTS: Partial<Record<WebSearchErrorCode, string>> = {
   rate_limited: 'Wait a moment before trying again.',
   quota_exhausted: 'Turn off Web Search to chat without live sources until the quota resets.',
   timeout: 'The provider was slow. Try again in a moment.',
+  network_error:
+    'The search service could not be reached. Retry in a moment; if it keeps failing, check the provider connection.',
+  provider_error: 'The search service returned an error. Try again shortly.',
+  page_read_failed:
+    'Try again, or open the page in a browser if it requires sign-in or JavaScript.',
 };
 
 /**
@@ -20,14 +25,25 @@ const ERROR_HINTS: Partial<Record<WebSearchErrorCode, string>> = {
 export function SearchStatusLine({
   status,
   sourceCount,
+  sourceKind,
+  pagesRead,
 }: {
   status: 'searching' | 'synthesizing';
   sourceCount: number;
+  sourceKind?: 'search' | 'page';
+  pagesRead?: number;
 }) {
+  const pageLabel = (count: number) => `${count} ${count === 1 ? 'page' : 'pages'}`;
   const label =
     status === 'searching'
-      ? 'Searching the web'
-      : `Reading ${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}`;
+      ? sourceKind === 'page'
+        ? 'Opening the page you shared'
+        : 'Searching the web'
+      : sourceKind === 'page'
+        ? `Using ${pageLabel(pagesRead ?? sourceCount)} you shared`
+        : pagesRead && pagesRead > 0
+          ? `Using ${pageLabel(pagesRead)} from ${sourceCount} web results`
+          : `Using ${sourceCount} search result ${sourceCount === 1 ? 'snippet' : 'snippets'}`;
   return (
     <div className="search-status kv-src-status" role="status" data-status={status}>
       <Globe aria-hidden="true" />
@@ -44,24 +60,41 @@ export function SearchStatusLine({
 }
 
 /** Concise failure notice with a retry action. The user's prompt stays in the thread. */
+/**
+ * Human headings for assistant-stream failures. The raw backend code stays out
+ * of the transcript: a visitor sees what happened in plain language.
+ */
+const STREAM_ERROR_TITLES: Record<string, string> = {
+  provider_quota: 'Model at capacity',
+  provider_auth: 'Model access denied',
+  provider_model: 'Model unavailable',
+  provider_unavailable: 'Connection issue',
+  provider_error: 'Something went wrong',
+  timeout: 'No response in time',
+  gemini_pdf_timeout: 'PDF reading timed out',
+  empty: 'Empty response',
+  reasoning_unavailable: 'Deep Reasoning unavailable',
+};
+
 export function SearchErrorNotice({
   error,
   busy,
   onRetry,
-  showCode = false,
+  showHeading = false,
 }: {
   error: { code: string; message: string };
   busy: boolean;
   /** Omitted when the failure cannot be fixed by retrying (for example, an invalid query). */
   onRetry?: () => void;
-  /** Show backend codes for assistant-stream errors without changing search notices. */
-  showCode?: boolean;
+  /** Show a plain-language heading for assistant-stream errors. */
+  showHeading?: boolean;
 }) {
-  const hint = showCode ? undefined : ERROR_HINTS[error.code as WebSearchErrorCode];
+  const hint = showHeading ? undefined : ERROR_HINTS[error.code as WebSearchErrorCode];
+  const heading = showHeading ? (STREAM_ERROR_TITLES[error.code] ?? 'Something went wrong') : '';
   return (
     <div className="search-error kv-src-error" role="alert">
       <div className="search-error-copy">
-        {showCode && <code className="kv-src-error-code">{error.code}</code>}
+        {heading && <p className="kv-src-error-title">{heading}</p>}
         <p className="kv-src-error-text">{error.message}</p>
         {hint && <p className="search-error-hint kv-src-error-hint">{hint}</p>}
       </div>
@@ -83,9 +116,25 @@ export function faviconUrl(domain: string): string {
  * Compact source stack: a small summary trigger with overlapping domain
  * favicons expands into single-column rows.
  */
-export function SourceList({ messageId, sources }: { messageId: string; sources: WebSource[] }) {
+export function SourceList({
+  messageId,
+  sources,
+  sourceKind,
+  pagesRead,
+}: {
+  messageId: string;
+  sources: WebSource[];
+  sourceKind?: 'search' | 'page';
+  pagesRead?: number;
+}) {
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
+  const title =
+    sourceKind === 'page'
+      ? `${pagesRead ?? sources.length} page(s) fetched and read by Kavora during this turn.`
+      : pagesRead && pagesRead > 0
+        ? `${pagesRead} of ${sources.length} result pages were fetched and read; other sources may be snippets only.`
+        : 'Built from search result snippets. The pages themselves were not opened or verified.';
   const visible = sources.flatMap((source, index) => {
     const href = safeSourceUrl(source.url);
     return href ? [{ source, href, number: index + 1 }] : [];
@@ -99,7 +148,7 @@ export function SourceList({ messageId, sources }: { messageId: string; sources:
         aria-expanded={expanded}
         aria-controls={panelId}
         onClick={() => setExpanded((value) => !value)}
-        title="Built from search result snippets. The pages themselves were not opened or verified."
+        title={title}
         className="kv-src-pill inline-flex h-7 items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] leading-4 font-medium text-[var(--text)] hover:bg-[var(--hover)]"
       >
         <span aria-hidden="true" className="kv-src-pill-favicons flex -space-x-1">

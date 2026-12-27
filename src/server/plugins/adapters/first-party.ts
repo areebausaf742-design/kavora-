@@ -17,6 +17,8 @@ import { isPluginProviderConfigured } from '@/server/plugins/providers/registry'
 import { isVerifiedAuthConfigured } from '@/server/plugins/connections/auth';
 import { isServerProvidersEnabled } from '@/lib/ai/rate-limit';
 import { registerAdapters } from '@/server/plugins/registry/adapters';
+import { scrubSecrets } from '@/server/plugins/runtime/redact';
+import { isGitHubRepository } from '@/features/plugins/github-starter';
 
 const OWNER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_RESPONSE_BYTES = 256_000;
@@ -66,7 +68,7 @@ const MAX_SUMMARY_FIELD_LENGTH = 500;
 
 function boundedText(value: unknown): string {
   if (typeof value !== 'string') return '';
-  return value.length > MAX_SUMMARY_FIELD_LENGTH ? value.slice(0, MAX_SUMMARY_FIELD_LENGTH) : value;
+  return scrubSecrets(value).slice(0, MAX_SUMMARY_FIELD_LENGTH);
 }
 
 /**
@@ -110,6 +112,21 @@ const string = (description: string, maxLength = 200) => ({
   minLength: 1,
   maxLength,
 });
+/**
+ * A repository-relative path may legitimately be empty: `""` and `"/"` both
+ * mean the repository root, so the schema must not require a non-empty string.
+ */
+const pathString = (description: string, maxLength = 200) => ({
+  type: 'string' as const,
+  description,
+  maxLength,
+});
+
+const repositorySchema = (extra: PluginToolInputSchema['properties'] = {}) =>
+  objectSchema({ owner: string('Repository owner'), repo: string('Repository name'), ...extra }, [
+    'owner',
+    'repo',
+  ]);
 
 function tool(
   providerId: FirstPartyProviderId,
@@ -140,10 +157,25 @@ const TOOL_CATALOG: Readonly<Record<FirstPartyProviderId, readonly PluginAdapter
       'Get repository',
       'Use for a known GitHub repository to read its metadata, including its default branch. Requires the repository owner and name; it does not list the user’s repositories or recent activity. Returns only the repository summary: name, full name, private flag, default branch and description.',
       ['repo.read'],
-      objectSchema({ owner: string('Repository owner'), repo: string('Repository name') }, [
-        'owner',
-        'repo',
-      ]),
+      repositorySchema(),
+    ),
+    tool(
+      'github',
+      'files.get',
+      'Read repository file',
+      'Read a bounded UTF-8 text excerpt from a file on the default branch. Omit path to check for a README and read it if present.',
+      ['repo.read'],
+      repositorySchema({ path: pathString('Optional file path relative to the repository root') }),
+    ),
+    tool(
+      'github',
+      'directories.list',
+      'List repository directory',
+      'List files and subdirectories on the default branch. Omit path for the repository root. Not recursive.',
+      ['repo.read'],
+      repositorySchema({
+        path: pathString('Optional directory path relative to the repository root'),
+      }),
     ),
     tool(
       'github',
@@ -162,14 +194,7 @@ const TOOL_CATALOG: Readonly<Record<FirstPartyProviderId, readonly PluginAdapter
       'List issues',
       'Use to inspect the open issues and pull requests returned by GitHub for a known repository. Requires the owner and repository name; returns up to perPage items (default 20, maximum 50), not a complete issue history.',
       ['issues.read'],
-      objectSchema(
-        {
-          owner: string('Repository owner'),
-          repo: string('Repository name'),
-          perPage: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
-        },
-        ['owner', 'repo'],
-      ),
+      repositorySchema({ perPage: { type: 'integer', minimum: 1, maximum: 50, default: 20 } }),
     ),
     tool(
       'github',
@@ -251,8 +276,12 @@ function safeError(
   code: StructuredPluginError['code'],
   message: string,
   retryable = false,
+  status?: number,
 ): { ok: false; error: StructuredPluginError } {
-  return { ok: false, error: { code, message, providerId, retryable } };
+  return {
+    ok: false,
+    error: { code, message, providerId, retryable, ...(status ? { details: { status } } : {}) },
+  };
 }
 
 function argumentString(args: Readonly<Record<string, unknown>>, key: string): string {
@@ -306,6 +335,29 @@ function buildRequest(
         const owner = encodeURIComponent(argumentString(args, 'owner'));
         const repo = encodeURIComponent(argumentString(args, 'repo'));
         url = new URL(`/repos/${owner}/${repo}`, API_BASES.github);
+      } else if (input.toolName === 'files.get' || input.toolName === 'directories.list') {
+        const repository = `${argumentString(args, 'owner')}/${argumentString(args, 'repo')}`;
+        if (!isGitHubRepository(repository)) throw new TypeError('Invalid repository.');
+        // The model may send "", "/" or "src/" for the same directory. Strip the
+        // cosmetic leading and trailing slashes so they resolve to the root or
+        // to the path itself instead of failing the whole call.
+        const rawPath = typeof args.path === 'string' ? args.path : undefined;
+        const path = rawPath?.trim().replace(/^\/+|\/+$/g, '') || undefined;
+        if (path !== undefined && path.length > 200) {
+          throw new TypeError('Invalid repository path.');
+        }
+        const parts = path?.split('/') ?? [];
+        // URL normalizes dot segments even when percent encoded. Reject them
+        // before constructing a path; never follow a provider's download_url.
+        if (parts.some((part) => !part || part === '.' || part === '..' || part.includes('\\'))) {
+          throw new TypeError('Invalid repository path.');
+        }
+        const resource = path
+          ? `contents/${parts.map(encodeURIComponent).join('/')}`
+          : input.toolName === 'files.get'
+            ? 'readme'
+            : 'contents';
+        url = new URL(`/repos/${repository}/${resource}`, API_BASES.github);
       } else if (input.toolName === 'issues.list') {
         const owner = encodeURIComponent(argumentString(args, 'owner'));
         const repo = encodeURIComponent(argumentString(args, 'repo'));
@@ -395,12 +447,24 @@ async function readBoundedJson(
   return text ? (JSON.parse(text) as unknown) : null;
 }
 
+/** Only report an absent README for metadata identifying the requested repository. */
+function missingReadmeFinding(payload: unknown, args: AdapterInvokeInput['args']) {
+  if (!isRecord(payload)) return null;
+  const { name, full_name: fullName, owner } = payload;
+  const matches = (value: unknown, expected: string) =>
+    typeof value === 'string' && value.toLowerCase() === expected.toLowerCase();
+  if (name === undefined && fullName === undefined) return null;
+  if (name !== undefined && !matches(name, String(args.repo))) return null;
+  if (fullName !== undefined && !matches(fullName, `${args.owner}/${args.repo}`)) return null;
+  if (owner !== undefined && (!isRecord(owner) || !matches(owner.login, String(args.owner))))
+    return null;
+  return { title: 'README not found' };
+}
+
 /**
  * Project a raw provider payload onto the minimal shape that is safe to hand
- * to the model. GitHub repository payloads are by far the largest (each
- * repository carries every API URL, permission bit and owner profile), so
- * they are reduced to {@link GitHubRepoSummary} records. Every other tool
- * result is returned unchanged.
+ * to the model. Keep the fields understood by the findings verifier, not
+ * GitHub's raw base64, download URLs, user profiles or API links.
  */
 function projectToolOutput(toolName: string, payload: unknown): unknown {
   if (toolName === 'repos.list') {
@@ -416,12 +480,55 @@ function projectToolOutput(toolName: string, payload: unknown): unknown {
   if (toolName === 'repos.get') {
     return isRecord(payload) ? toGitHubRepoSummary(payload) : null;
   }
+  if (toolName === 'files.get') {
+    if (
+      !isRecord(payload) ||
+      payload.type !== 'file' ||
+      payload.encoding !== 'base64' ||
+      typeof payload.content !== 'string'
+    )
+      return null;
+    const bytes = Buffer.from(payload.content, 'base64');
+    if (bytes.includes(0)) return null;
+    // Never send binary data or base64 to the model. The verifier applies its
+    // own per-finding and per-turn budgets to the scrubbed excerpt.
+    try {
+      const text = scrubSecrets(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      return { path: boundedText(payload.path), text: text.slice(0, 4_000) };
+    } catch {
+      return null;
+    }
+  }
+  if (toolName === 'directories.list') {
+    if (!Array.isArray(payload)) return null;
+    const entries = payload
+      .filter(isRecord)
+      .slice(0, 80)
+      .map((item) => `${boundedText(item.path ?? item.name)}${item.type === 'dir' ? '/' : ''}`);
+    return { title: 'Directory listing', detail: entries.join(', ').slice(0, 4_000) };
+  }
+  if (toolName === 'issues.list') {
+    if (!Array.isArray(payload)) return null;
+    if (payload.length === 0) return { title: 'No open issues or pull requests' };
+    return payload
+      .filter(isRecord)
+      .slice(0, 50)
+      .map((item) => {
+        const number = typeof item.number === 'number' ? ` #${item.number}` : '';
+        return {
+          title: `${item.pull_request ? 'Pull request' : 'Issue'}${number}: ${boundedText(item.title)}`,
+          body: boundedText(item.body),
+        };
+      });
+  }
   return payload;
 }
 
 /** Tools whose raw provider payload is reduced before it reaches the model. */
 function isProjectedTool(toolName: string): boolean {
-  return toolName === 'repos.list' || toolName === 'repos.get';
+  return ['repos.list', 'repos.get', 'files.get', 'directories.list', 'issues.list'].includes(
+    toolName,
+  );
 }
 
 class FirstPartyAdapter implements PluginProviderAdapter {
@@ -532,7 +639,13 @@ class FirstPartyAdapter implements PluginProviderAdapter {
     let request: ReturnType<typeof buildRequest>;
     try {
       request = buildRequest(input, this.providerId);
-    } catch {
+    } catch (error) {
+      if (this.providerId === 'github') {
+        console.warn('GitHub tool args rejected', {
+          tool: input.toolName,
+          reason: error instanceof Error ? error.message : 'unknown',
+        });
+      }
       return safeError(this.providerId, 'INVALID_TOOL_ARGUMENTS', 'Tool arguments are invalid.');
     }
     const controller = new AbortController();
@@ -544,14 +657,28 @@ class FirstPartyAdapter implements PluginProviderAdapter {
       ? AbortSignal.any([input.signal, controller.signal])
       : controller.signal;
     try {
-      const response = await fetch(request.url, {
+      const init: RequestInit = {
         method: request.method,
         headers: request.headers,
         ...(request.body ? { body: request.body } : {}),
         signal,
         cache: 'no-store',
         redirect: 'error',
-      });
+      };
+      let response = await fetch(request.url, init);
+      const missingReadme =
+        this.providerId === 'github' &&
+        input.toolName === 'files.get' &&
+        input.args.path === undefined &&
+        response.status === 404;
+      if (missingReadme) {
+        // GitHub also returns 404 for inaccessible repositories. The starter's
+        // metadata read runs concurrently, and model calls run independently.
+        // Confirm access with this exact credential and the same timeout/limits.
+        void response.body?.cancel().catch(() => {});
+        const metadata = buildRequest({ ...input, toolName: 'repos.get' }, 'github');
+        response = await fetch(metadata.url, init);
+      }
       if (!response.ok) {
         // Error bodies and request URLs may contain echoed credentials and
         // private repository data. Diagnose with fixed fields only; do not
@@ -559,6 +686,26 @@ class FirstPartyAdapter implements PluginProviderAdapter {
         void response.body?.cancel().catch(() => {});
         if (this.providerId === 'github') {
           console.error('GitHub API request failed', { status: response.status });
+        }
+        if (this.providerId === 'github' && response.status === 404) {
+          return safeError(
+            this.providerId,
+            'TOOL_EXECUTION_FAILED',
+            'GitHub repository or path not found. Check the name and app permissions.',
+            false,
+            response.status,
+          );
+        }
+        if (this.providerId === 'github' && (response.status === 400 || response.status === 422)) {
+          // GitHub rejected the request itself (malformed parameters, unsupported
+          // API version). Retrying or blaming access would both be wrong.
+          return safeError(
+            this.providerId,
+            'INVALID_TOOL_ARGUMENTS',
+            'GitHub could not process this request.',
+            false,
+            response.status,
+          );
         }
         if (this.providerId === 'github' && (response.status === 401 || response.status === 403)) {
           if (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') {
@@ -575,6 +722,8 @@ class FirstPartyAdapter implements PluginProviderAdapter {
             response.status === 401
               ? 'GitHub authentication failed. Please reconnect the GitHub plugin.'
               : 'GitHub denied access. Check the plugin permissions or reconnect GitHub.',
+            false,
+            response.status,
           );
         }
         return safeError(
@@ -586,6 +735,7 @@ class FirstPartyAdapter implements PluginProviderAdapter {
               : 'PROVIDER_UNAVAILABLE',
           'The provider could not complete this read request.',
           response.status === 429 || response.status >= 500,
+          response.status,
         );
       }
       const projected = this.providerId === 'github' && isProjectedTool(input.toolName);
@@ -593,7 +743,18 @@ class FirstPartyAdapter implements PluginProviderAdapter {
         response,
         projected ? MAX_PROJECTED_RESPONSE_BYTES : MAX_RESPONSE_BYTES,
       );
-      const data = projected ? projectToolOutput(input.toolName, raw) : raw;
+      const data = missingReadme
+        ? missingReadmeFinding(raw, input.args)
+        : projected
+          ? projectToolOutput(input.toolName, raw)
+          : raw;
+      if (projected && data === null) {
+        return safeError(
+          this.providerId,
+          'TOOL_EXECUTION_FAILED',
+          'GitHub returned no usable data.',
+        );
+      }
       return {
         ok: true,
         output: { data, byteLength: Buffer.byteLength(JSON.stringify(data ?? null)) },

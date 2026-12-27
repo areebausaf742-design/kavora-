@@ -60,15 +60,15 @@ describe('quiet workspace refinement', () => {
 
   it('renders the complete greeting immediately with one accessible sentence', () => {
     const { container } = render(createElement(WelcomeGreeting, { animate: true }));
-    const heading = screen.getByRole('heading', { name: 'How are you today?' });
-    expect(heading).toHaveTextContent('How are you today?');
+    const heading = screen.getByRole('heading', { name: 'What are you working on?' });
+    expect(heading).toHaveTextContent('What are you working on?');
     expect(heading).toHaveAttribute('data-complete', 'true');
     expect(container.querySelector('.kv-typewriter-cursor')).toBeNull();
     expect(container.querySelectorAll('.kv-greeting-letter')).toHaveLength(0);
   });
 
   it('gives every starter a stable accessible name, visible outcome, and decorative icon', () => {
-    render(createElement(StarterPrompts, { onSelect: () => undefined }));
+    render(createElement(StarterPrompts, { onTextSend: () => false, onGitHubSend: () => false }));
     for (const starter of STARTER_PROMPTS) {
       const button = screen.getByRole('button', { name: starter.title });
       const description = document.getElementById(button.getAttribute('aria-describedby') ?? '');
@@ -81,11 +81,15 @@ describe('quiet workspace refinement', () => {
   it('owns one content-sized composer with 44px controls and one solid primary action', () => {
     const base = /^\.kv-composer-box\s*\{([^}]*)\}/m.exec(composer)?.[1] ?? '';
     expect(base).not.toMatch(/min-height/);
-    expect(base).toContain('border: 1px solid var(--control-border);');
+    expect(base).toContain('border: 0;');
+    expect(base).toContain('background: transparent;');
+    expect(base).toContain('box-shadow: none;');
     expect(composer).toMatch(
-      /\.kv-composer-pill\[aria-pressed='true'\][\s\S]*?background:\s*var\(--accent-subtle\)/,
+      /\.kv-composer-pill\[aria-pressed='true'][\s\S]*?background:\s*color-mix\(in srgb, var\(--text\) 9%, transparent\)/,
     );
-    expect(composer).not.toMatch(/gradient\(|kv-composer-aurora/);
+    expect(composer).not.toContain('kv-composer-aurora');
+    expect(composer).not.toContain("[data-welcome-effects='true']");
+    expect(composer).not.toContain('mask-composite');
     expect(existsSync('src/styles/composer-flagship.css')).toBe(false);
     expect(read('src/components/chat/ComposerDock.tsx')).not.toContain('kv-composer-aurora');
     expect(premium).not.toMatch(/\.kv-composer-(?:box|rail|pill|send|icon-btn)/);

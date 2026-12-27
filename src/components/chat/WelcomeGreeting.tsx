@@ -3,7 +3,7 @@
 import '@/styles/welcome-greeting.css';
 import { memo } from 'react';
 
-const GREETING = 'How are you today?';
+const GREETING = 'What are you working on?';
 
 /**
  * The complete sentence is present on first render. First-visit motion is a

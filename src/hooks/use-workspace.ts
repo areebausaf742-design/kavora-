@@ -3,11 +3,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { SETTINGS_CACHE_KEY, parseStoredSettings } from '@/features/settings/settings-schema';
 import { readStoredSession, sessionAuthorization } from '@/features/auth/supabase-session';
 import type { SetStateAction } from 'react';
-import { createWorkspaceApiSync } from './workspace-api-sync';
+import { createWorkspaceApiSync, type WorkspaceSyncError } from './workspace-api-sync';
 import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
 import { createDemoReply, initialConversations, initialThreads } from '@/lib/mock-threads';
 import { sanitizeSearchState } from '@/lib/web-search-client';
 import { estimateMessagesTokens, estimateTokens } from '@/lib/token-estimator';
+import {
+  DEFAULT_AUTOMATIC_MODEL_ID,
+  isModelSelectionAvailable,
+  isExplicitCatalogModelId,
+  normalizeModelSelectionId,
+} from '@/lib/models';
 import {
   DEFAULT_SETTINGS,
   isBrowserRuntime,
@@ -21,6 +27,7 @@ import type { ChatMessage, ChatStreamEvent } from '@/lib/ai/types';
 import {
   ATTACHMENT_BODY_HEADER,
   MAX_ATTACHMENTS,
+  isStorageBackedAttachment,
   sanitizeAttachmentName,
   type ProcessedAttachment,
 } from '@/features/attachments/contracts';
@@ -71,6 +78,8 @@ export interface UseWorkspaceOptions {
   transport?: StreamTransport;
   /** Enable database synchronization in unit tests (normally only enabled in the browser). */
   sync?: boolean;
+  /** Isolated, text-only session: no history hydration or persistence. Fixed for this mount. */
+  temporary?: boolean;
   /** Called when a chat request is explicitly rejected (e.g. 429 rate limit or 400 validation). */
   onError?: (error: WorkspaceError) => void;
 }
@@ -82,6 +91,8 @@ interface StartGenerationArgs {
   base: Message[];
   modelId: string;
   systemInstructions: string;
+  /** Exact owner/repo selected in the read-only GitHub starter. */
+  githubReview?: string;
   /** Answer from live web-search evidence. Search turns always use the server stream. */
   webSearch?: boolean;
   /** Answer from a Multi-Hop Deep Research run. Always uses the deep-research SSE stream. */
@@ -102,6 +113,8 @@ interface SpeculativeJob {
   /** Exactly what the server has sent so far (empty until the speculation is confirmed). */
   providerText: string;
 }
+
+type WorkspaceJob = { threadId: string; messageId: string };
 
 /** A search request the server refused before streaming began. */
 class SearchRequestFailed extends Error {
@@ -300,7 +313,7 @@ const emptyState = (): WorkspaceSnapshot => ({
   threads: [],
   conversations: {},
   activeId: null,
-  modelId: 'kavora',
+  modelId: DEFAULT_AUTOMATIC_MODEL_ID,
   settings: { ...DEFAULT_SETTINGS },
 });
 
@@ -373,6 +386,34 @@ const ATTACHMENT_REPLAY_BYTES = 64 * 1024 * 1024;
  * localStorage both threatens the ~5 MB quota and would freeze stale images
  * into every later reload. Display metadata is kept, the bytes are not.
  */
+/**
+ * Photo attachments are uploaded to private Storage and referenced by opaque
+ * ids. A retry is only allowed to reuse those ids inside the server's 24-hour
+ * window; beyond it the upload is gone and the user must attach it again.
+ *
+ * The browser cannot verify expiry itself (the timestamp is server-owned), so
+ * any photo older than the documented window is dropped from the replay and the
+ * turn is not silently retried as if the photo were still attached.
+ */
+export const ATTACHMENT_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const ATTACHMENT_SENT_AT = new WeakMap<ProcessedAttachment, number>();
+
+function stampAttachment(attachment: ProcessedAttachment): ProcessedAttachment {
+  if (isStorageBackedAttachment(attachment)) ATTACHMENT_SENT_AT.set(attachment, Date.now());
+  return attachment;
+}
+
+function retryableAttachmentPayloads(attachments: ProcessedAttachment[]): ProcessedAttachment[] {
+  const now = Date.now();
+  return attachments.filter((attachment) => {
+    // Payload-bearing files replay from memory forever; Storage references are
+    // only valid inside the server's 24-hour window (any kind, not just photos).
+    if (!isStorageBackedAttachment(attachment)) return true;
+    const sentAt = ATTACHMENT_SENT_AT.get(attachment);
+    return sentAt !== undefined && now - sentAt < ATTACHMENT_RETRY_WINDOW_MS;
+  });
+}
+
 function persistableSnapshot(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
   let stripped = false;
   const conversations: Record<string, Message[]> = {};
@@ -388,6 +429,7 @@ function persistableSnapshot(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
           kind: attachment.kind,
           size: attachment.size,
           mimeType: attachment.mimeType,
+          ...(attachment.storageBacked ? { storageBacked: true as const } : {}),
         })),
       };
     });
@@ -427,13 +469,68 @@ function updateMessageById(
   return next;
 }
 
+/** Keep this tab's live/finished reply; other messages still come from the storage snapshot. */
+function mergeStorageMessages(
+  current: WorkspaceSnapshot,
+  incoming: WorkspaceSnapshot,
+  pendingJob: WorkspaceJob | null,
+): { snapshot: WorkspaceSnapshot; keptPendingJob: boolean } {
+  const conversations = { ...incoming.conversations };
+  const threads = [...incoming.threads];
+  let keptPendingJob = false;
+  for (const [threadId, messages] of Object.entries(conversations)) {
+    const local = current.conversations[threadId];
+    if (!local) continue;
+    const byId = new Map(local.map((message) => [message.id, message]));
+    conversations[threadId] = messages.map((message) => {
+      const own = byId.get(message.id);
+      return own?.role === 'assistant' &&
+        (own.status === 'streaming' || (own.status === 'complete' && message.status === 'stopped'))
+        ? own
+        : message;
+    });
+  }
+  if (pendingJob) {
+    const local = current.conversations[pendingJob.threadId];
+    const index = local?.findIndex((message) => message.id === pendingJob.messageId) ?? -1;
+    const own = index >= 0 ? local?.[index] : undefined;
+    if (local && own && (own.status === 'streaming' || own.status === 'complete')) {
+      const merged = [...(conversations[pendingJob.threadId] ?? [])];
+      const remote = incoming.conversations[pendingJob.threadId]?.find((m) => m.id === own.id);
+      const at = merged.findIndex((message) => message.id === own.id);
+      if (at >= 0) merged[at] = own;
+      else merged.push(own);
+      if (!remote || remote.status !== own.status || remote.content !== own.content) {
+        keptPendingJob = true;
+      }
+      const user = local.slice(0, index).findLast((message) => message.role === 'user');
+      if (user && !merged.some((message) => message.id === user.id)) {
+        merged.splice(
+          merged.findIndex((message) => message.id === own.id),
+          0,
+          user,
+        );
+        keptPendingJob = true;
+      }
+      conversations[pendingJob.threadId] = merged;
+      if (!threads.some((thread) => thread.id === pendingJob.threadId)) {
+        const thread = current.threads.find((thread) => thread.id === pendingJob.threadId);
+        if (thread) threads.unshift(thread);
+      }
+    }
+  }
+  return { snapshot: { ...incoming, threads, conversations }, keptPendingJob };
+}
+
 async function readErrorDetails(response: Response): Promise<WorkspaceError> {
   const fallbackMessage =
     response.status === 429
       ? 'Rate limit reached. Please wait a moment before sending another message.'
-      : response.status === 503
-        ? 'Kavora is temporarily unavailable. Please try again in a moment.'
-        : 'Your message could not be processed. Check the request and try again.';
+      : response.status === 409 || response.status === 410
+        ? 'An attached photo is no longer available. Attach it again to continue.'
+        : response.status === 503
+          ? 'Kavora is temporarily unavailable. Please try again in a moment.'
+          : 'Your message could not be processed. Check the request and try again.';
   const rawRetryAfter = response.headers?.get?.('retry-after');
   const parsedRetrySec = rawRetryAfter ? Number(rawRetryAfter.trim()) : NaN;
   const retryAfterSec =
@@ -482,11 +579,11 @@ function readToolStart(
   return { name, provider, label: label || provider, state: 'running' };
 }
 
-function readToolResult(event: Extract<ChatStreamEvent, { type: 'tool_result' }>): {
-  name: string;
-  state: MessageToolActivity['state'];
-  durationMs?: number;
-} | null {
+type ToolResult = Pick<MessageToolActivity, 'name' | 'state' | 'durationMs' | 'reason'>;
+
+function readToolResult(
+  event: Extract<ChatStreamEvent, { type: 'tool_result' }>,
+): ToolResult | null {
   const name = typeof event.name === 'string' ? event.name.trim().slice(0, 96) : '';
   if (!name) return null;
   const state: MessageToolActivity['state'] =
@@ -499,34 +596,28 @@ function readToolResult(event: Extract<ChatStreamEvent, { type: 'tool_result' }>
     event.durationMs >= 0
       ? Math.min(event.durationMs, 10 * 60_000)
       : undefined;
-  return { name, state, ...(durationMs === undefined ? {} : { durationMs }) };
+  const reason =
+    state === 'failed' && typeof event.reason === 'string' ? event.reason.trim().slice(0, 200) : '';
+  return {
+    name,
+    state,
+    ...(reason ? { reason } : {}),
+    ...(durationMs === undefined ? {} : { durationMs }),
+  };
 }
 
 /** Apply a result to the running entry, or append one if its start was lost. */
 function settleToolActivity(
   tools: MessageToolActivity[] | undefined,
-  result: { name: string; state: MessageToolActivity['state']; durationMs?: number },
+  result: ToolResult,
 ): MessageToolActivity[] {
   const current = tools ?? [];
   const index = current.findLastIndex((tool) => tool.name === result.name);
   if (index < 0) {
-    return [
-      ...current,
-      {
-        name: result.name,
-        provider: 'plugin',
-        label: 'Connected app',
-        state: result.state,
-        ...(result.durationMs === undefined ? {} : { durationMs: result.durationMs }),
-      },
-    ];
+    return [...current, { provider: 'plugin', label: 'Connected app', ...result }];
   }
   const next = current.slice();
-  next[index] = {
-    ...current[index]!,
-    state: result.state,
-    ...(result.durationMs === undefined ? {} : { durationMs: result.durationMs }),
-  };
+  next[index] = { ...current[index]!, ...result };
   return next;
 }
 
@@ -643,13 +734,18 @@ async function readSseStream(
 }
 
 export function useWorkspace(options: UseWorkspaceOptions = {}) {
+  const temporary = options.temporary === true;
   const transportOption = options.transport ?? 'auto';
   const transportRef = useRef<StreamTransport>(transportOption);
 
-  const [state, setStateRaw] = useState<WorkspaceSnapshot>(initialState);
+  const [state, setStateRaw] = useState<WorkspaceSnapshot>(() => temporary
+    ? { ...initialState(), threads: [], conversations: {}, activeId: null }
+    : initialState());
   const stateRef = useRef<WorkspaceSnapshot>(state);
   const navigationRef = useRef(0);
   const persistedNavigationRef = useRef(0);
+  // Only this exact snapshot is an echo; a later local update must still be saved.
+  const storageHydratedRef = useRef<WorkspaceSnapshot | null>(null);
   const setState = useCallback((update: SetStateAction<WorkspaceSnapshot>) => {
     const next = typeof update === 'function' ? update(stateRef.current) : update;
     if (next.activeId !== stateRef.current.activeId) navigationRef.current += 1;
@@ -680,7 +776,19 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const flushStreamRef = useRef<(() => void) | null>(null);
   // The running job's speculative prefix, so Stop can drop it if the server never confirmed it.
   const speculativeJobRef = useRef<SpeculativeJob | null>(null);
-  const job = useRef<{ threadId: string; messageId: string } | null>(null);
+  const job = useRef<WorkspaceJob | null>(null);
+  // Keep the latest local turn until its terminal state has been persisted.
+  const pendingJob = useRef<WorkspaceJob | null>(null);
+  const clearPersistedJob = useCallback(() => {
+    const pending = pendingJob.current;
+    if (
+      pending &&
+      stateRef.current.conversations[pending.threadId]?.find((m) => m.id === pending.messageId)
+        ?.status !== 'streaming'
+    ) {
+      pendingJob.current = null;
+    }
+  }, []);
   /**
    * Processed attachment payloads for the turns sent in this session, keyed by
    * the user message id. Storage only keeps display metadata (a thumbnail can
@@ -689,7 +797,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const attachmentPayloads = useRef(new Map<string, ProcessedAttachment[]>());
   const generationRef = useRef(0);
   const dirtyRef = useRef(false);
-  const syncEnabled = options.sync ?? !isUnitTestEnvironment();
+  const syncEnabled = !temporary && (options.sync ?? !isUnitTestEnvironment());
   const apiRef = useRef<ReturnType<typeof createWorkspaceApiSync> | null>(null);
   const syncedRef = useRef(false);
   const syncRunningRef = useRef(false);
@@ -712,10 +820,33 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         syncAgainRef.current = false;
         useKeepalive ||= syncKeepaliveRef.current;
         syncKeepaliveRef.current = false;
-        try {
-          await apiRef.current?.sync(stateRef.current, { keepalive: useKeepalive });
-        } catch {
-          /* keep the local cache and tombstones for the next sync */
+        for (let attempt = 1; attempt <= 4; attempt++) {
+          useKeepalive ||= syncKeepaliveRef.current;
+          syncKeepaliveRef.current = false;
+          try {
+            await apiRef.current?.sync(stateRef.current, { keepalive: useKeepalive });
+            break;
+          } catch (error) {
+            const failure = error as Partial<WorkspaceSyncError>;
+            const retryable = failure.transient === true;
+            // Safe structured diagnostics only: never include error text, body,
+            // prompt, answer, credentials, or tokens.
+            console.warn('[Kavora persistence]', {
+              endpoint: failure.endpoint ?? 'unknown',
+              operation: failure.operation ?? 'unknown',
+              threadVersion: failure.threadVersion ?? null,
+              durationMs: failure.durationMs ?? null,
+              status: failure.status ?? null,
+              errorCode: failure.code ?? 'PERSISTENCE_ERROR',
+              attempt,
+              retryable,
+            });
+            const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+            if (!retryable || offline || attempt === 4) break;
+            await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** (attempt - 1)));
+            // Read stateRef again on retry: local UI and storage never wait for
+            // these bounded background writes to settle.
+          }
         }
         useKeepalive = false;
       } while (syncAgainRef.current);
@@ -735,8 +866,37 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const modeLabel: 'LIVE AI' | 'Kavora AI' = isLiveMode ? 'LIVE AI' : 'Kavora AI';
 
   useEffect(() => {
+    if (temporary) {
+      let disposed = false;
+      const discard = () => {
+        generationRef.current += 1;
+        if (timer.current) clearInterval(timer.current);
+        abortRef.current?.abort();
+        attachmentPayloads.current.clear();
+        job.current = null;
+        pendingJob.current = null;
+        speculativeJobRef.current = null;
+        flushStreamRef.current = null;
+        setState({ ...initialState(), threads: [], conversations: {}, activeId: null });
+        setStreaming(false);
+        setPendingTool(null);
+      };
+      queueMicrotask(() => {
+        if (!disposed) { setReady(true); setHistoryReady(true); }
+      });
+      window.addEventListener('pagehide', discard);
+      return () => {
+        disposed = true;
+        window.removeEventListener('pagehide', discard);
+        generationRef.current += 1;
+        if (timer.current) clearInterval(timer.current);
+        abortRef.current?.abort();
+        attachmentPayloads.current.clear();
+      };
+    }
     let disposed = false;
     const initialNavigation = navigationRef.current;
+    let chatResetVersion = 0;
 
     const hydrateFromStorage = (initial = false) => {
       if (disposed) return;
@@ -748,9 +908,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           if (parsed) {
             const base = parsed;
             if (isBrowserRuntime()) {
-              // Rewrites localStorage whenever a stale demo seed is found, so
-              // pre-made chats cannot survive a reload in a real browser.
-              const cleaned = purgeDemoThreadsFromStorage(localStorage);
+              // Purge old demo seeds on initial load only; a storage event must
+              // never write back the snapshot another tab just wrote.
+              const cleaned = initial ? purgeDemoThreadsFromStorage(localStorage) : null;
               next = stripDemoThreadsForBrowser(cleaned ?? base);
             } else {
               next = base;
@@ -762,29 +922,19 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           next = stripDemoThreadsForBrowser(emptyState());
         }
         if (next) {
+          let keptLocal = false;
           if (initial) {
             const threads = next.threads;
-            const activeThreadId = next.activeId;
             let settings = next.settings;
-            let modelId = next.modelId;
-            let modelThreads = threads;
+            const modelId = normalizeModelSelectionId(next.modelId) ?? next.modelId;
+            const modelThreads = threads.map((thread) => ({
+              ...thread,
+              modelId: normalizeModelSelectionId(thread.modelId) ?? thread.modelId,
+            }));
             try {
               if (localStorage.getItem('kavora.migrations.think-default-off-v1') === null) {
                 settings = { ...settings, defaultExtendedThinking: false };
                 localStorage.setItem('kavora.migrations.think-default-off-v1', '1');
-              }
-            } catch {
-              // Ignore storage access errors during one-time migration.
-            }
-            try {
-              if (localStorage.getItem('kavora.migrations.model-default-v1') === null) {
-                if (modelId === 'pro') modelId = 'kavora';
-                modelThreads = threads.map((thread) =>
-                  thread.id === activeThreadId && thread.modelId === 'pro'
-                    ? { ...thread, modelId: 'kavora' }
-                    : thread,
-                );
-                localStorage.setItem('kavora.migrations.model-default-v1', '1');
               }
             } catch {
               // Ignore storage access errors during one-time migration.
@@ -797,6 +947,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               settings,
               modelId,
             };
+          } else if (saved) {
+            const merged = mergeStorageMessages(stateRef.current, next, pendingJob.current);
+            next = merged.snapshot;
+            keptLocal = merged.keptPendingJob;
           }
           // Storage refreshes must not restore another tab's selection, or drop a
           // newly created thread before this tab has had a chance to persist it.
@@ -816,9 +970,18 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                   [pendingThread.id]: current.conversations[pendingThread.id] ?? [],
                 },
               };
+              keptLocal = true;
+            }
+            if (
+              !initial &&
+              navigationRef.current !== persistedNavigationRef.current &&
+              next.activeId !== id
+            ) {
+              keptLocal = true;
             }
             next = { ...next, activeId: id };
           }
+          if (!initial && !keptLocal) storageHydratedRef.current = next;
           setState(next);
         }
       } catch {
@@ -827,11 +990,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     };
 
     const hydrateRemote = () => {
+      const startedAtReset = chatResetVersion;
       let readSnapshot = stateRef.current;
       return apiRef
         .current!.hydrate(() => (readSnapshot = stateRef.current))
         .then((merged) => {
-          if (disposed) return;
+          if (disposed || startedAtReset !== chatResetVersion) return;
           const current = stateRef.current;
           if (current !== readSnapshot) {
             // Preserve changes made after the remote merge read local state.
@@ -882,7 +1046,33 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       }
     });
 
+    const onChatsDeleted = () => {
+      chatResetVersion += 1;
+      generationRef.current += 1;
+      job.current = null;
+      pendingJob.current = null;
+      speculativeJobRef.current = null;
+      flushStreamRef.current = null;
+      if (timer.current) clearInterval(timer.current);
+      timer.current = null;
+      abortRef.current?.abort();
+      attachmentPayloads.current.clear();
+      syncAgainRef.current = false;
+      syncKeepaliveRef.current = false;
+      const empty = { ...stateRef.current, activeId: null, threads: [], conversations: {} };
+      setState(empty);
+      storageHydratedRef.current = empty;
+      persistedNavigationRef.current = navigationRef.current;
+      dirtyRef.current = false;
+      // Reconcile remote IDs recorded by an already-running save after deletion.
+      if (syncRunningRef.current) queueSync();
+      setStreaming(false);
+      setPendingTool(null);
+      setLastError(null);
+    };
+
     const onStorage = (event: StorageEvent) => {
+      if (job.current) return;
       if (event.key === STORAGE_KEY || event.key === null) {
         hydrateFromStorage();
       }
@@ -893,28 +1083,33 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         void hydrateRemote().catch(() => {});
       } else queueSync();
     };
+    window.addEventListener('kavora:chats-deleted', onChatsDeleted);
     window.addEventListener('online', onOnline);
     window.addEventListener('storage', onStorage);
     return () => {
       disposed = true;
+      window.removeEventListener('kavora:chats-deleted', onChatsDeleted);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('storage', onStorage);
       generationRef.current += 1;
       if (timer.current) clearInterval(timer.current);
       abortRef.current?.abort();
     };
-  }, [setState, syncEnabled, queueSync]);
+  }, [setState, syncEnabled, queueSync, temporary]);
 
   // Register pagehide/visibilitychange persistence listeners once on ready.
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || temporary) return;
     const persistNow = () => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(persistableSnapshot(stateRef.current)));
-        persistedNavigationRef.current = navigationRef.current;
-        dirtyRef.current = false;
-      } catch {
-        setStorageError(true);
+      if (storageHydratedRef.current !== stateRef.current) {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(persistableSnapshot(stateRef.current)));
+          persistedNavigationRef.current = navigationRef.current;
+          dirtyRef.current = false;
+          clearPersistedJob();
+        } catch {
+          setStorageError(true);
+        }
       }
       // Flush even when the local cache was already saved: its remote write may
       // still be queued or in flight. Persistence failures must not block sync.
@@ -932,23 +1127,27 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // test-only/local transport's persistence lifecycle unchanged.
       if (syncEnabled) persistNow();
     };
-  }, [ready, queueSync, syncEnabled]);
+  }, [ready, queueSync, syncEnabled, clearPersistedJob, temporary]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || temporary) return;
+    // Keep the identity until a real state change, so pagehide cannot echo it either.
+    if (storageHydratedRef.current === state) return;
+    storageHydratedRef.current = null;
     dirtyRef.current = true;
     const save = setTimeout(() => {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(persistableSnapshot(stateRef.current)));
         persistedNavigationRef.current = navigationRef.current;
         dirtyRef.current = false;
+        clearPersistedJob();
         queueSync();
       } catch {
         setStorageError(true);
       }
     }, 250);
     return () => clearTimeout(save);
-  }, [state, ready, queueSync]);
+  }, [state, ready, queueSync, clearPersistedJob, temporary]);
 
   const clearJob = useCallback(() => {
     job.current = null;
@@ -1136,6 +1335,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       let position = 0;
       let streamedText = '';
       job.current = { threadId, messageId: reply.id };
+      pendingJob.current = job.current;
       setStreaming(true);
       setState((s) => ({
         ...s,
@@ -1219,6 +1419,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       const replyId = crypto.randomUUID();
       const hasPdfAttachment = attachments.some((attachment) => attachment.kind === 'pdf');
       job.current = { threadId, messageId: replyId };
+      pendingJob.current = job.current;
       // Speculative pre-execution: the leading chunk computed while the user was
       // typing is shown immediately; the live stream then has that prefix (and
       // only that prefix) removed. If the model's answer differs, the speculative
@@ -1269,6 +1470,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // once, and only a second failure surfaces the retryable error card.
       let pendingSilentRetry = false;
       const canSilentRetry = () =>
+        // The server already exhausted this selected model's retry budget.
+        !isExplicitCatalogModelId(modelId) &&
         !isSilentRetry &&
         !webSearch &&
         !deepResearch &&
@@ -1282,8 +1485,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       let providerText = '';
       let pendingDelta = '';
       let pendingThought = '';
-      // Raw chain-of-thought: the transcript accumulates in `message.thought`,
-      // sealed with a measured `message.thoughtMs` when the block closes.
+      // Optional public progress summary, separate from the answer.
       let thoughtStartedAt: number | null = null;
       let thoughtSealed = false;
       let rafId: number | null = null;
@@ -1303,6 +1505,19 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           ...m,
           research: fn({ ...initialResearchState(), ...(m.research ?? {}) }),
         }));
+      /**
+       * Drop the named pre-first-token wait once the turn produces anything of
+       * its own (answer text, a thought block, reasoning steps, a running tool).
+       * The patch returns the same object when there is nothing to clear, so a
+       * settled turn costs no re-render.
+       */
+      const clearStatusLine = () =>
+        patchMessage(threadId, replyId, (m) => {
+          if (!m.statusLine) return m;
+          const cleared: Message = { ...m };
+          delete cleared.statusLine;
+          return cleared;
+        });
 
       const canBatchRaf = !isUnitTestEnvironment() && typeof requestAnimationFrame === 'function';
 
@@ -1403,7 +1618,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         }
         const chunk = pendingThought;
         pendingThought = '';
-        patchMessage(threadId, replyId, (m) => ({ ...m, thought: (m.thought ?? '') + chunk }));
+        patchMessage(threadId, replyId, (m) => ({
+          ...m,
+          thought: (m.thought ?? '') + chunk,
+          showThoughtSummary: true,
+        }));
       };
 
       /** Seal the <thought> block with its measured duration (idempotent). */
@@ -1599,13 +1818,17 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       const requestHeaders: Record<string, string> = {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
+        ...(temporary ? { 'x-kavora-private-chat': '1' } : {}),
       };
       if (speculativeHit) {
         Object.assign(requestHeaders, speculationHeaders(speculativeHit));
       }
-      // Processed attachments (image previews and native PDF bytes) exceed the
-      // ordinary chat body cap; the route only raises it for this request.
-      if (attachments.length) requestHeaders[ATTACHMENT_BODY_HEADER] = '1';
+      // Legacy payload attachments (image previews and native PDF bytes)
+      // exceed the ordinary chat body cap; the route only raises it when this
+      // request actually carries one. Storage references need no raise.
+      if (attachments.some((attachment) => !isStorageBackedAttachment(attachment))) {
+        requestHeaders[ATTACHMENT_BODY_HEADER] = '1';
+      }
       // The plugin runtime only binds credentials to a verified Supabase user.
       // Guest turns remain anonymous; an expired session is refreshed by the
       // shared helper before its bearer token is attached, and a stored session
@@ -1613,7 +1836,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // a guest turn (which is what left connected plugins unusable from chat).
       // The guest check stays synchronous so an anonymous turn still reaches
       // fetch without yielding; only a stored session can need a refresh.
-      const auth = readStoredSession()
+      const auth = !temporary && readStoredSession()
         ? await sessionAuthorization()
         : { state: 'guest' as const, header: null };
       console.info('[chat] request auth', { state: auth.state });
@@ -1630,7 +1853,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       } catch {
         /* Ignore a malformed local cache. */
       }
-      const combinedSystemInstructions = buildSystemInstructionsWithMemory(
+      const combinedSystemInstructions = temporary ? '' : buildSystemInstructionsWithMemory(
         [systemInstructions, preference.chat.systemInstructions].filter(Boolean).join('\n\n'),
       );
 
@@ -1639,21 +1862,29 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       try {
         if (webSearch || deepResearch) resetIdleWatchdog();
         else startFirstByteWatchdog();
-        // Native PDFs are read directly by Gemini; omit the duplicate extracted
-        // text from this network payload to leave room for the original Base64.
-        const chatAttachments = attachments.map((attachment) => {
-          if (attachment.kind !== 'pdf' || !attachment.pdfBase64) return attachment;
-          return {
-            id: attachment.id,
-            name: attachment.name,
-            mimeType: attachment.mimeType,
-            size: attachment.size,
-            kind: attachment.kind,
-            pdfBase64: attachment.pdfBase64,
-            ...(attachment.pageCount === undefined ? {} : { pageCount: attachment.pageCount }),
-            ...(attachment.truncated ? { truncated: true } : {}),
-          };
-        });
+        // Directly uploaded files (any kind) already live in private Storage:
+        // only their opaque ids cross this request, so 30 MB never becomes
+        // Base64 in the browser. Legacy payload attachments keep their
+        // existing shape, and native PDFs omit the duplicate extracted text
+        // to leave room for the original Base64.
+        const storageAttachmentIds = attachments
+          .filter((attachment) => isStorageBackedAttachment(attachment))
+          .map((attachment) => attachment.id);
+        const chatAttachments = attachments
+          .filter((attachment) => !storageAttachmentIds.includes(attachment.id))
+          .map((attachment) => {
+            if (attachment.kind !== 'pdf' || !attachment.pdfBase64) return attachment;
+            return {
+              id: attachment.id,
+              name: attachment.name,
+              mimeType: attachment.mimeType,
+              size: attachment.size,
+              kind: attachment.kind,
+              pdfBase64: attachment.pdfBase64,
+              ...(attachment.pageCount === undefined ? {} : { pageCount: attachment.pageCount }),
+              ...(attachment.truncated ? { truncated: true } : {}),
+            };
+          });
         // Deep research runs on its own SSE endpoint; single-turn chat stays on /api/chat.
         const endpoint = deepResearch ? '/api/research' : '/api/chat';
         const requestBody = deepResearch
@@ -1665,6 +1896,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             }
           : {
               messages: history,
+              ...(generationArgs.githubReview ? { githubReview: generationArgs.githubReview } : {}),
               modelId,
               responseStyle: preference.chat.responseStyle,
               extendedThinking: extended,
@@ -1672,10 +1904,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               ...(combinedSystemInstructions
                 ? { systemInstructions: combinedSystemInstructions }
                 : {}),
-              // The chat boundary re-validates every field; images become
-              // provider-native vision parts, PDFs go to Gemini, and other
-              // documents become extracted-text context.
+              // The chat boundary re-validates every field; Storage references
+              // are hydrated server-side from private Storage, PDFs go to
+              // Gemini, and other documents become extracted-text context.
               ...(chatAttachments.length ? { attachments: chatAttachments } : {}),
+              ...(storageAttachmentIds.length ? { attachmentIds: storageAttachmentIds } : {}),
             };
         const chatInit: RequestInit = {
           method: 'POST',
@@ -1708,7 +1941,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         if (generationRef.current !== gen || controller.signal.aborted) return;
 
         // Explicit non-search client/rate-limit rejections (400 / 429) must not fabricate a local answer.
-        if (!webSearch && (response.status === 429 || response.status === 400)) {
+        if (
+          !webSearch &&
+          (response.status === 429 || response.status === 400 || response.status === 409 || response.status === 410)
+        ) {
           const errorInfo = await readErrorDetails(response);
           if (generationRef.current !== gen || controller.signal.aborted) return;
           setState((s) => ({
@@ -1801,26 +2037,34 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 ...(prefixFilter ? { content: providerText } : {}),
               }));
               clearJob();
+              // A terminal stream failure must reach the hook-level error
+              // surface exactly once, the same way empty responses and rate
+              // limits already do; the in-turn card is not the only surface.
+              setLastError(nextError);
+              onErrorRef.current?.(nextError);
               controller.abort(new DOMException(message, 'AbortError'));
               return;
             }
             switch (event.type) {
               case 'thought_start':
-                if (thoughtStartedAt === null) thoughtStartedAt = Date.now();
+                clearStatusLine();
+                if (!deepResearch && (extended || webSearch) && thoughtStartedAt === null) {
+                  thoughtStartedAt = Date.now();
+                }
                 break;
               case 'thought_delta':
-                // Reasoning transcript: keep it separate from the answer.
+                if (deepResearch || (!extended && !webSearch)) break;
                 clearPdfReading();
                 flushPendingDelta();
                 scheduleThought(event.content);
                 break;
               case 'thought_end':
-                // The <thought> block closed: seal its duration so the UI can
-                // mark the finished reasoning trace above the answer.
+                if (deepResearch || (!extended && !webSearch)) break;
                 flushPendingDelta();
                 sealThought();
                 break;
               case 'reasoning':
+                clearStatusLine();
                 flushPendingDelta();
                 patchMessage(threadId, replyId, (m) => ({
                   ...m,
@@ -1832,6 +2076,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 // "Checking GitHub…" instead of an unexplained wait.
                 const activity = readToolStart(event);
                 if (!activity) break;
+                clearStatusLine();
                 flushPendingDelta();
                 activeToolNames.add(activity.name);
                 resetIdleWatchdog();
@@ -1865,6 +2110,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               case 'delta': {
                 const content = event.content;
                 if (!content) break;
+                clearStatusLine();
                 clearPdfReading();
                 providerText += content;
                 if (prefixFilter) {
@@ -2064,6 +2310,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               case 'done':
                 flushPendingDelta();
                 sealThought();
+                clearStatusLine();
                 break;
             }
           },
@@ -2083,6 +2330,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       } catch (error) {
         flushPendingDelta();
         sealThought();
+        clearStatusLine();
         if (generationRef.current !== gen) return;
         clearPdfReading();
         if (errored) {
@@ -2279,33 +2527,60 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         }
       }
     },
-    [clearJob, patchMessage, runLocalStream, setState],
+    [clearJob, patchMessage, runLocalStream, setState, temporary],
   );
   runSseStreamRef.current = runSseStream;
 
+  const rejectUnavailableModel = useCallback((modelId: string) => {
+    const error: WorkspaceError = {
+      code: 'model_unavailable',
+      message: `${modelId} is no longer available. Select another model before sending; your saved history is unchanged.`,
+    };
+    setLastError(error);
+    onErrorRef.current?.(error);
+  }, []);
+
   const startGeneration = useCallback(
     (args: StartGenerationArgs) => {
-      if (args.webSearch || args.deepResearch || shouldUseSse(transportRef.current))
-        void runSseStream(args);
-      else runLocalStream(args.threadId, args.prompt, args.extended, args.base);
+      const modelId = normalizeModelSelectionId(args.modelId);
+      if (!modelId || !isModelSelectionAvailable(modelId)) {
+        rejectUnavailableModel(args.modelId);
+        return;
+      }
+      const generationArgs = { ...args, modelId };
+      if (
+        generationArgs.githubReview ||
+        generationArgs.webSearch ||
+        generationArgs.deepResearch ||
+        shouldUseSse(transportRef.current)
+      )
+        void runSseStream(generationArgs);
+      else runLocalStream(generationArgs.threadId, generationArgs.prompt, generationArgs.extended, generationArgs.base);
     },
-    [runLocalStream, runSseStream],
+    [rejectUnavailableModel, runLocalStream, runSseStream],
   );
 
   const send = useCallback(
     (
-      content: string,
+      input: string | { prompt: string; githubReview: string },
       extended: boolean,
       webSearch = false,
       speculativeHit?: SpeculationHit,
       deepResearch = false,
       attachments: ProcessedAttachment[] = [],
     ) => {
+      if (temporary && (typeof input !== 'string' || webSearch || deepResearch || attachments.length || speculativeHit)) return false;
+      const content = typeof input === 'string' ? input : input.prompt;
       // One turn at a time. `job.current` covers the SSE path; `streaming` is
       // the superset that also covers the local fallback, so a double Enter can
       // never duplicate a turn or interleave two streams.
       if (!content.trim() || job.current || streaming || content.length > 20000) return false;
       const current = stateRef.current;
+      const selectedModelId = normalizeModelSelectionId(current.modelId);
+      if (!selectedModelId || !isModelSelectionAvailable(selectedModelId)) {
+        rejectUnavailableModel(current.modelId);
+        return false;
+      }
       const prompt = content.trim();
       const threadId = current.activeId ?? crypto.randomUUID();
       // Display metadata only. Thumbnails live in memory for this session and
@@ -2319,6 +2594,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           size: attachment.size,
           mimeType: attachment.mimeType,
           ...(attachment.imageDataUrl ? { previewUrl: attachment.imageDataUrl } : {}),
+          // Files uploaded straight to Storage carry only an opaque id; the
+          // durable thread keeps display metadata, never the reference itself.
+          ...(isStorageBackedAttachment(attachment) ? { storageBacked: true as const } : {}),
         }));
       const userMessageId = crypto.randomUUID();
       if (attachments.length) {
@@ -2328,7 +2606,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         retained.delete(userMessageId);
         retained.set(
           userMessageId,
-          attachments.map((attachment) => ({ ...attachment })),
+          attachments.map((attachment) => stampAttachment({ ...attachment })),
         );
         let bytes = 0;
         for (const [id, kept] of retained) {
@@ -2396,12 +2674,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         systemInstructions: current.settings.systemInstructions,
         webSearch,
         deepResearch,
+        ...(typeof input === 'string' ? {} : { githubReview: input.githubReview }),
         ...(attachments.length ? { attachments } : {}),
         speculativeHit,
       });
       return true;
     },
-    [setState, startGeneration, streaming],
+    [rejectUnavailableModel, setState, startGeneration, streaming, temporary],
   );
 
   const revise = useCallback(
@@ -2416,7 +2695,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // in memory (never in storage), so a recent turn from this session can be
       // replayed. After a reload, or once a turn ages out of the small retained
       // window, the retry goes out as text only — never as invented file data.
-      const replayAttachments = attachmentPayloads.current.get(messages[userIndex]!.id) ?? [];
+      // Photos replay as their opaque Storage ids (the server re-verifies owner
+      // and expiry); an expired upload fails loudly instead of retrying silently.
+      const replayAttachments = retryableAttachmentPayloads(
+        attachmentPayloads.current.get(messages[userIndex]!.id) ?? [],
+      );
       const base = messages.slice(0, userIndex + 1);
       if (content !== undefined) base[userIndex] = { ...base[userIndex]!, content };
       startGeneration({

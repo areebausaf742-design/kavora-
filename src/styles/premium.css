@@ -1,6 +1,11 @@
 /* Starter prompts and their chooser. Legacy theme/shell/composer overrides were
    retired; those rules live in tokens.css, shell.css, and composer.css. */
 
+:root {
+  --kv-greeting-size: 46px;
+  --kv-greeting-leading: 54px;
+}
+
 .kv-starter-chips {
   width: min(100%, 560px);
   margin: 28px auto 0;
@@ -27,6 +32,11 @@
   background: transparent;
   color: var(--text);
   text-align: left;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
@@ -92,7 +102,46 @@
   color: var(--accent);
 }
 
-/* Choosing a category opens this dialog; only a choice fills the composer. */
+.kv-github-starter {
+  display: grid;
+  gap: var(--space-2);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+
+.kv-github-starter p {
+  margin: 0;
+}
+
+.kv-github-starter label {
+  font-weight: 600;
+}
+
+.kv-github-starter input {
+  width: 100%;
+  min-height: var(--control-target);
+  font-size: 1rem;
+}
+
+.kv-github-starter-hint {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.kv-github-starter :is(a, button) {
+  justify-self: start;
+}
+
+.kv-github-starter a {
+  display: inline-flex;
+  min-height: var(--control-target);
+  align-items: center;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+/* Starter chooser */
 .kv-starter-dialog-desc {
   margin: 0 0 16px;
   color: var(--text-muted);

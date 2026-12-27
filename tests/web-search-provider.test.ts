@@ -195,7 +195,7 @@ describe('result normalization', () => {
     expect(sources.map((s) => s.url)).not.toContain('javascript:alert(1)');
     expect(sources.filter((s) => s.title.includes('Quantum')).length).toBe(1);
     expect(sources[0].title).toBe('Quantum computing basics');
-    const garden = sources.find((s) => s.domain === 'garden.example.net');
+    const [garden] = normalizeHits([hits[4]], 'gardening');
     expect(garden?.publishedAt).toBe('2026-01-02T00:00:00.000Z');
     expect(sources.find((s) => s.domain === 'dated.example.com')?.publishedAt).toBeUndefined();
   });
@@ -299,8 +299,8 @@ describe('Tavily adapter and runWebSearch', () => {
     const outcome = await runWebSearch('typescript generics', { useCache: false, fetchImpl });
 
     expect(outcome.ok).toBe(true);
-    expect(WEB_SEARCH_TIMEOUT_MS).toBe(10_000);
-    expect(DEFAULT_TAVILY_TIMEOUT_MS).toBe(10_000);
+    expect(WEB_SEARCH_TIMEOUT_MS).toBe(8_000);
+    expect(DEFAULT_TAVILY_TIMEOUT_MS).toBe(8_000);
     expect(WEB_SEARCH_FETCH_COUNT).toBe(6);
     expect(DEFAULT_TAVILY_MAX_RESULTS).toBe(6);
 
@@ -322,25 +322,26 @@ describe('Tavily adapter and runWebSearch', () => {
   });
 
   it.each([
-    'latest semiconductor regulations',
-    'weather in Tokyo',
-    'Bitcoin price USD',
-    'election news',
-    'NBA score',
-    'markets today',
-  ])('sends topic "news" and time_range "week" for temporal query %j', async (query) => {
+    ['latest semiconductor regulations', 'general', undefined],
+    ['weather in Tokyo', 'general', undefined],
+    ['Bitcoin price USD', 'general', undefined],
+    ['election news', 'news', undefined],
+    ['NBA score', 'general', undefined],
+    ['markets today', 'general', 'day'],
+    ['AI news this week', 'news', 'week'],
+    ['2026 election news this week', 'news', 'week'],
+    ['AI news last month', 'news', 'month'],
+    ['AI news past year', 'news', 'year'],
+    ['election news in 2016', 'general', undefined],
+  ])('respects the requested time scope for %j', async (query, topic, timeRange) => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(tavilyResponse([sampleResult()]));
-    const outcome = await runWebSearch(query, { apiKey: KEY, useCache: false, fetchImpl });
-
-    expect(outcome.ok).toBe(true);
-    const [, init] = fetchImpl.mock.calls[0];
-    expect(JSON.parse(String(init?.body))).toMatchObject({
-      topic: 'news',
-      time_range: 'week',
-      max_results: 6,
-      include_images: false,
-      search_depth: 'basic',
+    expect(await runWebSearch(query, { apiKey: KEY, useCache: false, fetchImpl })).toMatchObject({
+      ok: true,
     });
+    const body = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
+    expect(body.topic).toBe(topic);
+    if (timeRange) expect(body.time_range).toBe(timeRange);
+    else expect(body).not.toHaveProperty('time_range');
   });
 
   it('defines copy and explicit retryability for every WebSearchErrorCode', () => {
@@ -473,5 +474,140 @@ describe('grounding and limits', () => {
     }
     expect(webSearchRateLimiter.check('client-a').allowed).toBe(false);
     expect(webSearchRateLimiter.check('client-b').allowed).toBe(true);
+  });
+});
+
+describe('long search prompts and transport recovery', () => {
+  it('keeps late research topics instead of truncating a long instruction prefix', () => {
+    const prompt = `${'Please write the answer as a single continuous paragraph. '.repeat(1000)} NVIDIA Data Center Gaming revenue Jensen Huang supply constraints`;
+    const query = queryFromUserContent(prompt + '\n\nAttached context (private.txt):\nPRIVATE');
+    expect(query.length).toBeLessThanOrEqual(400);
+    expect(query).toContain('NVIDIA');
+    expect(query).toContain('Huang');
+    expect(query).not.toContain('PRIVATE');
+    expect(validateSearchQuery(query).ok).toBe(true);
+  });
+
+  it('bounds distinct keywords across a very long prompt', () => {
+    const query = queryFromUserContent(
+      Array.from({ length: 10000 }, (_, i) => `topic${i}`).join(' '),
+    );
+    expect(query.length).toBeLessThanOrEqual(400);
+    expect(query).toContain('topic0');
+    expect(query).toContain('topic9999');
+  });
+
+  it('recovers a web search after a transient network failure', async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce(tavilyResponse([sampleResult()]));
+    expect(await runWebSearch('recovery', { apiKey: KEY, fetchImpl })).toMatchObject({ ok: true });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a timeout with a fresh signal', async () => {
+    const signals: AbortSignal[] = [];
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce((_url, init) => {
+        signals.push(init!.signal!);
+        return new Promise((_resolve, reject) =>
+          init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)),
+        );
+      })
+      .mockImplementationOnce(async (_url, init) => {
+        signals.push(init!.signal!);
+        return tavilyResponse([sampleResult()]);
+      });
+    expect(
+      await searchTavily('retry', { apiKey: KEY, fetchImpl, timeoutMs: 20, maxAttempts: 2 }),
+    ).toMatchObject({ ok: true });
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+  });
+
+  it('does not retry a cancelled turn or spend quota on an already cancelled turn', async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => {
+      controller.abort();
+      throw new TypeError('cancelled');
+    });
+    const options = { apiKey: KEY, fetchImpl, signal: controller.signal, maxAttempts: 2 };
+    expect(await searchTavily('cancel', options)).toEqual({ ok: false, code: 'interrupted' });
+    expect(await searchTavily('cancel', options)).toEqual({ ok: false, code: 'interrupted' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('precision reranking', () => {
+  it('promotes matching entities over provider-first substring collisions', () => {
+    const sources = normalizeHits(
+      [
+        {
+          rank: 0,
+          title: 'Pineapple orchard',
+          url: 'https://example.com/fruit',
+          snippet: 'Orchard guide. '.repeat(10),
+          pageDate: undefined,
+        },
+        {
+          rank: 5,
+          title: 'Apple M4 specifications',
+          url: 'https://support.apple.com/m4',
+          snippet: 'Apple M4 chip technical specifications.',
+          pageDate: undefined,
+        },
+      ],
+      'Apple M4 specifications',
+    );
+    expect(sources[0].url).toBe('https://support.apple.com/m4');
+  });
+  it('selects independent domains before equally relevant same-domain pages', () => {
+    const hits = Array.from({ length: 5 }, (_, rank) => ({
+      rank,
+      title: 'Nimbus battery validation',
+      url: `https://vendor.example.com/report-${rank}`,
+      snippet: 'Nimbus battery validation measured energy density.',
+      pageDate: undefined,
+    }));
+    const sources = normalizeHits(
+      [
+        ...hits,
+        {
+          rank: 5,
+          title: 'Nimbus battery validation',
+          url: 'https://lab.example.org/report',
+          snippet: 'Nimbus battery validation measured energy density independently.',
+          pageDate: undefined,
+        },
+      ],
+      'Nimbus battery validation',
+    );
+    expect(sources.slice(0, 3).some((source) => source.domain === 'lab.example.org')).toBe(true);
+  });
+  it('collapses exact syndicated snippets instead of counting them as corroboration', () => {
+    const snippet =
+      'Nimbus battery validation measured 412 watt-hours per kilogram during a controlled laboratory assessment with published test methods.';
+    const sources = normalizeHits(
+      [
+        {
+          rank: 0,
+          title: 'Nimbus validation report',
+          url: 'https://example.com/report',
+          snippet,
+          pageDate: undefined,
+        },
+        {
+          rank: 1,
+          title: 'Nimbus validation copy',
+          url: 'https://mirror.example.org/report',
+          snippet,
+          pageDate: undefined,
+        },
+      ],
+      'Nimbus validation',
+    );
+    expect(sources).toHaveLength(1);
   });
 });

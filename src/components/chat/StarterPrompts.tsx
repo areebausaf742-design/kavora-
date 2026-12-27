@@ -1,180 +1,136 @@
-import { useId, useRef, useState, type MouseEvent } from 'react';
-import {
-  CalendarRange,
-  ChevronRight,
-  Lightbulb,
-  Microscope,
-  PenLine,
-  type LucideIcon,
-} from 'lucide-react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { CalendarRange, ChevronRight, Lightbulb, PenLine, type LucideIcon } from 'lucide-react';
+import { ProviderMark } from '@/components/plugins/ProviderMark';
 import { Dialog } from '@/components/ui';
+import { GitHubStarterForm } from './GitHubStarterForm';
 
-export interface StarterChoice {
-  /** Short plain-language label shown in the chooser. */
-  label: string;
-  /** The full prompt handed to the composer when this choice is picked. */
-  prompt: string;
-}
-
-export interface StarterPrompt {
-  /** Chip label — plain language, never internal jargon. */
+interface StarterCard {
   title: string;
-  /** One line on what the category is for (chooser subhead + full hint). */
   description: string;
-  /** Concise visible outcome that makes the welcome list scannable. */
   summary: string;
-  /** The default draft; always `choices[0].prompt`, filled by `defineStarter`. */
+}
+
+export interface StarterPrompt extends StarterCard {
+  kind: 'text';
   prompt: string;
-  /** The choose step: every prompt the user can launch from this category. */
-  choices: readonly StarterChoice[];
+  question: string;
+  example: string;
   icon: LucideIcon;
-  extended?: boolean;
-  deepResearch?: boolean;
+  extended: boolean;
 }
 
-/** Author the choices once; the category default is simply its first choice. */
-function defineStarter(starter: Omit<StarterPrompt, 'prompt'>): StarterPrompt {
-  return { ...starter, prompt: starter.choices[0].prompt };
+interface GitHubStarter extends StarterCard {
+  kind: 'github';
 }
 
-export const STARTER_PROMPTS: StarterPrompt[] = [
-  defineStarter({
-    title: 'Explain something',
-    description: 'Turn any confusing topic into one clear mental model.',
-    summary: 'Clear mental models',
+export const TEXT_STARTER_PROMPTS: readonly StarterPrompt[] = [
+  {
+    kind: 'text',
+    title: 'Research',
+    question: 'What do you want to research?',
+    example: 'Compare the costs of heat pumps and gas furnaces.',
+    summary: 'Answers, ideas, and comparisons',
+    description: 'Explore topics, find answers and compare ideas.',
+    prompt: 'Research the topic I provide, explain the key findings clearly, and compare perspectives where useful.',
     icon: Lightbulb,
     extended: true,
-    choices: [
-      {
-        label: 'How solar panels turn sunlight into electricity',
-        prompt:
-          'Explain how solar panels turn sunlight into electricity, starting from the one idea that makes the rest click, then build up step by step with a concrete example I can picture.',
-      },
-      {
-        label: 'What actually happens when you get a vaccine',
-        prompt:
-          'Explain what happens in your body after a vaccine shot, from the first immune response through lasting protection, in plain language with one analogy that makes it stick.',
-      },
-      {
-        label: 'How compound interest grows savings over time',
-        prompt:
-          'Explain how compound interest grows savings over time with a concrete number example I can reuse, and show where the usual double-your-money rule of thumb breaks down.',
-      },
-    ],
-  }),
-  defineStarter({
-    title: 'Write something',
-    description: 'Draft an email, message, or post that sounds like me.',
-    summary: 'Emails and drafts',
+  },
+  {
+    kind: 'text',
+    title: 'Write',
+    question: 'What do you want to write?',
+    example: 'Draft a friendly follow-up email after an interview.',
+    summary: 'Emails, documents, and content',
+    description: 'Create emails, documents and polished writing.',
+    prompt: 'Help me write or improve the content I describe. Make it clear, polished and appropriate for its intended audience.',
     icon: PenLine,
     extended: true,
-    choices: [
-      {
-        label: 'A polite email declining an invitation',
-        prompt:
-          'Write a polite email declining a social invitation: warm and brief, with an honest reason that does not sound evasive, and a suggestion to catch up another time.',
-      },
-      {
-        label: 'A message to my landlord about a repair',
-        prompt:
-          'Write a short message to my landlord about a repair that has been waiting three weeks, referencing what was promised before and asking for a specific date it will be done.',
-      },
-      {
-        label: 'A thank-you note after a job interview',
-        prompt:
-          'Write a concise thank-you note after a job interview that mentions one specific thing we discussed, restates my interest, and does not sound like a generic template.',
-      },
-    ],
-  }),
-  defineStarter({
-    title: 'Plan something',
-    description: 'Turn a goal into concrete steps with real dates.',
-    summary: 'Steps and trade-offs',
+  },
+  {
+    kind: 'text',
+    title: 'Analyze',
+    question: 'What do you want to analyze?',
+    example: 'Paste your data or text and describe what to look for.',
+    summary: 'Data, patterns, and insights',
+    description: 'Find useful patterns in pasted data or text.',
+    prompt: 'Analyze the text or data I provide. Highlight key findings and distinguish evidence from assumptions.',
     icon: CalendarRange,
     extended: true,
-    choices: [
-      {
-        label: 'A weekend trip on a tight budget',
-        prompt:
-          'Plan a two-day weekend trip on a tight budget: a realistic itinerary with costs, travel time, one thing to book early, and a cheaper alternative for each major expense.',
-      },
-      {
-        label: 'My study schedule for next month',
-        prompt:
-          'Plan a study schedule for the next month around my existing commitments: weekly chunks, daily sessions that fit my energy, and review days before each deadline.',
-      },
-      {
-        label: 'Moving to a new city, step by step',
-        prompt:
-          'Plan a move to a new city step by step, starting six weeks out: documents, budget, what to pack first, and the three things people most often forget until it is too late.',
-      },
-    ],
-  }),
-  defineStarter({
-    title: 'Research something',
-    description: 'Compare sources and tell me what is actually true.',
-    summary: 'Evidence across sources',
-    icon: Microscope,
-    deepResearch: true,
-    choices: [
-      {
-        label: 'How solid-state batteries could change electric cars',
-        prompt:
-          'Research how solid-state batteries could change electric vehicles: compare credible claims about energy density, safety, cost, and realistic timelines from recent sources.',
-      },
-      {
-        label: 'Whether standing desks are actually worth it',
-        prompt:
-          'Research whether standing desks are actually good for your back and focus: compare credible evidence, note where studies disagree, and give me a clear verdict with caveats.',
-      },
-      {
-        label: 'What the evidence says about intermittent fasting',
-        prompt:
-          'Research what the evidence actually says about intermittent fasting for weight loss and health, comparing credible studies and flagging where popular claims outrun the data.',
-      },
-    ],
-  }),
+  },
+  {
+    kind: 'text',
+    title: 'Summarize',
+    question: 'What do you want to summarize?',
+    example: 'Paste meeting notes, an article, or a transcript.',
+    summary: 'Key points and takeaways',
+    description: 'Turn longer text into a clear, useful summary.',
+    prompt: 'Summarize the material I provide. Preserve key facts and decisions, and list action items only when present.',
+    icon: CalendarRange,
+    extended: true,
+  },
 ];
 
-/**
- * Welcome-screen starters. A chip no longer injects anything: it opens a
- * chooser ("which prompt?"), and only picking a choice launches — the draft
- * then flows through the existing `draftInjection` path in WorkspaceShell.
- */
+// Intrinsic widths of the original labels at the mobile breakpoint, measured
+// before changing the copy. Desktop grid tracks remain untouched.
+const MOBILE_BREAKPOINT = 767;
+const MOBILE_CHIP_MIN_WIDTHS = [180.6875, 162.71875, 156.09375, 170, 160.203125];
+
+export const STARTER_PROMPTS: readonly (StarterPrompt | GitHubStarter)[] = [
+  ...TEXT_STARTER_PROMPTS,
+  {
+    kind: 'github',
+    title: 'Review repo',
+    description: 'Inspect GitHub repositories, code and issues without modifying anything.',
+    summary: 'Read-only GitHub review',
+  },
+];
+
 export function StarterPrompts({
-  onSelect,
+  onTextSend,
+  onGitHubSend,
   disabled = false,
 }: {
-  onSelect: (starter: StarterPrompt) => void;
+  onTextSend: (starter: StarterPrompt, prompt: string) => boolean;
+  onGitHubSend: (prompt: string, repository: string) => boolean;
   disabled?: boolean;
 }) {
-  const [active, setActive] = useState<StarterPrompt | null>(null);
+  const [active, setActive] = useState<StarterPrompt | GitHubStarter | null>(null);
   const [open, setOpen] = useState(false);
   const summaryId = useId();
+  const [input, setInput] = useState('');
+  const [sendFailed, setSendFailed] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   // The chip that opened the chooser — focus returns here on a plain dismiss.
   const chipRef = useRef<HTMLButtonElement | null>(null);
-  const firstChoiceRef = useRef<HTMLButtonElement | null>(null);
+  const [mobile, setMobile] = useState(false);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT}px)`);
+    const update = () => setMobile(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
   const pickedRef = useRef(false);
 
-  const handleOpen = (starter: StarterPrompt, event: MouseEvent<HTMLButtonElement>) => {
+  const handleOpen = (
+    starter: StarterPrompt | GitHubStarter,
+    event: MouseEvent<HTMLButtonElement>,
+  ) => {
+    if (disabled) return;
+    setInput('');
+    setSendFailed(false);
     chipRef.current = event.currentTarget;
     pickedRef.current = false;
     setActive(starter);
     setOpen(true);
   };
 
-  const handlePick = (choice: StarterChoice) => {
-    if (!active) return;
+  const handleGitHubSend = (prompt: string, repository: string) => {
+    if (disabled || !onGitHubSend(prompt, repository)) return false;
     pickedRef.current = true;
-    onSelect({ ...active, prompt: choice.prompt });
     setOpen(false);
-  };
-
-  const handleOpenAutoFocus = (event: Event) => {
-    // Land on the first choice, not the close button: this dialog exists to
-    // pick one of the listed prompts.
-    event.preventDefault();
-    firstChoiceRef.current?.focus();
+    return true;
   };
 
   const handleCloseAutoFocus = (event: Event) => {
@@ -182,8 +138,7 @@ export function StarterPrompts({
     // no-op — own the outcome here and keep FocusScope from racing us.
     event.preventDefault();
     if (pickedRef.current) {
-      // A pick hands focus to the composer via draft injection; never bounce
-      // it back to the chip once FocusScope's restore window passes.
+      // An accepted send can remove the empty-state launcher.
       pickedRef.current = false;
       return;
     }
@@ -194,13 +149,14 @@ export function StarterPrompts({
     <section className="kv-starter-chips" aria-label="Starter prompts">
       <div className="kv-starter-chip-row">
         {STARTER_PROMPTS.map((starter, index) => {
-          const Icon = starter.icon;
+          const Icon = starter.kind === 'text' ? starter.icon : null;
           const descriptionId = `${summaryId}-${index}`;
           return (
             <button
               key={starter.title}
               type="button"
               className="kv-starter-chip"
+              style={{ '--i': index, ...(mobile ? { minWidth: MOBILE_CHIP_MIN_WIDTHS[index] } : {}) } as CSSProperties}
               title={starter.description}
               aria-label={starter.title}
               aria-describedby={descriptionId}
@@ -208,13 +164,19 @@ export function StarterPrompts({
               disabled={disabled}
               onClick={(event) => handleOpen(starter, event)}
             >
-              <Icon
-                className="kv-starter-icon"
-                size={18}
-                strokeWidth={1.75}
-                aria-hidden="true"
-                focusable="false"
-              />
+              {Icon ? (
+                <Icon
+                  className="kv-starter-icon"
+                  size={18}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  focusable="false"
+                />
+              ) : (
+                <span className="kv-starter-icon" aria-hidden="true">
+                  <ProviderMark provider="github" />
+                </span>
+              )}
               <span className="kv-starter-copy">
                 <span className="kv-starter-title">{starter.title}</span>
                 <span id={descriptionId} className="kv-starter-summary">
@@ -234,26 +196,53 @@ export function StarterPrompts({
       <Dialog
         open={open}
         onOpenChange={setOpen}
-        title={active?.title ?? ''}
-        onOpenAutoFocus={handleOpenAutoFocus}
+        title={active?.kind === 'text' ? active.question : (active?.title ?? '')}
+        onOpenAutoFocus={(event) => {
+          if (!inputRef.current) return;
+          event.preventDefault();
+          inputRef.current.focus();
+        }}
+        contentClassName="kv-starter-sheet"
         onCloseAutoFocus={handleCloseAutoFocus}
       >
         <p className="kv-starter-dialog-desc">{active?.description}</p>
-        <ul className="kv-starter-choices">
-          {active?.choices.map((choice, index) => (
-            <li key={choice.label}>
-              <button
-                ref={index === 0 ? firstChoiceRef : undefined}
-                type="button"
-                className="kv-starter-choice"
-                onClick={() => handlePick(choice)}
-              >
-                <span>{choice.label}</span>
-                <ChevronRight aria-hidden="true" size={15} />
-              </button>
-            </li>
-          ))}
-        </ul>
+        {active?.kind === 'github' ? (
+          open && <GitHubStarterForm disabled={disabled} onSend={handleGitHubSend} />
+        ) : active?.kind === 'text' ? (
+          <form
+            className="kv-github-starter"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const details = input.trim();
+              if (disabled || !details) return;
+              if (!onTextSend(active, active.prompt + '\n\nUser input:\n' + details)) {
+                setSendFailed(true);
+                return;
+              }
+              pickedRef.current = true;
+              setOpen(false);
+            }}
+          >
+            <label htmlFor={summaryId + '-input'}>Your input</label>
+            <textarea
+              ref={inputRef}
+              id={summaryId + '-input'}
+              className="input min-h-32 w-full resize-y"
+              rows={5}
+              placeholder={active.example}
+              value={input}
+              onChange={(event) => {
+                setInput(event.target.value);
+                setSendFailed(false);
+              }}
+              required
+            />
+            {sendFailed && <p role="status">Couldn’t send. Your input is still here — try again.</p>}
+            <button className="action primary kv-dialog-primary" disabled={disabled || !input.trim()}>
+              Send to Kavora
+            </button>
+          </form>
+        ) : null}
       </Dialog>
     </section>
   );

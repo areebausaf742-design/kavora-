@@ -32,12 +32,12 @@ describe('composer and web-search geometry contract (16px root)', () => {
     expect(declared(name)).toBe(value);
   });
 
-  it('keeps the unified 680px composer column with the shared 18px box radius', () => {
+  it('keeps the unified 680px composer column with the shared 26px box radius', () => {
     expect(declared('content-width')).toBe('680px');
     expect(composerCss).toMatch(
       /\.kv-composer-root\s*\{[\s\S]*?max-width:\s*var\(--content-width\)/,
     );
-    expect(declared('radius-composer')).toBe('18px');
+    expect(declared('radius-composer')).toBe('26px');
     expect(composerCss).toMatch(
       /\.kv-composer-box\s*\{[^}]*border-radius:\s*var\(--radius-composer\);/,
     );

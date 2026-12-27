@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_ATTACHMENT_BYTES,
+  MAX_IMAGE_ATTACHMENT_BYTES,
   MAX_TOTAL_ATTACHMENT_BYTES,
   MAX_TOTAL_EXTRACTED_TEXT_CHARS,
   isSafeZipEntry,
@@ -16,26 +17,39 @@ function payload(name: string, mimeType: string, text: string, id = 'file-1') {
 }
 
 describe('multimodal attachment foundation', () => {
-  it('accepts the 3 MB per-file limit and rejects one byte over it', () => {
-    expect(MAX_ATTACHMENT_BYTES).toBe(3_000_000);
-    expect(MAX_TOTAL_ATTACHMENT_BYTES).toBe(4 * 1024 * 1024);
-    expect(validateAttachment({ name: 'photo.jpg', type: 'image/jpeg', size: MAX_ATTACHMENT_BYTES }).ok).toBe(true);
-    expect(validateAttachment({ name: 'photo.jpg', type: 'image/jpeg', size: MAX_ATTACHMENT_BYTES + 1 })).toEqual({
+  it('applies a single 30 MB per-file cap to every kind', () => {
+    expect(MAX_ATTACHMENT_BYTES).toBe(30_000_000);
+    expect(MAX_TOTAL_ATTACHMENT_BYTES).toBe(90_000_000);
+    // Documents share the 30 MB cap with every other kind.
+    expect(validateAttachment({ name: 'notes.md', type: 'text/markdown', size: MAX_ATTACHMENT_BYTES }).ok).toBe(true);
+    expect(validateAttachment({ name: 'notes.md', type: 'text/markdown', size: MAX_ATTACHMENT_BYTES + 1 })).toEqual({
       ok: false,
-      message: 'File too large. Kavora currently supports files up to 3MB.',
+      message: 'File too large. Kavora supports files up to 30 MB each.',
+    });
+    // Photos share the same documented cap (and the same wording).
+    expect(MAX_IMAGE_ATTACHMENT_BYTES).toBe(30_000_000);
+    expect(validateAttachment({ name: 'photo.jpg', type: 'image/jpeg', size: MAX_IMAGE_ATTACHMENT_BYTES }).ok).toBe(true);
+    expect(validateAttachment({ name: 'photo.jpg', type: 'image/jpeg', size: MAX_IMAGE_ATTACHMENT_BYTES + 1 })).toEqual({
+      ok: false,
+      message: 'File too large. Kavora supports files up to 30 MB each.',
     });
   });
 
-  it('allows exactly 4 MiB of combined raw files and rejects one byte more', () => {
+  it('allows exactly 90 MB of combined files and rejects one byte more', () => {
+    // Three 30 MB files sit exactly at the documented combined cap.
     const atLimit = [
-      { name: 'one.txt', type: 'text/plain', size: 2 * 1024 * 1024 },
-      { name: 'two.txt', type: 'text/plain', size: 2 * 1024 * 1024 },
+      { name: 'one.txt', type: 'text/plain', size: 30_000_000 },
+      { name: 'two.txt', type: 'text/plain', size: 30_000_000 },
+      { name: 'three.txt', type: 'text/plain', size: 30_000_000 },
     ];
     expect(validateAttachmentBatch(atLimit)).toEqual([]);
-    expect(validateAttachmentBatch([
-      { ...atLimit[0]!, size: atLimit[0]!.size + 1 },
-      atLimit[1]!,
-    ])).toContain('The combined attachment size must be 4 MiB or less.');
+    expect(
+      validateAttachmentBatch([
+        { ...atLimit[0]!, size: atLimit[0]!.size + 1 },
+        atLimit[1]!,
+        atLimit[2]!,
+      ]),
+    ).toContain('Attachments must total 90 MB or less. This selection is 90.0 MB.');
   });
   it('supports photos, PDF, Office, presentation, ZIP, text and source files', () => {
     for (const name of ['a.png', 'a.pdf', 'a.docx', 'a.xlsx', 'a.pptx', 'a.zip', 'a.md', 'a.ts']) expect(validateAttachment({ name, size: 1 }).ok).toBe(true);

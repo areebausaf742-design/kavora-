@@ -2,6 +2,8 @@
 
 **Next-gen AI Agent Workspace** — a focused workspace for streaming AI conversations, grounded research, and secure tool integrations.
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 [**Live Demo**](https://kavora-lyart.vercel.app) · [Architecture](docs/ARCHITECTURE.md) · [Plugin orchestration](docs/plugins/ORCHESTRATION.md) · [Security](docs/plugins/CONNECTIONS.md) · [Testing](docs/TESTING.md) · [Operations](docs/PRODUCTION_RUNBOOK.md)
 
 Kavora brings model routing, research, and connected services into one workspace. Its server-side orchestration layer keeps credentials private, validates every tool call, and makes policy—not the model—the authority on what can run.
@@ -19,7 +21,7 @@ Kavora brings model routing, research, and connected services into one workspace
 | Area                 | Stack                                                                                                                                                     |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Web application      | Next.js App Router, React, TypeScript, Tailwind CSS                                                                                                       |
-| AI providers         | NVIDIA NIM as the default server provider when configured; configured Groq and Gemini lanes can be used for failover, alongside other supported providers |
+| AI providers         | OrcaRouter (`https://api.orcarouter.ai/v1`, GLM 5.3 and the other flagship models) as the default provider when `TOKENROUTER_API_KEY` is configured; NVIDIA NIM, Groq, Gemini and OpenRouter lanes are optional failover |
 | Search               | Tavily Web Search                                                                                                                                         |
 | Auth and persistence | Supabase Auth and PostgREST, with PostgreSQL Row Level Security                                                                                           |
 | Hosting              | Vercel                                                                                                                                                    |
@@ -166,7 +168,7 @@ Add the credentials for the features you plan to use:
 
 | Feature                                        | Variables to configure                                                                                                                                                                         |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Model responses                                | `NVIDIA_API_KEY` for NVIDIA NIM, or the provider keys you use (for example `GROQ_API_KEY` or `GEMINI_API_KEY`). Set `KAVORA_PRIMARY_PROVIDER` only if you want to override provider selection. |
+| Model responses                                | `TOKENROUTER_API_KEY` for OrcaRouter (`https://api.orcarouter.ai/v1`), or the provider keys you use (for example `NVIDIA_API_KEY`, `GROQ_API_KEY` or `GEMINI_API_KEY`). Set `KAVORA_PRIMARY_PROVIDER` only if you want to override provider selection. |
 | Grounded Web Search                            | `TAVILY_SEARCH_API_KEY`                                                                                                                                                                        |
 | Verified accounts and durable Supabase storage | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and server-only `SUPABASE_SERVICE_ROLE_KEY`                                                                                       |
 | Plugin OAuth connections                       | `KAVORA_PLUGIN_ENCRYPTION_KEY`, `KAVORA_PLUGIN_OAUTH_BASE_URL`, and the OAuth client ID/secret for each provider you enable                                                                    |
@@ -196,6 +198,9 @@ npm run test:db    # Actual PostgreSQL; dedicated TEST_DATABASE_URL required
 npm run test:mcp   # Focused real TLS/SDK + MCP unit tests
 npm run test:oauth # Focused OAuth/service/route contracts
 npm run validate:env # Offline production config diagnostics (no network)
+npm run test:answer-quality # Offline answer-quality dataset, evaluator, and routing tests
+npm run answer-quality -- --list-models # Offline live-benchmark model inventory
+# See docs/ANSWER-QUALITY.md for the explicit --live benchmark workflow.
 npm run test:e2e   # Chromium + an already-running built app required
 ```
 
@@ -217,3 +222,11 @@ The API accepts a caller's own `providerConfig.apiKey` (or supported BYOK header
 - [Voice dictation](docs/VOICE-DICTATION.md)
 - [Multimodal attachments](docs/MULTIMODAL-ATTACHMENTS.md)
 - [Deep Research and Autopilot notes](docs/AUTOPILOT.md)
+
+## Packages
+
+- [`packages/human-approval-policy`](packages/human-approval-policy) — the human-approval policy layer for AI tool calls, extracted as a standalone, zero-dependency library (`@kavora/human-approval-policy`). Ownership, scope, fail-safe risk classification, and per-step user approvals where model output can never approve its own action.
+
+## License
+
+Released under the [MIT License](LICENSE). By contributing, you agree that your contributions are licensed under the same license.
