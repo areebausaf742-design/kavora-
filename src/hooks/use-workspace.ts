@@ -1,4 +1,6 @@
 'use client';
+import { detectLocationIntent } from '@/lib/location-intent';
+import { readLocationState } from '@/types/location';
 import {
   readErrorDetails, readToolStart, readToolResult, settleToolActivity, readSseStream,
   type WorkspaceError,
@@ -1079,7 +1081,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // typing is shown immediately; the live stream then has that prefix (and
       // only that prefix) removed. If the model's answer differs, the speculative
       // text is rolled back to the authoritative stream on the first divergence.
-      const speculativePrefix = speculativeHit?.firstChunk ?? '';
+      const locationTurn = !deepResearch && !attachments.length && !generationArgs.githubReview && Boolean(detectLocationIntent(base));
+      const speculativePrefix = locationTurn ? '' : (speculativeHit?.firstChunk ?? '');
       const prefixFilter = speculativePrefix
         ? createSpeculativePrefixFilter(speculativePrefix)
         : null;
@@ -1099,7 +1102,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               content: speculativePrefix,
               status: 'streaming' as const,
               ...(hasPdfAttachment ? { pdfReading: true } : {}),
-              ...(webSearch ? { search: { status: 'searching' as const } } : {}),
+              ...(webSearch && !locationTurn ? { search: { status: 'searching' as const } } : {}),
               ...(deepResearch ? { research: initialResearchState() } : {}),
             },
           ],
@@ -1728,6 +1731,16 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                   thoughts: [...(m.thoughts ?? []), event.step],
                 }));
                 break;
+              case 'location': {
+                const location = readLocationState(event.state);
+                if (!location) break;
+                clearStatusLine();
+                clearPdfReading();
+                flushPendingDelta();
+                resetIdleWatchdog();
+                patchMessage(threadId, replyId, (m) => ({ ...m, location, search: undefined }));
+                break;
+              }
               case 'tool_start': {
                 // A plugin tool really started: name it so the turn shows
                 // "Checking GitHub…" instead of an unexplained wait.
@@ -2209,6 +2222,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         generationArgs.githubReview ||
         generationArgs.webSearch ||
         generationArgs.deepResearch ||
+        Boolean(detectLocationIntent(generationArgs.base)) ||
         shouldUseSse(transportRef.current)
       )
         void runSseStream(generationArgs);

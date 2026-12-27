@@ -156,3 +156,16 @@ describe('framework compatibility', () => {
     expect(() => readFileSync(join(root, 'src/middleware.ts'), 'utf8')).toThrow();
   });
 });
+
+describe('optional Google Maps embeds', () => {
+  it('allows only the exact Google Maps embed path when configured', () => {
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY', 'public-embed-fixture');
+    expect(directive(cspOf(run().headers), 'frame-src')).toBe("frame-src 'self' about: https://www.google.com/maps/embed/");
+    expect(directive(cspOf(run().headers), 'connect-src')).not.toContain('places.googleapis.com');
+    expect(directive(cspOf(run('/studio').headers), 'frame-src')).not.toContain('google.com');
+  });
+  it('keeps remote frames blocked when no Embed key is set', () => {
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY', '');
+    expect(directive(cspOf(run().headers), 'frame-src')).toBe("frame-src 'self' about:");
+  });
+});
