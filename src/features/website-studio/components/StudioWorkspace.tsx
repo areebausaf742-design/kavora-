@@ -1,33 +1,30 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
-  ArrowLeft,
   Code2,
   Download,
   Eye,
   History,
   LoaderCircle,
   Monitor,
+  MoreHorizontal,
   MousePointer2,
   Pencil,
   PlayCircle,
-  Plus,
   Redo2,
   Share2,
   Smartphone,
-  Sparkles,
+  MessageSquare,
   Tablet,
   TerminalSquare,
   Undo2,
-  Upload,
-  X,
 } from 'lucide-react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { downloadStudioHtml } from '../io';
-import { isStudioDevProject, studioProjectKind } from '../model';
+import { studioProjectKind } from '../model';
 import { syncStudioFileToRuntime } from '../webcontainer-runtime';
 import { useWebsiteStudio, type StudioProjectTemplate } from '../use-website-studio';
 import type { StudioDevice, StudioMode, StudioSelection } from '../types';
@@ -36,7 +33,6 @@ import { StudioCodeEditor } from './StudioCodeEditor';
 import {
   StudioHistoryDialog,
   StudioProjectDialog,
-  StudioPublishDialog,
   StudioShareDialog,
 } from './StudioDialogs';
 import { StudioExplorer } from './StudioExplorer';
@@ -44,7 +40,7 @@ import { StudioInspector } from './StudioInspector';
 import { StudioPreview } from './StudioPreview';
 import { StudioTerminal } from './StudioTerminal';
 
-type DialogName = 'history' | 'share' | 'publish' | 'new' | 'rename' | null;
+type DialogName = 'history' | 'share' | 'new' | 'rename' | null;
 type MobilePanel = 'preview' | 'chat' | 'code';
 type LeftTab = 'assistant' | 'files';
 
@@ -132,7 +128,6 @@ function IconButton({
 
 export function StudioWorkspace({ nonce }: { nonce?: string }) {
   const store = useWebsiteStudio();
-  const router = useRouter();
   const { redo, undo } = store;
   const [mode, setMode] = useState<StudioMode>('preview');
   const [device, setDevice] = useState<StudioDevice>('desktop');
@@ -217,6 +212,7 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
 
   const changeMode = (next: StudioMode) => {
     setMode(next);
+    if (next === 'visual') setRightOpen(true);
     setMobilePanel(next === 'code' ? 'code' : 'preview');
   };
 
@@ -348,9 +344,6 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
     <div className="studio-workspace" data-mode={mode} data-mobile-panel={mobilePanel}>
       <header className="studio-topbar">
         <div className="studio-brand-group">
-          <IconButton label="Back to Kavora" onClick={() => router.push('/')}>
-            <ArrowLeft aria-hidden="true" />
-          </IconButton>
           <Link href="/" className="studio-brand" aria-label="Kavora home">
             <span>Kavora</span>
             <strong>Website Studio</strong>
@@ -368,12 +361,6 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
               </option>
             ))}
           </select>
-          <IconButton label="Rename project" onClick={() => setDialog('rename')}>
-            <Pencil aria-hidden="true" />
-          </IconButton>
-          <IconButton label="New project" onClick={() => setDialog('new')}>
-            <Plus aria-hidden="true" />
-          </IconButton>
         </div>
         <div className="studio-mode-switch" role="group" aria-label="Editor mode">
           {(
@@ -410,55 +397,34 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
           <IconButton label="Redo" disabled={!store.canRedo} onClick={store.redo}>
             <Redo2 aria-hidden="true" />
           </IconButton>
-          <IconButton label="Version history" onClick={() => setDialog('history')}>
-            <History aria-hidden="true" />
-          </IconButton>
-          <button
-            type="button"
-            className="studio-action-button studio-action-export"
-            aria-label="Export HTML"
-            onClick={exportHtml}
-          >
-            <Download aria-hidden="true" />
-            <span>Export</span>
+          <button type="button" className="studio-action-button" aria-label="Share" onClick={() => setDialog('share')}>
+            <Share2 aria-hidden="true" /><span>Share</span>
           </button>
-          <button
-            type="button"
-            className="studio-action-button"
-            aria-label="Share"
-            onClick={() => setDialog('share')}
-          >
-            <Share2 aria-hidden="true" />
-            <span>Share</span>
-          </button>
-          <button
-            type="button"
-            className="studio-action-button studio-action-publish"
-            aria-label="Publish options"
-            onClick={() => setDialog('publish')}
-          >
-            <Upload aria-hidden="true" />
-            <span>Publish</span>
-          </button>
-          <IconButton
-            label={terminalOpen ? 'Close terminal' : 'Open terminal (WebContainer dev environment)'}
-            pressed={terminalOpen}
-            onClick={() => setTerminalOpen((value) => !value)}
-          >
-            <TerminalSquare aria-hidden="true" />
-          </IconButton>
-          <IconButton
-            label={leftOpen ? 'Collapse left panel' : 'Open left panel'}
-            onClick={() => setLeftOpen((value) => !value)}
-          >
-            <span className="studio-panel-toggle-icon">{leftOpen ? '‹' : '›'}</span>
-          </IconButton>
-          <IconButton
-            label={rightOpen ? 'Close inspector' : 'Open inspector'}
-            onClick={() => setRightOpen((value) => !value)}
-          >
-            <span className="studio-panel-toggle-icon">{rightOpen ? '›' : '‹'}</span>
-          </IconButton>
+          <DropdownMenu>
+            <DropdownMenuTrigger className="studio-icon-button" aria-label="Project actions" title="Project actions">
+              <MoreHorizontal aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="studio-project-menu">
+              <DropdownMenuItem onClick={() => setDialog('new')}>New project</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setDialog('rename')}><Pencil aria-hidden="true" /> Rename project</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={exportHtml}><Download aria-hidden="true" /> Export HTML</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setDialog('history')}><History aria-hidden="true" /> Version history</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setTerminalOpen((value) => !value)}>
+                <TerminalSquare aria-hidden="true" /> {terminalOpen ? 'Close terminal' : 'Open terminal'}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className="studio-desktop-only" onClick={() => setLeftOpen((value) => !value)}>
+                {leftOpen ? 'Hide assistant panel' : 'Show assistant panel'}
+              </DropdownMenuItem>
+              <DropdownMenuItem className="studio-desktop-only" onClick={() => {
+                if (mode !== 'visual') changeMode('visual');
+                setRightOpen(mode !== 'visual' || !rightOpen);
+              }}>
+                {mode === 'visual' && rightOpen ? 'Hide inspector' : 'Show inspector'}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </header>
 
@@ -469,28 +435,31 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
           style={{ width: leftWidth }}
           aria-label="AI assistant and project files"
         >
-          <header className="studio-panel-header">
-            <div>
-              <Sparkles aria-hidden="true" />
-              <span>Build</span>
-            </div>
-            <IconButton label="Collapse left panel" onClick={() => setLeftOpen(false)}>
-              <X aria-hidden="true" />
-            </IconButton>
-          </header>
-          <div className="studio-left-tabs" role="tablist" aria-label="Studio panels">
+          <div className="studio-left-tabs" role="tablist" aria-label="Studio panels" onKeyDown={(event) => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            const next: LeftTab = event.key === 'Home' ? 'assistant' : event.key === 'End' ? 'files' : leftTab === 'assistant' ? 'files' : 'assistant';
+            setLeftTab(next);
+            event.currentTarget.querySelector<HTMLButtonElement>(next === 'assistant' ? '#studio-tab-assistant' : '#studio-tab-files')?.focus();
+          }}>
             <button
               type="button"
               role="tab"
+              id="studio-tab-assistant"
+              aria-controls="studio-panel-assistant"
+              tabIndex={leftTab === 'assistant' ? 0 : -1}
               aria-selected={leftTab === 'assistant'}
               className={leftTab === 'assistant' ? 'is-active' : ''}
               onClick={() => setLeftTab('assistant')}
             >
-              <Sparkles aria-hidden="true" /> AI assistant
+              <MessageSquare aria-hidden="true" /> Assistant
             </button>
             <button
               type="button"
               role="tab"
+              id="studio-tab-files"
+              aria-controls="studio-panel-files"
+              tabIndex={leftTab === 'files' ? 0 : -1}
               aria-selected={leftTab === 'files'}
               className={leftTab === 'files' ? 'is-active' : ''}
               onClick={() => setLeftTab('files')}
@@ -498,9 +467,8 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
               <Code2 aria-hidden="true" /> Files
             </button>
           </div>
-          <div className="studio-left-content" role="tabpanel">
-            {leftTab === 'assistant' ? (
-              <StudioAssistant
+          <div className="studio-left-content" role="tabpanel" id="studio-panel-assistant" aria-labelledby="studio-tab-assistant" hidden={leftTab !== 'assistant'}>
+<StudioAssistant
                 key={project.id}
                 project={project}
                 selection={selection}
@@ -512,8 +480,9 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
                   setSelection(null);
                 }}
               />
-            ) : (
-              <StudioExplorer
+          </div>
+          <div className="studio-left-content studio-files-panel" role="tabpanel" id="studio-panel-files" aria-labelledby="studio-tab-files" hidden={leftTab !== 'files'}>
+            <StudioExplorer
                 project={project}
                 activeFile={activeFile}
                 onSelectFile={(path) => {
@@ -524,7 +493,6 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
                 onRenameFile={store.renameFile}
                 onDeleteFile={store.deleteFile}
               />
-            )}
           </div>
         </aside>
         {leftOpen && <PanelResizer side="left" value={leftWidth} onChange={setLeftWidth} />}
@@ -567,18 +535,6 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
                   <PlayCircle aria-hidden="true" />
                   {interactive ? 'Scripts on' : 'Scripts off'}
                 </button>
-                <div className="studio-canvas-context">
-                  <span className="studio-status-dot" aria-hidden="true" />
-                  {mode === 'visual'
-                    ? 'Click an element to inspect'
-                    : serverUrl
-                      ? 'Live dev server preview'
-                      : isStudioDevProject(project)
-                        ? 'Dev project — start the server in Terminal'
-                        : interactive
-                          ? 'Interactive preview · network blocked'
-                          : 'Isolated preview'}
-                </div>
                 <button
                   type="button"
                   className={`studio-text-button studio-visual-toggle ${mode === 'visual' ? 'is-active' : ''}`}
@@ -595,20 +551,21 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
                   editing={mode === 'visual'}
                   interactive={interactive}
                   selectedId={selection?.id}
-                  onSelect={setSelection}
+                  onSelect={(next) => { setSelection(next); setRightOpen(true); }}
                   nonce={nonce}
                   serverUrl={serverUrl}
                 />
               </div>
               <footer className="studio-preview-footer">
                 <span>
-                  {serverUrl
-                    ? 'Live WebContainer dev server'
+                  {mode === 'visual'
+                    ? 'Click an element to inspect and edit'
+                    : serverUrl
+                      ? 'Live WebContainer dev server'
                     : interactive
                       ? 'Sandboxed interactive preview · project scripts run, network blocked, tasks persist via host bridge'
                       : 'Sandboxed preview · no storage or project scripts'}
                 </span>
-                <span>{device} viewport</span>
               </footer>
             </>
           )}
@@ -622,8 +579,8 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
           )}
         </main>
 
-        {rightOpen && <PanelResizer side="right" value={rightWidth} onChange={setRightWidth} />}
-        {rightOpen && (
+        {mode === 'visual' && rightOpen && <PanelResizer side="right" value={rightWidth} onChange={setRightWidth} />}
+        {mode === 'visual' && rightOpen && (
           <div className="studio-right-panel" style={{ width: rightWidth }}>
             {renderInspector('studio-desktop')}
           </div>
@@ -649,7 +606,7 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
           aria-pressed={mobilePanel === 'chat'}
           onClick={() => chooseMobilePanel('chat')}
         >
-          <Sparkles aria-hidden="true" />
+          <MessageSquare aria-hidden="true" />
           <span>Chat</span>
         </button>
         <button
@@ -673,12 +630,6 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
         open={dialog === 'share'}
         onOpenChange={(open) => setDialog(open ? 'share' : null)}
         project={project}
-      />
-      <StudioPublishDialog
-        open={dialog === 'publish'}
-        onOpenChange={(open) => setDialog(open ? 'publish' : null)}
-        onExport={exportHtml}
-        onShare={() => setDialog('share')}
       />
       <StudioProjectDialog
         open={dialog === 'new' || dialog === 'rename'}

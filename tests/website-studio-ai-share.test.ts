@@ -6,6 +6,7 @@ import {
   createStudioAiProposal,
   parseStudioAiUpdates,
   requestStudioAi,
+  STUDIO_AI_SYSTEM_PROMPT,
   StudioAiError,
 } from '@/features/website-studio/ai';
 import {
@@ -78,6 +79,31 @@ describe('website studio AI editing', () => {
       { path: 'styles.css', content: 'body { color: red; }\n' },
     ]);
     expect(parseStudioAiUpdates('I updated the heading, but here is no code.')).toEqual([]);
+  });
+
+  it('accepts explicit Node project paths without guessing language-only destinations', () => {
+    const updates = parseStudioAiUpdates([
+      '```package.json\n{"scripts":{"dev":"vite"}}\n```',
+      '```typescript src/main.ts\nexport const title = "Studio";\n```',
+      '```src/App.tsx\nexport default function App() { return <main>Studio</main>; }\n```',
+      '```src/Card.jsx\nexport default () => <article>Card</article>;\n```',
+    ].join('\n'));
+    expect(updates.map((file) => file.path)).toEqual(['package.json', 'src/main.ts', 'src/App.tsx', 'src/Card.jsx']);
+    const before = createDefaultProject();
+    const proposal = createStudioAiProposal(before, updates, 'Node project');
+    expect(proposal?.changes.map((change) => change.path)).toEqual(expect.arrayContaining(['package.json', 'src/App.tsx']));
+    for (const path of ['../outside.ts', '/tmp/out.ts', 'src/../../outside.json', 'json', 'typescript']) {
+      expect(parseStudioAiUpdates(`\`\`\`${path}\ninvalid\n\`\`\``)).toEqual([]);
+    }
+  });
+
+  it('sets scoped professional design defaults without weakening the editing contract', () => {
+    expect(STUDIO_AI_SYSTEM_PROMPT).toContain('restrained neutral palette');
+    expect(STUDIO_AI_SYSTEM_PROMPT).toContain('For a focused edit, do not redesign the whole site');
+    expect(STUDIO_AI_SYSTEM_PROMPT).toContain('Do not fabricate metrics');
+    expect(STUDIO_AI_SYSTEM_PROMPT).toContain('keyboard access');
+    expect(STUDIO_AI_SYSTEM_PROMPT).toContain('never invent unseen file contents');
+    expect(STUDIO_AI_SYSTEM_PROMPT).toContain('complete final content');
   });
 
   it('creates a reviewable proposal without mutating the source project', () => {
