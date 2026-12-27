@@ -50,7 +50,7 @@ class ProviderGate {
     try {
       const wait = Math.max(0, MIN_INTERVAL_MS - (Date.now() - this.lastStartedAt));
       if (wait > 0) await new Promise<void>((resolve, reject) => {
-        let timer: ReturnType<typeof setTimeout>;
+        const timer: ReturnType<typeof setTimeout>;
         const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new DOMException('Aborted', 'AbortError')); };
         timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, wait);
         if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true });
@@ -150,7 +150,8 @@ export async function lookupOpenStreetMap(intent: LocationIntent, options: Optio
     if (intent.kind === 'place') {
       const places = await geocode(intent.query, 'candidate', { fetchImpl, signal, baseUrl: geocoder });
       if (places.length !== 1) return clarify(places, 'place');
-      const { latitude: _lat, longitude: _lon, ...place } = places[0]!;
+      const candidate = places[0]!;
+      const place: MapPlace = { id: candidate.id, name: candidate.name, address: candidate.address, role: candidate.role };
       return { status: 'complete', places: [place], checkedAt: new Date().toISOString() };
     }
     if (intent.mode === 'TRANSIT') return osmError('unsupported_mode');
