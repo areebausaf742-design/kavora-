@@ -11,7 +11,7 @@ const clean = (value: string) => value.trim().replace(/[?.!]+$/, '').trim();
 const currentLocation = /^(?:me|here|home|my (?:current )?location|current location|my home|my office|where I live)$/i;
 function looksLikePlace(value: string): boolean {
   if (!/[\p{L}]/u.test(value) || /\b(?:summarize|explain|calculate|discharge|notes|password|passport|function|bug|vector|equation)\b|^(?:tell|write|what|why|how|my|your|our)\b/i.test(value)) return false;
-  if (/\b(?:mall|airport|station|street|road|avenue|park|hospital|hotel|restaurant|cafe|café|museum|temple|mosque|church|city|village|university|stadium|Lucknow|Delhi|Mumbai)\b/i.test(value)) return true;
+  if (/\b(?:mall|airport|station|street|road|avenue|park|hospital|hotel|restaurant|cafe|café|museum|temple|mosque|church|im+ambara|imambada|city|village|university|stadium|Lucknow|Delhi|Mumbai)\b/i.test(value)) return true;
   const words = value.split(/[\s,]+/).filter(Boolean);
   return words.length > 0 && words.length <= 12 && words.every(word => /^[\p{Lu}\d][\p{L}\p{M}\d.'’()-]*$/u.test(word) || /^(?:of|the|and|de|del|la|&)$/.test(word));
 }
@@ -30,6 +30,8 @@ export function detectLocationIntent(messages: readonly Pick<ChatMessage, 'role'
     return null;
   }
   prompt = prompt.replace(/^(?:please\s+|can you\s+|could you\s+)/i, '');
+  // Vehicle qualifiers describe the route mode, not part of the destination name.
+  prompt = prompt.replace(/\s+(?:with|by|using)\s+(?:a\s+)?(?:car|vehicle|taxi)\s*[?.!]*$/i, '').trim();
   // Travel modes belong to the command, never to a place such as Walk of Fame.
   const command = prompt.split(/\b(?:between|from)\b/i)[0]!;
   const mode: TravelMode = /\b(?:walk|walking|on foot)\b/i.test(command) ? 'WALK' : /\b(?:bicycle|bicycling|cycling)\b/i.test(command) ? 'BICYCLE' : /\b(?:transit|public transport)\b/i.test(command) ? 'TRANSIT' : 'DRIVE';
