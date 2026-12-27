@@ -108,15 +108,15 @@ export class ReasoningUnavailableError extends Error {
 /** Retained for compatibility; live streams now use a per-chunk idle watchdog instead. */
 export const BUILT_IN_LIVE_TIMEOUT_MS = AI_TIMEOUTS.provider.builtInRequest;
 /** Per-step timeout for provider streams, including the initial model queue. */
-export const STREAM_STEP_TIMEOUT_MS = AI_TIMEOUTS.provider.streamStep;
+export const STREAM_STEP_TIMEOUT_MS: number = AI_TIMEOUTS.provider.streamStep;
 /** Time allowed for the first upstream chunk, including model thinking time. */
 export const STREAM_FIRST_CHUNK_TIMEOUT_MS = STREAM_STEP_TIMEOUT_MS;
 /** Maximum idle time between upstream chunks. */
 export const STREAM_IDLE_TIMEOUT_MS = STREAM_STEP_TIMEOUT_MS;
 /** Hard ceiling for one live stream attempt; leaves time for provider failover. */
-export const STREAM_TOTAL_CEILING_MS = AI_TIMEOUTS.provider.streamAttempt;
+export const STREAM_TOTAL_CEILING_MS: number = AI_TIMEOUTS.provider.streamAttempt;
 /** Maximum time spent in a turn before trying another provider. */
-export const PROVIDER_FAILOVER_DEADLINE_MS = AI_TIMEOUTS.provider.failoverDeadline;
+export const PROVIDER_FAILOVER_DEADLINE_MS: number = AI_TIMEOUTS.provider.failoverDeadline;
 /** Upstream statuses that earn one automatic retry before the first token is emitted. */
 export const STREAM_RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
 
@@ -134,7 +134,7 @@ export const CAPACITY_STATUS = 429;
  * or lower it with `KAVORA_CAPACITY_RETRY_BUDGET_MS`; `0` restores the old
  * fail-fast behaviour.
  */
-export const DEFAULT_CAPACITY_RETRY_BUDGET_MS = AI_TIMEOUTS.provider.capacityRetryBudget;
+export const DEFAULT_CAPACITY_RETRY_BUDGET_MS: number = AI_TIMEOUTS.provider.capacityRetryBudget;
 /** One upstream `Retry-After` is honored up to this long per wait. */
 const MAX_CAPACITY_WAIT_MS = 30_000;
 /** Exponential backoff when the upstream sends no `Retry-After`. */

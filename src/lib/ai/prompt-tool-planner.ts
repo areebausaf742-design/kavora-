@@ -25,7 +25,7 @@ function splitIntoChunks(text: string, chunkSize = 140): string[] {
   return chunks;
 }
 
-async export function emitText(
+export async function emitText(
   text: string,
   signal: AbortSignal,
   emit: (event: ChatStreamEvent) => void,
