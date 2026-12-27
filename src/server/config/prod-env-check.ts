@@ -323,17 +323,21 @@ export function evaluateProductionReadiness(
       warnings.push('UPSTASH_PARTIAL_CONFIGURATION');
     }
     if (isProduction) {
-      warnings.push('RATE_LIMIT_IN_MEMORY_FALLBACK');
+      if (trimEnv(safeEnv.KAVORA_RATE_LIMIT_FAIL_CLOSED).toLowerCase() === 'off') {
+        warnings.push('RATE_LIMIT_IN_MEMORY_FALLBACK');
+      } else {
+        issues.push('RATE_LIMIT_FAIL_CLOSED_WITHOUT_REDIS');
+      }
     }
   }
 
-  // Fail-closed is only meaningful when Redis works: with the switch on and no
-  // usable Redis, every limited endpoint would answer 503.
+  // Production rate limiting is fail-closed by default. An explicit "off"
+  // re-enables the documented per-process fallback during a deliberate
+  // emergency, but is not a safe steady-state configuration.
   const failClosedRequested =
-    trimEnv(safeEnv.KAVORA_RATE_LIMIT_FAIL_CLOSED).toLowerCase() === 'on' && isProduction;
-  if (failClosedRequested) {
-    if (distributedRateLimit) warnings.push('RATE_LIMIT_FAIL_CLOSED_ACTIVE');
-    else issues.push('RATE_LIMIT_FAIL_CLOSED_WITHOUT_REDIS');
+    trimEnv(safeEnv.KAVORA_RATE_LIMIT_FAIL_CLOSED).toLowerCase() !== 'off' && isProduction;
+  if (failClosedRequested && distributedRateLimit) {
+    warnings.push('RATE_LIMIT_FAIL_CLOSED_ACTIVE');
   }
 
   // ---------------------------------------------------------------------------

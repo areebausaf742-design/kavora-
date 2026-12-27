@@ -7,15 +7,13 @@
     "node": "24.x"
   },
   "scripts": {
-    "predev": "node scripts/prepare-welcome-video.mjs",
     "dev": "next dev",
-    "prebuild": "node scripts/prepare-welcome-video.mjs",
     "build": "next build",
     "start": "next start",
     "autopilot:worker": "node scripts/autopilot-worker.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "npm run test:full",
     "test:plugins:e2e": "node scripts/verify-plugins-playwright.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -31,7 +29,9 @@
     "test:e2e": "npm run test:plugins:e2e && npm run test:chat-plugins:e2e && npm run test:pro-think:e2e",
     "validate:env": "node --env-file-if-exists=.env.local scripts/validate-env.mts",
     "answer-quality": "node --env-file-if-exists=.env.local --import tsx scripts/answer-quality-benchmark.ts",
-    "test:answer-quality": "vitest run tests/answer-quality-benchmark.test.ts tests/answer-quality-provider.test.ts"
+    "test:answer-quality": "vitest run tests/answer-quality-benchmark.test.ts tests/answer-quality-provider.test.ts",
+    "test:fast": "vitest run --exclude tests/plugins-runtime/mcp-network.test.ts",
+    "test:full": "vitest run"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

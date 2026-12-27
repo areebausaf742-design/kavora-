@@ -67,7 +67,7 @@ describe('evaluateProductionReadiness', () => {
         secretHygiene: true,
       },
       issues: [],
-      warnings: [],
+      warnings: ['RATE_LIMIT_FAIL_CLOSED_ACTIVE'],
     });
 
     const serialized = JSON.stringify(report);
@@ -224,19 +224,33 @@ describe('evaluateProductionReadiness', () => {
     expect(ragAlignedAndReady.ready).toBe(true);
     expect(ragAlignedAndReady.subsystems.ragServerSync).toBe(true);
     expect(ragAlignedAndReady.issues).toEqual([]);
-    expect(ragAlignedAndReady.warnings).toEqual([]);
+    expect(ragAlignedAndReady.warnings).toEqual(['RATE_LIMIT_FAIL_CLOSED_ACTIVE']);
   });
 
-  it('emits an in-memory fallback warning in production when Upstash Redis is unconfigured', () => {
+  it('fails production readiness when Upstash Redis is unconfigured by default', () => {
     const withoutUpstash = evaluateProductionReadiness(
       validProductionEnv({
         UPSTASH_REDIS_REST_URL: undefined,
         UPSTASH_REDIS_REST_TOKEN: undefined,
       }),
     );
-    expect(withoutUpstash.ready).toBe(true);
+    expect(withoutUpstash.ready).toBe(false);
     expect(withoutUpstash.subsystems.distributedRateLimit).toBe(false);
-    expect(withoutUpstash.warnings).toContain('RATE_LIMIT_IN_MEMORY_FALLBACK');
+    expect(withoutUpstash.issues).toContain('RATE_LIMIT_FAIL_CLOSED_WITHOUT_REDIS');
+    expect(withoutUpstash.warnings).not.toContain('RATE_LIMIT_IN_MEMORY_FALLBACK');
+  });
+
+  it('allows a deliberate production opt-out from fail-closed rate limiting', () => {
+    const fallback = evaluateProductionReadiness(
+      validProductionEnv({
+        UPSTASH_REDIS_REST_URL: undefined,
+        UPSTASH_REDIS_REST_TOKEN: undefined,
+        KAVORA_RATE_LIMIT_FAIL_CLOSED: 'off',
+      }),
+    );
+    expect(fallback.ready).toBe(true);
+    expect(fallback.subsystems.distributedRateLimit).toBe(false);
+    expect(fallback.warnings).toContain('RATE_LIMIT_IN_MEMORY_FALLBACK');
   });
 
   it('reports verified-account readiness without making it a hard production requirement', () => {

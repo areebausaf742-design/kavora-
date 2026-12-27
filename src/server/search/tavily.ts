@@ -1,9 +1,10 @@
 import type { WebSearchErrorCode } from '@/types/web-search';
+import { AI_TIMEOUTS, createTimeoutSignal } from '@/lib/ai/timeouts';
 
 /** Tavily Search API endpoint (server-side only; authenticated by bearer token). */
 export const TAVILY_SEARCH_ENDPOINT = 'https://api.tavily.com/search';
 export const DEFAULT_TAVILY_MAX_RESULTS = 6;
-export const DEFAULT_TAVILY_TIMEOUT_MS = 8_000;
+export const DEFAULT_TAVILY_TIMEOUT_MS = AI_TIMEOUTS.tools.webSearch;
 export const NEWS_TOPIC_QUERY_PATTERN = /\b(?:news|headlines|breaking)\b/i;
 const EXPLICIT_HISTORICAL_QUERY = /\b(?:historical|history|archive|archived|(?:18|19|20)\d{2})\b/i;
 
@@ -121,7 +122,7 @@ async function searchTavilyOnce(
   const fetcher = options.fetchImpl ?? globalThis.fetch;
   const count = options.count ?? DEFAULT_TAVILY_MAX_RESULTS;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TAVILY_TIMEOUT_MS;
-  const timeout = AbortSignal.timeout(timeoutMs);
+  const timeout = createTimeoutSignal('search.tavily', timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   const includeImages = options.includeImages ?? false;
   const includeRawContent = options.includeRawContent ?? false;

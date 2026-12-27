@@ -51,9 +51,13 @@ export default function PrivacyPage() {
         <h2>Who processes your requests</h2>
         <p>
           Generating an answer requires sending the conversation content and selected mode to an AI
-          provider configured by the Kavora deployment. The Kavora, Kavora Pro, and Kavora Light
-          options are product modes; the upstream provider can change as routing and availability
-          change.
+          provider configured by the Kavora deployment. When no provider key is configured and
+          the built-in keyless fallback is enabled, Kavora sends the conversation content to
+          Pollinations (gen.pollinations.ai), a third-party AI service. Without
+          <code>POLLINATIONS_API_KEY</code>, that request is anonymous and is subject to
+          Pollinations&apos; own terms and retention practices. Do not enter information you would
+          not want processed by that service. The Kavora, Kavora Pro, and Kavora Light options are
+          product modes; the upstream provider can change as routing and availability change.
         </p>
         <p>
           Turning on Web Search sends a derived search query to the configured search provider and

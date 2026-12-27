@@ -1,3 +1,5 @@
+import { AI_TIMEOUTS, createTimeoutSignal } from '@/lib/ai/timeouts';
+
 export const DEFAULT_RATE_LIMIT = 30;
 export const DEFAULT_RATE_WINDOW_MS = 60_000;
 
@@ -32,11 +34,11 @@ export interface RateLimiterOptions {
   /**
    * Enforcement policy when distributed Redis cannot be used.
    *
-   * - `false` (default): keep the documented in-memory fallback. Documented,
-   *   per-process enforcement instead of no enforcement at all.
-   * - `true`: never silently downgrade to per-process enforcement. When the
-   *   credentials are missing (in production) or the Redis call fails, the
-   *   result carries `backendUnavailable: true` and routes answer 503.
+   * - omitted or `true`: production never silently downgrades to per-process
+   *   enforcement. Missing Redis credentials or a failed Redis call produces
+   *   `backendUnavailable: true`, so routes answer 503.
+   * - `false`: explicitly opt out and retain per-process memory fallback.
+   *   Outside production, fail-closed is always disabled for local dev and CI.
    *
    * Fail-closed is forced off outside production: development, tests and CI
    * must keep working without Redis credentials, and a 503 in development
@@ -66,7 +68,7 @@ export interface RateLimiter {
 
 const DEFAULT_MAX_CLIENTS = 10_000;
 /** Bound Redis REST latency so a stalled rate-limit backend cannot stall chat startup indefinitely. */
-export const UPSTASH_REQUEST_TIMEOUT_MS = 2_500;
+export const UPSTASH_REQUEST_TIMEOUT_MS = AI_TIMEOUTS.tools.upstashRequest;
 
 export interface UpstashConfig {
   url: string;
@@ -143,7 +145,7 @@ async function upstashCheck(
     },
     body: JSON.stringify(['EVAL', UPSTASH_EVAL_SCRIPT, 1, key, String(remainingMs)]),
     cache: 'no-store',
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: createTimeoutSignal('rate-limit.upstash', timeoutMs),
   });
   if (!response.ok) throw new Error(`Upstash rate-limit request failed (HTTP ${response.status}).`);
   const data: unknown = await response.json();
@@ -220,10 +222,11 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
     throw new RangeError('Upstash request timeout must be greater than zero.');
   }
   const env = options.env ?? process.env;
-  // Fail-closed is a production-only policy: outside production there are
-  // legitimately no Redis credentials, and a 503 there would only look like a
-  // broken app. Callers opt in explicitly; the default stays fail-open.
-  const failClosed = options.failClosed === true && env.NODE_ENV === 'production';
+  // Production must never silently downgrade paid/expensive endpoint limits
+  // to per-instance memory. Operators may explicitly opt out with
+  // failClosed:false, but the secure production default is fail-closed.
+  // Development, tests and CI retain the in-memory fallback.
+  const failClosed = options.failClosed !== false && env.NODE_ENV === 'production';
 
   if (!Number.isInteger(limit) || limit < 1) {
     throw new RangeError('Rate limit must be a positive integer.');
@@ -352,14 +355,13 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
 // ---------------------------------------------------------------------------
 
 /**
- * Opt-in env switch for fail-closed rate limiting on the expensive endpoints
+ * Production fail-closed rate limiting for expensive endpoints
  * (chat, research, tools, live voice, DB writes).
  *
- * Off by default on purpose: production is only fail-closed once the Upstash
- * credentials in that environment have been verified. Turning this on without
- * working Redis credentials makes those endpoints answer 503 instead of
- * silently throttling per process — the honest answer, but a hard outage, so
- * it must be a deliberate deploy decision.
+ * It is enabled by default in production. Operators may explicitly set the
+ * switch to "off" for a temporary, deliberate per-process fallback; this is
+ * not recommended for public deployments. Development, tests and CI always
+ * retain the in-memory fallback.
  */
 export const FAIL_CLOSED_ENV_VAR = 'KAVORA_RATE_LIMIT_FAIL_CLOSED';
 
@@ -367,8 +369,8 @@ export const FAIL_CLOSED_ENV_VAR = 'KAVORA_RATE_LIMIT_FAIL_CLOSED';
 export function isFailClosedRequested(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  if (env[FAIL_CLOSED_ENV_VAR]?.trim().toLowerCase() !== 'on') return false;
-  return env.NODE_ENV === 'production';
+  if (env.NODE_ENV !== 'production') return false;
+  return env[FAIL_CLOSED_ENV_VAR]?.trim().toLowerCase() !== 'off';
 }
 
 /**
@@ -384,9 +386,9 @@ export function isDistributedRateLimitConfigured(
 }
 
 /**
- * Effective policy for one limiter: fail-closed only when requested *and* the
- * environment is production. Exported so route modules can construct their
- * limiters with a single readable expression.
+ * Effective policy for one limiter: fail-closed by default in production,
+ * unless the operator explicitly sets KAVORA_RATE_LIMIT_FAIL_CLOSED=off.
+ * Exported so route modules can construct their limiters consistently.
  */
 export function rateLimitPolicy(
   env: Record<string, string | undefined> = process.env,

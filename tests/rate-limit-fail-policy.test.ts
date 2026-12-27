@@ -53,8 +53,8 @@ afterEach(() => {
 });
 
 describe('fail-closed policy resolution', () => {
-  it('only opts in when the env switch is on and NODE_ENV is production', () => {
-    expect(isFailClosedRequested({ NODE_ENV: 'production' })).toBe(false);
+  it('fails closed by default in production and permits only an explicit opt-out', () => {
+    expect(isFailClosedRequested({ NODE_ENV: 'production' })).toBe(true);
     expect(
       isFailClosedRequested({ NODE_ENV: 'production', KAVORA_RATE_LIMIT_FAIL_CLOSED: 'off' }),
     ).toBe(false);
@@ -118,11 +118,12 @@ describe('missing credentials', () => {
     expect(third.backendUnavailable).toBeUndefined();
   });
 
-  it('keeps the in-memory fallback in production when failClosed is not requested', async () => {
+  it('keeps the in-memory fallback in production only when explicitly disabled', async () => {
     const limiter = createRateLimiter({
       limit: 1,
       now: () => 0,
       env: PROD,
+      failClosed: false,
       fetchImpl: okFetch(1),
     });
     expect((await limiter.checkAsync('client')).allowed).toBe(true);
@@ -131,12 +132,11 @@ describe('missing credentials', () => {
     expect(second.backendUnavailable).toBeUndefined();
   });
 
-  it('refuses to silently downgrade in production when failClosed is true', async () => {
+  it('refuses to silently downgrade in production by default', async () => {
     const limiter = createRateLimiter({
       limit: 30,
       now: () => 5_000,
       env: PROD,
-      failClosed: true,
       fetchImpl: okFetch(1),
     });
     const result = await limiter.checkAsync('client');
@@ -173,6 +173,7 @@ describe('Redis request failure', () => {
       limit: 2,
       now: () => 0,
       env: CREDS,
+      failClosed: false,
       fetchImpl: failingFetch,
     });
     const first = await limiter.checkAsync('client');

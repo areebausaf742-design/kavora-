@@ -1,23 +1,34 @@
 'use client';
+import {
+  readErrorDetails, readToolStart, readToolResult, settleToolActivity, readSseStream,
+  type WorkspaceError,
+} from './workspace-sse';
+export type { WorkspaceError } from './workspace-sse';
+import {
+  initialState, emptyState, isUnitTestEnvironment, stripDemoThreads, buildSystemInstructionsWithMemory, shouldUseSse, persistableSnapshot,
+} from './workspace-state';
+export { buildSystemInstructionsWithMemory, shouldUseSse } from './workspace-state';
+import {
+  ATTACHMENT_REPLAY_TURNS, ATTACHMENT_REPLAY_BYTES, ATTACHMENT_RETRY_WINDOW_MS,
+  stampAttachment, retryableAttachmentPayloads,
+} from './workspace-attachments';
+export { ATTACHMENT_RETRY_WINDOW_MS } from './workspace-attachments';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AI_TIMEOUTS, logTimeoutFired } from '@/lib/ai/timeouts';
 import { SETTINGS_CACHE_KEY, parseStoredSettings } from '@/features/settings/settings-schema';
 import { readStoredSession, sessionAuthorization } from '@/features/auth/supabase-session';
 import type { SetStateAction } from 'react';
 import { createWorkspaceApiSync, type WorkspaceSyncError } from './workspace-api-sync';
-import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
-import { createDemoReply, initialConversations, initialThreads } from '@/lib/mock-threads';
+import { createDemoReply } from '@/lib/mock-threads';
 import { sanitizeSearchState } from '@/lib/web-search-client';
 import { estimateMessagesTokens, estimateTokens } from '@/lib/token-estimator';
 import {
-  DEFAULT_AUTOMATIC_MODEL_ID,
   isModelSelectionAvailable,
   isExplicitCatalogModelId,
   normalizeModelSelectionId,
 } from '@/lib/models';
 import {
-  DEFAULT_SETTINGS,
   isBrowserRuntime,
-  isDemoThread,
   parseWorkspace,
   purgeDemoThreadsFromStorage,
   STORAGE_KEY,
@@ -66,13 +77,6 @@ import type {
  * - 'local': always use the local streaming synthesizer.
  */
 export type StreamTransport = 'auto' | 'sse' | 'local';
-
-export interface WorkspaceError {
-  code: string;
-  message: string;
-  status?: number;
-  retryAfterSec?: number;
-}
 
 export interface UseWorkspaceOptions {
   transport?: StreamTransport;
@@ -275,167 +279,29 @@ async function searchRequestFailureCode(response: Response): Promise<WebSearchEr
 }
 
 const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
-const CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS = 50_000;
-const CLIENT_PDF_READ_TIMEOUT_MS = 240_000;
+const CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS = AI_TIMEOUTS.chat.clientFirstByte;
+const CLIENT_PDF_READ_TIMEOUT_MS = AI_TIMEOUTS.chat.pdfRead;
 const PDF_READ_TIMEOUT_ERROR = {
   code: 'gemini_pdf_timeout',
   message: 'Gemini took too long to read the PDF.',
 } as const;
-const CLIENT_STREAM_IDLE_TIMEOUT_MS = 30_000;
+const CLIENT_STREAM_IDLE_TIMEOUT_MS = AI_TIMEOUTS.chat.clientStreamIdle;
 /** Keep a connected tool's progress stream alive while an upstream call runs. */
-const CLIENT_TOOL_ACTIVE_IDLE_TIMEOUT_MS = 60_000;
-const CLIENT_EXTENDED_THINKING_IDLE_TIMEOUT_MS = 90_000;
+const CLIENT_TOOL_ACTIVE_IDLE_TIMEOUT_MS = AI_TIMEOUTS.chat.clientToolActiveIdle;
+const CLIENT_EXTENDED_THINKING_IDLE_TIMEOUT_MS = AI_TIMEOUTS.chat.clientExtendedThinkingIdle;
 /**
  * Deep Research is a multi-stage server run. The route emits a heartbeat every
  * 8 s, but a cold serverless start, a slow planning model, or a network blip can
  * still delay a frame. Give it a much wider idle window than a chat turn so a
  * working run is never killed by the client watchdog.
  */
-const CLIENT_DEEP_RESEARCH_IDLE_TIMEOUT_MS = 90_000;
+const CLIENT_DEEP_RESEARCH_IDLE_TIMEOUT_MS = AI_TIMEOUTS.chat.clientDeepResearchIdle;
 /** Honest, research-specific message when the client watchdog ends a run. */
 const DEEP_RESEARCH_TIMEOUT_MESSAGE =
   'Deep research took too long to respond and was stopped before a brief was written. Please try again.';
 /** Honest message when the stream closes before any terminal research event. */
 const DEEP_RESEARCH_INTERRUPTED_MESSAGE =
   'The deep research run ended before a brief was written. Please try again.';
-
-const seededState = (): WorkspaceSnapshot => ({
-  version: 1,
-  threads: initialThreads,
-  conversations: initialConversations,
-  activeId: '1',
-  modelId: 'kavora',
-  settings: { ...DEFAULT_SETTINGS },
-});
-
-const emptyState = (): WorkspaceSnapshot => ({
-  version: 1,
-  threads: [],
-  conversations: {},
-  activeId: null,
-  modelId: DEFAULT_AUTOMATIC_MODEL_ID,
-  settings: { ...DEFAULT_SETTINGS },
-});
-
-/** Browser sessions never seed demo threads; tests keep the seeded fixtures. */
-const initialState = (): WorkspaceSnapshot =>
-  isBrowserRuntime()
-    ? { ...stripDemoThreadsForBrowser(emptyState()), activeId: null }
-    : seededState();
-
-function stripDemoThreads(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
-  const threads = snapshot.threads.filter((thread) => !isDemoThread(thread));
-  const conversations = Object.fromEntries(
-    threads.map(({ id }) => [id, snapshot.conversations[id] ?? []]),
-  );
-  const activeId = threads.some(({ id }) => id === snapshot.activeId)
-    ? snapshot.activeId
-    : (threads[0]?.id ?? null);
-  return { ...snapshot, threads, conversations, activeId };
-}
-
-function readPinnedMemories(): MemoryItem[] {
-  try {
-    return loadMemories().filter((item) => item.pinned && item.content.trim().length > 0);
-  } catch {
-    return [];
-  }
-}
-
-export function buildSystemInstructionsWithMemory(baseInstructions: string): string {
-  const sections: string[] = [];
-  const trimmedBase = baseInstructions.trim();
-  if (trimmedBase) sections.push(trimmedBase);
-  const pinned = readPinnedMemories();
-  if (pinned.length > 0) {
-    const memoryEntries = pinned
-      .map((item) => `[Pinned Memory · ${item.category}] ${item.title}\n${item.content.trim()}`)
-      .join('\n\n');
-    sections.push(`Pinned Knowledge Vault:\n${memoryEntries}`);
-  }
-  const combined = sections.join('\n\n');
-  return combined.length > MAX_SYSTEM_INSTRUCTIONS_PAYLOAD
-    ? combined.slice(0, MAX_SYSTEM_INSTRUCTIONS_PAYLOAD)
-    : combined;
-}
-
-/** True when the runtime looks like a unit test (vitest/jest) environment. */
-function isUnitTestEnvironment(): boolean {
-  return !isBrowserRuntime();
-}
-
-/** Decide, synchronously, whether to attempt the live SSE transport. */
-function shouldUseSse(transport: StreamTransport): boolean {
-  if (transport === 'local') return false;
-  if (typeof fetch !== 'function') return false;
-  if (transport === 'sse') return true;
-  if (isBrowserRuntime()) return true;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
-  if (isUnitTestEnvironment()) return false;
-  return true;
-}
-
-/** How many file-bearing turns keep their processed payload available to Retry. */
-const ATTACHMENT_REPLAY_TURNS = 8;
-/** Rough ceiling on retained processed payloads (images dominate this). */
-const ATTACHMENT_REPLAY_BYTES = 64 * 1024 * 1024;
-
-/**
- * The snapshot that is safe to persist. Live turns carry in-memory thumbnails
- * (a vision-normalized JPEG can be several megabytes); writing those into
- * localStorage both threatens the ~5 MB quota and would freeze stale images
- * into every later reload. Display metadata is kept, the bytes are not.
- */
-/**
- * Photo attachments are uploaded to private Storage and referenced by opaque
- * ids. A retry is only allowed to reuse those ids inside the server's 24-hour
- * window; beyond it the upload is gone and the user must attach it again.
- *
- * The browser cannot verify expiry itself (the timestamp is server-owned), so
- * any photo older than the documented window is dropped from the replay and the
- * turn is not silently retried as if the photo were still attached.
- */
-export const ATTACHMENT_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
-const ATTACHMENT_SENT_AT = new WeakMap<ProcessedAttachment, number>();
-
-function stampAttachment(attachment: ProcessedAttachment): ProcessedAttachment {
-  if (isStorageBackedAttachment(attachment)) ATTACHMENT_SENT_AT.set(attachment, Date.now());
-  return attachment;
-}
-
-function retryableAttachmentPayloads(attachments: ProcessedAttachment[]): ProcessedAttachment[] {
-  const now = Date.now();
-  return attachments.filter((attachment) => {
-    // Payload-bearing files replay from memory forever; Storage references are
-    // only valid inside the server's 24-hour window (any kind, not just photos).
-    if (!isStorageBackedAttachment(attachment)) return true;
-    const sentAt = ATTACHMENT_SENT_AT.get(attachment);
-    return sentAt !== undefined && now - sentAt < ATTACHMENT_RETRY_WINDOW_MS;
-  });
-}
-
-function persistableSnapshot(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
-  let stripped = false;
-  const conversations: Record<string, Message[]> = {};
-  for (const [threadId, messages] of Object.entries(snapshot.conversations)) {
-    conversations[threadId] = messages.map((message) => {
-      if (!message.attachments?.some((attachment) => attachment.previewUrl)) return message;
-      stripped = true;
-      return {
-        ...message,
-        attachments: message.attachments.map((attachment) => ({
-          id: attachment.id,
-          name: attachment.name,
-          kind: attachment.kind,
-          size: attachment.size,
-          mimeType: attachment.mimeType,
-          ...(attachment.storageBacked ? { storageBacked: true as const } : {}),
-        })),
-      };
-    });
-  }
-  return stripped ? { ...snapshot, conversations } : snapshot;
-}
 
 function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
@@ -520,217 +386,6 @@ function mergeStorageMessages(
     }
   }
   return { snapshot: { ...incoming, threads, conversations }, keptPendingJob };
-}
-
-async function readErrorDetails(response: Response): Promise<WorkspaceError> {
-  const fallbackMessage =
-    response.status === 429
-      ? 'Rate limit reached. Please wait a moment before sending another message.'
-      : response.status === 409 || response.status === 410
-        ? 'An attached photo is no longer available. Attach it again to continue.'
-        : response.status === 503
-          ? 'Kavora is temporarily unavailable. Please try again in a moment.'
-          : 'Your message could not be processed. Check the request and try again.';
-  const rawRetryAfter = response.headers?.get?.('retry-after');
-  const parsedRetrySec = rawRetryAfter ? Number(rawRetryAfter.trim()) : NaN;
-  const retryAfterSec =
-    Number.isFinite(parsedRetrySec) && parsedRetrySec > 0 ? Math.ceil(parsedRetrySec) : undefined;
-  try {
-    const body = (await response.json()) as {
-      error?: string | { code?: unknown; message?: unknown };
-    };
-    const errorObj = typeof body?.error === 'object' && body.error !== null ? body.error : null;
-    const code =
-      typeof errorObj?.code === 'string'
-        ? errorObj.code
-        : response.status === 429
-          ? 'RATE_LIMITED'
-          : `HTTP_${response.status}`;
-    const message =
-      typeof errorObj?.message === 'string' && errorObj.message.trim()
-        ? errorObj.message
-        : typeof body?.error === 'string' && body.error.trim()
-          ? body.error
-          : fallbackMessage;
-    return { code, message, status: response.status, retryAfterSec };
-  } catch {
-    return {
-      code: response.status === 429 ? 'RATE_LIMITED' : `HTTP_${response.status}`,
-      message: fallbackMessage,
-      status: response.status,
-      retryAfterSec,
-    };
-  }
-}
-
-/**
- * Validate a streamed `tool_start` frame. Every field is checked and bounded
- * before it reaches state: the frame is server-authored, but it crosses a
- * network boundary and must never be able to inject arbitrary text or grow the
- * turn without limit.
- */
-function readToolStart(
-  event: Extract<ChatStreamEvent, { type: 'tool_start' }>,
-): MessageToolActivity | null {
-  const name = typeof event.name === 'string' ? event.name.trim().slice(0, 96) : '';
-  const provider = typeof event.provider === 'string' ? event.provider.trim().slice(0, 48) : '';
-  const label = typeof event.label === 'string' ? event.label.trim().slice(0, 140) : '';
-  if (!name || !provider) return null;
-  return { name, provider, label: label || provider, state: 'running' };
-}
-
-type ToolResult = Pick<MessageToolActivity, 'name' | 'state' | 'durationMs' | 'reason'>;
-
-function readToolResult(
-  event: Extract<ChatStreamEvent, { type: 'tool_result' }>,
-): ToolResult | null {
-  const name = typeof event.name === 'string' ? event.name.trim().slice(0, 96) : '';
-  if (!name) return null;
-  const state: MessageToolActivity['state'] =
-    event.state === 'failed' || event.state === 'skipped' || event.state === 'succeeded'
-      ? event.state
-      : 'succeeded';
-  const durationMs =
-    typeof event.durationMs === 'number' &&
-    Number.isFinite(event.durationMs) &&
-    event.durationMs >= 0
-      ? Math.min(event.durationMs, 10 * 60_000)
-      : undefined;
-  const reason =
-    state === 'failed' && typeof event.reason === 'string' ? event.reason.trim().slice(0, 200) : '';
-  return {
-    name,
-    state,
-    ...(reason ? { reason } : {}),
-    ...(durationMs === undefined ? {} : { durationMs }),
-  };
-}
-
-/** Apply a result to the running entry, or append one if its start was lost. */
-function settleToolActivity(
-  tools: MessageToolActivity[] | undefined,
-  result: ToolResult,
-): MessageToolActivity[] {
-  const current = tools ?? [];
-  const index = current.findLastIndex((tool) => tool.name === result.name);
-  if (index < 0) {
-    return [...current, { provider: 'plugin', label: 'Connected app', ...result }];
-  }
-  const next = current.slice();
-  next[index] = { ...current[index]!, ...result };
-  return next;
-}
-
-/**
- * Consume a `text/event-stream` body, dispatching each `data:` frame as a
- * parsed ChatStreamEvent. Consecutive delta frames arriving inside the same
- * read chunk are coalesced so high-throughput streams do not flood React state.
- */
-async function readSseStream(
-  response: Response,
-  signal: AbortSignal,
-  onEvent: (event: ChatStreamEvent) => void,
-  onChunk?: () => void,
-): Promise<void> {
-  if (!response.body) throw new Error('The chat stream has no body.');
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  const parseFrame = (frame: string): ChatStreamEvent | null => {
-    const data: string[] = [];
-    for (const line of frame.split('\n')) {
-      if (!line || line.startsWith(':')) continue;
-      const separator = line.indexOf(':');
-      const field = separator < 0 ? line : line.slice(0, separator);
-      const value = separator < 0 ? '' : line.slice(separator + 1).replace(/^ /, '');
-      if (field === 'data') data.push(value);
-    }
-    if (data.length === 0) return null;
-    try {
-      return JSON.parse(data.join('\n')) as ChatStreamEvent;
-    } catch {
-      return null;
-    }
-  };
-
-  const pump = (flush: boolean) => {
-    buffer = buffer.replace(/\r\n/g, '\n');
-    let pendingDelta = '';
-    let pendingThought = '';
-    const flushDelta = () => {
-      if (!pendingDelta || signal.aborted) {
-        pendingDelta = '';
-        return;
-      }
-      onEvent({ type: 'delta', content: pendingDelta });
-      pendingDelta = '';
-    };
-    const flushThought = () => {
-      if (!pendingThought || signal.aborted) {
-        pendingThought = '';
-        return;
-      }
-      onEvent({ type: 'thought_delta', content: pendingThought });
-      pendingThought = '';
-    };
-
-    const handleFrame = (frame: string) => {
-      if (signal.aborted) return;
-      const event = parseFrame(frame);
-      if (!event) return;
-      // `text_delta` is answer text exactly like `delta` (the post-<thought>
-      // rename from the route): coalesce both into the same delta stream.
-      if (event.type === 'delta' || event.type === 'text_delta') {
-        pendingDelta += event.content;
-      } else if (event.type === 'thought_delta') {
-        pendingThought += event.content;
-      } else {
-        flushDelta();
-        flushThought();
-        onEvent(event);
-      }
-    };
-
-    let separator = buffer.indexOf('\n\n');
-    while (separator >= 0) {
-      if (signal.aborted) return;
-      const frame = buffer.slice(0, separator);
-      buffer = buffer.slice(separator + 2);
-      if (frame.trim()) handleFrame(frame);
-      separator = buffer.indexOf('\n\n');
-    }
-    if (flush && !signal.aborted && buffer.trim()) {
-      handleFrame(buffer);
-      buffer = '';
-    }
-    flushDelta();
-    flushThought();
-  };
-
-  const onAbort = () => {
-    void reader.cancel(signal.reason).catch(() => undefined);
-  };
-  if (signal.aborted) onAbort();
-  else signal.addEventListener('abort', onAbort, { once: true });
-
-  try {
-    while (true) {
-      if (signal.aborted) throw signal.reason ?? new Error('The chat stream was aborted.');
-      const { done, value } = await reader.read();
-      if (signal.aborted) throw signal.reason ?? new Error('The chat stream was aborted.');
-      if (done) break;
-      onChunk?.();
-      buffer += decoder.decode(value, { stream: true });
-      pump(false);
-      if (signal.aborted) throw signal.reason ?? new Error('The chat stream was aborted.');
-    }
-    buffer += decoder.decode();
-    pump(true);
-  } finally {
-    signal.removeEventListener('abort', onAbort);
-    reader.releaseLock();
-  }
 }
 
 export function useWorkspace(options: UseWorkspaceOptions = {}) {
@@ -1559,6 +1214,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         clearFirstByteWatchdog();
         firstByteTimer = setTimeout(
           () => {
+            logTimeoutFired('chat.client-first-byte', CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS);
             abortForTimeout(
               hasPdfAttachment
                 ? PDF_READ_TIMEOUT_ERROR.message
@@ -1573,6 +1229,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         clearIdleWatchdog();
         idleTimer = setTimeout(
           () => {
+            logTimeoutFired('chat.client-stream-idle', CLIENT_STREAM_IDLE_TIMEOUT_MS);
             abortForTimeout('Stream timed out waiting for data.');
           },
           activeToolNames.size > 0

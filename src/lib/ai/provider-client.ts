@@ -1,4 +1,22 @@
+import {
+  ProviderToolCallBuffer, openAiTools, anthropicTools, geminiTools, computeStaticPromptCacheKey,
+  isToolUnsupportedStatus, withoutTools, withoutStructuredOutput,
+  type ProviderUsage, type ProviderToolDefinition, type ProviderToolCall,
+  MAX_PROVIDER_TOOL_CALLS, MAX_PROVIDER_TOOL_ARGUMENT_CHARS,
+} from '@/lib/ai/provider-tools';
+export {
+  ProviderToolCallBuffer, openAiTools, anthropicTools, geminiTools,
+  type ProviderUsage, type ProviderToolDefinition, type ProviderToolCall,
+  MAX_PROVIDER_TOOL_CALLS, MAX_PROVIDER_TOOL_ARGUMENT_CHARS,
+} from '@/lib/ai/provider-tools';
+import {
+  extractStreamText, iterateCompletionStream, extractProviderUsage, extractFinishReason,
+} from '@/lib/ai/provider-stream-parser';
+export {
+  extractStreamText, iterateCompletionStream, extractProviderUsage, extractFinishReason,
+} from '@/lib/ai/provider-stream-parser';
 import { MODELS, type ModelProvider } from '@/lib/models';
+import { AI_TIMEOUTS, createTimeoutSignal, logTimeoutFired } from '@/lib/ai/timeouts';
 
 export const providers = {
   // NVIDIA NIM's hosted, OpenAI-compatible API. Model IDs follow NVIDIA's
@@ -76,7 +94,7 @@ export const BUILT_IN_LIVE_MODEL_CACHE_TTL_MS = 10 * 60_000;
 /** How long a failed discovery is remembered before the catalogue is retried. */
 export const BUILT_IN_LIVE_MODEL_ERROR_TTL_MS = 30_000;
 /** Hard ceiling for one model-catalogue request. */
-export const BUILT_IN_LIVE_MODEL_DISCOVERY_TIMEOUT_MS = 10_000;
+export const BUILT_IN_LIVE_MODEL_DISCOVERY_TIMEOUT_MS = AI_TIMEOUTS.provider.modelDiscovery;
 /** Safe error thrown when the catalogue cannot be fetched or parsed. */
 export const BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE =
   'Built-in live model catalogue is temporarily unavailable.';
@@ -94,17 +112,17 @@ export class ReasoningUnavailableError extends Error {
   }
 }
 /** Retained for compatibility; live streams now use a per-chunk idle watchdog instead. */
-export const BUILT_IN_LIVE_TIMEOUT_MS = 15_000;
+export const BUILT_IN_LIVE_TIMEOUT_MS = AI_TIMEOUTS.provider.builtInRequest;
 /** Per-step timeout for provider streams, including the initial model queue. */
-export const STREAM_STEP_TIMEOUT_MS = 60_000;
+export const STREAM_STEP_TIMEOUT_MS: number = AI_TIMEOUTS.provider.streamStep;
 /** Time allowed for the first upstream chunk, including model thinking time. */
-export const STREAM_FIRST_CHUNK_TIMEOUT_MS = STREAM_STEP_TIMEOUT_MS;
+export const STREAM_FIRST_CHUNK_TIMEOUT_MS: number = STREAM_STEP_TIMEOUT_MS;
 /** Maximum idle time between upstream chunks. */
-export const STREAM_IDLE_TIMEOUT_MS = STREAM_STEP_TIMEOUT_MS;
+export const STREAM_IDLE_TIMEOUT_MS: number = STREAM_STEP_TIMEOUT_MS;
 /** Hard ceiling for one live stream attempt; leaves time for provider failover. */
-export const STREAM_TOTAL_CEILING_MS = 240_000;
+export const STREAM_TOTAL_CEILING_MS: number = AI_TIMEOUTS.provider.streamAttempt;
 /** Maximum time spent in a turn before trying another provider. */
-export const PROVIDER_FAILOVER_DEADLINE_MS = 285_000;
+export const PROVIDER_FAILOVER_DEADLINE_MS: number = AI_TIMEOUTS.provider.failoverDeadline;
 /** Upstream statuses that earn one automatic retry before the first token is emitted. */
 export const STREAM_RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
 
@@ -122,7 +140,7 @@ export const CAPACITY_STATUS = 429;
  * or lower it with `KAVORA_CAPACITY_RETRY_BUDGET_MS`; `0` restores the old
  * fail-fast behaviour.
  */
-export const DEFAULT_CAPACITY_RETRY_BUDGET_MS = 60_000;
+export const DEFAULT_CAPACITY_RETRY_BUDGET_MS: number = AI_TIMEOUTS.provider.capacityRetryBudget;
 /** One upstream `Retry-After` is honored up to this long per wait. */
 const MAX_CAPACITY_WAIT_MS = 30_000;
 /** Exponential backoff when the upstream sends no `Retry-After`. */
@@ -716,7 +734,7 @@ async function fetchBuiltInLiveModelCatalogue(
         Accept: 'application/json',
         ...builtInLiveAuthHeaders(),
       },
-      signal: AbortSignal.timeout(BUILT_IN_LIVE_MODEL_DISCOVERY_TIMEOUT_MS),
+      signal: createTimeoutSignal('provider.model-discovery', BUILT_IN_LIVE_MODEL_DISCOVERY_TIMEOUT_MS),
       redirect: 'error',
       cache: 'no-store',
       credentials: 'omit',
@@ -931,10 +949,13 @@ function createStreamWatchdog(
     controller.abort(new DOMException(message, 'TimeoutError'));
     clearTimers();
   };
-  const armIdleTimer = (delayMs: number) => {
+  const armIdleTimer = (delayMs: number, timeoutName: string) => {
     if (controller.signal.aborted) return;
     if (idleTimer !== undefined) clearTimeout(idleTimer);
-    idleTimer = setWatchdogTimer(() => abortWith('Live stream went idle.'), delayMs);
+    idleTimer = setWatchdogTimer(() => {
+      logTimeoutFired(timeoutName, delayMs);
+      abortWith(timeoutName === 'provider.first-chunk' ? 'Live stream did not produce its first chunk.' : 'Live stream went idle.');
+    }, delayMs);
   };
   const onCallerAbort = () => {
     if (controller.signal.aborted) return;
@@ -949,13 +970,16 @@ function createStreamWatchdog(
     }
   }
   totalTimer = setWatchdogTimer(
-    () => abortWith('Live stream reached its total time ceiling.'),
+    () => {
+      logTimeoutFired('provider.stream-total', totalMs);
+      abortWith('Live stream reached its total time ceiling.');
+    },
     totalMs,
   );
-  armIdleTimer(firstChunkMs);
+  armIdleTimer(firstChunkMs, 'provider.first-chunk');
   return {
     signal: controller.signal,
-    poke: () => armIdleTimer(idleMs),
+    poke: () => armIdleTimer(idleMs, 'provider.stream-idle'),
     cancel: () => {
       clearTimers();
       signal?.removeEventListener('abort', onCallerAbort);
@@ -1170,165 +1194,6 @@ async function fetchUpstreamWithRetry(
 }
 
 /** Extract the exact text delta out of one upstream SSE/JSON frame. */
-export function extractStreamText(payload: unknown): string | undefined {
-  if (typeof payload === 'string') return payload || undefined;
-  if (typeof payload !== 'object' || payload === null) return undefined;
-  const event = payload as {
-    choices?: Array<{
-      delta?: { content?: unknown };
-      message?: { content?: unknown };
-      text?: unknown;
-    }>;
-    delta?: { content?: unknown };
-    text?: unknown;
-    content?: unknown;
-  };
-  const candidates = [
-    event.choices?.[0]?.delta?.content,
-    event.choices?.[0]?.message?.content,
-    event.choices?.[0]?.text,
-    event.delta?.content,
-    event.text,
-    event.content,
-  ];
-  for (const candidate of candidates) {
-    if (typeof candidate !== 'string') continue;
-    if (!candidate) continue;
-    return candidate;
-  }
-  return undefined;
-}
-
-/**
- * Normalize upstream bytes into an async iterator of text deltas. Both SSE
- * (`data: {...}` / `data: [DONE]`) and a single JSON completion body are
- * supported, so a proxy that buffers the answer still streams correctly.
- * `onChunk` fires every time a raw upstream chunk arrives (used by the idle watchdog).
- */
-export async function* iterateCompletionStream(
-  body: ReadableStream<Uint8Array>,
-  onChunk?: () => void,
-  onFinish?: (reason: 'length' | 'stop' | 'other') => void,
-  /** Receives every parsed JSON frame, for tool-call reassembly. */
-  onFrame?: (event: unknown) => void,
-): AsyncGenerator<string> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let pendingRaw = '';
-  let sawEventStream = false;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      onChunk?.();
-      buffer += decoder.decode(value, { stream: true });
-      // A JSON/plain-text body has no "data:" frames; keep it intact until the end.
-      if (!sawEventStream) {
-        const trimmed = buffer.trimStart();
-        if (!trimmed) continue;
-        if (!trimmed.startsWith('data:')) {
-          pendingRaw += buffer;
-          buffer = '';
-          continue;
-        }
-      }
-      let newline: number;
-      while ((newline = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, newline).replace(/\r$/, '');
-        buffer = buffer.slice(newline + 1);
-        if (!line.startsWith('data:')) continue;
-        sawEventStream = true;
-        const data = line.slice(5).trim();
-        if (!data || data === '[DONE]') continue;
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(data);
-        } catch {
-          continue;
-        }
-        const finish = extractFinishReason(
-          'openai',
-          parsed as Parameters<typeof extractFinishReason>[1],
-        );
-        if (finish) onFinish?.(finish);
-        onFrame?.(parsed);
-        const text = extractStreamText(parsed);
-        if (text) yield text;
-      }
-    }
-
-    buffer += decoder.decode();
-    if (!sawEventStream) {
-      // One non-streaming JSON completion body.
-      const source = (pendingRaw + buffer).trim();
-      if (!source) return;
-      if (/^data:/.test(source)) {
-        for (const line of source.split(/\r?\n/)) {
-          if (!line.startsWith('data:')) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === '[DONE]') continue;
-          try {
-            const tailFrame: unknown = JSON.parse(payload);
-            onFrame?.(tailFrame);
-            const text = extractStreamText(tailFrame);
-            if (text) yield text;
-          } catch {
-            /* Ignore malformed frames. */
-          }
-        }
-        return;
-      }
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(source);
-      } catch {
-        // A plain-text body is an upstream notice (quota, maintenance, or an error
-        // page), never a completion: throwing lets the caller fall back instead of
-        // showing that notice to the user as if it were the answer.
-        parsed = undefined;
-      }
-      if (parsed === undefined) {
-        throw new Error('Built-in live provider returned an unsupported completion body.');
-      }
-      onFrame?.(parsed);
-      // A tool-call-only completion carries no text; the caller decides.
-      const text = extractStreamText(parsed);
-      if (text) yield text;
-      return;
-    }
-
-    // Flush a final frame that arrived without a trailing newline.
-    const tail = buffer.trim();
-    if (tail.startsWith('data:')) {
-      const payload = tail.slice(5).trim();
-      if (payload && payload !== '[DONE]') {
-        try {
-          const finalFrame: unknown = JSON.parse(payload);
-          onFrame?.(finalFrame);
-          const text = extractStreamText(finalFrame);
-          if (text) yield text;
-        } catch {
-          /* Ignore a truncated final frame. */
-        }
-      }
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-}
-
-/**
- * Built-in live streamer. Mirrors the OpenAI chat-completions contract against
- * the current Pollinations API (`POST /v1/chat/completions` on `gen.pollinations.ai`)
- * with a per-chunk idle watchdog (with extra time for the first chunk), a total
- * time ceiling, and a hard output cap, so a stalled or runaway upstream can
- * never block Kavora: the caller falls back to the local ReAct synthesizer.
- * HTTP 429/502/503 responses are retried once before the first token is emitted.
- * The model id comes from server-side catalogue discovery (cached, validated),
- * and the request authenticates with the server-only `POLLINATIONS_API_KEY`.
- */
 export async function* streamBuiltInFreeProvider(
   messages: Message[],
   systemPrompt: string,
@@ -1499,7 +1364,7 @@ async function openRouterModelVerifiesHighReasoning(
       method: 'GET',
       headers: { ...auth(connection), Accept: 'application/json' },
       signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(5_000)])
+        ? AbortSignal.any([signal, createTimeoutSignal('provider.connection-verify', AI_TIMEOUTS.provider.connectionVerify)])
         : AbortSignal.timeout(5_000),
       redirect: 'error',
       cache: 'no-store',
@@ -1560,7 +1425,7 @@ export async function verifyConnection(
       cache: 'no-store',
       credentials: 'omit',
       signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
+        ? AbortSignal.any([signal, createTimeoutSignal('provider.model-health', AI_TIMEOUTS.provider.modelHealth)])
         : AbortSignal.timeout(8000),
     });
     valid = response.ok;
@@ -1580,286 +1445,6 @@ export async function verifyConnection(
     latencyMs: Math.round(performance.now() - start),
     message,
   };
-}
-
-/** Token usage reported by the upstream provider itself (never estimated here). */
-export interface ProviderUsage {
-  promptTokens?: number;
-  completionTokens?: number;
-  totalTokens?: number;
-}
-
-/**
- * Provider-neutral description of one function the model may call.
- *
- * `parameters` is a JSON Schema object. It is only ever *proposed* to a model:
- * the plugin runtime re-validates ownership, tool existence and arguments
- * before anything executes.
- */
-export interface ProviderToolDefinition {
-  name: string;
-  description: string;
-  parameters: {
-    type: 'object';
-    properties: Record<string, unknown>;
-    required?: readonly string[];
-    additionalProperties?: boolean;
-  };
-}
-
-/** One tool call reassembled from a provider stream. */
-export interface ProviderToolCall {
-  id: string;
-  name: string;
-  /** Raw JSON arguments string. Empty strings are normalized to `{}`. */
-  arguments: string;
-}
-
-/** At most this many tool calls are collected from one response. */
-export const MAX_PROVIDER_TOOL_CALLS = 8;
-/** Argument fragments are capped so a hostile stream cannot grow unbounded. */
-export const MAX_PROVIDER_TOOL_ARGUMENT_CHARS = 16_000;
-
-interface PartialToolCall {
-  id: string;
-  name: string;
-  arguments: string;
-}
-
-/**
- * Reassembles streamed tool-call fragments into complete calls.
- *
- * OpenAI-compatible lanes stream `delta.tool_calls[]` fragments keyed by
- * `index`, Anthropic streams a `tool_use` content block whose JSON arrives in
- * `input_json_delta` pieces, and Gemini returns whole `functionCall` parts.
- */
-export class ProviderToolCallBuffer {
-  private readonly calls = new Map<string, PartialToolCall>();
-  private readonly order: string[] = [];
-
-  get size(): number {
-    return this.calls.size;
-  }
-
-  private slot(key: string, seed: Partial<PartialToolCall>): void {
-    let call = this.calls.get(key);
-    if (!call) {
-      if (this.calls.size >= MAX_PROVIDER_TOOL_CALLS) return;
-      call = { id: '', name: '', arguments: '' };
-      this.calls.set(key, call);
-      this.order.push(key);
-    }
-    if (seed.id && !call.id) call.id = seed.id;
-    if (seed.name && !call.name) call.name = seed.name;
-    if (seed.arguments) {
-      call.arguments = (call.arguments + seed.arguments).slice(0, MAX_PROVIDER_TOOL_ARGUMENT_CHARS);
-    }
-  }
-
-  push(provider: Provider, event: unknown): void {
-    if (typeof event !== 'object' || event === null) return;
-    const frame = event as {
-      type?: unknown;
-      index?: unknown;
-      content_block?: { type?: unknown; id?: unknown; name?: unknown; input?: unknown };
-      delta?: { type?: unknown; partial_json?: unknown };
-      candidates?: Array<{
-        content?: { parts?: Array<{ functionCall?: { name?: unknown; args?: unknown } }> };
-      }>;
-      choices?: Array<{
-        delta?: { tool_calls?: unknown };
-        message?: { tool_calls?: unknown };
-      }>;
-    };
-
-    if (provider === 'anthropic') {
-      if (frame.type === 'content_block_start' && frame.content_block?.type === 'tool_use') {
-        const block = frame.content_block;
-        if (typeof block.name !== 'string' || !block.name) return;
-        const input =
-          block.input && typeof block.input === 'object' && Object.keys(block.input).length > 0
-            ? JSON.stringify(block.input)
-            : '';
-        this.slot(`block:${String(frame.index ?? this.calls.size)}`, {
-          id: typeof block.id === 'string' ? block.id : '',
-          name: block.name,
-          arguments: input,
-        });
-        return;
-      }
-      if (
-        frame.type === 'content_block_delta' &&
-        frame.delta?.type === 'input_json_delta' &&
-        typeof frame.delta.partial_json === 'string'
-      ) {
-        const key = `block:${String(frame.index)}`;
-        if (this.calls.has(key)) this.slot(key, { arguments: frame.delta.partial_json });
-      }
-      return;
-    }
-
-    if (provider === 'gemini') {
-      const parts = frame.candidates?.[0]?.content?.parts;
-      if (!Array.isArray(parts)) return;
-      for (const part of parts) {
-        const call = part?.functionCall;
-        if (!call || typeof call.name !== 'string' || !call.name) continue;
-        const args = call.args && typeof call.args === 'object' ? JSON.stringify(call.args) : '{}';
-        this.slot(`part:${this.calls.size}`, { name: call.name, arguments: args });
-      }
-      return;
-    }
-
-    const choice = frame.choices?.[0];
-    for (const list of [choice?.delta?.tool_calls, choice?.message?.tool_calls]) {
-      if (!Array.isArray(list)) continue;
-      list.forEach((entry: unknown, position: number) => {
-        if (typeof entry !== 'object' || entry === null) return;
-        const record = entry as {
-          index?: unknown;
-          id?: unknown;
-          function?: { name?: unknown; arguments?: unknown };
-        };
-        const name = typeof record.function?.name === 'string' ? record.function.name : '';
-        const args =
-          typeof record.function?.arguments === 'string' ? record.function.arguments : '';
-        const id = typeof record.id === 'string' ? record.id : '';
-        if (!name && !args && !id) return;
-        const key = `call:${typeof record.index === 'number' ? record.index : position}`;
-        this.slot(key, { id, name, arguments: args });
-      });
-    }
-  }
-
-  /** Complete calls in arrival order. The buffer is emptied. */
-  drain(): ProviderToolCall[] {
-    const out: ProviderToolCall[] = [];
-    for (const key of this.order) {
-      const call = this.calls.get(key);
-      if (!call?.name) continue;
-      out.push({
-        id: call.id || `call_${out.length + 1}`,
-        name: call.name,
-        arguments: call.arguments.trim() || '{}',
-      });
-    }
-    this.calls.clear();
-    this.order.length = 0;
-    return out;
-  }
-}
-
-/** OpenAI-compatible `tools` array (OpenAI, Groq, OpenRouter, built-in lane). */
-export function openAiTools(tools: readonly ProviderToolDefinition[]): object[] {
-  return tools.map((tool) => ({
-    type: 'function',
-    function: { name: tool.name, description: tool.description, parameters: tool.parameters },
-  }));
-}
-
-/** Anthropic `tools` array (optionally marking the final tool with ephemeral prompt caching). */
-export function anthropicTools(
-  tools: readonly ProviderToolDefinition[],
-  cacheLast = false,
-): object[] {
-  return tools.map((tool, index) => ({
-    name: tool.name,
-    description: tool.description,
-    input_schema: tool.parameters,
-    ...(cacheLast && index === tools.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}),
-  }));
-}
-
-/** Deterministic FNV-1a 32-bit hash for non-secret static prompt prefix cache keys. */
-function computeStaticPromptCacheKey(prefix: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < prefix.length; i += 1) {
-    hash ^= prefix.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return `kavora-prefix-${hash.toString(16).padStart(8, '0')}`;
-}
-
-/**
- * Fields Gemini's `Schema` proto accepts. `additionalProperties` and `default`
- * are absent from it, and an unknown field is rejected with HTTP 400, so they
- * are dropped here rather than at the call site.
- */
-const GEMINI_SCHEMA_KEYS: ReadonlySet<string> = new Set([
-  'type',
-  'description',
-  'enum',
-  'minLength',
-  'maxLength',
-  'pattern',
-  'minimum',
-  'maximum',
-  'items',
-  'minItems',
-  'maxItems',
-  'properties',
-  'required',
-]);
-
-function geminiSchema(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(geminiSchema);
-  if (!value || typeof value !== 'object') return value;
-  const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    if (!GEMINI_SCHEMA_KEYS.has(key)) continue;
-    out[key] =
-      key === 'properties' && entry && typeof entry === 'object'
-        ? Object.fromEntries(
-            Object.entries(entry as Record<string, unknown>).map(([name, schema]) => [
-              name,
-              geminiSchema(schema),
-            ]),
-          )
-        : geminiSchema(entry);
-  }
-  return out;
-}
-
-/** Gemini `tools` array with function declarations. */
-export function geminiTools(tools: readonly ProviderToolDefinition[]): object[] {
-  return [
-    {
-      functionDeclarations: tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        parameters: geminiSchema(tool.parameters),
-      })),
-    },
-  ];
-}
-
-/** Statuses that mean "this lane rejected the tools field", not "the request was bad". */
-function isToolUnsupportedStatus(status: number): boolean {
-  return status === 400 || status === 404 || status === 422;
-}
-
-function withoutTools(body: object): object {
-  return Object.fromEntries(
-    Object.entries(body as Record<string, unknown>).filter(
-      ([key]) => key !== 'tools' && key !== 'tool_choice',
-    ),
-  );
-}
-
-function withoutStructuredOutput(body: object): object {
-  const next: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
-    if (key === 'response_format' || key === 'prompt_cache_key') continue;
-    if (key === 'generationConfig' && value && typeof value === 'object') {
-      const cfg = { ...(value as Record<string, unknown>) };
-      delete cfg.responseMimeType;
-      delete cfg.responseSchema;
-      next[key] = cfg;
-      continue;
-    }
-    next[key] = value;
-  }
-  return next;
 }
 
 export interface ProviderStreamOptions {
@@ -1953,97 +1538,6 @@ export function describeProviderFailure(error: unknown): ProviderFailureDescript
 }
 
 /** Loose shape of upstream stream frames; every field is optional and validated before use. */
-interface UpstreamFrame {
-  type?: string;
-  message?: { usage?: { input_tokens?: unknown } };
-  usage?: {
-    prompt_tokens?: unknown;
-    completion_tokens?: unknown;
-    total_tokens?: unknown;
-    output_tokens?: unknown;
-  };
-  usageMetadata?: {
-    promptTokenCount?: unknown;
-    candidatesTokenCount?: unknown;
-    totalTokenCount?: unknown;
-  };
-  delta?: { stop_reason?: unknown };
-  choices?: Array<{ finish_reason?: unknown }>;
-  candidates?: Array<{ finishReason?: unknown }>;
-}
-
-const finiteCount = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
-
-/** Read usage from one parsed frame, using each provider's documented field names. */
-export function extractProviderUsage(
-  provider: Provider,
-  event: unknown,
-): ProviderUsage | undefined {
-  if (typeof event !== 'object' || event === null) return undefined;
-  const frame = event as UpstreamFrame;
-  if (provider === 'anthropic') {
-    if (frame.type === 'message_start') {
-      const promptTokens = finiteCount(frame.message?.usage?.input_tokens);
-      return promptTokens === undefined ? undefined : { promptTokens };
-    }
-    if (frame.type === 'message_delta') {
-      const completionTokens = finiteCount(frame.usage?.output_tokens);
-      return completionTokens === undefined ? undefined : { completionTokens };
-    }
-    return undefined;
-  }
-  if (provider === 'gemini') {
-    const meta = frame.usageMetadata;
-    if (!meta) return undefined;
-    const usage: ProviderUsage = {
-      promptTokens: finiteCount(meta.promptTokenCount),
-      completionTokens: finiteCount(meta.candidatesTokenCount),
-      totalTokens: finiteCount(meta.totalTokenCount),
-    };
-    return usage.promptTokens === undefined &&
-      usage.completionTokens === undefined &&
-      usage.totalTokens === undefined
-      ? undefined
-      : usage;
-  }
-  const usage = frame.usage;
-  if (!usage || typeof usage !== 'object') return undefined;
-  const result: ProviderUsage = {
-    promptTokens: finiteCount(usage.prompt_tokens),
-    completionTokens: finiteCount(usage.completion_tokens),
-    totalTokens: finiteCount(usage.total_tokens),
-  };
-  return result.promptTokens === undefined &&
-    result.completionTokens === undefined &&
-    result.totalTokens === undefined
-    ? undefined
-    : result;
-}
-
-/** Normalize each provider's stop reason to `length`, `stop`, or `other`. */
-export function extractFinishReason(
-  provider: Provider,
-  event: unknown,
-): 'length' | 'stop' | 'other' | undefined {
-  if (typeof event !== 'object' || event === null) return undefined;
-  const frame = event as UpstreamFrame;
-  let raw: unknown;
-  if (provider === 'anthropic') {
-    if (frame.type === 'message_delta') raw = frame.delta?.stop_reason;
-  } else if (provider === 'gemini') {
-    raw = frame.candidates?.[0]?.finishReason;
-  } else {
-    raw = frame.choices?.[0]?.finish_reason;
-  }
-  if (typeof raw !== 'string' || raw.length === 0) return undefined;
-  const lower = raw.toLowerCase();
-  if (lower === 'length' || lower === 'max_tokens') return 'length';
-  if (lower === 'stop' || lower === 'end_turn' || lower === 'stop_sequence') return 'stop';
-  return 'other';
-}
-
-/** Bound selected-model startup independently of upstream heartbeats and retry waits. */
 export async function* streamProvider(
   connection: Connection,
   messages: Message[],
@@ -2061,6 +1555,7 @@ export async function* streamProvider(
   const deadline = new AbortController();
   const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   const timer = setTimeout(() => {
+    logTimeoutFired('provider.first-visible', remaining);
     deadline.abort(new DOMException('The selected model did not start answering in time.', 'TimeoutError'));
   }, remaining);
   try {
