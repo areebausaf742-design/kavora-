@@ -157,14 +157,15 @@ describe('framework compatibility', () => {
   });
 });
 
-describe('optional Google Maps embeds', () => {
-  it('allows only the exact Google Maps embed path when configured', () => {
-    vi.stubEnv('NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY', 'public-embed-fixture');
-    expect(directive(cspOf(run().headers), 'frame-src')).toBe("frame-src 'self' about: https://www.google.com/maps/embed/");
-    expect(directive(cspOf(run().headers), 'connect-src')).not.toContain('places.googleapis.com');
-    expect(directive(cspOf(run('/studio').headers), 'frame-src')).not.toContain('google.com');
+describe('location provider CSP isolation', () => {
+  it('never allows remote map frames, even when the retired embed key is present', () => {
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY', 'legacy-unused-value');
+    const csp = cspOf(run().headers);
+    expect(directive(csp, 'frame-src')).toBe("frame-src 'self' about:");
+    expect(directive(csp, 'frame-src')).not.toContain('google.com');
+    expect(directive(csp, 'connect-src')).not.toContain('googleapis.com');
   });
-  it('keeps remote frames blocked when no Embed key is set', () => {
+  it('keeps remote frames blocked with no legacy embed key', () => {
     vi.stubEnv('NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY', '');
     expect(directive(cspOf(run().headers), 'frame-src')).toBe("frame-src 'self' about:");
   });
