@@ -19,20 +19,16 @@ import { SETTINGS_CACHE_KEY, parseStoredSettings } from '@/features/settings/set
 import { readStoredSession, sessionAuthorization } from '@/features/auth/supabase-session';
 import type { SetStateAction } from 'react';
 import { createWorkspaceApiSync, type WorkspaceSyncError } from './workspace-api-sync';
-import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
-import { createDemoReply, initialConversations, initialThreads } from '@/lib/mock-threads';
+import { createDemoReply } from '@/lib/mock-threads';
 import { sanitizeSearchState } from '@/lib/web-search-client';
 import { estimateMessagesTokens, estimateTokens } from '@/lib/token-estimator';
 import {
-  DEFAULT_AUTOMATIC_MODEL_ID,
   isModelSelectionAvailable,
   isExplicitCatalogModelId,
   normalizeModelSelectionId,
 } from '@/lib/models';
 import {
-  DEFAULT_SETTINGS,
   isBrowserRuntime,
-  isDemoThread,
   parseWorkspace,
   purgeDemoThreadsFromStorage,
   STORAGE_KEY,

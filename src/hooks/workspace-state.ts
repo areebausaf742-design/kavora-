@@ -4,6 +4,8 @@ import { DEFAULT_AUTOMATIC_MODEL_ID } from '@/lib/models';
 import { DEFAULT_SETTINGS, isBrowserRuntime, isDemoThread, stripDemoThreadsForBrowser } from '@/lib/workspace-storage';
 import type { Message, WorkspaceSnapshot } from '@/types/workspace';
 
+type StreamTransport = 'auto' | 'sse' | 'local';
+
 const seededState = (): WorkspaceSnapshot => ({
   version: 1,
   threads: initialThreads,

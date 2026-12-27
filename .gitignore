@@ -55,3 +55,7 @@ supabase/.temp/
 .env
 
 /public/kavora-showcase.mp4
+
+# Generated Python bytecode from agent tooling
+__pycache__/
+*.py[cod]
