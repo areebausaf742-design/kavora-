@@ -132,12 +132,11 @@ describe('missing credentials', () => {
     expect(second.backendUnavailable).toBeUndefined();
   });
 
-  it('refuses to silently downgrade in production when failClosed is true', async () => {
+  it('refuses to silently downgrade in production by default', async () => {
     const limiter = createRateLimiter({
       limit: 30,
       now: () => 5_000,
       env: PROD,
-      failClosed: true,
       fetchImpl: okFetch(1),
     });
     const result = await limiter.checkAsync('client');
