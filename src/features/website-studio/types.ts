@@ -1,4 +1,4 @@
-export type StudioMode = 'preview' | 'visual' | 'code';
+export type StudioMode = 'preview' | 'code';
 export type StudioDevice = 'desktop' | 'tablet' | 'mobile';
 export type StudioFileLanguage =
   'html' | 'css' | 'javascript' | 'markdown' | 'json' | 'typescript' | 'jsx';

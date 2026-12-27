@@ -4,7 +4,7 @@ import { StudioWorkspace } from '@/features/website-studio/components/StudioWork
 
 export const metadata: Metadata = {
   title: 'Website Studio',
-  description: 'Build, visually edit, and export a website with Kavora Website Studio.',
+  description: 'Build a website by chatting with Kavora Website Studio: AI edits, review, preview, export.',
   robots: { index: false, follow: false },
 };
 
