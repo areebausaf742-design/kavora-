@@ -16,20 +16,12 @@ import {
 import { buildEvidenceBlock, type EvidenceBlock } from '@/lib/ai/evidence';
 import { detectAnswerDepth, latestUserContent } from '@/lib/ai/longform-intent';
 import {
-  documentedReasoningModel,
   describeProviderFailure,
-  isBuiltInLiveEnabled,
   ProviderHttpError,
   PROVIDER_FAILOVER_DEADLINE_MS,
   capacityRetryBudgetMs,
-  preferredServerProvider,
-  providerApiKeys,
   providers,
   ReasoningUnavailableError,
-  documentedVisionModel,
-  supportsDocumentedReasoning,
-  supportsDocumentedVision,
-  VISION_UNSUPPORTED_MESSAGE,
   VisionUnsupportedError,
   streamBuiltInFreeProvider,
   streamProvider,
@@ -39,8 +31,8 @@ import {
   type ProviderToolDefinition,
   type ProviderUsage,
 } from '@/lib/ai/provider-client';
-import { instantKind, planSpeed, type SpeedPlan } from '@/lib/ai/speed-router';
-import type { ChatMessage, ChatStreamEvent, EngineMode, ModelId } from '@/lib/ai/types';
+import { instantKind, planSpeed } from '@/lib/ai/speed-router';
+import type { ChatMessage, ChatStreamEvent, EngineMode } from '@/lib/ai/types';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 import type { LiveIntelligenceResult } from '@/server/tools/live-intelligence';
 import { estimateTokens } from '@/lib/token-estimator';
@@ -50,11 +42,9 @@ import {
   MEDIA_ATTACHMENT_INSTRUCTIONS,
   VISUAL_ACCURACY_INSTRUCTIONS,
 } from '@/server/attachments/process';
-import { extractPdf } from '@/server/attachments/pdf';
 import { mimeTypeFromDataUrl, type PreparedAttachment } from '@/features/attachments/contracts';
 import { extractVisibleAnswer, THOUGHT_PROTOCOL_PROMPT } from '@/lib/ai/thought-stream';
 import { escapeUntrusted } from '@/lib/ai/untrusted-content';
-import { sanitizePlainText } from '@/lib/ai/plain-text';
 import { computeDagStages } from '@/server/orchestrator/dag-runner';
 import {
   WEB_SEARCH_ERROR_MESSAGES,
@@ -106,16 +96,11 @@ import {
   type PageReadBatch,
 } from '@/server/search/page-reader';
 import {
-  evaluateMathExpression,
   executeServerTool,
-  queryKnowledgeIndex,
-  type AnalyzeCodeStructureInput,
   type AnalyzeCodeStructureOutput,
-  type CalculateAndVerifyInput,
   type CalculateAndVerifyOutput,
   type QueryKnowledgeIndexOutput,
   type ServerToolName,
-  type SupportedCodeLanguage,
 } from '@/server/tools/tool-registry';
 
 import {
@@ -127,7 +112,7 @@ export { planReActToolCalls, type PlannedToolCall } from '@/lib/ai/prompt-tool-p
 import {
   resolveProviderConnection, resolveProviderChain, isDefaultLiveEnabled, getEngineMode,
   buildPdfTextFallbackRequest, isRetryableLaneFailure, providerForPickerModel,
-  PDF_FIRST_CHUNK_TIMEOUT_MS, LANE_HEDGE_AFTER_MS, MAX_PARALLEL_LANES, SPEED_LANE_ORDER,
+  PDF_FIRST_CHUNK_TIMEOUT_MS, LANE_HEDGE_AFTER_MS, MAX_PARALLEL_LANES,
   type ProviderLane,
 } from '@/lib/ai/provider-routing';
 export {

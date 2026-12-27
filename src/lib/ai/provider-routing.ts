@@ -15,7 +15,6 @@ import {
   supportsDocumentedReasoning,
   supportsDocumentedVision,
   documentedVisionModel,
-  VISION_UNSUPPORTED_MESSAGE,
   type Connection,
   type Provider,
 } from '@/lib/ai/provider-client';

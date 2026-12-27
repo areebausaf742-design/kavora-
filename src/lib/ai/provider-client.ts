@@ -110,9 +110,9 @@ export const BUILT_IN_LIVE_TIMEOUT_MS = AI_TIMEOUTS.provider.builtInRequest;
 /** Per-step timeout for provider streams, including the initial model queue. */
 export const STREAM_STEP_TIMEOUT_MS: number = AI_TIMEOUTS.provider.streamStep;
 /** Time allowed for the first upstream chunk, including model thinking time. */
-export const STREAM_FIRST_CHUNK_TIMEOUT_MS = STREAM_STEP_TIMEOUT_MS;
+export const STREAM_FIRST_CHUNK_TIMEOUT_MS: number = STREAM_STEP_TIMEOUT_MS;
 /** Maximum idle time between upstream chunks. */
-export const STREAM_IDLE_TIMEOUT_MS = STREAM_STEP_TIMEOUT_MS;
+export const STREAM_IDLE_TIMEOUT_MS: number = STREAM_STEP_TIMEOUT_MS;
 /** Hard ceiling for one live stream attempt; leaves time for provider failover. */
 export const STREAM_TOTAL_CEILING_MS: number = AI_TIMEOUTS.provider.streamAttempt;
 /** Maximum time spent in a turn before trying another provider. */
