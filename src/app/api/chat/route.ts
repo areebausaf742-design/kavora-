@@ -95,7 +95,7 @@ export const maxDuration = 300;
  * chain could outlive the function and the browser reported the truncated
  * connection as "Could not reach the server.".
  */
-export const CHAT_ROUTE_BUDGET_MS = 270_000;
+export const CHAT_ROUTE_BUDGET_MS = AI_TIMEOUTS.chat.routeBudget;
 
 /** Typed terminal code for a turn stopped by the execution budget. */
 export const CHAT_MODEL_TIMEOUT_CODE = 'model_timeout';

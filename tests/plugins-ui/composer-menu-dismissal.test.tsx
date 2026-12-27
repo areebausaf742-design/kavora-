@@ -68,12 +68,12 @@ describe('composer plugin menu dismissal', () => {
     renderDock();
     openPluginPicker();
     expect(
-      await screen.findByRole('heading', { name: 'Plugins for this turn' }),
+      await screen.findByRole('heading', { name: 'Connected plugins' }),
     ).toBeInTheDocument();
 
     fireEvent.mouseDown(screen.getByRole('textbox', { name: 'Message Kavora' }));
     expect(
-      screen.queryByRole('heading', { name: 'Plugins for this turn' }),
+      screen.queryByRole('heading', { name: 'Connected plugins' }),
     ).not.toBeInTheDocument();
   });
 
@@ -82,12 +82,12 @@ describe('composer plugin menu dismissal', () => {
     const trigger = screen.getByRole('button', { name: 'More options' });
     openPluginPicker();
     expect(
-      await screen.findByRole('heading', { name: 'Plugins for this turn' }),
+      await screen.findByRole('heading', { name: 'Connected plugins' }),
     ).toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(
-      screen.queryByRole('heading', { name: 'Plugins for this turn' }),
+      screen.queryByRole('heading', { name: 'Connected plugins' }),
     ).not.toBeInTheDocument();
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
