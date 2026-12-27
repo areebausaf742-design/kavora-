@@ -35,7 +35,9 @@ describe('full project awareness in the studio AI context', () => {
 
   it('no longer instructs the model to be a static-site editor', () => {
     expect(STUDIO_AI_SYSTEM_PROMPT).not.toContain('static-site editor');
-    expect(STUDIO_AI_SYSTEM_PROMPT).toContain('complete awareness of the supplied project');
+    expect(STUDIO_AI_SYSTEM_PROMPT).toContain('Use the project manifest and supplied source');
+    expect(STUDIO_AI_SYSTEM_PROMPT).toContain('Source context may be truncated or omitted');
+    expect(STUDIO_AI_SYSTEM_PROMPT).toContain('For Node projects');
     // Existing contracts depend on this phrase; keep it stable.
     expect(STUDIO_AI_SYSTEM_PROMPT).toContain('Return only fenced code blocks');
   });

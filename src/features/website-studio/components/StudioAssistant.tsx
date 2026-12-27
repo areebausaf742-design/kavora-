@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { LoaderCircle, Send, Sparkles, Square } from 'lucide-react';
+import { LoaderCircle, Send, Square } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -38,9 +38,9 @@ interface AssistantMessage {
 }
 
 const quickPrompts = [
-  'Redesign the hero section with a calmer, more editorial layout.',
-  'Refine the typography and spacing without changing the content.',
-  'Improve the mobile layout and make the navigation easier to use.',
+  { label: 'Refine the layout', prompt: 'Refine this website with a calmer editorial layout, a clear hierarchy, and a restrained neutral palette. Preserve its content and functionality.' },
+  { label: 'Improve typography', prompt: 'Improve typography, spacing, and readability without changing the content or existing functionality.' },
+  { label: 'Polish mobile', prompt: 'Improve the mobile layout, navigation, and touch targets while preserving the desktop design and functionality.' },
 ];
 
 export function StudioAssistant({
@@ -134,13 +134,9 @@ export function StudioAssistant({
 
   return (
     <div className="studio-assistant">
-      <div className="studio-assistant-intro">
-        <span className="studio-assistant-spark"><Sparkles aria-hidden="true" /></span>
-        <div><h2>Build with AI</h2><p>Ask for a section, style, or code change. You review every update.</p></div>
-      </div>
       <div className="studio-assistant-messages" aria-live="polite">
         {messages.length === 0 ? (
-          <p className="studio-assistant-hint">Select an element for targeted edits, or start with a quick action below.</p>
+          <div className="studio-assistant-empty"><h2>Start with a brief</h2><p>Describe the audience, pages, and style. Review every change before applying it.</p></div>
         ) : messages.map((message) => (
           <div className={`studio-assistant-message studio-message-${message.role}`} key={message.id}>
             <span>{message.role === 'user' ? 'You' : 'Kavora'}</span>
@@ -157,21 +153,23 @@ export function StudioAssistant({
       )}
       {error && <p className="studio-field-error" role="alert">{error}</p>}
       {notice && <p className="studio-field-success" role="status">{notice}</p>}
-      <div className="studio-quick-prompts" aria-label="AI quick actions">
-        {quickPrompts.map((quickPrompt) => (
-          <button type="button" key={quickPrompt} onClick={() => void run(quickPrompt)} disabled={busy}>{quickPrompt}</button>
-        ))}
-      </div>
+      {messages.length === 0 && (
+        <div className="studio-quick-prompts" aria-label="Suggested edits">
+          {quickPrompts.map((item) => (
+            <button type="button" key={item.label} onClick={() => { onPromptChange(item.prompt); document.getElementById('studio-ai-prompt')?.focus(); }} disabled={busy}>{item.label}</button>
+          ))}
+        </div>
+      )}
       <form
         className="studio-ai-composer"
         onSubmit={(event) => { event.preventDefault(); void run(prompt); }}
       >
-        <label htmlFor="studio-ai-prompt">Describe your website edit</label>
+        <label htmlFor="studio-ai-prompt">What would you like to build?</label>
         <textarea
           id="studio-ai-prompt"
           value={prompt}
           onChange={(event) => onPromptChange(event.target.value)}
-          placeholder="e.g. Make the hero more spacious and elegant"
+          placeholder="Describe a website, or an edit to this one…"
           rows={3}
           maxLength={4000}
           disabled={busy}

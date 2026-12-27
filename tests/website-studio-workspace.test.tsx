@@ -45,6 +45,24 @@ describe('Website Studio workspace', () => {
     await waitFor(() => expect(localStorage.getItem(STUDIO_STORAGE_KEY)).toContain('Synchronized'));
   });
 
+  it('keeps the canvas uncluttered and preserves assistant state across tabs', async () => {
+    await openStudio();
+    expect(document.querySelector('.studio-right-panel')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Publish options' })).not.toBeInTheDocument();
+    const prompt = screen.getByRole('textbox', { name: 'What would you like to build?' });
+    fireEvent.click(screen.getByRole('button', { name: 'Improve typography' }));
+    expect((prompt as HTMLTextAreaElement).value).toContain('typography');
+    fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
+    expect(prompt).toBeInTheDocument();
+    expect(prompt.closest('[role="tabpanel"]')).toHaveAttribute('hidden');
+    fireEvent.click(screen.getByRole('tab', { name: 'Assistant' }));
+    expect(screen.getByRole('textbox', { name: 'What would you like to build?' })).toBe(prompt);
+    fireEvent.click(desktopModes().getByRole('button', { name: 'Visual Edit' }));
+    expect(document.querySelector('.studio-right-panel')).toBeInTheDocument();
+    fireEvent.click(desktopModes().getByRole('button', { name: 'Preview' }));
+    expect(document.querySelector('.studio-right-panel')).toBeNull();
+  });
+
   it('runs project JavaScript only after the Scripts toggle is switched on', async () => {
     await openStudio();
     // Default preview stays strict: no scripts, empty sandbox, no unsafe-inline.
@@ -81,10 +99,11 @@ describe('Website Studio workspace', () => {
     fireEvent.click(desktopModes().getByRole('button', { name: 'Code' }));
     const editor = screen.getByRole('textbox', { name: 'Code for index.html' });
     fireEvent.change(editor, { target: { value: '<!doctype html><html><body><h1>Changed</h1></body></html>' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Version history' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Project actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Version history' }));
     const restoreButtons = await screen.findAllByRole('button', { name: 'Restore' });
     fireEvent.click(restoreButtons.at(-1)!);
-    await waitFor(() => expect(screen.queryByText('Version history')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Version history' })).not.toBeInTheDocument());
     fireEvent.click(desktopModes().getByRole('button', { name: 'Preview' }));
     expect(screen.getByTitle('North & Form isolated website preview').getAttribute('srcdoc')).toContain('Spaces with');
     expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled();
