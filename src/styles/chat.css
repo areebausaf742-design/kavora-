@@ -76,7 +76,7 @@
   margin-right: auto;
   /* The composer is an in-flow sibling, so the tail only needs comfortable
      reading space and clearance for the jump control — not a second dock. */
-  padding: var(--space-8) var(--space-6) var(--space-16);
+  padding: 24px 24px 64px;
   gap: 32px;
 }
 
@@ -110,7 +110,7 @@
 
 @media (max-width: 768px) {
   .message-list.kv-msg-list {
-    padding: var(--space-5) var(--space-4) var(--space-16);
+    padding: 16px 16px 56px;
     gap: 28px;
   }
 
