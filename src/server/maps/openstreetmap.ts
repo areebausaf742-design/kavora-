@@ -50,9 +50,8 @@ class ProviderGate {
     try {
       const wait = Math.max(0, MIN_INTERVAL_MS - (Date.now() - this.lastStartedAt));
       if (wait > 0) await new Promise<void>((resolve, reject) => {
-        const timer: ReturnType<typeof setTimeout>;
         const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new DOMException('Aborted', 'AbortError')); };
-        timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, wait);
+        const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, wait);
         if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true });
       });
       signal.throwIfAborted();
