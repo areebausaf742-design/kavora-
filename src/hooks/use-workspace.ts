@@ -4,6 +4,7 @@ import {
   type WorkspaceError,
 } from './workspace-sse';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AI_TIMEOUTS, logTimeoutFired } from '@/lib/ai/timeouts';
 import { SETTINGS_CACHE_KEY, parseStoredSettings } from '@/features/settings/settings-schema';
 import { readStoredSession, sessionAuthorization } from '@/features/auth/supabase-session';
 import type { SetStateAction } from 'react';
@@ -272,23 +273,23 @@ async function searchRequestFailureCode(response: Response): Promise<WebSearchEr
 }
 
 const MAX_SYSTEM_INSTRUCTIONS_PAYLOAD = 32_000;
-const CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS = 50_000;
-const CLIENT_PDF_READ_TIMEOUT_MS = 240_000;
+const CLIENT_STREAM_FIRST_BYTE_TIMEOUT_MS = AI_TIMEOUTS.chat.clientFirstByte;
+const CLIENT_PDF_READ_TIMEOUT_MS = AI_TIMEOUTS.chat.pdfRead;
 const PDF_READ_TIMEOUT_ERROR = {
   code: 'gemini_pdf_timeout',
   message: 'Gemini took too long to read the PDF.',
 } as const;
-const CLIENT_STREAM_IDLE_TIMEOUT_MS = 30_000;
+const CLIENT_STREAM_IDLE_TIMEOUT_MS = AI_TIMEOUTS.chat.clientStreamIdle;
 /** Keep a connected tool's progress stream alive while an upstream call runs. */
-const CLIENT_TOOL_ACTIVE_IDLE_TIMEOUT_MS = 60_000;
-const CLIENT_EXTENDED_THINKING_IDLE_TIMEOUT_MS = 90_000;
+const CLIENT_TOOL_ACTIVE_IDLE_TIMEOUT_MS = AI_TIMEOUTS.chat.clientToolActiveIdle;
+const CLIENT_EXTENDED_THINKING_IDLE_TIMEOUT_MS = AI_TIMEOUTS.chat.clientExtendedThinkingIdle;
 /**
  * Deep Research is a multi-stage server run. The route emits a heartbeat every
  * 8 s, but a cold serverless start, a slow planning model, or a network blip can
  * still delay a frame. Give it a much wider idle window than a chat turn so a
  * working run is never killed by the client watchdog.
  */
-const CLIENT_DEEP_RESEARCH_IDLE_TIMEOUT_MS = 90_000;
+const CLIENT_DEEP_RESEARCH_IDLE_TIMEOUT_MS = AI_TIMEOUTS.chat.clientDeepResearchIdle;
 /** Honest, research-specific message when the client watchdog ends a run. */
 const DEEP_RESEARCH_TIMEOUT_MESSAGE =
   'Deep research took too long to respond and was stopped before a brief was written. Please try again.';

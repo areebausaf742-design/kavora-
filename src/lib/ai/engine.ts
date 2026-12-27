@@ -1,4 +1,5 @@
 import { canonicalUrlKey } from '@/server/search/url';
+import { createTimeoutSignal } from '@/lib/ai/timeouts';
 import { getPinnedModel, MODELS, type ModelDefinition } from '@/lib/models';
 import {
   KAVORA_LONGFORM_WRITING_RULES,
@@ -1776,7 +1777,7 @@ async function runWebSearchTurn(
               userQuestion: userPrompt,
               connections: options.connections,
               builtInLive: options.builtInLive,
-              signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+              signal: AbortSignal.any([signal, createTimeoutSignal('tools.web-search-grounding', 8_000)]),
               fetchImpl: options.fetchImpl,
             });
             if (corrected && extractVisibleAnswer(corrected).trim().length >= 40) {

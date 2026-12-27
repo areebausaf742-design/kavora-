@@ -1,4 +1,5 @@
 import { getPinnedModel, MODELS, type ModelDefinition } from '@/lib/models';
+import { AI_TIMEOUTS } from '@/lib/ai/timeouts';
 import type { SpeedPlan } from '@/lib/ai/speed-router';
 import type { EngineMode, ModelId } from '@/lib/ai/types';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
@@ -136,9 +137,9 @@ export function resolveProviderConnection(
  * window wider than any normal model budget, but inside the route-level PDF read
  * deadline so a silent read that runs out of time still leaves room for the
  * extracted-text retry before the route ends the turn. */
-const PDF_FIRST_CHUNK_TIMEOUT_MS = 180_000;
+export const PDF_FIRST_CHUNK_TIMEOUT_MS = AI_TIMEOUTS.chat.pdfFirstChunk;
 /** A lane that has not produced a chunk within this window is shadowed by the next lane. */
-const LANE_HEDGE_AFTER_MS = 2_500;
+export const LANE_HEDGE_AFTER_MS = AI_TIMEOUTS.chat.laneHedge;
 /** At most two lanes run at once: the silent lane plus its hedge. */
 const MAX_PARALLEL_LANES = 2;
 

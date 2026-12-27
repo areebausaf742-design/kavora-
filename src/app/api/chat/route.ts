@@ -1,3 +1,4 @@
+import { AI_TIMEOUTS, logTimeoutFired } from '@/lib/ai/timeouts';
 import {
   detectVisualIntent,
   isVisualEnhancementEnabled,
@@ -100,7 +101,7 @@ export const CHAT_ROUTE_BUDGET_MS = 270_000;
 export const CHAT_MODEL_TIMEOUT_CODE = 'model_timeout';
 
 /** Native PDF OCR may take minutes; keep its first-token budget below Vercel's 300s ceiling. */
-export const CHAT_PDF_READ_TIMEOUT_MS = 240_000;
+export const CHAT_PDF_READ_TIMEOUT_MS = AI_TIMEOUTS.chat.pdfRead;
 export const CHAT_PDF_TIMEOUT_CODE = 'gemini_pdf_timeout';
 const PDF_READ_TIMEOUT_MESSAGE = 'Gemini took too long to read the PDF.';
 

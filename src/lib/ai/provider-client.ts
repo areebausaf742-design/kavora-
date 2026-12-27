@@ -10,6 +10,7 @@ export {
   MAX_PROVIDER_TOOL_CALLS, MAX_PROVIDER_TOOL_ARGUMENT_CHARS,
 } from '@/lib/ai/provider-tools';
 import { MODELS, type ModelProvider } from '@/lib/models';
+import { AI_TIMEOUTS, createTimeoutSignal, logTimeoutFired } from '@/lib/ai/timeouts';
 
 export const providers = {
   // NVIDIA NIM's hosted, OpenAI-compatible API. Model IDs follow NVIDIA's
@@ -87,7 +88,7 @@ export const BUILT_IN_LIVE_MODEL_CACHE_TTL_MS = 10 * 60_000;
 /** How long a failed discovery is remembered before the catalogue is retried. */
 export const BUILT_IN_LIVE_MODEL_ERROR_TTL_MS = 30_000;
 /** Hard ceiling for one model-catalogue request. */
-export const BUILT_IN_LIVE_MODEL_DISCOVERY_TIMEOUT_MS = 10_000;
+export const BUILT_IN_LIVE_MODEL_DISCOVERY_TIMEOUT_MS = AI_TIMEOUTS.provider.modelDiscovery;
 /** Safe error thrown when the catalogue cannot be fetched or parsed. */
 export const BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE =
   'Built-in live model catalogue is temporarily unavailable.';
@@ -105,17 +106,17 @@ export class ReasoningUnavailableError extends Error {
   }
 }
 /** Retained for compatibility; live streams now use a per-chunk idle watchdog instead. */
-export const BUILT_IN_LIVE_TIMEOUT_MS = 15_000;
+export const BUILT_IN_LIVE_TIMEOUT_MS = AI_TIMEOUTS.provider.builtInRequest;
 /** Per-step timeout for provider streams, including the initial model queue. */
-export const STREAM_STEP_TIMEOUT_MS = 60_000;
+export const STREAM_STEP_TIMEOUT_MS = AI_TIMEOUTS.provider.streamStep;
 /** Time allowed for the first upstream chunk, including model thinking time. */
 export const STREAM_FIRST_CHUNK_TIMEOUT_MS = STREAM_STEP_TIMEOUT_MS;
 /** Maximum idle time between upstream chunks. */
 export const STREAM_IDLE_TIMEOUT_MS = STREAM_STEP_TIMEOUT_MS;
 /** Hard ceiling for one live stream attempt; leaves time for provider failover. */
-export const STREAM_TOTAL_CEILING_MS = 240_000;
+export const STREAM_TOTAL_CEILING_MS = AI_TIMEOUTS.provider.streamAttempt;
 /** Maximum time spent in a turn before trying another provider. */
-export const PROVIDER_FAILOVER_DEADLINE_MS = 285_000;
+export const PROVIDER_FAILOVER_DEADLINE_MS = AI_TIMEOUTS.provider.failoverDeadline;
 /** Upstream statuses that earn one automatic retry before the first token is emitted. */
 export const STREAM_RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
 
@@ -133,7 +134,7 @@ export const CAPACITY_STATUS = 429;
  * or lower it with `KAVORA_CAPACITY_RETRY_BUDGET_MS`; `0` restores the old
  * fail-fast behaviour.
  */
-export const DEFAULT_CAPACITY_RETRY_BUDGET_MS = 60_000;
+export const DEFAULT_CAPACITY_RETRY_BUDGET_MS = AI_TIMEOUTS.provider.capacityRetryBudget;
 /** One upstream `Retry-After` is honored up to this long per wait. */
 const MAX_CAPACITY_WAIT_MS = 30_000;
 /** Exponential backoff when the upstream sends no `Retry-After`. */
@@ -727,7 +728,7 @@ async function fetchBuiltInLiveModelCatalogue(
         Accept: 'application/json',
         ...builtInLiveAuthHeaders(),
       },
-      signal: AbortSignal.timeout(BUILT_IN_LIVE_MODEL_DISCOVERY_TIMEOUT_MS),
+      signal: createTimeoutSignal('provider.model-discovery', BUILT_IN_LIVE_MODEL_DISCOVERY_TIMEOUT_MS),
       redirect: 'error',
       cache: 'no-store',
       credentials: 'omit',
@@ -1510,7 +1511,7 @@ async function openRouterModelVerifiesHighReasoning(
       method: 'GET',
       headers: { ...auth(connection), Accept: 'application/json' },
       signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(5_000)])
+        ? AbortSignal.any([signal, createTimeoutSignal('provider.connection-verify', AI_TIMEOUTS.provider.connectionVerify)])
         : AbortSignal.timeout(5_000),
       redirect: 'error',
       cache: 'no-store',
@@ -1571,7 +1572,7 @@ export async function verifyConnection(
       cache: 'no-store',
       credentials: 'omit',
       signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
+        ? AbortSignal.any([signal, createTimeoutSignal('provider.model-health', AI_TIMEOUTS.provider.modelHealth)])
         : AbortSignal.timeout(8000),
     });
     valid = response.ok;
@@ -1792,6 +1793,7 @@ export async function* streamProvider(
   const deadline = new AbortController();
   const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   const timer = setTimeout(() => {
+    logTimeoutFired('provider.first-visible', remaining);
     deadline.abort(new DOMException('The selected model did not start answering in time.', 'TimeoutError'));
   }, remaining);
   try {
