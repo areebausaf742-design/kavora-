@@ -3,6 +3,7 @@ import {
   readErrorDetails, readToolStart, readToolResult, settleToolActivity, readSseStream,
   type WorkspaceError,
 } from './workspace-sse';
+export type { WorkspaceError } from './workspace-sse';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AI_TIMEOUTS, logTimeoutFired } from '@/lib/ai/timeouts';
 import { SETTINGS_CACHE_KEY, parseStoredSettings } from '@/features/settings/settings-schema';

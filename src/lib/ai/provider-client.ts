@@ -1,5 +1,5 @@
 import {
-  ProviderToolCallBuffer, openAiTools, anthropicTools, geminiTools,
+  ProviderToolCallBuffer, openAiTools, anthropicTools, geminiTools, computeStaticPromptCacheKey,
   isToolUnsupportedStatus, withoutTools, withoutStructuredOutput,
   type ProviderUsage, type ProviderToolDefinition, type ProviderToolCall,
   MAX_PROVIDER_TOOL_CALLS, MAX_PROVIDER_TOOL_ARGUMENT_CHARS,

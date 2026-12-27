@@ -189,7 +189,7 @@ export function anthropicTools(
 }
 
 /** Deterministic FNV-1a 32-bit hash for non-secret static prompt prefix cache keys. */
-function computeStaticPromptCacheKey(prefix: string): string {
+export function computeStaticPromptCacheKey(prefix: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < prefix.length; i += 1) {
     hash ^= prefix.charCodeAt(i);

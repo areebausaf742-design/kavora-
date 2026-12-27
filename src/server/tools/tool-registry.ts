@@ -21,6 +21,7 @@ import {
   analyzeCodeStructure, detectCodeLanguage, validateAnalyzeCodeInput,
   type AnalyzeCodeStructureInput, type AnalyzeCodeStructureOutput,
   type CodeSecurityRisk, type ExtractedCodeSymbol, type SupportedCodeLanguage,
+  SUPPORTED_CODE_LANGUAGES,
 } from './code-analysis';
 export {
   analyzeCodeStructure, detectCodeLanguage, validateAnalyzeCodeInput,

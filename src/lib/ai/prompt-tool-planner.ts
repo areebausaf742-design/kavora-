@@ -1,4 +1,5 @@
 import { instantKind } from '@/lib/ai/speed-router';
+import type { ChatMessage, ChatStreamEvent } from '@/lib/ai/types';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 import {
   evaluateMathExpression, queryKnowledgeIndex,
@@ -14,7 +15,7 @@ export interface PlannedToolCall {
   rationale: string;
 }
 
-const MARKDOWN_FENCE = '`'.repeat(3);
+export const MARKDOWN_FENCE = '`'.repeat(3);
 function splitIntoChunks(text: string, chunkSize = 140): string[] {
   const characters = Array.from(text);
   const chunks: string[] = [];
@@ -24,7 +25,7 @@ function splitIntoChunks(text: string, chunkSize = 140): string[] {
   return chunks;
 }
 
-async function emitText(
+async export function emitText(
   text: string,
   signal: AbortSignal,
   emit: (event: ChatStreamEvent) => void,
@@ -55,7 +56,7 @@ export function getLatestUserPrompt(messages: ChatMessage[]): string {
   return latestUser?.content ?? messages.at(-1)?.content ?? 'Help me solve a problem.';
 }
 
-function isFollowUp(prompt: string): boolean {
+export function isFollowUp(prompt: string): boolean {
   return (
     prompt.length < 100 &&
     /^(?:(?:and|also|but)\s+)?(?:it|that|this|those|these|them|continue|go on|do that|why|how|more|expand|shorter|same|yes|no)\b/i.test(
@@ -64,13 +65,13 @@ function isFollowUp(prompt: string): boolean {
   );
 }
 
-function codeLanguage(prompt: string): 'typescript' | 'javascript' | 'python' {
+export function codeLanguage(prompt: string): 'typescript' | 'javascript' | 'python' {
   if (/\bpython\b|\bpy\b/i.test(prompt)) return 'python';
   if (/\bjavascript\b|\bnode(?:\.js)?\b|\bjs\b/i.test(prompt)) return 'javascript';
   return 'typescript';
 }
 
-function codeForPrompt(
+export function codeForPrompt(
   prompt: string,
   language: 'typescript' | 'javascript' | 'python',
 ): string | undefined {
@@ -381,7 +382,7 @@ function extractAnalyzeCodeInput(prompt: string): AnalyzeCodeStructureInput | un
   return undefined;
 }
 
-const GREETING_PATTERN =
+export const GREETING_PATTERN =
   /^(hi+|hello+|hey+|yo+|sup|good\s+(morning|afternoon|evening)|thanks|thank\s+you|how\s+are\s+you|what\s+can\s+you\s+do|who\s+are\s+you|help)[\s!?.]*$/i;
 
 export function planReActToolCalls(

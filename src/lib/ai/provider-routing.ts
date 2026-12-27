@@ -67,7 +67,7 @@ function degradedReasoningModel(
   return providers[provider].models.find((model) => model !== reasoningModel);
 }
 
-function providerForPickerModel(model: ModelDefinition): Provider {
+export function providerForPickerModel(model: ModelDefinition): Provider {
   return model.provider === 'google' ? 'gemini' : model.provider;
 }
 
@@ -141,10 +141,10 @@ export const PDF_FIRST_CHUNK_TIMEOUT_MS = AI_TIMEOUTS.chat.pdfFirstChunk;
 /** A lane that has not produced a chunk within this window is shadowed by the next lane. */
 export const LANE_HEDGE_AFTER_MS = AI_TIMEOUTS.chat.laneHedge;
 /** At most two lanes run at once: the silent lane plus its hedge. */
-const MAX_PARALLEL_LANES = 2;
+export const MAX_PARALLEL_LANES = 2;
 
 /** Lane failures that earn one whole-chain retry: timeouts and 429/5xx responses. */
-function isRetryableLaneFailure(error: unknown): boolean {
+export function isRetryableLaneFailure(error: unknown): boolean {
   const failure = describeProviderFailure(error);
   if (failure.kind === 'timeout') return true;
   return failure.kind === 'http' && (failure.status === 429 || (failure.status ?? 0) >= 500);
@@ -156,7 +156,7 @@ function isRetryableLaneFailure(error: unknown): boolean {
  * attachments. The standard provider chain can then answer the turn, so a PDF
  * never hard-fails on a Gemini outage or timeout.
  */
-async function buildPdfTextFallbackRequest(
+export async function buildPdfTextFallbackRequest(
   request: ValidatedChatRequest,
 ): Promise<ValidatedChatRequest> {
   const attachments = await Promise.all(
@@ -180,7 +180,7 @@ async function buildPdfTextFallbackRequest(
 }
 
 /** Provider order: latency-first for Light, quality-first for Kavora and Pro. */
-const SPEED_LANE_ORDER: Record<'fast' | 'balanced' | 'deep', Provider[]> = {
+export const SPEED_LANE_ORDER: Record<'fast' | 'balanced' | 'deep', Provider[]> = {
   // Native vendor keys lead: Groq is the low-latency lane for fast turns; the
   // quality-first tiers keep the historical vendor order.
   fast: ['groq', 'gemini', 'nvidia', 'openai', 'openrouter', 'anthropic'],

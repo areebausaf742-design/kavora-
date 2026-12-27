@@ -120,12 +120,13 @@ import {
 
 import {
   planReActToolCalls, summarizeToolExecution, getLatestUserPrompt, compactPrompt, knownExplanation,
+  emitText, isFollowUp, codeLanguage, codeForPrompt, GREETING_PATTERN,
   MARKDOWN_FENCE, type PlannedToolCall,
 } from '@/lib/ai/prompt-tool-planner';
 export { planReActToolCalls, type PlannedToolCall } from '@/lib/ai/prompt-tool-planner';
 import {
   resolveProviderConnection, resolveProviderChain, isDefaultLiveEnabled, getEngineMode,
-  buildPdfTextFallbackRequest, isRetryableLaneFailure,
+  buildPdfTextFallbackRequest, isRetryableLaneFailure, providerForPickerModel,
   PDF_FIRST_CHUNK_TIMEOUT_MS, LANE_HEDGE_AFTER_MS, MAX_PARALLEL_LANES, SPEED_LANE_ORDER,
   type ProviderLane,
 } from '@/lib/ai/provider-routing';
