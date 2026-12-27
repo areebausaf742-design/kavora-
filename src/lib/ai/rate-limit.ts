@@ -32,11 +32,11 @@ export interface RateLimiterOptions {
   /**
    * Enforcement policy when distributed Redis cannot be used.
    *
-   * - `false` (default): keep the documented in-memory fallback. Documented,
-   *   per-process enforcement instead of no enforcement at all.
-   * - `true`: never silently downgrade to per-process enforcement. When the
-   *   credentials are missing (in production) or the Redis call fails, the
-   *   result carries `backendUnavailable: true` and routes answer 503.
+   * - omitted or `true`: production never silently downgrades to per-process
+   *   enforcement. Missing Redis credentials or a failed Redis call produces
+   *   `backendUnavailable: true`, so routes answer 503.
+   * - `false`: explicitly opt out and retain per-process memory fallback.
+   *   Outside production, fail-closed is always disabled for local dev and CI.
    *
    * Fail-closed is forced off outside production: development, tests and CI
    * must keep working without Redis credentials, and a 503 in development
