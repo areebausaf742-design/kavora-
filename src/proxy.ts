@@ -31,8 +31,8 @@ const BASE_DIRECTIVES = [
   // Kept identical to next.config.ts X-Frame-Options: DENY for Kavora pages.
   // Studio's opaque-origin srcdoc previews need about: srcdoc loading; their
   // documents retain a strict sandbox and their own restrictive CSP. No
-  // Google Maps embeds are the only remote frames allowed outside Studio.
-  "frame-src 'self' about: https://www.google.com/maps/embed/",
+  // remote frame origin is added here.
+  "frame-src 'self' about:",
   // First-party, self-hosted fonts only (@fontsource-variable/*).
   "font-src 'self' data:",
   // Blob URLs back the voice recorder and local previews; data: covers tiny
@@ -86,12 +86,15 @@ function buildCsp(nonce: string, isDev: boolean, pathname?: string): string {
   // ONNX runtime) without permitting arbitrary JS `eval()` / `new Function()`.
   const scriptExtra = isDev ? " 'wasm-unsafe-eval' 'unsafe-eval'" : " 'wasm-unsafe-eval'";
   const studio = pathname !== undefined && isStudioPath(pathname);
+  // A public, referrer-restricted Embed key explicitly opts in to map frames.
+  // Without it the existing same-origin-only policy is unchanged.
+  const maps = !studio && Boolean(process.env.NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY?.trim());
   // Inline style attributes are never emitted by the app itself, but the theme
   // script and third-party shims have historically needed them; keeping
   // style-src permissive with unsafe-inline while scripts stay nonce-gated is
   // the documented Next.js compromise (style injection alone cannot execute JS).
   const base = BASE_DIRECTIVES.filter(
-    (d) => !(studio && (d.startsWith('frame-src') || d.startsWith('worker-src'))),
+    (d) => !((studio || maps) && d.startsWith('frame-src')) && !(studio && d.startsWith('worker-src')),
   );
   const directives = [
     ...base,
@@ -102,7 +105,7 @@ function buildCsp(nonce: string, isDev: boolean, pathname?: string): string {
       : CONNECT_SRC[0]!,
     ...(studio
       ? ["frame-src 'self' about: https://*.webcontainer.io", "worker-src 'self' blob:"]
-      : []),
+      : maps ? ["frame-src 'self' about: https://www.google.com/maps/embed/"] : []),
   ];
   if (!isDev) directives.push('upgrade-insecure-requests');
   return directives.join('; ');
