@@ -117,22 +117,12 @@ async function fetchResponse(
 
 async function throwForFailedResponse(response: Response): Promise<void> {
   if (response.ok) return;
-  if (response.status === 409) throw new PostgrestStorageError('conflict');
-  if (response.status === 400) {
-    // PostgREST exposes SQLSTATE 40001 for the compare-and-swap check. Inspect
-    // only this code; database details and response text are never surfaced.
-    try {
-      const body: unknown = await response.clone().json();
-      if (
-        typeof body === 'object' &&
-        body !== null &&
-        'code' in body &&
-        (body as { code?: unknown }).code === '40001'
-      ) {
-        throw new PostgrestStorageError('conflict');
-      }
-    } catch (error) {
-      if (error instanceof PostgrestStorageError) throw error;
+  if (response.status === 400 || response.status === 409 || response.status === 500) {
+    // PostgREST can return 40001 as HTTP 500. A bare 409 can instead be a
+    // constraint violation. Classify only the exact SQLSTATE, never the message.
+    const body: unknown = await response.json().catch(() => null);
+    if (typeof body === 'object' && body !== null && 'code' in body && body.code === '40001') {
+      throw new PostgrestStorageError('conflict');
     }
   }
   throw new PostgrestStorageError('unavailable');
