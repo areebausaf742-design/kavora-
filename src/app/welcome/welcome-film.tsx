@@ -48,7 +48,7 @@ export function WelcomeFilm() {
   }, []);
   return (
     <>
-      <video ref={ref} controls muted playsInline preload="none" src="/kavora-showcase.mp4" aria-label="Kavora product film" onError={() => setFailed(true)}>
+      <video ref={ref} controls muted playsInline preload="none" src="/media/kavora-showcase.mp4" aria-label="Kavora product film" onError={() => setFailed(true)}>
         <a href="/kavora-showcase.mp4">Open the product film</a>
       </video>
       {failed && <p className={styles.filmStatus}>The film couldn’t load. <a href="/kavora-showcase.mp4">Open the video directly</a>.</p>}

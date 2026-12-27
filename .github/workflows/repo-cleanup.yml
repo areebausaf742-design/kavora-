@@ -1,7 +1,6 @@
 name: Repo cleanup
 
-# Run manually: Actions -> Repo cleanup -> Run workflow.
-# Start with dry_run=true to see what would be removed, then run again with dry_run=false.
+# Start with dry_run=true. Deletion requires an old generated branch with no open PR.
 on:
   workflow_dispatch:
     inputs:
@@ -9,6 +8,10 @@ on:
         description: 'Only list what would be closed/deleted'
         type: boolean
         default: true
+      min_age_days:
+        description: 'Only consider generated branches with no commits in this many days'
+        type: number
+        default: 30
 
 permissions:
   contents: write
@@ -26,13 +29,18 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
       DRY_RUN: ${{ inputs.dry_run }}
-      # Stale / superseded PRs (work already landed on main through later commits).
+      MIN_BRANCH_AGE_DAYS: ${{ inputs.min_age_days }}
       STALE_PRS: '179 176 173 172 168 165 118 115 114 47'
-      # Generated branch prefixes that are safe to delete.
       BRANCH_PATTERN: '^(arena/|copilot/|agent-[0-9]+/|areebausaf742-design-kavora-|fix/complete-file-understanding$)'
-      # Never touch these.
       PROTECTED: '^(main|chore/repo-cleanup)$'
     steps:
+      - name: Validate cleanup parameters
+        run: |
+          if ! [[ "$MIN_BRANCH_AGE_DAYS" =~ ^[0-9]+$ ]]; then
+            echo "min_age_days must be a non-negative integer."
+            exit 1
+          fi
+
       - name: Close stale pull requests
         run: |
           for pr in $STALE_PRS; do
@@ -43,24 +51,42 @@ jobs:
             echo "closed #$pr"
           done
 
-      - name: Delete generated branches
+      - name: Delete old generated branches without open PRs
         run: |
           gh api --paginate "repos/$REPO/branches?per_page=100" -q '.[].name' > branches.txt
-          total=$(wc -l < branches.txt)
-          echo "Total branches: $total"
+          now=$(date +%s)
+          echo "Total branches: $(wc -l < branches.txt)"
           count=0
+          skipped_open_pr=0
+          skipped_recent=0
           while IFS= read -r b; do
             if echo "$b" | grep -Eq "$PROTECTED"; then continue; fi
             if ! echo "$b" | grep -Eq "$BRANCH_PATTERN"; then echo "keep  $b"; continue; fi
-            count=$((count+1))
-            if [ "$DRY_RUN" = "true" ]; then echo "would delete $b"; continue; fi
             enc=$(printf '%s' "$b" | jq -sRr @uri)
+            open_prs=$(gh pr list -R "$REPO" --head "$b" --state open --json number --jq 'length')
+            if [ "$open_prs" -gt 0 ]; then
+              skipped_open_pr=$((skipped_open_pr+1))
+              echo "keep  $b (has $open_prs open PR)"
+              continue
+            fi
+            committed_at=$(gh api "repos/$REPO/branches/$enc" --jq '.commit.commit.committer.date // .commit.commit.author.date')
+            committed_epoch=$(date -d "$committed_at" +%s)
+            age_days=$(( (now - committed_epoch) / 86400 ))
+            if [ "$age_days" -lt "$MIN_BRANCH_AGE_DAYS" ]; then
+              skipped_recent=$((skipped_recent+1))
+              echo "keep  $b (last commit ${age_days}d ago)"
+              continue
+            fi
+            count=$((count+1))
+            if [ "$DRY_RUN" = "true" ]; then echo "would delete $b (last commit ${age_days}d ago)"; continue; fi
             gh api -X DELETE "repos/$REPO/git/refs/heads/$enc" && echo "deleted $b" || echo "failed $b"
           done < branches.txt
-          echo "Matched for deletion: $count"
+          echo "Eligible generated branches: $count"
+          echo "Skipped with open PRs: $skipped_open_pr"
+          echo "Skipped as recently updated: $skipped_recent"
 
       - name: Summary
         run: |
-          echo "### Repo cleanup (dry_run=$DRY_RUN)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Repo cleanup (dry_run=$DRY_RUN; min_age_days=$MIN_BRANCH_AGE_DAYS)" >> "$GITHUB_STEP_SUMMARY"
           echo "Remaining branches:" >> "$GITHUB_STEP_SUMMARY"
           gh api --paginate "repos/$REPO/branches?per_page=100" -q '.[].name' | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"

@@ -66,7 +66,7 @@ describe('PluginTurnPicker', () => {
 
     render(<PluginTurnPicker />);
 
-    expect(await screen.findByText('github — octo-dev')).toBeInTheDocument();
+    expect(await screen.findByText('GitHub')).toBeInTheDocument();
     expect(loadPluginConnections).toHaveBeenCalledTimes(2);
     expect(
       screen.queryByText(/Unable to check plugin connections/),

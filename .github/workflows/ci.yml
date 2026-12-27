@@ -33,7 +33,7 @@ jobs:
         run: npm run lint
 
       - name: Unit, mocked-contract & hermetic MCP network tests
-        run: npm test
+        run: npm run test:full
 
       - name: Validate offline production configuration (synthetic values only)
         env:
@@ -168,5 +168,19 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Report high-severity dependency vulnerabilities
-        run: npm audit --audit-level=high
+      - name: Report dependency advisories (including low severity)
+        run: |
+          npm audit --json > /tmp/npm-audit.json || true
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const report = JSON.parse(fs.readFileSync('/tmp/npm-audit.json', 'utf8'));
+          console.log('npm audit severity counts:', JSON.stringify(report.metadata?.vulnerabilities ?? {}));
+          for (const [name, advisory] of Object.entries(report.vulnerabilities ?? {})) {
+            console.log(JSON.stringify({
+              name, severity: advisory.severity, isDirect: advisory.isDirect,
+              range: advisory.range, fixAvailable: advisory.fixAvailable,
+              via: advisory.via?.map((item) => typeof item === 'string' ? item : item.title),
+            }));
+          }
+          NODE
+          npm audit --audit-level=high

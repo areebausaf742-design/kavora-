@@ -59,7 +59,7 @@ describe('composer plugin menu dismissal', () => {
     openPluginPicker();
 
     expect(
-      await screen.findByRole('heading', { name: 'Plugins for this turn' }),
+      await screen.findByRole('heading', { name: 'Connected plugins' }),
     ).toBeInTheDocument();
     expect(screen.queryByTestId('command-popover')).not.toBeInTheDocument();
   });

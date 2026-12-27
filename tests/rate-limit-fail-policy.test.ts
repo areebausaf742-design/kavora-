@@ -173,6 +173,7 @@ describe('Redis request failure', () => {
       limit: 2,
       now: () => 0,
       env: CREDS,
+      failClosed: false,
       fetchImpl: failingFetch,
     });
     const first = await limiter.checkAsync('client');
