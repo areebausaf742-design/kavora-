@@ -28,6 +28,16 @@ const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFi
 type CacheEntry<T> = { value: T; expiresAt: number };
 const geocodeCache = new Map<string, CacheEntry<ResolvedPlace[]>>();
 const routeCache = new Map<string, CacheEntry<{ distanceMeters: number; durationSeconds: number } | null>>();
+// Keep injected fetch adapters isolated while preserving cache reuse per adapter.
+const fetchCacheScopes = new WeakMap<typeof fetch, number>();
+let nextFetchCacheScope = 1;
+function fetchCacheScope(fetchImpl: typeof fetch): number {
+  const existing = fetchCacheScopes.get(fetchImpl);
+  if (existing !== undefined) return existing;
+  const scope = nextFetchCacheScope++;
+  fetchCacheScopes.set(fetchImpl, scope);
+  return scope;
+}
 
 function readCache<T>(cache: Map<string, CacheEntry<T>>, key: string): T | undefined {
   const entry = cache.get(key);
@@ -153,7 +163,7 @@ function clarify(places: ResolvedPlace[], role: string): LocationState {
   return { status: 'clarification', places, geocoderProvider: 'photon', message: ('I found more than one possible ' + role + ': ' + choices.join('; ') + '. Which one do you mean? Please include the city or full address.').slice(0, 580) };
 }
 async function geocode(query: string, role: MapPlace['role'], options: { fetchImpl: typeof fetch; signal: AbortSignal; baseUrl: URL }): Promise<ResolvedPlace[]> {
-  const cacheKey = 'photon:' + role + ':' + query.toLocaleLowerCase('en-US');
+  const cacheKey = fetchCacheScope(options.fetchImpl) + ':photon:' + role + ':' + query.toLocaleLowerCase('en-US');
   const cached = readCache(geocodeCache, cacheKey);
   if (cached) return cached;
   const url = new URL(options.baseUrl.href);
@@ -183,7 +193,7 @@ async function geocode(query: string, role: MapPlace['role'], options: { fetchIm
 async function getRoute(origin: ResolvedPlace, destination: ResolvedPlace, mode: Exclude<TravelMode, 'TRANSIT'>, options: { fetchImpl: typeof fetch; signal: AbortSignal; baseUrl: URL }): Promise<{ distanceMeters: number; durationSeconds: number } | null> {
   const profile = mode === 'DRIVE' ? 'car' : mode === 'BICYCLE' ? 'bike' : 'foot';
   const coords = origin.longitude + ',' + origin.latitude + ';' + destination.longitude + ',' + destination.latitude;
-  const cacheKey = mode + ':' + origin.id + ':' + destination.id + ':' + coords;
+  const cacheKey = fetchCacheScope(options.fetchImpl) + ':' + mode + ':' + origin.id + ':' + destination.id + ':' + coords;
   const cached = readCache(routeCache, cacheKey);
   if (cached !== undefined) return cached;
   const path = options.baseUrl.pathname.replace(/\/$/, '') + '/routed-' + profile + '/route/v1/driving/' + coords;
