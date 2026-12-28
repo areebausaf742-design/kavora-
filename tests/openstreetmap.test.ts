@@ -84,7 +84,7 @@ describe('OpenStreetMap adapter', () => {
     const result = await lookupOpenStreetMap({ kind: 'route', origin: 'lulu mall', destination: 'bada immambara', mode: 'DRIVE' }, { fetchImpl, geoapifyApiKey: 'test-key' });
     expect(result).toMatchObject({ status: 'complete', route: { distanceMeters: 6500, durationSeconds: 900 } });
     expect(String(fetchImpl.mock.calls[0]![0])).toContain('https://api.geoapify.com/v1/geocode/search?');
-    expect(String(fetchImpl.mock.calls[1]![0])).toContain('Bara Imambara, Lucknow, Uttar Pradesh, India');
+    expect(new URL(String(fetchImpl.mock.calls[1]![0])).searchParams.get('text')).toBe('Bara Imambara, Lucknow, Uttar Pradesh, India');
     expect(String(fetchImpl.mock.calls[2]![0])).toContain('/routed-car/route/v1/driving/');
   });
 

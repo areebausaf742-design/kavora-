@@ -8,6 +8,21 @@ const photon = () => new Response(JSON.stringify({ type: 'FeatureCollection', fe
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe('backend-only location chat', () => {
+  it('uses actual blank-line boundaries between SSE events', async () => {
+    const response = await createLocationResponse(
+      { kind: 'place', query: 'Private address' },
+      { ...options(), privateChat: true },
+    );
+    const body = await response.text();
+    const frames = body.trim().split('\n\n');
+    expect(frames).toHaveLength(2);
+    expect(frames.map(frame => JSON.parse(frame.slice(6)))).toMatchObject([
+      { type: 'delta', content: expect.stringContaining('Private chat') },
+      { type: 'done' },
+    ]);
+    expect(body).not.toContain('\\n\\n');
+  });
+
   it('never sends Private chat content to an external map provider', async () => {
     const fetchImpl = vi.fn(); vi.stubGlobal('fetch', fetchImpl);
     const events = await readFrames(await createLocationResponse({ kind: 'place', query: 'Private address' }, { ...options(), privateChat: true }));

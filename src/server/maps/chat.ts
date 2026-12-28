@@ -58,7 +58,8 @@ export async function createLocationResponse(intent: LocationIntent, options: {
     async start(controller) {
       const encoder = new TextEncoder();
       const emit = (event: { type: 'delta'; content: string } | { type: 'done' }) => {
-        if (!closed && !signal.aborted) controller.enqueue(encoder.encode('data: ' + JSON.stringify(event) + '\\n\\n'));
+        // SSE events must end with real CR/LF delimiters; escaped backslash text is not a frame boundary.
+        if (!closed && !signal.aborted) controller.enqueue(encoder.encode('data: ' + JSON.stringify(event) + '\n\n'));
       };
       try {
         const state = immediate ?? await lookupOpenStreetMap(intent, { signal });
