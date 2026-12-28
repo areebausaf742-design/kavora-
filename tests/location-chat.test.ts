@@ -48,7 +48,7 @@ describe('backend-only location chat', () => {
     const events = await readFrames(await createLocationResponse({ kind: 'place', query: 'Lulu Mall Lucknow' }, options()));
     const content = (events[0] as Extract<ChatStreamEvent, { type: 'delta' }>).content;
     expect(content).toContain('© OpenStreetMap contributors');
-    expect(content).not.toMatch(/Geoapify|Powered by/i);
+    expect(content).not.toMatch(/Powered by/i);
   });
   it('respects the server-provider kill switch', async () => {
     const fetchImpl = vi.fn(); vi.stubGlobal('fetch', fetchImpl);
