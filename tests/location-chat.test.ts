@@ -42,19 +42,13 @@ describe('backend-only location chat', () => {
     expect(events[1]).toEqual({ type: 'done' });
     expect(events.some(event => event.type === 'location' || event.type === 'tool_start')).toBe(false);
   });
-  it('credits Geoapify and OpenStreetMap when the managed OSM geocoder is active', async () => {
+  it('does not expose a third-party geocoder brand', async () => {
     vi.stubEnv('UPSTASH_REDIS_REST_URL', ''); vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
-    vi.stubEnv('GEOAPIFY_API_KEY', 'test-server-key');
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ results: [{
-      place_id: 'geoapify-osm-test-place', datasource: { sourcename: 'openstreetmap' },
-      name: 'Lulu Mall', lon: 80.95, lat: 26.85,
-      formatted: 'Lulu Mall, Lucknow, Uttar Pradesh, India',
-    }] }))));
-    const events = await readFrames(await createLocationResponse({ kind: 'place', query: 'Lulu Mall Lucknow, India' }, options()));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(photon()));
+    const events = await readFrames(await createLocationResponse({ kind: 'place', query: 'Lulu Mall Lucknow' }, options()));
     const content = (events[0] as Extract<ChatStreamEvent, { type: 'delta' }>).content;
-    expect(content).toContain('Powered by [Geoapify](https://www.geoapify.com/)');
     expect(content).toContain('© OpenStreetMap contributors');
-    expect(JSON.stringify(events)).not.toContain('test-server-key');
+    expect(content).not.toMatch(/Powered by/i);
   });
   it('respects the server-provider kill switch', async () => {
     const fetchImpl = vi.fn(); vi.stubGlobal('fetch', fetchImpl);
