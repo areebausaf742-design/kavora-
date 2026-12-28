@@ -7,8 +7,12 @@ const APP_ORIGIN = 'https://kavora-lyart.vercel.app';
 const USER_AGENT = 'Kavora/1.0 (+' + APP_ORIGIN + ')';
 const GEOCODER_DEFAULT = 'https://photon.komoot.io/api/';
 const ROUTER_DEFAULT = 'https://routing.openstreetmap.de';
-const TIMEOUT_MS = 12_000;
+const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 256_000;
+const CACHE_MAX_ENTRIES = 256;
+const GEOCODE_CACHE_TTL_MS = 10 * 60_000;
+const EMPTY_GEOCODE_CACHE_TTL_MS = 30_000;
+const ROUTE_CACHE_TTL_MS = 5 * 60_000;
 const MIN_INTERVAL_MS = process.env.NODE_ENV === 'test' ? 0 : 1_050;
 
 const messages = {
@@ -20,6 +24,41 @@ const messages = {
 export const osmError = (code: keyof typeof messages): LocationState => ({ status: 'error', code, message: messages[code] });
 const record = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v));
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+type CacheEntry<T> = { value: T; expiresAt: number };
+const geocodeCache = new Map<string, CacheEntry<ResolvedPlace[]>>();
+const routeCache = new Map<string, CacheEntry<{ distanceMeters: number; durationSeconds: number } | null>>();
+
+function readCache<T>(cache: Map<string, CacheEntry<T>>, key: string): T | undefined {
+  const entry = cache.get(key);
+  if (!entry) return undefined;
+  if (entry.expiresAt <= Date.now()) {
+    cache.delete(key);
+    return undefined;
+  }
+  // Refresh insertion order so the bounded cache behaves as a small LRU.
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry.value;
+}
+
+function writeCache<T>(cache: Map<string, CacheEntry<T>>, key: string, value: T, ttlMs: number): void {
+  cache.delete(key);
+  cache.set(key, { value, expiresAt: Date.now() + ttlMs });
+  while (cache.size > CACHE_MAX_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+const imambaraPattern = /\b(?:bada|bara)\s+im{1,2}ambara\b/i;
+function normalizePlaceQuery(query: string, cityHint?: string): string {
+  const normalized = query.replace(imambaraPattern, 'Bara Imambara').trim();
+  const city = cityHint ?? (imambaraPattern.test(query) ? 'Lucknow, Uttar Pradesh, India' : undefined);
+  if (city && !/\blucknow\b/i.test(normalized)) return (normalized + ', ' + city).slice(0, 300);
+  return normalized.slice(0, 300);
+}
 
 async function boundedJson(response: Response): Promise<unknown> {
   if (!response.ok || !response.body) throw new Error('osm_provider');
@@ -102,21 +141,29 @@ function clarify(places: ResolvedPlace[], role: string): LocationState {
   return { status: 'clarification', places, message: ('I found more than one possible ' + role + ': ' + choices.join('; ') + '. Which one do you mean? Please include the city or full address.').slice(0, 580) };
 }
 async function geocode(query: string, role: MapPlace['role'], options: { fetchImpl: typeof fetch; signal: AbortSignal; baseUrl: URL }): Promise<ResolvedPlace[]> {
+  const cacheKey = role + ':' + query.toLocaleLowerCase('en-US');
+  const cached = readCache(geocodeCache, cacheKey);
+  if (cached) return cached;
   const url = new URL(options.baseUrl.href);
-  url.searchParams.set('q', query.slice(0, 300));
-  url.searchParams.set('limit', '5');
+  url.searchParams.set('q', query);
+  url.searchParams.set('limit', '3');
   url.searchParams.set('lang', 'en');
   return geocoderGate.run(options.signal, async () => {
     const response = await options.fetchImpl(url, {
       method: 'GET', redirect: 'error', cache: 'no-store', signal: options.signal,
       headers: { Accept: 'application/geo+json, application/json', 'User-Agent': USER_AGENT, Referer: APP_ORIGIN },
     });
-    return parsePlaces(await boundedJson(response), role);
+    const places = parsePlaces(await boundedJson(response), role);
+    writeCache(geocodeCache, cacheKey, places, places.length ? GEOCODE_CACHE_TTL_MS : EMPTY_GEOCODE_CACHE_TTL_MS);
+    return places;
   });
 }
 async function getRoute(origin: ResolvedPlace, destination: ResolvedPlace, mode: Exclude<TravelMode, 'TRANSIT'>, options: { fetchImpl: typeof fetch; signal: AbortSignal; baseUrl: URL }): Promise<{ distanceMeters: number; durationSeconds: number } | null> {
   const profile = mode === 'DRIVE' ? 'car' : mode === 'BICYCLE' ? 'bike' : 'foot';
   const coords = origin.longitude + ',' + origin.latitude + ';' + destination.longitude + ',' + destination.latitude;
+  const cacheKey = mode + ':' + origin.id + ':' + destination.id + ':' + coords;
+  const cached = readCache(routeCache, cacheKey);
+  if (cached !== undefined) return cached;
   const path = options.baseUrl.pathname.replace(/\/$/, '') + '/routed-' + profile + '/route/v1/driving/' + coords;
   const url = new URL(path, options.baseUrl.origin);
   url.searchParams.set('overview', 'false');
@@ -128,11 +175,16 @@ async function getRoute(origin: ResolvedPlace, destination: ResolvedPlace, mode:
       headers: { Accept: 'application/json', 'User-Agent': USER_AGENT, Referer: APP_ORIGIN },
     });
     const payload = await boundedJson(response);
-    if (!record(payload) || payload.code === 'NoRoute' || payload.code === 'NoSegment') return null;
+    if (!record(payload) || payload.code === 'NoRoute' || payload.code === 'NoSegment') {
+      writeCache(routeCache, cacheKey, null, EMPTY_GEOCODE_CACHE_TTL_MS);
+      return null;
+    }
     if (payload.code !== 'Ok' || !Array.isArray(payload.routes) || !record(payload.routes[0])) throw new Error('osm_route_payload');
     const first = payload.routes[0];
     if (!finite(first.distance) || !finite(first.duration) || first.distance < 0 || first.duration < 0) throw new Error('osm_route_metrics');
-    return { distanceMeters: first.distance, durationSeconds: first.duration };
+    const metrics = { distanceMeters: first.distance, durationSeconds: first.duration };
+    writeCache(routeCache, cacheKey, metrics, ROUTE_CACHE_TTL_MS);
+    return metrics;
   });
 }
 
@@ -143,22 +195,33 @@ export async function lookupOpenStreetMap(intent: LocationIntent, options: Optio
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   const fetchImpl = options.fetchImpl ?? fetch;
+  const startedAt = Date.now();
+  let stage: 'geocoder' | 'router' = 'geocoder';
   try {
     const geocoder = safeBase(options.geocoderUrl ?? process.env.KAVORA_OSM_GEOCODER_URL ?? GEOCODER_DEFAULT, GEOCODER_DEFAULT);
     const router = safeBase(options.routerUrl ?? process.env.KAVORA_OSM_ROUTER_URL ?? ROUTER_DEFAULT, ROUTER_DEFAULT);
     if (intent.kind === 'place') {
-      const places = await geocode(intent.query, 'candidate', { fetchImpl, signal, baseUrl: geocoder });
+      const query = normalizePlaceQuery(intent.query);
+      const places = await geocode(query, 'candidate', { fetchImpl, signal, baseUrl: geocoder });
       if (places.length !== 1) return clarify(places, 'place');
       const candidate = places[0]!;
       const place: MapPlace = { id: candidate.id, name: candidate.name, address: candidate.address, role: candidate.role };
       return { status: 'complete', places: [place], checkedAt: new Date().toISOString() };
     }
     if (intent.mode === 'TRANSIT') return osmError('unsupported_mode');
-    const origins = await geocode(intent.origin, 'origin', { fetchImpl, signal, baseUrl: geocoder });
+    // Bada/Bara Imambara is the well-known Lucknow landmark. Canonicalize
+    // common spellings and use that strong city hint to disambiguate nearby
+    // names such as Lulu Mall without silently selecting a global match.
+    const hasLucknowImambara = imambaraPattern.test(intent.origin) || imambaraPattern.test(intent.destination);
+    const cityHint = hasLucknowImambara ? 'Lucknow, Uttar Pradesh, India' : undefined;
+    const originQuery = normalizePlaceQuery(intent.origin, cityHint);
+    const destinationQuery = normalizePlaceQuery(intent.destination, cityHint);
+    const origins = await geocode(originQuery, 'origin', { fetchImpl, signal, baseUrl: geocoder });
     if (origins.length !== 1) return clarify(origins, 'starting place');
-    const destinations = await geocode(intent.destination, 'destination', { fetchImpl, signal, baseUrl: geocoder });
+    const destinations = await geocode(destinationQuery, 'destination', { fetchImpl, signal, baseUrl: geocoder });
     if (destinations.length !== 1) return clarify(destinations, 'destination');
     const places = [origins[0]!, destinations[0]!];
+    stage = 'router';
     const metrics = await getRoute(places[0]!, places[1]!, intent.mode, { fetchImpl, signal, baseUrl: router });
     if (!metrics) return { ...osmError('no_route'), places };
     const state = readLocationState({
@@ -169,8 +232,16 @@ export async function lookupOpenStreetMap(intent: LocationIntent, options: Optio
     });
     if (!state) throw new Error('osm_invalid_result');
     return state;
-  } catch {
+  } catch (error) {
     options.signal?.throwIfAborted();
-    return osmError(timeout.aborted ? 'timeout' : 'provider_error');
+    const timedOut = timeout.aborted || (error instanceof Error && error.name === 'TimeoutError');
+    // Never log prompts, place names, or coordinates. The stage and duration are
+    // enough to distinguish Photon failures from routing failures in production.
+    console.warn('[maps] OSM lookup failed', {
+      stage,
+      failure: timedOut ? 'timeout' : error instanceof Error && /^osm_[a-z_]+$/.test(error.message) ? error.message : error instanceof TypeError ? 'network' : 'unexpected',
+      elapsedMs: Date.now() - startedAt,
+    });
+    return osmError(timedOut ? 'timeout' : 'provider_error');
   }
 }

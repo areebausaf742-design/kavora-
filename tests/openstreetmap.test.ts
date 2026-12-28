@@ -20,6 +20,11 @@ describe('location intent', () => {
       kind: 'route', origin: 'lulu mall', destination: 'bada immambara', mode: 'DRIVE',
     });
   });
+  it('recognizes the exact bare Lulu Mall to Bada Imambara distance prompt', () => {
+    expect(detectLocationIntent([message('Tell me the distance between lulu mall and bada immambara.')])).toEqual({
+      kind: 'route', origin: 'lulu mall', destination: 'bada immambara', mode: 'DRIVE',
+    });
+  });
   it('extracts walking directions and does not assume current location', () => {
     expect(detectLocationIntent([message('Walking directions from A to B')])).toMatchObject({ kind: 'route', mode: 'WALK' });
     expect(detectLocationIntent([message('Directions to Lulu Mall')])).toMatchObject({ kind: 'clarification' });
@@ -41,6 +46,28 @@ describe('OpenStreetMap adapter', () => {
     expect(String(fetchImpl.mock.calls[0]![0])).toContain('https://photon.komoot.io/api/?');
     expect(fetchImpl.mock.calls[0]![1].headers).toMatchObject({ 'User-Agent': expect.stringContaining('Kavora') });
   });
+  it('normalizes the Imambara spelling and uses Lucknow context for both ends of the route', async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(geojson(feature(31, 'Lulu Mall')))
+      .mockResolvedValueOnce(geojson(feature(32, 'Bara Imambara', 80.91, 26.87)))
+      .mockResolvedValueOnce(json({ code: 'Ok', routes: [{ distance: 6500, duration: 900 }] }));
+    const result = await lookupOpenStreetMap({ kind: 'route', origin: 'lulu mall', destination: 'bada immambara', mode: 'DRIVE' }, { fetchImpl });
+    expect(result).toMatchObject({ status: 'complete', route: { distanceMeters: 6500, durationSeconds: 900 } });
+    expect(new URL(String(fetchImpl.mock.calls[0]![0])).searchParams.get('q')?.toLowerCase()).toBe('lulu mall, lucknow, uttar pradesh, india');
+    expect(new URL(String(fetchImpl.mock.calls[1]![0])).searchParams.get('q')).toBe('Bara Imambara, Lucknow, Uttar Pradesh, India');
+  });
+  it('reuses successful geocoding and route results for repeated prompts', async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(geojson(feature(91, 'Cache Origin')))
+      .mockResolvedValueOnce(geojson(feature(92, 'Cache Destination', 80.99, 26.82)))
+      .mockResolvedValueOnce(json({ code: 'Ok', routes: [{ distance: 2100, duration: 300 }] }));
+    const intent = { kind: 'route' as const, origin: 'Cache Origin Unique', destination: 'Cache Destination Unique', mode: 'DRIVE' as const };
+    const first = await lookupOpenStreetMap(intent, { fetchImpl });
+    const second = await lookupOpenStreetMap(intent, { fetchImpl });
+    expect(first).toMatchObject({ status: 'complete', route: { distanceMeters: 2100 } });
+    expect(second).toMatchObject({ status: 'complete', route: { distanceMeters: 2100 } });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
   it('asks for clarification instead of taking the first ambiguous match', async () => {
     const fetchImpl = vi.fn().mockResolvedValueOnce(geojson(feature(1, 'Lulu Mall'), feature(2, 'Lulu Hypermarket')));
     expect(await lookupOpenStreetMap({ kind: 'place', query: 'Lulu Mall' }, { fetchImpl })).toMatchObject({ status: 'clarification', places: [{ id: 'N_1' }, { id: 'N_2' }] });
@@ -59,7 +86,9 @@ describe('OpenStreetMap adapter', () => {
     const transit = vi.fn();
     expect(await lookupOpenStreetMap({ kind: 'route', origin: 'A', destination: 'B', mode: 'TRANSIT' }, { fetchImpl: transit })).toMatchObject({ status: 'error', code: 'unsupported_mode' });
     expect(transit).not.toHaveBeenCalled();
-    const failed = await lookupOpenStreetMap({ kind: 'place', query: 'Lulu Mall' }, { fetchImpl: vi.fn().mockResolvedValue(new Response('upstream detail', { status: 503 })) });
+    // Use a unique query so this failure-path assertion cannot reuse the
+    // successful/ambiguous geocoding cache populated by earlier tests.
+    const failed = await lookupOpenStreetMap({ kind: 'place', query: 'Unique Provider Failure Fixture' }, { fetchImpl: vi.fn().mockResolvedValue(new Response('upstream detail', { status: 503 })) });
     expect(failed).toMatchObject({ status: 'error', code: 'provider_error' });
     expect(JSON.stringify(failed)).not.toContain('upstream detail');
   });
