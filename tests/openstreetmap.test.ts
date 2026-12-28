@@ -86,7 +86,9 @@ describe('OpenStreetMap adapter', () => {
     const transit = vi.fn();
     expect(await lookupOpenStreetMap({ kind: 'route', origin: 'A', destination: 'B', mode: 'TRANSIT' }, { fetchImpl: transit })).toMatchObject({ status: 'error', code: 'unsupported_mode' });
     expect(transit).not.toHaveBeenCalled();
-    const failed = await lookupOpenStreetMap({ kind: 'place', query: 'Lulu Mall' }, { fetchImpl: vi.fn().mockResolvedValue(new Response('upstream detail', { status: 503 })) });
+    // Use a unique query so this failure-path assertion cannot reuse the
+    // successful/ambiguous geocoding cache populated by earlier tests.
+    const failed = await lookupOpenStreetMap({ kind: 'place', query: 'Unique Provider Failure Fixture' }, { fetchImpl: vi.fn().mockResolvedValue(new Response('upstream detail', { status: 503 })) });
     expect(failed).toMatchObject({ status: 'error', code: 'provider_error' });
     expect(JSON.stringify(failed)).not.toContain('upstream detail');
   });
