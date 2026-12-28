@@ -122,7 +122,7 @@ function parsePlaces(value: unknown, role: MapPlace['role'], query: string): Res
   const places: ResolvedPlace[] = [];
   const expectsLucknow = /\blacknow\b/i.test(query);
   const expectsIndia = /\bindia\b/i.test(query) || expectsLucknow;
-  const primaryQuery = query.replace(/\b(?:Lucknow|Uttar Pradesh|India)\b/gi, ' ').replace(/[\\s,]+/g, ' ').trim() || query;
+  const primaryQuery = query.replace(/\b(?:Lucknow|Uttar Pradesh|India)\b/gi, ' ').replace(/[\s,]+/g, ' ').trim() || query;
   const queryTokens = new Set(normalizeMatch(primaryQuery).split(' ').filter(Boolean));
   for (const feature of value.features.slice(0, 5)) {
     if (!record(feature) || !record(feature.properties) || !record(feature.geometry)) continue;
