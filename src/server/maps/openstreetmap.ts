@@ -1,11 +1,12 @@
 import type { LocationIntent, TravelMode } from '@/lib/location-intent';
 import { readLocationState, validPlaceId, type LocationState, type MapPlace } from '@/types/location';
 
-type Options = { signal?: AbortSignal; fetchImpl?: typeof fetch; geocoderUrl?: string; routerUrl?: string };
+type Options = { signal?: AbortSignal; fetchImpl?: typeof fetch; geocoderUrl?: string; routerUrl?: string; geoapifyApiKey?: string };
 type ResolvedPlace = MapPlace & { latitude: number; longitude: number };
 const APP_ORIGIN = 'https://kavora-lyart.vercel.app';
 const USER_AGENT = 'Kavora/1.0 (+' + APP_ORIGIN + ')';
 const GEOCODER_DEFAULT = 'https://photon.komoot.io/api/';
+const GEOAPIFY_GEOCODER_DEFAULT = 'https://api.geoapify.com/v1/geocode/search';
 const ROUTER_DEFAULT = 'https://routing.openstreetmap.de';
 const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 256_000;
@@ -61,7 +62,8 @@ function normalizePlaceQuery(query: string, cityHint?: string): string {
 }
 
 async function boundedJson(response: Response): Promise<unknown> {
-  if (!response.ok || !response.body) throw new Error('osm_provider');
+  if (!response.ok) throw new Error('osm_http_' + response.status);
+  if (!response.body) throw new Error('osm_empty_response');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let bytes = 0, body = '';
@@ -135,25 +137,66 @@ function parsePlaces(value: unknown, role: MapPlace['role']): ResolvedPlace[] {
   }
   return places;
 }
-function clarify(places: ResolvedPlace[], role: string): LocationState {
+
+function numeric(value: unknown): number | undefined {
+  if (finite(value)) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+/** Geoapify is an optional OSM-data geocoder; its free API key is kept server-side. */
+function parseGeoapifyPlaces(value: unknown, role: MapPlace['role']): ResolvedPlace[] {
+  if (!record(value) || !Array.isArray(value.results)) throw new Error('osm_payload');
+  const places: ResolvedPlace[] = [];
+  for (const item of value.results.slice(0, 5)) {
+    if (!record(item) || !record(item.datasource) || item.datasource.sourcename !== 'openstreetmap') continue;
+    const longitude = numeric(item.lon), latitude = numeric(item.lat);
+    if (longitude === undefined || latitude === undefined || longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) continue;
+    const placeId = typeof item.place_id === 'string' ? item.place_id.trim() : '';
+    const id = 'G_' + placeId;
+    if (!placeId || !validPlaceId(id) || places.some(place => place.id === id)) continue;
+    const formatted = typeof item.formatted === 'string' ? item.formatted.trim() : '';
+    const addressLine = typeof item.address_line1 === 'string' ? item.address_line1.trim() : '';
+    const name = typeof item.name === 'string' && item.name.trim()
+      ? item.name.trim()
+      : addressLine || formatted.split(',')[0]?.trim();
+    if (!name) continue;
+    const address = formatted || addressOf(item, name);
+    places.push({ id, name: name.slice(0, 200), address: address.slice(0, 500), role, latitude, longitude });
+  }
+  return places;
+}
+function clarify(places: ResolvedPlace[], role: string, geocoderProvider: 'photon' | 'geoapify'): LocationState {
   if (!places.length) return { status: 'clarification', message: 'OpenStreetMap could not identify that ' + role + '. Please include its city or full address.' };
   const choices = places.slice(0, 3).map(p => p.name + ' (' + p.address.slice(0, 100) + ')');
-  return { status: 'clarification', places, message: ('I found more than one possible ' + role + ': ' + choices.join('; ') + '. Which one do you mean? Please include the city or full address.').slice(0, 580) };
+  return { status: 'clarification', places, geocoderProvider, message: ('I found more than one possible ' + role + ': ' + choices.join('; ') + '. Which one do you mean? Please include the city or full address.').slice(0, 580) };
 }
-async function geocode(query: string, role: MapPlace['role'], options: { fetchImpl: typeof fetch; signal: AbortSignal; baseUrl: URL }): Promise<ResolvedPlace[]> {
-  const cacheKey = role + ':' + query.toLocaleLowerCase('en-US');
+async function geocode(query: string, role: MapPlace['role'], options: { fetchImpl: typeof fetch; signal: AbortSignal; baseUrl: URL; provider: 'photon' | 'geoapify'; apiKey?: string }): Promise<ResolvedPlace[]> {
+  const cacheKey = options.provider + ':' + role + ':' + query.toLocaleLowerCase('en-US');
   const cached = readCache(geocodeCache, cacheKey);
   if (cached) return cached;
+  if (options.provider === 'geoapify' && !options.apiKey) throw new Error('osm_config');
   const url = new URL(options.baseUrl.href);
-  url.searchParams.set('q', query);
+  if (options.provider === 'geoapify') {
+    url.searchParams.set('text', query);
+    url.searchParams.set('format', 'json');
+    url.searchParams.set('apiKey', options.apiKey!);
+  } else {
+    url.searchParams.set('q', query);
+  }
   url.searchParams.set('limit', '3');
   url.searchParams.set('lang', 'en');
+  if (/\bIndia\b/i.test(query)) url.searchParams.set('filter', 'countrycode:in');
   return geocoderGate.run(options.signal, async () => {
     const response = await options.fetchImpl(url, {
       method: 'GET', redirect: 'error', cache: 'no-store', signal: options.signal,
-      headers: { Accept: 'application/geo+json, application/json', 'User-Agent': USER_AGENT, Referer: APP_ORIGIN },
+      headers: { Accept: 'application/json', 'User-Agent': USER_AGENT, Referer: APP_ORIGIN },
     });
-    const places = parsePlaces(await boundedJson(response), role);
+    const payload = await boundedJson(response);
+    const places = options.provider === 'geoapify' ? parseGeoapifyPlaces(payload, role) : parsePlaces(payload, role);
     writeCache(geocodeCache, cacheKey, places, places.length ? GEOCODE_CACHE_TTL_MS : EMPTY_GEOCODE_CACHE_TTL_MS);
     return places;
   });
@@ -197,16 +240,26 @@ export async function lookupOpenStreetMap(intent: LocationIntent, options: Optio
   const fetchImpl = options.fetchImpl ?? fetch;
   const startedAt = Date.now();
   let stage: 'geocoder' | 'router' = 'geocoder';
+  let geocoderProvider: 'photon' | 'geoapify' = 'photon';
   try {
-    const geocoder = safeBase(options.geocoderUrl ?? process.env.KAVORA_OSM_GEOCODER_URL ?? GEOCODER_DEFAULT, GEOCODER_DEFAULT);
+    const customGeocoderUrl = options.geocoderUrl ?? process.env.KAVORA_OSM_GEOCODER_URL;
+    const geoapifyApiKey = (options.geoapifyApiKey ?? process.env.GEOAPIFY_API_KEY)?.trim();
+    // Prefer the managed OSM-data geocoder when configured. Explicit Photon
+    // overrides remain authoritative for self-hosted/community deployments.
+    geocoderProvider = geoapifyApiKey && !customGeocoderUrl ? 'geoapify' : 'photon';
+    const geocoder = safeBase(
+      geocoderProvider === 'geoapify' ? GEOAPIFY_GEOCODER_DEFAULT : customGeocoderUrl ?? GEOCODER_DEFAULT,
+      GEOCODER_DEFAULT,
+    );
     const router = safeBase(options.routerUrl ?? process.env.KAVORA_OSM_ROUTER_URL ?? ROUTER_DEFAULT, ROUTER_DEFAULT);
+    const geocodeOptions = { fetchImpl, signal, baseUrl: geocoder, provider: geocoderProvider, apiKey: geoapifyApiKey };
     if (intent.kind === 'place') {
       const query = normalizePlaceQuery(intent.query);
-      const places = await geocode(query, 'candidate', { fetchImpl, signal, baseUrl: geocoder });
-      if (places.length !== 1) return clarify(places, 'place');
+      const places = await geocode(query, 'candidate', geocodeOptions);
+      if (places.length !== 1) return clarify(places, 'place', geocoderProvider);
       const candidate = places[0]!;
       const place: MapPlace = { id: candidate.id, name: candidate.name, address: candidate.address, role: candidate.role };
-      return { status: 'complete', places: [place], checkedAt: new Date().toISOString() };
+      return { status: 'complete', places: [place], geocoderProvider, checkedAt: new Date().toISOString() };
     }
     if (intent.mode === 'TRANSIT') return osmError('unsupported_mode');
     // Bada/Bara Imambara is the well-known Lucknow landmark. Canonicalize
@@ -216,17 +269,18 @@ export async function lookupOpenStreetMap(intent: LocationIntent, options: Optio
     const cityHint = hasLucknowImambara ? 'Lucknow, Uttar Pradesh, India' : undefined;
     const originQuery = normalizePlaceQuery(intent.origin, cityHint);
     const destinationQuery = normalizePlaceQuery(intent.destination, cityHint);
-    const origins = await geocode(originQuery, 'origin', { fetchImpl, signal, baseUrl: geocoder });
-    if (origins.length !== 1) return clarify(origins, 'starting place');
-    const destinations = await geocode(destinationQuery, 'destination', { fetchImpl, signal, baseUrl: geocoder });
-    if (destinations.length !== 1) return clarify(destinations, 'destination');
+    const origins = await geocode(originQuery, 'origin', geocodeOptions);
+    if (origins.length !== 1) return clarify(origins, 'starting place', geocoderProvider);
+    const destinations = await geocode(destinationQuery, 'destination', geocodeOptions);
+    if (destinations.length !== 1) return clarify(destinations, 'destination', geocoderProvider);
     const places = [origins[0]!, destinations[0]!];
     stage = 'router';
     const metrics = await getRoute(places[0]!, places[1]!, intent.mode, { fetchImpl, signal, baseUrl: router });
-    if (!metrics) return { ...osmError('no_route'), places };
+    if (!metrics) return { ...osmError('no_route'), places, geocoderProvider };
     const state = readLocationState({
       status: 'complete',
       places,
+      geocoderProvider,
       route: { ...metrics, mode: intent.mode, trafficAware: false },
       checkedAt: new Date().toISOString(),
     });
@@ -237,9 +291,13 @@ export async function lookupOpenStreetMap(intent: LocationIntent, options: Optio
     const timedOut = timeout.aborted || (error instanceof Error && error.name === 'TimeoutError');
     // Never log prompts, place names, or coordinates. The stage and duration are
     // enough to distinguish Photon failures from routing failures in production.
+    const failureMessage = error instanceof Error ? error.message : '';
+    const httpStatus = /^osm_http_(\d{3})$/.exec(failureMessage)?.[1];
     console.warn('[maps] OSM lookup failed', {
       stage,
-      failure: timedOut ? 'timeout' : error instanceof Error && /^osm_[a-z_]+$/.test(error.message) ? error.message : error instanceof TypeError ? 'network' : 'unexpected',
+      provider: stage === 'geocoder' ? geocoderProvider : 'osrm',
+      failure: timedOut ? 'timeout' : /^(?:osm_[a-z_]+|osm_http_\d{3})$/.test(failureMessage) ? failureMessage : error instanceof TypeError ? 'network' : 'unexpected',
+      ...(httpStatus ? { httpStatus: Number(httpStatus) } : {}),
       elapsedMs: Date.now() - startedAt,
     });
     return osmError(timedOut ? 'timeout' : 'provider_error');
