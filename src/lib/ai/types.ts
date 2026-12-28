@@ -1,4 +1,3 @@
-import type { LocationState } from '@/types/location';
 import type { WebSearchErrorCode, WebSource } from '@/types/web-search';
 import type { DeepResearchEvent } from '@/types/deep-research';
 import type { PreparedAttachment } from '@/features/attachments/contracts';
@@ -54,7 +53,6 @@ export interface ValidationIssue {
 }
 
 export type ChatStreamEvent =
-  | { type: 'location'; state: LocationState }
   | DeepResearchEvent
   /**
    * A step note. `notice: true` marks answer-provenance notes (e.g. a model

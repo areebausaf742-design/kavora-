@@ -236,7 +236,7 @@ export function createWorkspaceApiSync() {
           ...(unchanged ? existing : {}),
           id: existing?.id ?? m.id,
           role: m.role,
-          content: unchanged && existing.location ? existing.content : m.content,
+          content: unchanged ? existing.content : m.content,
           thoughts: m.thoughts,
           status: m.status,
           thought: m.thought,

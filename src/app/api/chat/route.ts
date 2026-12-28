@@ -1,5 +1,3 @@
-import { detectLocationIntent } from '@/lib/location-intent';
-import { createLocationResponse } from '@/server/maps/chat';
 import { AI_TIMEOUTS, logTimeoutFired } from '@/lib/ai/timeouts';
 import {
   detectVisualIntent,
@@ -285,16 +283,6 @@ export async function POST(request: Request): Promise<Response> {
       ? (resolveBuiltInLiveModel(request.headers) ?? '1')
       : 'off',
   );
-
-  // Dedicated Maps lookup: verified provider results, never a freeform distance guess.
-  const locationIntent = !validation.data.githubReview &&
-    !validation.data.attachments?.length && !validation.data.attachmentIds?.length &&
-    !validation.data.imageAttachmentIds?.length
-      ? detectLocationIntent(validation.data.messages)
-      : null;
-  if (locationIntent) {
-    return createLocationResponse(locationIntent, { request, headers, clientKey, privateChat, allowProviders: isServerProvidersEnabled() });
-  }
 
   const hasByok = Boolean(
     validation.data.providerConfig?.apiKey || request.headers.get('x-kavora-api-key')?.trim(),
