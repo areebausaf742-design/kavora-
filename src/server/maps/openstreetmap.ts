@@ -130,7 +130,7 @@ function normalizeMatch(value: string): string {
 function parsePlaces(value: unknown, role: MapPlace['role'], query: string): ResolvedPlace[] {
   if (!record(value) || !Array.isArray(value.features)) throw new Error('osm_payload');
   const places: ResolvedPlace[] = [];
-  const expectsLucknow = /\blacknow\b/i.test(query);
+  const expectsLucknow = /\bLucknow\b/i.test(query);
   const expectsIndia = /\bindia\b/i.test(query) || expectsLucknow;
   const primaryQuery = query.replace(/\b(?:Lucknow|Uttar Pradesh|India)\b/gi, ' ').replace(/[\s,]+/g, ' ').trim() || query;
   const queryTokens = new Set(normalizeMatch(primaryQuery).split(' ').filter(Boolean));
@@ -173,7 +173,7 @@ async function geocode(query: string, role: MapPlace['role'], options: { fetchIm
   url.searchParams.set('dedupe', '1');
   if (/\b(?:India|Lucknow)\b/i.test(query)) url.searchParams.set('countrycode', 'in');
   // Bias Lucknow-specific searches toward the city without treating the bias as a hard boundary.
-  if (/\blacknow\b/i.test(query)) {
+  if (/\bLucknow\b/i.test(query)) {
     url.searchParams.set('lat', '26.8467');
     url.searchParams.set('lon', '80.9462');
     url.searchParams.set('zoom', '12');
