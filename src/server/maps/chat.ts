@@ -16,14 +16,11 @@ function duration(seconds: number): string {
 function placeText(place: MapPlace): string {
   return place.address && place.address !== place.name ? place.name + ', ' + place.address : place.name;
 }
-function attribution(state: LocationState): string {
-  const osm = 'Map data © OpenStreetMap contributors (ODbL).';
-  return state.geocoderProvider === 'geoapify'
-    ? ' Powered by [Geoapify](https://www.geoapify.com/); ' + osm
-    : ' ' + osm;
+function attribution(): string {
+  return ' Map data © OpenStreetMap contributors (ODbL).';
 }
 function answer(state: LocationState): string {
-  if (state.message) return state.message + (state.places?.length ? attribution(state) : '');
+  if (state.message) return state.message + (state.places?.length ? attribution() : '');
   const places = state.places ?? [];
   const origin = places.find(p => p.role === 'origin');
   const destination = places.find(p => p.role === 'destination');

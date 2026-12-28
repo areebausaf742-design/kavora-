@@ -6,7 +6,7 @@ export type LocationState = {
   status: 'connecting' | 'resolving' | 'routing' | 'complete' | 'clarification' | 'error';
   message?: string;
   code?: string;
-  geocoderProvider?: 'photon' | 'geoapify';
+  geocoderProvider?: 'photon';
   places?: MapPlace[];
   route?: MapRoute;
   checkedAt?: string;
@@ -32,5 +32,5 @@ export function readLocationState(value: unknown): LocationState | undefined {
     if (!record(r) || typeof r.distanceMeters !== 'number' || !Number.isFinite(r.distanceMeters) || r.distanceMeters < 0 || r.distanceMeters > 100_000_000 || typeof r.durationSeconds !== 'number' || !Number.isFinite(r.durationSeconds) || r.durationSeconds < 0 || r.durationSeconds > 10_000_000 || !modes.includes(String(r.mode)) || typeof r.trafficAware !== 'boolean' || value.status !== 'complete' || !places.some(p => p.role === 'origin') || !places.some(p => p.role === 'destination')) return undefined;
     route = { distanceMeters: r.distanceMeters, durationSeconds: r.durationSeconds, mode: r.mode as TravelMode, trafficAware: r.trafficAware };
   }
-  return { status: value.status as LocationState['status'], ...(value.message ? { message: value.message as string } : {}), ...(bounded(value.code, 48) ? { code: value.code } : {}), ...(['photon', 'geoapify'].includes(String(value.geocoderProvider)) ? { geocoderProvider: value.geocoderProvider as LocationState['geocoderProvider'] } : {}), ...(places.length ? { places } : {}), ...(route ? { route } : {}), ...(typeof value.checkedAt === 'string' && Number.isFinite(Date.parse(value.checkedAt)) ? { checkedAt: value.checkedAt } : {}) };
+  return { status: value.status as LocationState['status'], ...(value.message ? { message: value.message as string } : {}), ...(bounded(value.code, 48) ? { code: value.code } : {}), ...(['photon'].includes(String(value.geocoderProvider)) ? { geocoderProvider: value.geocoderProvider as LocationState['geocoderProvider'] } : {}), ...(places.length ? { places } : {}), ...(route ? { route } : {}), ...(typeof value.checkedAt === 'string' && Number.isFinite(Date.parse(value.checkedAt)) ? { checkedAt: value.checkedAt } : {}) };
 }
