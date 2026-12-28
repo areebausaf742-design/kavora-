@@ -220,7 +220,7 @@ export async function lookupOpenStreetMap(intent: LocationIntent, options: Optio
   const fetchImpl = options.fetchImpl ?? fetch;
   const startedAt = Date.now();
   let stage: 'geocoder' | 'router' = 'geocoder';
-  const geocoderProvider: 'photon' = 'photon';
+  const geocoderProvider = 'photon' as const;
   try {
     const customGeocoderUrl = options.geocoderUrl ?? process.env.KAVORA_OSM_GEOCODER_URL;
     const geocoder = safeBase(customGeocoderUrl ?? GEOCODER_DEFAULT, GEOCODER_DEFAULT);
