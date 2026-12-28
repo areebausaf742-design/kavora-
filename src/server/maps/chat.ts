@@ -16,16 +16,22 @@ function duration(seconds: number): string {
 function placeText(place: MapPlace): string {
   return place.address && place.address !== place.name ? place.name + ', ' + place.address : place.name;
 }
+function attribution(state: LocationState): string {
+  const osm = 'Map data © OpenStreetMap contributors (ODbL).';
+  return state.geocoderProvider === 'geoapify'
+    ? ' Powered by [Geoapify](https://www.geoapify.com/); ' + osm
+    : ' ' + osm;
+}
 function answer(state: LocationState): string {
-  if (state.message) return state.message;
+  if (state.message) return state.message + (state.places?.length ? attribution(state) : '');
   const places = state.places ?? [];
   const origin = places.find(p => p.role === 'origin');
   const destination = places.find(p => p.role === 'destination');
   if (state.route && origin && destination) {
     const mode = { DRIVE: 'by car', WALK: 'on foot', BICYCLE: 'by bicycle', TRANSIT: 'by public transport' }[state.route.mode];
-    return 'The OpenStreetMap-based route from ' + placeText(origin) + ' to ' + placeText(destination) + ' is about ' + distance(state.route.distanceMeters) + ' ' + mode + ', with an estimated travel time of ' + duration(state.route.durationSeconds) + '. This is a route estimate, not live traffic. Map data © OpenStreetMap contributors (ODbL); routing by OSRM/FOSSGIS.';
+    return 'The OpenStreetMap-based route from ' + placeText(origin) + ' to ' + placeText(destination) + ' is about ' + distance(state.route.distanceMeters) + ' ' + mode + ', with an estimated travel time of ' + duration(state.route.durationSeconds) + '. This is a route estimate, not live traffic.' + attribution(state) + ' Routing by OSRM/FOSSGIS.';
   }
-  if (places[0]) return 'I found ' + placeText(places[0]) + '. Map data © OpenStreetMap contributors (ODbL).';
+  if (places[0]) return 'I found ' + placeText(places[0]) + '.' + attribution(state);
   return 'I could not verify a matching place. Please include its city or full address.';
 }
 
@@ -52,7 +58,7 @@ export async function createLocationResponse(intent: LocationIntent, options: {
     async start(controller) {
       const encoder = new TextEncoder();
       const emit = (event: { type: 'delta'; content: string } | { type: 'done' }) => {
-        if (!closed && !signal.aborted) controller.enqueue(encoder.encode('data: ' + JSON.stringify(event) + '\n\n'));
+        if (!closed && !signal.aborted) controller.enqueue(encoder.encode('data: ' + JSON.stringify(event) + '\\n\\n'));
       };
       try {
         const state = immediate ?? await lookupOpenStreetMap(intent, { signal });

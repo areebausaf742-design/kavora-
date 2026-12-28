@@ -46,6 +46,48 @@ describe('OpenStreetMap adapter', () => {
     expect(String(fetchImpl.mock.calls[0]![0])).toContain('https://photon.komoot.io/api/?');
     expect(fetchImpl.mock.calls[0]![1].headers).toMatchObject({ 'User-Agent': expect.stringContaining('Kavora') });
   });
+
+  it('uses the configured Geoapify OSM geocoder and accepts only OSM-sourced results', async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(json({
+      results: [
+        {
+          place_id: '5194bdd3571f9c5ec0591fdef5f61ea04740f00102f90188669f1000000000c00203',
+          datasource: { sourcename: 'openstreetmap' },
+          name: 'Lulu Mall', street: 'Shaheed Path', city: 'Lucknow', state: 'Uttar Pradesh', country: 'India',
+          lon: '80.95', lat: '26.85', formatted: 'Lulu Mall, Shaheed Path, Lucknow, Uttar Pradesh, India',
+          rank: { confidence: 0.95 },
+        },
+        {
+          place_id: 'external-record', datasource: { sourcename: 'other-source' },
+          name: 'Not OSM', lon: 80.96, lat: 26.86, formatted: 'Not OSM',
+        },
+      ],
+    }));
+    const result = await lookupOpenStreetMap({ kind: 'place', query: 'Lulu Mall, Lucknow, India' }, { fetchImpl, geoapifyApiKey: 'test-key' });
+    expect(result).toMatchObject({ status: 'complete', places: [{ id: 'G_5194bdd3571f9c5ec0591fdef5f61ea04740f00102f90188669f1000000000c00203', name: 'Lulu Mall', address: 'Lulu Mall, Shaheed Path, Lucknow, Uttar Pradesh, India' }] });
+    const requestUrl = new URL(String(fetchImpl.mock.calls[0]![0]));
+    expect(requestUrl.origin + requestUrl.pathname).toBe('https://api.geoapify.com/v1/geocode/search');
+    expect(requestUrl.searchParams.get('text')).toBe('Lulu Mall, Lucknow, India');
+    expect(requestUrl.searchParams.get('apiKey')).toBe('test-key');
+    expect(requestUrl.searchParams.get('filter')).toBe('countrycode:in');
+  });
+
+  it('uses Geoapify for both route endpoints while keeping OSRM for routing', async () => {
+    const geoResult = (id: string, name: string, lon: number, lat: number) => json({ results: [{
+      place_id: id, datasource: { sourcename: 'openstreetmap' }, name, lon, lat,
+      formatted: name + ', Lucknow, Uttar Pradesh, India', rank: { confidence: 0.95 },
+    }] });
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(geoResult('origin-id', 'Lulu Mall', 80.95, 26.85))
+      .mockResolvedValueOnce(geoResult('destination-id', 'Bara Imambara', 80.91, 26.87))
+      .mockResolvedValueOnce(json({ code: 'Ok', routes: [{ distance: 6500, duration: 900 }] }));
+    const result = await lookupOpenStreetMap({ kind: 'route', origin: 'lulu mall', destination: 'bada immambara', mode: 'DRIVE' }, { fetchImpl, geoapifyApiKey: 'test-key' });
+    expect(result).toMatchObject({ status: 'complete', route: { distanceMeters: 6500, durationSeconds: 900 } });
+    expect(String(fetchImpl.mock.calls[0]![0])).toContain('https://api.geoapify.com/v1/geocode/search?');
+    expect(String(fetchImpl.mock.calls[1]![0])).toContain('Bara Imambara, Lucknow, Uttar Pradesh, India');
+    expect(String(fetchImpl.mock.calls[2]![0])).toContain('/routed-car/route/v1/driving/');
+  });
+
   it('normalizes the Imambara spelling and uses Lucknow context for both ends of the route', async () => {
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(geojson(feature(31, 'Lulu Mall')))
