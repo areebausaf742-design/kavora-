@@ -115,14 +115,14 @@ function addressOf(p: Record<string, unknown>, fallback: string): string {
   return [...new Set(parts.map(v => v.trim()))].join(', ').slice(0, 500) || fallback.slice(0, 500);
 }
 function normalizeMatch(value: string): string {
-  return value.normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').toLocaleLowerCase('en-US').replace(/[^a-z0-9]+/g, ' ').trim();
+  return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('en-US').replace(/[^a-z0-9]+/g, ' ').trim();
 }
 function parsePlaces(value: unknown, role: MapPlace['role'], query: string): ResolvedPlace[] {
   if (!record(value) || !Array.isArray(value.features)) throw new Error('osm_payload');
   const places: ResolvedPlace[] = [];
-  const expectsLucknow = /\\blacknow\\b/i.test(query);
-  const expectsIndia = /\\bindia\\b/i.test(query) || expectsLucknow;
-  const primaryQuery = query.replace(/\\b(?:Lucknow|Uttar Pradesh|India)\\b/gi, ' ').replace(/[\\s,]+/g, ' ').trim() || query;
+  const expectsLucknow = /\blacknow\b/i.test(query);
+  const expectsIndia = /\bindia\b/i.test(query) || expectsLucknow;
+  const primaryQuery = query.replace(/\b(?:Lucknow|Uttar Pradesh|India)\b/gi, ' ').replace(/[\\s,]+/g, ' ').trim() || query;
   const queryTokens = new Set(normalizeMatch(primaryQuery).split(' ').filter(Boolean));
   for (const feature of value.features.slice(0, 5)) {
     if (!record(feature) || !record(feature.properties) || !record(feature.geometry)) continue;
@@ -131,7 +131,7 @@ function parsePlaces(value: unknown, role: MapPlace['role'], query: string): Res
     const longitude = coordinates[0], latitude = coordinates[1];
     if (longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) continue;
     const osmId = p.osm_id;
-    if (!(typeof osmId === 'number' || (typeof osmId === 'string' && /^\\d+$/.test(osmId)))) continue;
+    if (!(typeof osmId === 'number' || (typeof osmId === 'string' && /^\d+$/.test(osmId)))) continue;
     const type = typeof p.osm_type === 'string' ? p.osm_type.toUpperCase() : '';
     const prefix = type === 'N' || type === 'NODE' ? 'N' : type === 'W' || type === 'WAY' ? 'W' : type === 'R' || type === 'RELATION' ? 'R' : '';
     const id = prefix + '_' + osmId;
@@ -150,7 +150,7 @@ function parsePlaces(value: unknown, role: MapPlace['role'], query: string): Res
 function clarify(places: ResolvedPlace[], role: string): LocationState {
   if (!places.length) return { status: 'clarification', message: 'OpenStreetMap could not identify that ' + role + '. Please include its city or full address.' };
   const choices = places.slice(0, 3).map(p => p.name + ' (' + p.address.slice(0, 100) + ')');
-  return { status: 'clarification', places, geocoderProvider, message: ('I found more than one possible ' + role + ': ' + choices.join('; ') + '. Which one do you mean? Please include the city or full address.').slice(0, 580) };
+  return { status: 'clarification', places, geocoderProvider: 'photon', message: ('I found more than one possible ' + role + ': ' + choices.join('; ') + '. Which one do you mean? Please include the city or full address.').slice(0, 580) };
 }
 async function geocode(query: string, role: MapPlace['role'], options: { fetchImpl: typeof fetch; signal: AbortSignal; baseUrl: URL }): Promise<ResolvedPlace[]> {
   const cacheKey = 'photon:' + role + ':' + query.toLocaleLowerCase('en-US');
@@ -161,9 +161,9 @@ async function geocode(query: string, role: MapPlace['role'], options: { fetchIm
   url.searchParams.set('limit', '5');
   url.searchParams.set('lang', 'en');
   url.searchParams.set('dedupe', '1');
-  if (/\\b(?:India|Lucknow)\\b/i.test(query)) url.searchParams.set('countrycode', 'in');
+  if (/\b(?:India|Lucknow)\b/i.test(query)) url.searchParams.set('countrycode', 'in');
   // Bias Lucknow-specific searches toward the city without treating the bias as a hard boundary.
-  if (/\\blacknow\\b/i.test(query)) {
+  if (/\blacknow\b/i.test(query)) {
     url.searchParams.set('lat', '26.8467');
     url.searchParams.set('lon', '80.9462');
     url.searchParams.set('zoom', '12');

@@ -75,7 +75,7 @@ describe('OpenStreetMap adapter', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
   it('asks for clarification instead of taking the first ambiguous match', async () => {
-    const fetchImpl = vi.fn().mockResolvedValueOnce(geojson(feature(1, 'Lulu Mall'), feature(2, 'Lulu Hypermarket')));
+    const fetchImpl = vi.fn().mockResolvedValueOnce(geojson(feature(1, 'Lulu Mall'), feature(2, 'Lulu Mall')));
     expect(await lookupOpenStreetMap({ kind: 'place', query: 'Lulu Mall' }, { fetchImpl })).toMatchObject({ status: 'clarification', places: [{ id: 'N_1' }, { id: 'N_2' }] });
   });
   it('uses provider route metrics and car/bike/foot profiles', async () => {

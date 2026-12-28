@@ -26,9 +26,9 @@ function answer(state: LocationState): string {
   const destination = places.find(p => p.role === 'destination');
   if (state.route && origin && destination) {
     const mode = { DRIVE: 'by car', WALK: 'on foot', BICYCLE: 'by bicycle', TRANSIT: 'by public transport' }[state.route.mode];
-    return 'The OpenStreetMap-based route from ' + placeText(origin) + ' to ' + placeText(destination) + ' is about ' + distance(state.route.distanceMeters) + ' ' + mode + ', with an estimated travel time of ' + duration(state.route.durationSeconds) + '. This is a route estimate, not live traffic.' + attribution(state) + ' Routing by OSRM/FOSSGIS.';
+    return 'The OpenStreetMap-based route from ' + placeText(origin) + ' to ' + placeText(destination) + ' is about ' + distance(state.route.distanceMeters) + ' ' + mode + ', with an estimated travel time of ' + duration(state.route.durationSeconds) + '. This is a route estimate, not live traffic.' + attribution() + ' Routing by OSRM/FOSSGIS.';
   }
-  if (places[0]) return 'I found ' + placeText(places[0]) + '.' + attribution(state);
+  if (places[0]) return 'I found ' + placeText(places[0]) + '.' + attribution();
   return 'I could not verify a matching place. Please include its city or full address.';
 }
 
