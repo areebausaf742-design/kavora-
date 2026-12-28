@@ -203,7 +203,6 @@ export const MessageList = memo(function MessageList({
     last?.thought,
     last?.thoughts?.length,
     last?.tools,
-    last?.location,
     last?.status,
     pinToBottom,
     setFollowing,
