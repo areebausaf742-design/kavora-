@@ -157,8 +157,13 @@ export function purgeDemoThreadsFromStorage(storage: Storage): WorkspaceSnapshot
   }
 }
 
+const MAX_STORED_TEXT_LENGTH = 100000;
 const text = (value: unknown): value is string =>
-  typeof value === 'string' && value.length <= 100000;
+  typeof value === 'string' && value.length <= MAX_STORED_TEXT_LENGTH;
+const anyText = (value: unknown): value is string => typeof value === 'string';
+/** Clip one over-long text field instead of rejecting the whole workspace. */
+const clip = (value: string) =>
+  value.length > MAX_STORED_TEXT_LENGTH ? value.slice(0, MAX_STORED_TEXT_LENGTH) : value;
 
 /**
  * Validate persisted settings. Missing settings fall back to defaults so
@@ -270,13 +275,13 @@ function isMessage(value: unknown): value is Message {
   const m = value as Message;
   return (
     text(m.id) &&
-    text(m.content) &&
+    anyText(m.content) &&
     ['user', 'assistant'].includes(m.role) &&
     (m.attachments === undefined ||
       (Array.isArray(m.attachments) &&
         m.attachments.every((a) => a && typeof a.id === 'string'))) &&
-    (!m.thoughts || (Array.isArray(m.thoughts) && m.thoughts.every(text))) &&
-    (m.thought === undefined || text(m.thought)) &&
+    (!m.thoughts || (Array.isArray(m.thoughts) && m.thoughts.every(anyText))) &&
+    (m.thought === undefined || anyText(m.thought)) &&
     (m.thoughtMs === undefined ||
       (typeof m.thoughtMs === 'number' && Number.isFinite(m.thoughtMs) && m.thoughtMs >= 0)) &&
     (m.pdfReading === undefined || typeof m.pdfReading === 'boolean') &&
@@ -390,6 +395,10 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
       conversations[thread.id] = messages.map((m) => {
         const restored: Message = {
           ...m,
+          // An assistant turn (long code, a research brief) can exceed the stored-text bound.
+          content: clip(m.content),
+          ...(m.thought === undefined ? {} : { thought: clip(m.thought) }),
+          ...(m.thoughts === undefined ? {} : { thoughts: m.thoughts.map(clip) }),
           status: m.status === 'streaming' ? 'stopped' : m.status,
         };
         if (restored.pdfReading) restored.pdfReading = false;

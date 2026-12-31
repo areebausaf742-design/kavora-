@@ -17,6 +17,9 @@ import {
   getPinnedTokenTotal,
   loadMemories,
   MEMORY_BUDGET_TOKENS,
+  MEMORY_ITEM_CONTENT_MAX_LENGTH,
+  MEMORY_ITEM_TITLE_MAX_LENGTH,
+  MEMORY_VAULT_MAX_ITEMS,
   MEMORY_CATEGORIES,
   removeMemory,
   resetMemories,
@@ -234,6 +237,7 @@ export function MemoryVault() {
     if (!content) return;
     markSyncing();
     const next = addMemory(memories, { title: newTitle.trim(), category: newCategory, content });
+    if (next === memories) return;
     setMemories(next);
     setSelectedId(next[next.length - 1].id);
     setNewTitle("");
@@ -335,6 +339,7 @@ export function MemoryVault() {
                 <Label htmlFor="new-memory-title">Title</Label>
                 <Input
                   id="new-memory-title"
+                  maxLength={MEMORY_ITEM_TITLE_MAX_LENGTH}
                   className="h-10"
                   placeholder="Optional — named after the first line"
                   value={newTitle}
@@ -345,6 +350,7 @@ export function MemoryVault() {
                 <Label htmlFor="new-memory-content">Content (Markdown)</Label>
                 <Textarea
                   id="new-memory-content"
+                  maxLength={MEMORY_ITEM_CONTENT_MAX_LENGTH}
                   className="min-h-28 resize-none"
                   placeholder="What should Kavora remember?"
                   value={newContent}
@@ -373,7 +379,10 @@ export function MemoryVault() {
                   <span className="tabular-nums text-xs text-muted-foreground">
                     {newContentTokens} tokens
                   </span>
-                  <Button type="submit" disabled={!newContent.trim()}>
+                  <Button
+                    type="submit"
+                    disabled={!newContent.trim() || memories.length >= MEMORY_VAULT_MAX_ITEMS}
+                  >
                     Save memory
                   </Button>
                 </div>
