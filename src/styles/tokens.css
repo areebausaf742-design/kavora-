@@ -94,7 +94,7 @@
     --reading-width: 720px;
     /* Single content column shared by the message list, welcome stage, and
        composer so the three never drift apart (P0.3). */
-    --content-width: 680px;
+    --content-width: 760px;
     --modal-max-width: 480px;
     --page-max-width: 1152px;
     --tooltip-max-width: 320px;
@@ -159,7 +159,10 @@
     --shell-muted: var(--text-muted);
     --on-accent: var(--accent-contrast);
     --overlay: rgb(0 0 0 / 0.5);
-    --composer-shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 12px 40px -12px rgb(0 0 0 / 0.5);
+    --composer-surface: #212121;
+    --composer-border: #3c3c3c;
+    --composer-focus-border: #888888;
+    --composer-shadow: 0 2px 8px rgb(0 0 0 / 0.12);
     --composer-max-height: 200px;
     --chat-leading: 1.75;
     --greeting-size: clamp(32px, 4vw, 48px);
@@ -222,6 +225,10 @@
     --shadow-md: 0 4px 12px rgb(17 17 16 / 0.06);
     --shadow-lg: 0 12px 32px rgb(17 17 16 / 0.08);
     --shadow-menu: 0 8px 24px -6px rgb(17 17 16 / 0.14);
+    --composer-surface: #ffffff;
+    --composer-border: #d9d9d9;
+    --composer-focus-border: #777777;
+    --composer-shadow: 0 2px 12px rgb(0 0 0 / 0.045);
   }
 
   * {

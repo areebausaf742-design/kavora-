@@ -1,5 +1,6 @@
 'use client';
 import { memo } from 'react';
+import { Brand } from './Brand';
 import Link from 'next/link';
 import {
   MoreHorizontal,
@@ -119,7 +120,7 @@ export const Sidebar = memo(function Sidebar({
           className={`wordmark kv-wordmark ${collapsed ? 'sr-only' : ''}`}
           aria-label="Kavora workspace"
         >
-          Kavora
+          <Brand />
         </span>
         <Tooltip label="Toggle sidebar">
           <Button

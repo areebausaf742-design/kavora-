@@ -7,7 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ComponentType,
 } from 'react';
 import { useRouter } from 'next/navigation';
 import { useThemePreference } from '@/features/settings/use-theme-preference';
@@ -19,11 +18,6 @@ import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
 import { WebsiteStudioLauncher } from '@/features/website-studio/components/WebsiteStudioLauncher';
-// The sculpture's frame must ship in the shell stylesheet, not inside the lazy
-// chunk: a stylesheet imported only by a `lazy()` module is never emitted into
-// the dev graph (the host renders unstyled: a 300x150 canvas in normal flow,
-// no mask, no atmosphere). Importing it here keeps dev and production identical.
-import '@/styles/welcome-sculpture.css';
 import { MessageList } from '@/components/chat/MessageList';
 import { useWorkspaceThreadActions } from '@/hooks/use-workspace-thread-actions';
 import type { Message, Thread } from '@/types/workspace';
@@ -35,13 +29,6 @@ import { isModelSelectionAvailable } from '@/lib/models';
 
 const CommandPalette = lazy(() =>
   import('./CommandPalette').then((module) => ({ default: module.CommandPalette })),
-);
-
-// Request this optional GPU module only when the empty branch mounts.
-const WelcomeSculpture = lazy<ComponentType>(() =>
-  import('@/components/chat/WelcomeSculpture')
-    .then((module) => ({ default: module.WelcomeSculpture }))
-    .catch(() => ({ default: () => null })),
 );
 
 const EMPTY_MESSAGES: Message[] = [];
@@ -478,16 +465,18 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
               />
             ) : (
               <div className="welcome-inner kv-welcome-inner kv-welcome-art website-studio-welcome flex w-full flex-1 flex-col items-center justify-center">
-                <Suspense fallback={null}>
-                  <WelcomeSculpture />
-                </Suspense>
                 <WelcomeGreeting animate={!hasEverSent} />
-                {!privateMode && <WebsiteStudioLauncher />}
+                <p className="kv-welcome-subtitle">A little clarity. A place to start.</p>
               </div>
             )}
             {/* Keep the dock mounted in the same position when a conversation starts. */}
             <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">
               {composer}
+              {messages.length === 0 && !privateMode && (
+                <div className="kv-welcome-shortcuts" aria-label="Workspace shortcuts">
+                  <WebsiteStudioLauncher />
+                </div>
+              )}
             </div>
             
           </div>

@@ -285,7 +285,6 @@ export const ComposerDock = memo(function ComposerDock({
   privateMode?: boolean;
 }) {
   const [draft, setDraft] = useState(initialDraft);
-  const [isComposing, setIsComposing] = useState(false);
   const [attachments, setAttachments] = useState<ProcessedAttachment[]>([]);
   const [attachmentsBusy, setAttachmentsBusy] = useState(false);
   /**
@@ -297,7 +296,6 @@ export const ComposerDock = memo(function ComposerDock({
   const [attachSignal, setAttachSignal] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pluginPickerOpen, setPluginPickerOpen] = useState(false);
-  const [inputFocused, setInputFocused] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLSpanElement>(null);
@@ -354,6 +352,11 @@ export const ComposerDock = memo(function ComposerDock({
   useEffect(() => {
     syncTextareaHeight();
   }, [draft, syncTextareaHeight]);
+
+  useEffect(() => {
+    window.addEventListener('resize', syncTextareaHeight);
+    return () => window.removeEventListener('resize', syncTextareaHeight);
+  }, [syncTextareaHeight]);
 
   const closeMenu = useCallback((returnFocus = false) => {
     setMenuOpen(false);
@@ -495,6 +498,9 @@ export const ComposerDock = memo(function ComposerDock({
         : 'chat';
 
   const updateDraft = useCallback((next: string) => {
+    // Keep imperative send handlers current within the same event frame.
+    draftRef.current = next;
+    draftBufferRef.current = next;
     setDraft(next);
     onDraftChangeRef.current?.(next);
   }, []);
@@ -506,6 +512,7 @@ export const ComposerDock = memo(function ComposerDock({
   }, [draftInjection, updateDraft]);
 
   const send = useCallback(() => {
+    if (streamingRef.current || modelUnavailable) return;
     if (attachmentsBusyRef.current || attachmentsBlockedRef.current) return;
     const active = attachmentsRef.current;
     const text =
@@ -525,13 +532,14 @@ export const ComposerDock = memo(function ComposerDock({
       )
     ) {
       updateDraft('');
+      attachmentsRef.current = [];
       setAttachments([]);
       setAttachmentReset((value) => value + 1);
       if (!isMobileInputContext()) {
         textarea.current?.focus();
       }
     }
-  }, [updateDraft]);
+  }, [updateDraft, modelUnavailable]);
 
   const handleToggleExtended = useCallback(() => {
     onExtendedChangeRef.current(!extendedRef.current);
@@ -571,19 +579,8 @@ export const ComposerDock = memo(function ComposerDock({
     onVoiceTranscriptRef.current?.(text);
   }, []);
 
-  // The welcome ring stays while drafting and disappears when a turn is sent.
+  // Welcome styling is static: no typing timers or animated perimeter.
   const welcomeEffects = showPromptSuggestions && !privateMode && !streaming;
-  // Suggestions are independent: never animate over focused or nonempty input.
-  const suggestionsAllowed =
-    welcomeEffects &&
-    !inputFocused &&
-    !menuOpen &&
-    !pluginPickerOpen &&
-    draft.length === 0 &&
-    !isComposing &&
-    attachments.length === 0 &&
-    dictation.status !== 'listening' &&
-    dictation.status !== 'transcribing';
 
   const [modelSearch, setModelSearch] = useState('');
   const activeModelName =
@@ -671,12 +668,7 @@ export const ComposerDock = memo(function ComposerDock({
         )}
         <div className="kv-composer-input-wrap">
           <AnimatedComposerTextarea
-            animatePlaceholder={
-              suggestionsAllowed &&
-              !isComposing &&
-              dictation.status !== 'listening' &&
-              dictation.status !== 'transcribing'
-            }
+            animatePlaceholder={false}
             isPrivateMode={privateMode}
             ref={textarea}
             id="composer-message"
@@ -684,16 +676,12 @@ export const ComposerDock = memo(function ComposerDock({
             placeholder="Message Kavora…"
             maxLength={MAX_DRAFT_LENGTH}
             value={draft}
-            onFocus={() => setInputFocused(true)}
-            onBlur={() => setInputFocused(false)}
             onChange={(e) => updateDraft(e.target.value)}
             onCompositionStart={() => {
               isComposingRef.current = true;
-              setIsComposing(true);
             }}
             onCompositionEnd={() => {
               isComposingRef.current = false;
-              setIsComposing(false);
             }}
             onKeyDown={(e) => {
               if (
