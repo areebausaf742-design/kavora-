@@ -1,3 +1,4 @@
+import { crossOriginRejectionResponse, isCrossOriginBrowserRequest } from '@/lib/same-origin';
 import { ragStore, RagPersistenceError, type QueryOptions } from '@/server/rag/hybrid-retriever';
 import { getOwner, withOwnerCookie } from '@/server/identity/owner';
 import { checkRateLimitAsync, getClientKey, rateLimitResponse } from '@/lib/ai/rate-limit';
@@ -11,6 +12,7 @@ function syncDisabled(): boolean {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  if (isCrossOriginBrowserRequest(request)) return crossOriginRejectionResponse();
   const ipLimit = await checkRateLimitAsync(`rag:ip:${getClientKey(request)}`);
   if (!ipLimit.allowed) return rateLimitResponse(ipLimit);
   let owner: { ownerId: string; setCookie: string | null };

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { MODELS } from '@/lib/models';
 import { getEngineMode, resolveProviderConnection } from '@/lib/ai/engine';
 import {
@@ -70,7 +71,8 @@ function isAuthorizedProbe(request: Request): boolean {
   if (new URL(request.url).searchParams.get('probe') !== '1') return false;
   const expected = process.env.KAVORA_OWNER_SECRET;
   const supplied = request.headers.get('x-kavora-owner');
-  return Boolean(expected && supplied && supplied === expected);
+  if (!expected || !supplied || Buffer.byteLength(expected) !== Buffer.byteLength(supplied)) return false;
+  return timingSafeEqual(Buffer.from(expected), Buffer.from(supplied));
 }
 
 export const dynamic = 'force-dynamic';

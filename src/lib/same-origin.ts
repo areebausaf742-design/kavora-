@@ -108,6 +108,20 @@ export function isSameOriginRequest(request: Request, options: OriginCheckOption
   return trusted.includes(normalized);
 }
 
+/**
+ * True only when a caller explicitly named another origin. Browsers always send
+ * `Origin` on cross-site POST/DELETE, so this still blocks cross-site pages from
+ * spending server quota, while origin-less non-browser clients (which carry no
+ * ambient cookies) are left to the route's own authentication and keep its typed
+ * fail-closed responses.
+ */
+export function isCrossOriginBrowserRequest(
+  request: Request,
+  options: OriginCheckOptions = {},
+): boolean {
+  return request.headers.get('origin') !== null && !isSameOriginRequest(request, options);
+}
+
 /** Standard 403 for a cross-site attempt; reveals nothing about the server. */
 export function crossOriginRejectionResponse(): Response {
   return Response.json(

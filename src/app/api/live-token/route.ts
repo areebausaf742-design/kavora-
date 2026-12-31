@@ -1,3 +1,4 @@
+import { crossOriginRejectionResponse, isCrossOriginBrowserRequest } from '@/lib/same-origin';
 import {
   contentLengthExceeds,
   getClientKey,
@@ -49,6 +50,7 @@ function jsonWithOwner(
 }
 
 export async function POST(request: Request): Promise<Response> {
+  if (isCrossOriginBrowserRequest(request)) return crossOriginRejectionResponse();
   let owner: Awaited<ReturnType<typeof getOwner>>;
   try {
     owner = await getOwner(request);

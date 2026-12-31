@@ -23,6 +23,13 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { Readable } from 'node:stream';
 import { domainFromUrl, normalizeSourceUrl } from './url';
+import {
+  findClosingTag,
+  firstPairedElement,
+  replaceHtmlComments,
+  replacePairedElements,
+  replaceTags,
+} from '@/lib/html-tags';
 
 export const PAGE_FETCH_TIMEOUT_MS = AI_TIMEOUTS.tools.pageFetch;
 /**
@@ -302,37 +309,65 @@ export function decodeHtmlEntities(text: string): string {
   });
 }
 
-const CHROME_BLOCK_RE =
-  /<(script|style|noscript|template|svg|iframe|object|embed|canvas|form|head|nav|footer|aside|select)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
-const COMMENT_RE = /<!--[\s\S]*?-->/g;
-const TITLE_RE = /<title[^>]*>([\s\S]*?)<\/title>/i;
+const CHROME_BLOCK_TAGS = [
+  'script',
+  'style',
+  'noscript',
+  'template',
+  'svg',
+  'iframe',
+  'object',
+  'embed',
+  'canvas',
+  'form',
+  'head',
+  'nav',
+  'footer',
+  'aside',
+  'select',
+] as const;
+const MAIN_LIKE_ID_RE =
+  /\b(?:id|class)\s*=\s*["'][^"']*(?:main|content|article|post-body|entry-content|markdown-body)[^"']*["']/i;
+const ROLE_MAIN_RE = /\brole\s*=\s*["']main["']/i;
 const BLOCK_CLOSE_RE =
   /<\/(p|div|li|ul|ol|h[1-6]|tr|table|section|article|main|header|figure|blockquote|pre|dl|dd|dt)\s*>/gi;
 const BR_RE = /<br\s*\/?>/gi;
-const TAG_RE = /<[^>]+>/g;
 
+/** Inner text of the first `<title…>…</title>` element, or undefined. */
 function extractTitle(html: string): string | undefined {
-  const match = TITLE_RE.exec(html);
-  if (!match) return undefined;
-  const title = collapseWhitespace(decodeHtmlEntities(match[1]!.replace(TAG_RE, ' '))).trim();
-  return title.length > 0 ? title.slice(0, 300) : undefined;
+  // `<title` without a word boundary, as in the original `/<title[^>]*>/i`.
+  const opener = /<title/gi;
+  for (let match = opener.exec(html); match; match = opener.exec(html)) {
+    const openTagEnd = html.indexOf('>', match.index + match[0].length);
+    // No `>` left means no later open tag can close either.
+    if (openTagEnd === -1) return undefined;
+    const closing = findClosingTag(html, openTagEnd + 1, 'title');
+    // A missing `</title>` is missing for every later `<title>` as well.
+    if (!closing) return undefined;
+    const title = collapseWhitespace(
+      decodeHtmlEntities(replaceTags(html.slice(openTagEnd + 1, closing.start), ' ')),
+    ).trim();
+    return title.length > 0 ? title.slice(0, 300) : undefined;
+  }
+  return undefined;
 }
 
 /** Pick the most content-dense segment: main > article > [role=main] > class/id ~ content > body > html. */
 function selectMainSegment(html: string): string {
-  const patterns: RegExp[] = [
-    /<main\b[^>]*>([\s\S]*?)<\/main\s*>/i,
-    /<article\b[^>]*>([\s\S]*?)<\/article\s*>/i,
-    /<[a-z][^>]*\brole\s*=\s*["']main["'][^>]*>([\s\S]*?)<\/[a-z]+\s*>/i,
-    /<(div|section)\b[^>]*(?:id|class)\s*=\s*["'][^"']*(?:main|content|article|post-body|entry-content|markdown-body)[^"']*["'][^>]*>([\s\S]*?)<\/\1\s*>/i,
-    /<body\b[^>]*>([\s\S]*?)<\/body\s*>/i,
+  const candidates = [
+    firstPairedElement(html, ['main'], () => true, 'self'),
+    firstPairedElement(html, ['article'], () => true, 'self'),
+    firstPairedElement(html, null, (tagText) => ROLE_MAIN_RE.test(tagText), null),
+    firstPairedElement(
+      html,
+      ['div', 'section'],
+      (tagText) => MAIN_LIKE_ID_RE.test(tagText),
+      'self',
+    ),
+    firstPairedElement(html, ['body'], () => true, 'self'),
   ];
-  for (const pattern of patterns) {
-    const match = pattern.exec(html);
-    if (match) {
-      const segment = match[match.length - 1];
-      if (segment && segment.length > 200) return segment;
-    }
+  for (const segment of candidates) {
+    if (segment && segment.length > 200) return segment;
   }
   return html;
 }
@@ -349,13 +384,13 @@ function collapseWhitespace(text: string): string {
 
 /** Reduce an HTML document to rough plain text, preferring the main content region. */
 export function htmlToText(html: string, maxChars: number = PAGE_FETCH_MAX_TEXT_CHARS): string {
-  const withoutComments = html.replace(COMMENT_RE, ' ');
+  const withoutComments = replaceHtmlComments(html);
   const title = extractTitle(withoutComments);
   void title;
-  const withoutChrome = withoutComments.replace(CHROME_BLOCK_RE, ' ');
+  const withoutChrome = replacePairedElements(withoutComments, CHROME_BLOCK_TAGS, ' ');
   const segment = selectMainSegment(withoutChrome);
   const withBreaks = segment.replace(BR_RE, '\n').replace(BLOCK_CLOSE_RE, '\n');
-  const decoded = decodeHtmlEntities(withBreaks.replace(TAG_RE, ' '));
+  const decoded = decodeHtmlEntities(replaceTags(withBreaks, ' '));
   const text = collapseWhitespace(decoded);
   return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
 }

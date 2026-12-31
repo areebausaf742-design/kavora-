@@ -443,7 +443,7 @@ export class HybridRetriever {
     const dense = candidates.filter((c) => c.vectorScore > 0).sort((a, b) => b.vectorScore - a.vectorScore || a.entry.chunk.id.localeCompare(b.entry.chunk.id));
     for (const list of [bm, dense]) list.forEach((c, i) => { c.rrfScore += 1 / (60 + i + 1); });
     const ranked = candidates.filter((c) => c.rrfScore > 0).sort((a, b) => b.rrfScore - a.rrfScore || a.entry.chunk.id.localeCompare(b.entry.chunk.id));
-    const ordered = options.useMMR ? maximalMarginalRelevance(ranked, (c) => c.rrfScore / (2 / 61), (c) => c.entry.vector, ranked.length) : ranked;
+    const ordered = options.useMMR ? maximalMarginalRelevance(ranked, (c) => c.rrfScore / (2 / 61), (c) => c.entry.vector, Math.min(ranked.length, Math.max(topK * 4, 64))) : ranked;
     const chunks: RankedChunk[] = [];
     let used = 0;
     for (const c of ordered) {

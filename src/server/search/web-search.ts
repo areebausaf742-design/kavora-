@@ -751,7 +751,11 @@ export async function runWebSearch(
     if (existingInFlight) {
       try {
         const sharedOutcome = await raceWithAbort(existingInFlight, options.signal);
-        if (!sharedOutcome.ok) return sharedOutcome;
+        if (!sharedOutcome.ok) {
+          // The shared search was cut short by the initiating caller's abort.
+          // This caller is still connected, so run its own search instead.
+          if (sharedOutcome.code !== 'interrupted' || options.signal?.aborted) return sharedOutcome;
+        } else {
         return {
           ok: true,
           query: validated.query,
@@ -762,6 +766,7 @@ export async function runWebSearch(
           latencyMs: Math.max(0, Math.round(performance.now() - startedAt)),
           cached: true,
         };
+        }
       } catch {
         return fail('interrupted');
       }
