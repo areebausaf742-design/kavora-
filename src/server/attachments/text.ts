@@ -1,4 +1,10 @@
 import type { AttachmentProvenance } from '@/features/attachments/contracts';
+import {
+  replaceHtmlComments,
+  replacePairedElements,
+  replaceSelfClosingTags,
+  replaceTags,
+} from '@/lib/html-tags';
 
 export type ExtractResult = {
   content: string;
@@ -31,7 +37,8 @@ export function decodeTextBytes(bytes: Buffer): { text: string; binary: boolean 
   for (const character of sample) {
     const code = character.codePointAt(0) ?? 0;
     if (code === 0) return { text: '', binary: true };
-    if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d && code !== 0x0c) controls += 1;
+    if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d && code !== 0x0c)
+      controls += 1;
   }
   if (sample.length > 0 && controls / sample.length > 0.02) return { text: '', binary: true };
   return { text: text.replace(/\r\n/g, '\n'), binary: false };
@@ -43,11 +50,15 @@ export function decodeXmlEntities(value: string): string {
   return value.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (match, entity: string) => {
     if (entity.startsWith('#x') || entity.startsWith('#X')) {
       const code = Number.parseInt(entity.slice(2), 16);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : match;
     }
     if (entity.startsWith('#')) {
       const code = Number.parseInt(entity.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : match;
     }
     return XML_ENTITY[entity] ?? match;
   });
@@ -61,33 +72,34 @@ function tidyText(value: string): string {
     .trim();
 }
 
+/** Self-closing OOXML/ODF elements and the whitespace they stand for. */
+const XML_BREAK_ELEMENTS: ReadonlyArray<readonly [readonly string[], string]> = [
+  [['w:tab', 'w:ptab', 'text:s', 'text:tab'], '\t'],
+  [['w:br', 'w:cr', 'a:br', 'text:line-break'], '\n'],
+];
+
 /** Read OOXML/ODF body text while keeping paragraph and table structure. */
 export function xmlBodyText(xml: string): string {
-  const withBreaks = xml
-    .replace(/<w:(tab|ptab)\b[^>]*\/>/gi, '\t')
-    .replace(/<w:(br|cr)\b[^>]*\/>/gi, '\n')
-    .replace(/<a:br\b[^>]*\/>/gi, '\n')
-    .replace(/<text:(s|tab)\b[^>]*\/>/gi, '\t')
-    .replace(/<text:line-break\b[^>]*\/>/gi, '\n')
+  const withBreaks = XML_BREAK_ELEMENTS.reduce(
+    (text, [names, replacement]) => replaceSelfClosingTags(text, names, replacement),
+    xml,
+  )
     .replace(/<\/(w:p|a:p|text:p|text:h)>/gi, '\n')
     .replace(/<\/(w:tr|a:tr|text:table-row)>/gi, '\n')
     .replace(/<\/(w:tc|a:tc|text:table-cell)>/gi, '\t');
-  const text = withBreaks
-    .replace(/<w:delText\b[^>]*>[\s\S]*?<\/w:delText>/gi, '')
-    .replace(/<[^>]+>/g, '');
+  const text = replaceTags(replacePairedElements(withBreaks, ['w:delText'], ''), '');
   return tidyText(decodeXmlEntities(text));
 }
 
 /** Strip markup from HTML/EPUB content, keeping readable blocks. */
 export function htmlToText(html: string): string {
-  const body = html
-    .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<\/(p|div|h[1-6]|li|tr|section|article|blockquote)>/gi, '\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/t[dh]>/gi, '\t')
-    .replace(/<[^>]+>/g, ' ');
+  const body = replaceTags(
+    replaceHtmlComments(replacePairedElements(html, ['script', 'style'], ' '), ' ')
+      .replace(/<\/(p|div|h[1-6]|li|tr|section|article|blockquote)>/gi, '\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/t[dh]>/gi, '\t'),
+    ' ',
+  );
   return tidyText(decodeXmlEntities(body).replace(/[ \t]{2,}/g, ' '));
 }
 
