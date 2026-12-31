@@ -1,3 +1,4 @@
+import { crossOriginRejectionResponse, isCrossOriginBrowserRequest } from '@/lib/same-origin';
 import { assertRagDocumentLimits, RAG_DOCUMENT_LIMITS, ragStore, RagPersistenceError, RagQuotaError, type Document } from '@/server/rag/hybrid-retriever';
 import { getOwner, withOwnerCookie } from '@/server/identity/owner';
 import { checkRateLimitAsync, getClientKey, rateLimitResponse } from '@/lib/ai/rate-limit';
@@ -83,6 +84,7 @@ function persistenceFailure(error: unknown, owner: { setCookie: string | null })
 }
 
 export async function POST(request: Request): Promise<Response> {
+  if (isCrossOriginBrowserRequest(request)) return crossOriginRejectionResponse();
   const ipLimited = await checkIpRateLimit(request);
   if (ipLimited) return ipLimited;
   let owner: { ownerId: string; setCookie: string | null };
@@ -139,6 +141,7 @@ export async function POST(request: Request): Promise<Response> {
 }
 
 export async function DELETE(request: Request): Promise<Response> {
+  if (isCrossOriginBrowserRequest(request)) return crossOriginRejectionResponse();
   const ipLimited = await checkIpRateLimit(request);
   if (ipLimited) return ipLimited;
   let owner: { ownerId: string; setCookie: string | null };

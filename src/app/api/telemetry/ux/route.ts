@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { isSameOriginRequest } from '@/lib/same-origin';
 import { normalizeUXFrictionBatch } from '@/lib/telemetry/ux-friction';
 import { createRateLimiter, getClientKey } from '@/lib/ai/rate-limit';
 import { getUXFrictionHotspots, recordUXFrictionEvents } from '@/server/telemetry/ux-friction-store';
@@ -8,9 +9,9 @@ const limiter = createRateLimiter({ prefix: 'ux-telemetry', limit: 60, windowMs:
 const MAX_BYTES = 16_384;
 
 export async function POST(request: Request): Promise<Response> {
-  const origin = request.headers.get('origin');
-  if (origin && origin !== new URL(request.url).origin) return new Response(null, { status: 403 });
-  if (!(await limiter.checkAsync(getClientKey(request))).allowed) return new Response(null, { status: 429 });
+  if (!isSameOriginRequest(request)) return new Response(null, { status: 403 });
+  const limit = await limiter.checkAsync(getClientKey(request));
+  if (!limit.allowed) return new Response(null, { status: limit.backendUnavailable ? 503 : 429 });
   if (Number(request.headers.get('content-length')) > MAX_BYTES) return new Response(null, { status: 413 });
   // Stream with a hard limit rather than trusting Content-Length.
   const reader = request.body?.getReader();

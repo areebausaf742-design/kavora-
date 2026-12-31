@@ -1,3 +1,4 @@
+import { crossOriginRejectionResponse, isCrossOriginBrowserRequest } from '@/lib/same-origin';
 import {
   getClientKey,
   contentLengthExceeds,
@@ -107,6 +108,7 @@ function delay(ms: number, signal?: AbortSignal): Promise<'timeout'> {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  if (isCrossOriginBrowserRequest(request)) return crossOriginRejectionResponse();
   const receivedAt = performance.now();
   const headers = new Headers({ 'Cache-Control': 'no-store' });
 

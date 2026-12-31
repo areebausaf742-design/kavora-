@@ -143,8 +143,9 @@ export function checkEntityNumberOverlap(claim: string, quote: string): OverlapC
   const normalizedQuote = normalizeForQuoteMatch(quote);
   const claimNumbers = extractNumbers(claim);
   if (claimNumbers.length > 0) {
-    const normalizedForNumbers = normalizedQuote.replace(/,/g, '');
-    const shared = claimNumbers.some((number) => normalizedForNumbers.includes(number.toLowerCase()));
+    // Whole-number membership, not a substring test: `5` must not be satisfied by `2015`.
+    const quoteNumbers = new Set(extractNumbers(quote));
+    const shared = claimNumbers.some((number) => quoteNumbers.has(number));
     if (!shared) {
       return { ok: false, reason: 'No shared number between claim and quote.' };
     }
@@ -152,8 +153,9 @@ export function checkEntityNumberOverlap(claim: string, quote: string): OverlapC
   }
   const claimEntities = extractEntities(claim);
   if (claimEntities.length > 0) {
+    // Word-bounded, so `USA` is not satisfied by `rusault`.
     const shared = claimEntities.some((entity) =>
-      normalizedQuote.includes(entity.toLowerCase()),
+      new RegExp(`(?<![a-z0-9])${entity.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`).test(normalizedQuote),
     );
     if (!shared) {
       return { ok: false, reason: 'No shared entity between claim and quote.' };
