@@ -5,7 +5,7 @@
  */
 :root {
   --font-display: var(--font-newsreader), Georgia, serif;
-  --font-heading: var(--font-newsreader), Georgia, serif;
+  --font-heading: var(--font-ui);
   --font-reading: var(--font-inter), Inter, Arial, sans-serif;
   --font-code: var(--font-jetbrains), 'SFMono-Regular', Consolas, monospace;
   --type-display: clamp(2.25rem, 4.8vw, 3.5rem);
@@ -16,7 +16,7 @@
   --leading-display: 1.04;
   --leading-heading: 1.2;
   --leading-body: 1.72;
-  --tracking-display: -0.04em;
+  --tracking-display: -0.025em;
   --tracking-heading: -0.028em;
   --tracking-body: -0.008em;
   --tracking-ui: -0.01em;
